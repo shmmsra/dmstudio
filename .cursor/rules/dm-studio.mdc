@@ -1,0 +1,5 @@
+---
+description: DM Studio repository instructions
+---
+
+Read [docs/agents/OVERVIEW.md](../../docs/agents/OVERVIEW.md), [docs/agents/CONVENTIONS.md](../../docs/agents/CONVENTIONS.md), [docs/agents/STATUS.md](../../docs/agents/STATUS.md), and [CONTRIBUTING.md](../../CONTRIBUTING.md) before starting work. They are the canonical source for all project rules.
