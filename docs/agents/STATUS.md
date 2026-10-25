@@ -30,7 +30,7 @@
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
-**DMS-001 decision recorded; documentation awaiting review and commit.** Owner approved the first user/workflow/exclusions, selected SD 1.5, SDXL, and FLUX.1 as candidate families subject to validation, and deferred LoRA application to DMS-020. Full approved boundary: vision §5.5. Do not reopen these product choices without new owner direction.
+**DMS-001 complete (4c6bdc1).** Owner approved the first user/workflow/exclusions, selected SD 1.5, SDXL, and FLUX.1 as candidate families subject to validation, and deferred LoRA application to DMS-020. Full approved boundary: vision §5.5. Do not reopen these product choices without new owner direction.
 
 1. **DMS-002** — Evaluate zig-ai reuse, collaboration, and build-from-scratch options.
 2. **DMS-003** — Confirm the initial supported platform and hardware matrix.
@@ -46,6 +46,7 @@ The remaining ticket sequence is proposed from draft vision v0.4. DMS-001 approv
 
 | Date | Ticket | Summary | Commit |
 |------|--------|---------|--------|
+| 2026-10-25 | DMS-001 | Approved first-release image workflow, candidate families, and deferred LoRA application | 4c6bdc1 |
 | 2026-10-25 | — | ai-sdlc-bootstrap scaffold | 2b81343 |
 
 ---

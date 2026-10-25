@@ -27,7 +27,7 @@
 
 ### Phase 1 — Decisions and feasibility
 
-- [x] Confirm the first-release product boundary, initial image architectures, and LoRA scope (DMS-001; owner-approved, documentation awaiting commit)
+- [x] Confirm the first-release product boundary, initial image architectures, and LoRA scope (DMS-001; 4c6bdc1)
 - [ ] Evaluate zig-ai reuse/collaboration versus independent implementation (DMS-002)
 - [ ] Confirm the initial supported platform and hardware matrix, starting from macOS on Apple Silicon per ADR-002 (DMS-003)
 - [ ] Reconcile resolver and hardware-fit success thresholds (DMS-004)

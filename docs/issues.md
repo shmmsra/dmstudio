@@ -50,18 +50,6 @@ Tickets use the prefix `DMS-NNN`, numbered sequentially (e.g. `DMS-001`, `DMS-00
 
 ### Phase 1 — Decisions and feasibility
 
-#### DMS-001 · P0 · IN PROGRESS · Product scope (started 2026-10-25)
-**Confirm the first-release product boundary**
-
-**Acceptance criteria**:
-- [x] Owner confirms or revises the first user, first workflow, and explicit first-release exclusions proposed in vision §5.5.
-- [x] Select the first candidate image architectures that the DMS-006 corpus and DMS-007 recipes will target: SD 1.5, SDXL, and FLUX.1.
-- [x] Decide whether LoRA support is in first-release scope: application deferred to DMS-020; supported detection reports LoRAs without treating them as standalone models.
-- [x] Clarify that this ticket decides product scope only; platform matrix, zig-ai strategy, and success thresholds have their own tickets.
-- [x] Record the approved boundary in the vision and requirements.
-
-**Decision (owner-approved 2026-10-25)**: Keep the first user, workflow, and exclusions from vision §5.5. Start with SD 1.5, SDXL, and FLUX.1 as candidates subject to runtime/hardware validation; defer LoRA application. See vision §5.5 for the full boundary. Decision work is complete; keep `IN PROGRESS` until documentation review and commit approval, then move to Recently closed with the commit hash.
-
 #### DMS-002 · P1 · OPEN · Architecture research
 **Evaluate zig-ai reuse, collaboration, and build-from-scratch options**
 
@@ -464,6 +452,7 @@ Tickets use the prefix `DMS-NNN`, numbered sequentially (e.g. `DMS-001`, `DMS-00
 
 | Date | Ticket | Title | Commit |
 |------|--------|-------|--------|
+| 2026-10-25 | DMS-001 · DONE | Confirm first-release product boundary: SD 1.5, SDXL, FLUX.1 candidates; LoRA application deferred. Approved boundary: vision §5.5. | 4c6bdc1 |
 | 2026-10-25 | — | ai-sdlc-bootstrap scaffold | 2b81343 |
 
 *When a ticket is closed: move it to this table, set the commit hash, and remove it from the Open section. Keep the last ~20 closures here; archive older ones to `docs/CHANGELOG.md`.*
