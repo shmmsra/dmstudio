@@ -1,0 +1,476 @@
+# dmstudio — Diffusion Model Studio
+
+**Status:** Draft v0.2 · **Date:** 2026-10-25 · **Owner:** Shivam
+
+**Changes in v0.2:** Added §5 Gap analysis (12 products researched, capability matrix, per-product profiles, table-stakes vs unmet, implications). Rewrote §4 Landscape with sourced findings; corrected v0.1 claims about Amuse (partly Python), KoboldCpp (now has Wan 2.2 video and an MCP server), and added zig-ai and LocalAI. Renumbered later sections.
+
+> A native, Python-free desktop app for discovering, downloading, and running local image and video generation models — the LM Studio experience for diffusion models.
+
+---
+
+## 1. Problem
+
+Local LLMs have a solved end-user experience: LM Studio (and Ollama) let a user search Hugging Face, see which quantizations fit their hardware, download with one click, and chat — no Python, no environment setup.
+
+Local image and video generation has no equivalent:
+
+- **ComfyUI / ComfyUI Desktop** is powerful but node-graph-first. Models are obtained via templates or the curated Manager list; arbitrary models require manual placement into `models/diffusion_models`, `text_encoders`, `vae`, etc.
+- **Launchers (Stability Matrix, Pinokio, Krita AI Diffusion)** have model browsers but wrap Python backends (ComfyUI, diffusers). Python is hidden, not removed, so dependency breakage, multi-GB environments, and CUDA/torch mismatches remain.
+- **Native apps** exist but each has a hard limitation: platform-locked (Draw Things: Apple only), Windows-only and partly Python (Amuse), CLI-first and narrow (Ollama image generation, experimental), no diffusion model catalog (KoboldCpp), or proof-of-concept with filename-based model handling (zig-ai). See §5.
+
+The core missing capability is **"pick any model file from anywhere, and the app figures out everything else it needs to run it."**
+
+### Why the gap exists
+
+1. **No single-file model unit.** An LLM is one GGUF file plus a chat template. A diffusion model is a diffusion transformer/U-Net + 1–3 text encoders + a VAE (+ optional LoRAs), each with precision variants. Files on CivitAI/HF rarely declare their dependencies.
+2. **Non-uniform pipelines.** Sampler, scheduler, CFG, steps, flow-shift, valid resolutions, and (for video) frame counts differ per architecture.
+3. **Fast architecture churn.** A major new architecture appears every few months.
+4. **VRAM pressure.** Video on consumer GPUs requires offloading and quantization strategies that are hard to automate.
+5. **Native runtime maturity** — historically the blocker, now largely resolved (see §4.1).
+
+---
+
+## 2. Vision
+
+A single cross-platform desktop app where a user can:
+
+1. Search Hugging Face and CivitAI for image/video models.
+2. See instantly which variants fit their GPU.
+3. Click download — the app detects the architecture and fetches any missing text encoders and VAEs, deduplicating shared components.
+4. Generate text-to-image / text-to-video with sensible per-model defaults.
+5. Optionally pair with a local LLM for prompt enhancement or chat-driven generation.
+6. Expose everything through an OpenAI-compatible API and MCP so other tools (LM Studio, Open WebUI, agents) can drive it.
+
+All inference is native (C/C++ via stable-diffusion.cpp and llama.cpp). No Python at install time or runtime.
+
+### Principles
+
+- **Zero Python.** Native binaries only.
+- **Any file, resolved automatically.** The catalog is open, not curated-only.
+- **Hardware-honest.** Never let a user download something that won't run without telling them.
+- **Recipes are data.** Architecture support is declarative and community-extensible, not hard-coded.
+- **Headless-capable.** The UI is one client of a local server, not the only one.
+
+---
+
+## 3. Target users
+
+| Persona | Need | Current pain |
+|---|---|---|
+| **LM Studio user** (primary) | Same one-click experience for images/video | ComfyUI graphs, manual file placement, Python installs |
+| **Developer / agent builder** | Local image/video endpoint callable from code or MCP | Running ComfyUI as a headless API is brittle |
+| **Low-VRAM enthusiast** (4–8 GB GPUs) | Know what fits; get working offload settings | Trial-and-error OOMs |
+| **Model explorer** | Try new architectures quickly | Waiting on tooling, figuring out component combos |
+
+**Non-target (v1):** power users who need arbitrary node graphs, ControlNet stacks, training/fine-tuning. ComfyUI serves them.
+
+---
+
+## 4. Landscape (researched Oct 2026)
+
+### 4.1 Runtime: stable-diffusion.cpp
+
+- Pure C/C++ diffusion inference built on ggml; MIT licensed.
+- Weight formats: `.gguf` and `.safetensors`.
+- Backends: CPU, CUDA, Vulkan, Metal, OpenCL, SYCL (ROCm via downstream builds).
+- Coverage includes SD 1.x/2.x/3.5, SDXL, FLUX.1, FLUX.2 (dev/klein), Qwen-Image (incl. 2.1 and Edit), Z-Image, Chroma, Krea2, Ideogram4, LongCat, Wan 2.1/2.2 (incl. VACE), LTX-2.3/2.5, HunyuanVideo 1.5.
+- Near day-0 support for new architectures in 2026 (Qwen-Image-2.1 on 2026-09-20; LTX-2.5 on 2026-08-20).
+- Ships its own embedded web UI (since 2026-04-11) — a reference UI, not a product.
+- Bindings: Rust (`newfla/diffusion-rs`), Go, Python, Flutter. Downstream users include KoboldCpp, LocalAI, Amuse (v3.7.0+), zig-ai.
+
+**Implication:** the runtime is commodity. Every serious native competitor already uses sd.cpp, so runtime choice is not a differentiator. The product is the model-resolution, catalog, hardware-fit, and UX layer.
+
+### 4.2 Products evaluated
+
+| # | Product | Category | Inference stack | Platforms |
+|---|---|---|---|---|
+| 1 | **zig-ai** | Native all-in-one desktop app (PoC) | llama.cpp + sd.cpp + qwen3-tts.cpp, in-process | macOS (primary); Linux; Windows (experimental) |
+| 2 | **KoboldCpp** | Native single-binary server + web UI | llama.cpp + sd.cpp | Win / Linux / macOS |
+| 3 | **Amuse** | Windows desktop app | TensorStack (.NET); ONNX, Python env, and sd.cpp backends | Windows |
+| 4 | **Draw Things** | Native Apple app | Custom Swift/Metal engine | macOS / iOS |
+| 5 | **Ollama** | Native runner + CLI | Own engine; image gen experimental | Win / Linux / macOS (image gen launched macOS-first) |
+| 6 | **LM Studio** | Native LLM desktop app | llama.cpp + MLX | Win / Linux / macOS |
+| 7 | **LocalAI** | Self-hosted multi-backend server | Pluggable (sd.cpp, diffusers, llama.cpp, vLLM…) as OCI images | Linux-first (Docker); others via binaries |
+| 8 | **ComfyUI Desktop** | Node-graph app | Python (PyTorch), embedded | Windows / macOS |
+| 9 | **Stability Matrix** | Package manager / launcher | Wraps Python UIs (ComfyUI, Forge, …) + ComfyUI-powered Inference tab | Win / Linux / macOS |
+| 10 | **SwarmUI** | Web UI frontend | .NET frontend over ComfyUI (Python) backend | Win / Linux / macOS (Apple Silicon) |
+| 11 | **InvokeAI** | Image studio | Python (diffusers), managed by Invoke Launcher | Win / Linux / macOS |
+| 12 | **Wan2GP (WanGP)** | Low-VRAM video/image UI | Python (Gradio, PyTorch); conda or Pinokio | Win / Linux |
+
+**Also noted, lower relevance (not re-verified in this pass):** Krita AI Diffusion (Krita plugin that installs and manages its own ComfyUI), Pinokio (one-click launcher for Python apps — the install path Wan2GP recommends), Open WebUI (chat UI that delegates image generation to ComfyUI/A1111/OpenAI-compatible backends), Forge / SD.Next / Fooocus (Python web UIs), DiffusionBee (macOS), LTX Desktop (Lightricks' first-party single-family app; reported to need very high VRAM).
+
+---
+
+## 5. Gap analysis
+
+### 5.1 Capability matrix
+
+Legend: ✅ yes · ◐ partial / with caveats · ❌ no · ? unverified
+
+| Capability (dmstudio req.) | zig-ai | KoboldCpp | Amuse | Draw Things | Ollama | LM Studio | LocalAI | ComfyUI Desktop | Stability Matrix | SwarmUI | InvokeAI | Wan2GP |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| **C1** No Python (NFR-1) | ✅ | ✅ | ◐ ¹ | ✅ | ✅ | ✅ | ◐ ² | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **C2** Native on NVIDIA Win/Linux | ◐ ³ | ✅ | ◐ Win only | ❌ | ◐ ⁴ | n/a | ◐ Docker-first | ✅ (Win) | ✅ | ✅ | ✅ | ✅ |
+| **C3** In-app catalog search (FR-1) | ◐ HF only | ❌ | ◐ curated | ✅ curated + import | ◐ Ollama library | ✅ HF (LLMs) | ◐ gallery + HF | ◐ templates | ✅ CivitAI + HF | ◐ URL paste | ◐ repo ID / URL | ◐ plugin |
+| **C4** Auto-fetch missing components (FR-4) | ◐ curated manifest | ❌ | ◐ curated bundles | ✅ curated | ✅ (bundled) | n/a | ◐ gallery entries | ◐ official templates only | ❌ | ❌ | ◐ starter models | ✅ own catalog |
+| **C5** Detect architecture from file contents (FR-8) | ❌ filename heuristics | ❌ | ? | ? | n/a | n/a | ❌ YAML config | ◐ per-node loaders | ◐ CivitAI metadata | ◐ CivitAI metadata | ✅ probes files | ❌ |
+| **C6** VRAM-fit estimate before download (FR-18) | ❌ | ❌ | ◐ static table | ? | ❌ | ✅ (LLMs) | ❌ | ❌ | ❌ | ❌ | ❌ | ◐ memory profiles |
+| **C7** Text-to-image (FR-11) | ✅ | ✅ | ✅ | ✅ | ◐ 2 models | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **C8** Text-to-video (FR-12) | ✅ Wan/LTX/MiniMax-H3 | ✅ Wan 2.2 | ✅ LTX-2.3 | ✅ LTX/Wan | ❌ | ❌ | ✅ LTX-2 | ✅ | ◐ via ComfyUI | ✅ | ❌ | ✅ |
+| **C9** LLM chat / prompt enhancement (FR-21) | ✅ | ✅ | ✅ Qwen | ❌ | ✅ | ✅ | ✅ | ◐ custom nodes | ❌ | ◐ extension | ❌ | ◐ |
+| **C10** OpenAI-compatible images API (FR-23) | ✅ + video | ◐ A1111-style API | ? | ◐ gRPC / CLI | ◐ native API | ❌ | ✅ | ◐ own API | ◐ via backend | ◐ own API | ◐ own API | ❌ |
+| **C11** MCP server (FR-25) | ❌ (MCP client) | ✅ | ? | ? | ❌ | ❌ (MCP host) | ? | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **C12** Non-dev desktop GUI | ✅ | ◐ web UI | ✅ | ✅ | ◐ CLI-first | ✅ | ◐ web UI | ◐ node graph | ✅ | ✅ | ✅ | ◐ Gradio |
+| **C13** Open, versioned recipe format | ◐ code-level manifest | ❌ | ❌ | ❌ | ◐ Modelfile | n/a | ◐ gallery YAML | ◐ workflow JSON | ❌ | ◐ presets | ❌ | ◐ finetune JSON |
+| Maturity | PoC (6★) | Mature | Active, solo dev | Mature, commercial | Mature | Mature | Mature | Mature | Mature | Beta | Mature | Active |
+
+Notes:
+1. Amuse v3.7.0 added a Python-free sd.cpp backend, but the current README lists automatic installation of an isolated Python environment as a feature; other backends still depend on it.
+2. LocalAI's sd.cpp backend is native; its diffusers backend is Python. Backends ship as OCI images.
+3. zig-ai Linux/Windows builds ship CPU, Vulkan and CUDA ggml modules; Windows is labeled experimental and macOS is the primary target.
+4. Ollama image generation launched on macOS in Jan 2026 with Windows/Linux on the roadmap; one third-party project lists native support on all three, unconfirmed from Ollama's own release notes.
+
+### 5.2 Per-product profiles
+
+**zig-ai** — closest match; effectively a proof of dmstudio's concept.
+- *What it is:* one native app running chat, image, video and TTS in-process; built-in Hugging Face downloader that fetches a chosen quant plus support files and curated cross-repo sidecars (e.g., FLUX VAE / text encoder); scans `~/.lmstudio/models`; OpenAI-compatible `/v1/images/generations` and `/v1/video/generations`; MCP client with agent mode.
+- *Better than dmstudio plan today:* exists and runs; already handles Wan 2.2, LTX-2.3 and MiniMax-H3 component sets; shares one ggml across llama.cpp and sd.cpp.
+- *Gaps vs dmstudio:* classifies models by filename, not file contents; sidecar knowledge is a curated manifest in code, not an open format; HF only (no CivitAI); no VRAM-fit estimation; in-process design means a backend crash takes down the app; self-described proof of concept, macOS-primary, 6 stars.
+- *Threat:* low as a product, high as a signal. It validates feasibility and shows the gap is real but unclaimed. **Evaluate collaboration or reuse before building from zero.**
+
+**KoboldCpp** — broadest native feature set.
+- *What it is:* single executable bundling llama.cpp and sd.cpp; image generation and editing (SD1.5, SDXL, SD3, Flux, Qwen Image, Z-Image, Klein), Wan 2.2 video, TTS, music, MCP server and tool calling, A1111-compatible image API.
+- *Better:* zero-install single binary; already has MCP server and video; huge user base.
+- *Gaps:* no in-app model discovery for diffusion models (models listed on its wiki, passed as CLI/launcher args); no component resolution; UI is roleplay/chat-oriented, not a generation studio; no hardware-fit guidance.
+- *Threat:* medium. Could add a model browser, but its product focus is text.
+
+**Amuse** — closest Windows desktop analogue.
+- *What it is:* .NET desktop app (TensorStack SDK demo); safetensors, GGUF and ONNX; CUDA 12.8 and ROCm 7.2; component-based model system with a dedicated downloader (v3.5); Qwen LLMs (v3.6); sd.cpp backend with Vulkan/CUDA/ROCm covering FLUX.1, FLUX.2 Klein, Ideogram 4, Qwen Image (+Edit), Krea 2, Z-Image, LTX-2.3 (v3.7.0, Aug 2026). Also video editor, upscaling, interpolation, inpainting.
+- *Better:* polished creative tooling beyond generation (editing, upscaling, interpolation).
+- *Gaps:* Windows only; curated catalog; still provisions a Python environment for some backends; solo developer by its own description.
+- *Threat:* medium on Windows; none on Linux/macOS.
+
+**Draw Things** — the quality bar on Apple hardware.
+- *What it is:* native macOS/iOS app with custom Metal engine; very fast model support (FLUX.3 [klein] 5.6B and MOSS Image on 2026-10-22; Qwen Image 2.1 on 2026-09-25; LTX-2.3); model import; `gRPCServerCLI` and `draw-things-cli` (Homebrew); MediaGenerationKit Swift package; optional cloud compute tiers.
+- *Better:* best-in-class Apple performance and model velocity; mature UX.
+- *Gaps:* Apple only; no LLM; proprietary engine.
+- *Threat:* high on macOS. dmstudio should not compete on Apple first.
+
+**Ollama** — biggest distribution risk.
+- *What it is:* experimental image generation since 2026-01-20 (Z-Image Turbo, FLUX.2 [klein]), CLI-first, images saved to the working directory.
+- *Better:* brand, install base, simple pull/run model.
+- *Gaps:* tiny model set from its own library only; no video; no arbitrary-file import for diffusion; CLI UX.
+- *Threat:* high long-term if it expands catalog and platforms. Its model is curated library, not open resolution.
+
+**LM Studio** — the UX benchmark, not a competitor (yet).
+- *What it is:* best-in-class LLM discovery, VRAM-fit badges, OpenAI-compatible server, MCP host. Vision input is supported; no image or video generation found in release notes checked.
+- *Gaps:* no generation at all.
+- *Threat:* high if it adds diffusion — it already owns the exact UX pattern dmstudio is copying. **Mitigation:** interoperate (read its model folder, expose an MCP/OpenAI endpoint it can call).
+
+**LocalAI** — server, not desktop.
+- *What it is:* multi-backend server with model gallery and Hugging Face downloads; sd.cpp ("stablediffusion-ggml") and diffusers backends; LTX-2 video (3.10, Jan 2026); video generation and redesigned UI (4.3.0, May 2026); auto GPU backend detection; Ollama- and OpenAI-compatible APIs.
+- *Gaps:* Docker/self-host orientation; gallery entries are config-driven, not detected from files; not a consumer desktop app.
+- *Threat:* low for desktop users; it is a possible backend-compatibility target.
+
+**ComfyUI Desktop** — the incumbent for power users.
+- *What it is:* one-click installer with embedded Python; "Browse Models" from the workflow menu detects missing files for official workflows and downloads them; Manager with 5,000+ extensions; official ROCm on Windows from v0.7.0 (Jan 2026); fastest support for new models.
+- *Gaps:* Python stack (forum shows recurring startup/update-failure threads); node-graph UX; no catalog search for arbitrary models; resolution only works for official templates.
+- *Threat:* low for dmstudio's target user; dmstudio is explicitly the non-graph alternative.
+
+**Stability Matrix** — best catalog UX, wrong runtime.
+- *What it is:* package manager for Python UIs; model browser for CivitAI and Hugging Face that routes files to the right folder by type; shared model directory; CivitAI workflow import (v2.16.3).
+- *Gaps:* wraps Python backends; routes files by declared type but doesn't resolve missing components.
+- *Threat:* low-medium. Its model browser is the UX reference for FR-1/FR-2.
+
+**SwarmUI** — friendly frontend over ComfyUI.
+- *What it is:* beta (.NET frontend + ComfyUI backend); image and video (LTX-V, Hunyuan, Cosmos, Wan); Model Downloader accepts CivitAI/HF URLs and pulls CivitAI metadata; HF/CivitAI API keys for gated content.
+- *Gaps:* Python backend; URL paste rather than search; no component resolution.
+
+**InvokeAI** — strongest file-probing model manager.
+- *What it is:* image studio with Invoke Launcher (auto-manages Python 3.10/3.11); Model Manager installs from URL/local path, HF repo ID (lists multiple models in a repo), or folder scan; starter-model prompts; FLUX.2 klein support.
+- *Better:* identifies model types by probing files — the closest existing implementation of FR-8.
+- *Gaps:* Python; image only; no video; no LLM.
+
+**Wan2GP** — the low-VRAM video reference.
+- *What it is:* Gradio app supporting Wan, Hunyuan Video, LTX, Flux, Qwen, Z-Image and more; as low as 6 GB VRAM for some models; LTX-2 10 s at 720p on 8 GB; plugins incl. models manager and CivitAI browser/downloader; installs via conda or Pinokio.
+- *Better:* best-in-class offload/memory profiles for video on small GPUs.
+- *Gaps:* Python + CUDA kernel stack; Gradio UI.
+- *Threat:* low; its memory profiles are a design reference for FR-19.
+
+### 5.3 What's table stakes vs what's genuinely unmet
+
+**Table stakes (already shipped by at least one Python-free product):**
+- Native sd.cpp-based image + video generation — zig-ai, KoboldCpp, Amuse.
+- LLM alongside diffusion in one app — zig-ai, KoboldCpp, Amuse.
+- OpenAI-compatible images endpoint — zig-ai, LocalAI.
+- MCP server — KoboldCpp.
+- Hugging Face downloader with curated sidecars — zig-ai, Draw Things.
+
+**Genuinely unmet (no product does it, Python or not):**
+1. **Content-based architecture detection + open resolution across HF *and* CivitAI.** InvokeAI probes files but is Python and image-only; everyone native uses filenames or curated manifests.
+2. **VRAM-fit estimation for diffusion before download** (the LM Studio badge, for image/video, including offload tiers).
+3. **An open, versioned, validated recipe format** that third parties can contribute to without an app release.
+4. **A polished, native, non-graph desktop app on Windows/Linux NVIDIA** that combines all of the above. (Draw Things is this on Apple; nobody is this on Windows/Linux.)
+
+### 5.4 Implications for dmstudio
+
+1. **Narrow the differentiation claim.** "Native + image + video + LLM + API" is no longer differentiated. The defensible core is items 1–3 in §5.3: the **resolution engine, recipe format, and hardware-fit model**.
+2. **Lead on Windows/Linux NVIDIA.** Draw Things owns Apple; zig-ai is macOS-first; Amuse is Windows-only and partly Python. Linux + Windows native is the open lane.
+3. **Consider shipping the recipe/resolution engine as a standalone library and spec.** It could be adopted by zig-ai, KoboldCpp or LocalAI — turning competitors into distribution, and giving the format a chance to become a standard.
+4. **Evaluate zig-ai before starting from scratch.** Options: contribute, fork, or reuse its component specs as a reference. Its in-process design is the main architectural disagreement (see §12).
+5. **Interoperate with LM Studio rather than compete.** Read its model directory; expose OpenAI + MCP endpoints LM Studio can drive.
+6. **Borrow proven designs:** Stability Matrix's model browser (catalog UX), InvokeAI's file probing (detection), Wan2GP's memory profiles (offload), LM Studio's VRAM badges (hardware fit).
+
+---
+
+## 6. Requirements
+
+### 5.1 Functional
+
+**Catalog & download**
+- FR-1: Search Hugging Face (model API) and CivitAI (public API) from within the app; unified result list with source badges.
+- FR-2: For each result, show architecture (if detectable), available quantizations/precisions, file sizes, license, and VRAM-fit badge.
+- FR-3: One-click download with resume, checksum verification, and progress.
+- FR-4: On download, resolve and offer to fetch missing required components (text encoders, VAE) per the architecture recipe.
+- FR-5: Shared component store with deduplication by content hash.
+- FR-6: Import local files/folders; detect and register them without moving (optional symlink/copy).
+- FR-7: NSFW filter on CivitAI results, on by default.
+
+**Model detection**
+- FR-8: Identify architecture by parsing safetensors JSON headers / GGUF metadata and fingerprinting tensor names and shapes.
+- FR-9: Detect component role (diffusion model, text encoder, VAE, LoRA) and precision/quant.
+- FR-10: Unknown architecture → clear "unsupported" state, with a path to contribute a recipe.
+
+**Generation**
+- FR-11: Text-to-image with per-recipe defaults (sampler, scheduler, steps, CFG, flow-shift, resolution presets).
+- FR-12: Text-to-video with frame count, FPS, and resolution constrained to recipe-valid values.
+- FR-13: Advanced panel exposing overrides (seed, steps, CFG, sampler, negative prompt, LoRA + weight).
+- FR-14: Job queue with cancel, live step progress, and latent/frame previews where supported.
+- FR-15: Gallery with full generation metadata embedded in output (PNG text chunks / video sidecar JSON); "re-run with these settings".
+- FR-16 (later): Image-to-image, image editing (Qwen-Image-Edit, FLUX.2), image-to-video.
+
+**Hardware**
+- FR-17: Detect GPUs, vendor, VRAM, and system RAM at startup.
+- FR-18: Estimate peak memory per (recipe × quant × resolution × frames); show fit as Fits / Fits with offload / Won't fit.
+- FR-19: Auto-select offload flags (CPU offload, VAE tiling, flash attention) based on estimates.
+- FR-20: Choose backend build per GPU (CUDA / ROCm / Metal / Vulkan fallback).
+
+**LLM integration**
+- FR-21: Optional prompt enhancement via (a) a bundled llama.cpp worker or (b) any OpenAI-compatible endpoint (e.g., LM Studio at `localhost:1234/v1`).
+- FR-22: VRAM-aware scheduler: unload the LLM before loading a diffusion model when both won't fit.
+
+**API**
+- FR-23: Local HTTP server with OpenAI-compatible `POST /v1/images/generations`.
+- FR-24: Native endpoints for video jobs, job status, model list, and downloads.
+- FR-25: MCP server exposing `generate_image`, `generate_video`, `list_models`, `job_status`; returns image content and file paths.
+- FR-26: Headless mode (server only, no UI).
+
+### 5.2 Non-functional
+
+- NFR-1: **No Python** anywhere in install or runtime.
+- NFR-2: Installer size target: < 150 MB excluding backend GPU libraries; GPU backends downloaded on first run for the detected vendor.
+- NFR-3: Worker crash or OOM must never crash the UI; surface a recoverable error.
+- NFR-4: Output parity: each recipe validated against a reference output (ComfyUI or upstream) with fixed seed; perceptual similarity threshold documented.
+- NFR-5: Signed binaries on Windows and macOS.
+- NFR-6: Works fully offline after models are downloaded; no telemetry by default.
+- NFR-7: Low-VRAM target: core image recipes usable on 4–8 GB GPUs (e.g., RTX A1000) via quantization and offload.
+
+---
+
+## 7. Architecture
+
+```
+┌────────────────────────────────────────────────────────┐
+│                     UI (Tauri webview)                  │
+│   Catalog · Generate · Queue · Gallery · Settings       │
+└───────────────────────────┬────────────────────────────┘
+                            │ IPC / local HTTP
+┌───────────────────────────▼────────────────────────────┐
+│                     dmstudio core (Rust)                │
+│  ┌────────────┐ ┌─────────────┐ ┌──────────────────┐   │
+│  │ Catalog    │ │ Model store │ │ Recipe engine     │   │
+│  │ (HF, Civit)│ │ (CAS, dedup)│ │ (detect, resolve) │   │
+│  └────────────┘ └─────────────┘ └──────────────────┘   │
+│  ┌────────────┐ ┌─────────────┐ ┌──────────────────┐   │
+│  │ HW probe & │ │ Job queue & │ │ API server        │   │
+│  │ mem model  │ │ scheduler   │ │ (OpenAI + MCP)    │   │
+│  └────────────┘ └──────┬──────┘ └──────────────────┘   │
+└────────────────────────┼───────────────────────────────┘
+                         │ spawn / RPC (stdio or local socket)
+        ┌────────────────┼──────────────────┐
+┌───────▼───────┐ ┌──────▼────────┐ ┌───────▼────────┐
+│ sd worker     │ │ sd worker     │ │ llama worker   │
+│ (CUDA build)  │ │ (Vulkan build)│ │ (llama.cpp)    │
+└───────────────┘ └───────────────┘ └────────────────┘
+```
+
+### Key decisions
+
+| Decision | Choice | Rationale |
+|---|---|---|
+| Core language | Rust | Memory safety, good FFI to C/C++, single static binary |
+| UI shell | Tauri | Small footprint vs Electron; web UI reusable in headless/browser mode |
+| Inference integration | **Sidecar worker processes**, not in-process linking | Crash/OOM isolation; per-vendor builds swapped at runtime; independent sd.cpp version pinning |
+| Worker protocol | Length-prefixed JSON or MessagePack over stdio/local socket | Simple, debuggable, language-agnostic |
+| Model storage | Content-addressed store + logical model registry (SQLite) | Dedup shared encoders/VAEs; atomic downloads |
+| Architecture support | Declarative recipes (YAML/TOML) in separate repo | Community contributions without app releases |
+
+### Worker lifecycle
+
+1. Core picks backend build for the target GPU.
+2. Spawns worker with recipe-derived load parameters.
+3. Worker keeps the model resident between jobs; idle TTL unloads it.
+4. Scheduler serializes VRAM-heavy jobs; preempts the LLM worker if needed.
+5. On crash: mark job failed, capture stderr, optionally retry with more aggressive offload.
+
+---
+
+## 8. Recipe format (draft)
+
+A recipe defines one architecture: how to detect it, what it needs, and how to run it.
+
+```yaml
+id: z-image-turbo
+display_name: Z-Image Turbo
+family: z-image
+modality: text-to-image
+license_hint: apache-2.0
+sdcpp_min_version: "master-2025-12-01"
+
+detect:
+  any_tensor_prefix: ["<fingerprint tensors here>"]
+  hidden_size: 3840            # example shape check
+
+components:
+  diffusion_model:
+    required: true
+    formats: [gguf, safetensors]
+  text_encoder:
+    role: llm
+    required: true
+    accepts:
+      - family: qwen3-4b
+        sources:
+          - hf: <repo>/<file-q8_0.gguf>
+          - hf: <repo>/<file-bf16.safetensors>
+  vae:
+    required: true
+    accepts:
+      - family: flux-vae
+        sources:
+          - hf: <repo>/<ae.safetensors>
+
+defaults:
+  sampler: euler
+  steps: 8
+  cfg_scale: 1.0
+  resolutions: [[1024,1024],[1152,896],[896,1152],[1216,832],[832,1216]]
+
+sdcpp_args:
+  - "--diffusion-fa"
+
+memory_model:
+  # coefficients for peak VRAM estimate per quant
+  base_mb: { q4_k: 0, q8_0: 0, bf16: 0 }
+  per_megapixel_mb: 0
+  offload_options: ["--offload-to-cpu", "--vae-tiling"]
+
+validation:
+  reference_prompt: "a red fox in snow, photo"
+  seed: 42
+  reference_image: refs/z-image-turbo-42.png
+```
+
+*Values shown are placeholders; fill per architecture from sd.cpp docs and measurements.*
+
+Video recipes add `frames: {min, max, step}`, `fps`, and resolution multiples.
+
+---
+
+## 9. Model resolution flow
+
+1. User selects a file (catalog result or local import).
+2. Read header only (HTTP range request for remote files) → tensor names, shapes, dtypes, metadata.
+3. Match against recipe `detect` rules → architecture + component role + quant.
+4. Compute missing required components; check the local store by family/hash.
+5. Present plan: "This needs Qwen3-4B text encoder (Q8_0, 4.3 GB) and Flux VAE (335 MB). Total download 9.8 GB. Fits on your GPU with CPU offload."
+6. Download all; register as one logical model.
+
+Ambiguous matches (fine-tunes, merges) fall back to the base-architecture recipe with a warning.
+
+---
+
+## 10. Phased plan
+
+| Phase | Scope | Exit criteria |
+|---|---|---|
+| **0 — Spike** (1–2 wks) | Rust core spawns sd.cpp CLI/worker; generate one image from hard-coded paths; measure VRAM | Image produced on CUDA and Vulkan; worker crash doesn't kill core |
+| **1 — Curated images** | 4 recipes: Z-Image Turbo, FLUX.2 klein, Qwen-Image, SDXL. Generate UI, queue, gallery, metadata, OpenAI-compatible endpoint | End-to-end on Win + one other OS; recipes pass reference validation |
+| **2 — Open catalog** (the product) | HF + CivitAI search, header-based detection, component resolution, CAS store, VRAM-fit badges, local import | Arbitrary HF/CivitAI file for a supported architecture resolves and runs with zero manual steps |
+| **3 — Video** | Wan 2.2 5B, LTX-2.x recipes; frame previews; offload presets; long-job UX | 3–5 s clip on 8 GB GPU with documented settings |
+| **4 — Text** | llama.cpp worker or external endpoint for prompt enhancement; MCP server; VRAM scheduler across LLM + diffusion | "Chat → image" works from LM Studio via MCP and from the built-in UI |
+| **5 — Ecosystem** | Public recipe repo, contribution flow, recipe CI (reference validation), img2img/edit/i2v | External contributor lands a new architecture without an app release |
+
+Phase 2's detection and recipe engine (the unmet items in §5.3) should be designed in Phase 0–1, even if only partially implemented, because every later phase depends on it.
+
+---
+
+## 11. Risks & mitigations
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| Recipe maintenance burden | New architectures lag; users churn | Declarative recipes, separate repo, community contributions, CI validation |
+| sd.cpp API/flag churn | Breakage on upgrade | Sidecar isolation, pinned versions per recipe (`sdcpp_min_version`), integration tests |
+| Output quality gap vs ComfyUI | "Your Flux looks worse" | Reference-image validation per recipe; document sampler equivalences |
+| VRAM estimate inaccuracy | OOMs, broken trust | Empirical calibration per recipe/quant; auto-retry with more offload |
+| Distribution size / GPU matrix | Large installers, support load | Download vendor backend on first run; Vulkan universal fallback |
+| Licensing of models | Users misuse non-commercial weights | Show license prominently; flag non-commercial |
+| CivitAI content / API terms | NSFW exposure, API changes | Default filters; abstraction layer over catalog sources |
+| Competitors close the gap | Reduced differentiation | Lead on the unmet items in §5.3 (resolution, recipes, VRAM-fit); ship the engine as a library others can adopt |
+
+---
+
+## 12. Open questions
+
+1. Link sd.cpp as a library via FFI inside the worker, or drive its server/CLI? (Library gives progress callbacks and resident models; CLI is simpler to start.)
+2. Recipe format: YAML vs TOML; how to version recipes vs app.
+3. Architecture fingerprinting: hand-written rules vs a learned/hashed signature table?
+4. Bundle llama.cpp, or rely on external OpenAI-compatible endpoints only?
+5. CivitAI API key handling for gated/early-access models.
+6. macOS: sd.cpp Metal vs adding an MLX path for Apple Silicon performance parity with Draw Things?
+7. LoRA support scope in v1 (detection of LoRA base architecture is itself non-trivial).
+8. Licensing for dmstudio itself (MIT/Apache vs AGPL).
+9. Name: "dmstudio" availability (domain, GitHub org, trademark).
+10. Build on zig-ai (contribute/fork) or start fresh? Key disagreement: zig-ai links all backends in-process with a shared ggml (simpler build, no IPC, one crash kills the app) vs dmstudio's sidecar workers (isolation, per-vendor builds, independent pinning).
+11. Ship the recipe/resolution engine as a standalone library + spec for other apps (zig-ai, KoboldCpp, LocalAI) to adopt?
+
+---
+
+## 13. Success metrics
+
+- Time from install to first image: < 5 minutes on a supported GPU (excluding download time).
+- % of HF/CivitAI files for supported architectures that resolve with zero manual steps: > 90%.
+- OOM rate on jobs marked "Fits" / "Fits with offload": < 2%.
+- New architecture support latency after sd.cpp support lands: < 2 weeks.
+
+---
+
+## 14. References
+
+- stable-diffusion.cpp — https://github.com/leejet/stable-diffusion.cpp
+- diffusion-rs (Rust bindings) — https://github.com/newfla/diffusion-rs
+- llama.cpp — https://github.com/ggml-org/llama.cpp
+- Amuse v3.7.0 (sd.cpp backend) — https://github.com/saddam213/AmuseAI/releases/tag/v3.7.0
+- Stability Matrix — https://github.com/LykosAI/StabilityMatrix
+- zig-ai — https://github.com/ddalcu/zig-ai
+- KoboldCpp — https://github.com/LostRuins/koboldcpp
+- Amuse (AmuseAI) — https://github.com/saddam213/AmuseAI
+- Draw Things downloads / release notes — https://drawthings.ai/downloads/
+- LocalAI — https://github.com/mudler/LocalAI
+- SwarmUI — https://github.com/mcmonkeyprojects/SwarmUI
+- InvokeAI — https://github.com/invoke-ai/InvokeAI
+- Wan2GP — https://github.com/deepbeepmeep/Wan2GP
+- ComfyUI Desktop — https://comfy.org/download
+- Ollama image generation (experimental) — https://ollama.com/blog/image-generation
+- Hugging Face Hub API — https://huggingface.co/docs/hub/api
+- CivitAI API — https://developer.civitai.com/docs/api/public-rest
