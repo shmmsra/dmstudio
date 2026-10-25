@@ -20,12 +20,14 @@
 
 ## Proposed product milestones
 
-> Proposed sequence derived from [`dmstudio-product-vision.md`](dmstudio-product-vision.md), not approved scope or a schedule. Track execution detail and acceptance criteria in [`issues.md`](issues.md). Confirm the product boundary in DMS-001, platform matrix in DMS-003, and stack/UI choice in DMS-005 before treating them as commitments.
+> Proposed sequence derived from [`dmstudio-product-vision.md`](dmstudio-product-vision.md), not a schedule. The first-release product boundary is owner-approved in DMS-001 (vision §5.5); the platform matrix in DMS-003 and stack/UI choice in DMS-005 remain open. Track execution detail and acceptance criteria in [`issues.md`](issues.md).
 > Phase numbers here are canonical across this file, the vision's §10, and the issue tracker.
+
+**Approved first-release boundary (DMS-001, 2026-10-25)**: Serve a technically curious desktop user who does not want Python setup or manual component assembly. Discover through Hugging Face or import a supported local image model, inspect dependencies and hardware fit, download required files, and generate a repeatable image. Initial candidate families are **SD 1.5, SDXL, and FLUX.1**, subject to runtime, variant, and hardware validation; this is not blanket checkpoint support. Defer LoRA application to DMS-020, while identifying LoRA inputs where supported and explaining that they cannot yet be used. Video, bundled LLM/chat, MCP, training, arbitrary node graphs, and broad plugin systems are excluded; API/headless delivery and editing remain later work. CivitAI remains post-release catalog expansion. This scope decision does not select a stack, zig-ai strategy, hardware matrix, or success threshold; ADR-002 remains the platform direction.
 
 ### Phase 1 — Decisions and feasibility
 
-- [ ] Confirm the first-release product boundary, initial image architectures, and LoRA scope (DMS-001)
+- [x] Confirm the first-release product boundary, initial image architectures, and LoRA scope (DMS-001; owner-approved, documentation awaiting commit)
 - [ ] Evaluate zig-ai reuse/collaboration versus independent implementation (DMS-002)
 - [ ] Confirm the initial supported platform and hardware matrix, starting from macOS on Apple Silicon per ADR-002 (DMS-003)
 - [ ] Reconcile resolver and hardware-fit success thresholds (DMS-004)
@@ -75,4 +77,4 @@
 ### Phase 7 — Resolver ecosystem and expansion
 
 - [ ] Publish and govern the independent resolver/recipe ecosystem, with an external adoption proof point (DMS-019)
-- [ ] Prioritize editing modalities and additional hardware platforms based on evidence and maintainer capacity (DMS-020)
+- [ ] Prioritize editing modalities, deferred LoRA application, and additional hardware platforms based on evidence and maintainer capacity (DMS-020)

@@ -44,23 +44,23 @@ Tickets use the prefix `DMS-NNN`, numbered sequentially (e.g. `DMS-001`, `DMS-00
 
 ## Open Issues
 
-> **Proposed order, not approved scope.** These candidates translate the draft product vision (v0.4) into dependency-aware work. The order is a recommended sequence, not a schedule. Phase numbers are canonical across this tracker, `docs/requirements.md`, and §10 of the vision: Phase 0 Bootstrap; Phase 1 Decisions and feasibility; Phase 2 Resolver, hardware, and UI foundation; Phase 3 Curated image workflow; Phase 4 Catalog expansion; Phase 5 Video; Phase 6 Local integrations; Phase 7 Resolver ecosystem and expansion.
+> **Proposed order, not a schedule.** These candidates translate the draft product vision (v0.4) into dependency-aware work. The first-release product boundary is owner-approved in DMS-001; other decisions remain open unless explicitly recorded. Phase numbers are canonical across this tracker, `docs/requirements.md`, and §10 of the vision: Phase 0 Bootstrap; Phase 1 Decisions and feasibility; Phase 2 Resolver, hardware, and UI foundation; Phase 3 Curated image workflow; Phase 4 Catalog expansion; Phase 5 Video; Phase 6 Local integrations; Phase 7 Resolver ecosystem and expansion.
 >
 > **Vision review:** Keep the first release narrow (image workflow; platform-agnostic design with macOS on Apple Silicon as the first tested target per [ADR-002](decisions/0002-platform-agnostic-macos-first.md)) and make unsupported/ambiguous models abstain. Reconcile the resolver success thresholds (>90% in §13 versus ≥95% in §10), and treat the low-memory goal as recipe-specific, not a blanket guarantee. Tauri is one candidate, not a selected UI framework; DMS-005 must compare options before that choice is recorded.
 
 ### Phase 1 — Decisions and feasibility
 
-#### DMS-001 · P0 · OPEN · Product scope
+#### DMS-001 · P0 · IN PROGRESS · Product scope (started 2026-10-25)
 **Confirm the first-release product boundary**
 
 **Acceptance criteria**:
-- [ ] Owner confirms or revises the first user, first workflow, and explicit first-release exclusions proposed in vision §5.5.
-- [ ] Select the first candidate image architectures (vision §9 assumes up to four) that the DMS-006 corpus and DMS-007 recipes will target.
-- [ ] Decide whether LoRA support is in first-release scope (vision §12, Q7); if not, leave it to DMS-020.
-- [ ] Clarify that this ticket decides product scope only; platform matrix, zig-ai strategy, and success thresholds have their own tickets.
-- [ ] Record the approved boundary in the vision and requirements.
+- [x] Owner confirms or revises the first user, first workflow, and explicit first-release exclusions proposed in vision §5.5.
+- [x] Select the first candidate image architectures that the DMS-006 corpus and DMS-007 recipes will target: SD 1.5, SDXL, and FLUX.1.
+- [x] Decide whether LoRA support is in first-release scope: application deferred to DMS-020; supported detection reports LoRAs without treating them as standalone models.
+- [x] Clarify that this ticket decides product scope only; platform matrix, zig-ai strategy, and success thresholds have their own tickets.
+- [x] Record the approved boundary in the vision and requirements.
 
-**Notes**: This is a product decision, not a demand to accept every proposal.
+**Decision (owner-approved 2026-10-25)**: Keep the first user, workflow, and exclusions from vision §5.5. Start with SD 1.5, SDXL, and FLUX.1 as candidates subject to runtime/hardware validation; defer LoRA application. See vision §5.5 for the full boundary. Decision work is complete; keep `IN PROGRESS` until documentation review and commit approval, then move to Recently closed with the commit hash.
 
 #### DMS-002 · P1 · OPEN · Architecture research
 **Evaluate zig-ai reuse, collaboration, and build-from-scratch options**
@@ -451,6 +451,8 @@ Tickets use the prefix `DMS-NNN`, numbered sequentially (e.g. `DMS-001`, `DMS-00
 - [ ] Do not advertise platform parity or general model compatibility without corresponding test evidence and an identified test owner.
 
 **Dependencies**: DMS-015 and a scope decision based on observed use and maintenance capacity.
+
+**DMS-001 scope decision (2026-10-25)**: LoRA application is explicitly deferred here, not part of the first release.
 
 ---
 

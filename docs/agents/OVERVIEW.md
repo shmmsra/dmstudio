@@ -7,7 +7,7 @@
 
 ## What is this project?
 
-**DM Studio** — A native, Python-free desktop app for discovering, downloading, and running local image and video generation models: the LM Studio experience for diffusion models. See the draft [product vision](../dmstudio-product-vision.md); scope and stack are not yet approved (DMS-001, DMS-005).
+**DM Studio** — A native, Python-free desktop app for discovering, downloading, and running local image and video generation models: the LM Studio experience for diffusion models. The [first-release product boundary](../dmstudio-product-vision.md#55-approved-initial-product-boundary-dms-001) was owner-approved in DMS-001 on 2026-10-25: a desktop image workflow, initially targeting SD 1.5, SDXL, and FLUX.1 candidates subject to validation. LoRA application is deferred to DMS-020. The implementation stack remains open (DMS-005); broader video/integration capabilities remain later work.
 
 **Owner**: Shivam Mishra
 **AI-first SDLC**: Designed to be built by humans and multiple AI agents across many sessions. Every significant decision and status change is committed to this repo so agents never need manual context transfer.

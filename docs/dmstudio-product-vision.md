@@ -1,6 +1,6 @@
 # dmstudio — Diffusion Model Studio
 
-**Status:** Draft v0.4 · **Date:** 2026-10-25 · **Owner:** Shivam
+**Status:** Draft v0.4; first-release product boundary approved in DMS-001 · **Date:** 2026-10-25 · **Owner:** Shivam
 
 **Changes in v0.4:** Replaced the Windows/Linux NVIDIA-first proposal with a platform-agnostic design and macOS on Apple Silicon as the first tested target ([ADR-002](decisions/0002-platform-agnostic-macos-first.md)). Hardware fit now covers unified memory.
 
@@ -225,14 +225,18 @@ Notes:
 5. **Interoperate with LM Studio rather than compete.** Read its model directory; expose OpenAI + MCP endpoints LM Studio can drive.
 6. **Borrow proven designs:** Stability Matrix's model browser (catalog UX), InvokeAI's file probing (detection), Wan2GP's memory profiles (offload), LM Studio's VRAM badges (hardware fit).
 
-### 5.5 Proposed initial product boundary
+### 5.5 Approved initial product boundary (DMS-001)
 
-The vision spans several audiences and operating modes. To make the first release testable, use the following as a **proposed wedge**, not a permanent limitation:
+Approved by Shivam on 2026-10-25. This boundary keeps the first release testable; it is not a permanent limitation on the product.
 
 - **First user:** a technically curious local-generation user who can install a desktop app but does not want to manage Python environments or hand-assemble model components.
 - **First platform:** platform-agnostic design; macOS on Apple Silicon (Metal) is the first tested target. Windows and Linux combinations join a release when they have test hardware and an owner; do not claim parity without test evidence.
 - **First workflow:** discover or import a supported image model, understand its required files and hardware fit, download it, and produce a repeatable image.
-- **Defer from the first release:** video, bundled LLM/chat, MCP, model training, arbitrary node graphs, and broad plugin systems. Keep API/headless requirements in the architecture, but do not let them delay proving model resolution and a dependable desktop workflow.
+- **Initial candidate image families:** SD 1.5, SDXL, and FLUX.1. These are the targets for the DMS-006 detection corpus and DMS-007 recipes, not a claim that every checkpoint, variant, or quantization will run. Exact variants, component combinations, and supported settings require runtime and hardware validation before release.
+- **LoRA scope:** defer applying LoRAs to DMS-020. Recognize LoRA inputs where detection is supported and explain that application is not yet supported; do not load them as standalone image models.
+- **Defer from the first release:** video, bundled LLM/chat, MCP, model training, arbitrary node graphs, and broad plugin systems. Keep API/headless requirements in the architecture, but do not let them delay proving model resolution and a dependable desktop workflow. Image-to-image and editing remain later work under FR-16/DMS-020.
+
+The initial delivery sequence uses local import and Hugging Face discovery (DMS-013); CivitAI follows after the first release (DMS-016). DMS-001 decides product scope only. The hardware/platform matrix (DMS-003), zig-ai strategy (DMS-002), success thresholds (DMS-004), and implementation stack (DMS-005) remain separate decisions. ADR-002 remains the approved platform direction.
 
 The initial supported-model promise is **any compatible file for a tested architecture and source**, not any model file on either catalog. Unknown, ambiguous, incomplete, gated, or unsupported models must be reported as such; never silently guess a recipe or imply a fit guarantee. Expand the promise only as measured coverage improves.
 
@@ -355,6 +359,16 @@ The architecture below is a proposed target, not a fully approved implementation
 
 The **resolver library and recipe contract are core architecture**, not a possible later packaging exercise. Keep UI, catalogs, and inference workers behind interfaces so the resolver can be tested and adopted without the desktop app. Define a narrow stable API for detection, dependency planning, compatibility checks, and fit estimates. The library must not execute recipe-provided commands or treat recipe text as trusted code.
 
+### Multi-family support and maintainability (proposed)
+
+Support multiple model families through shared application services and family-specific recipes, not duplicated application pipelines. Catalog access, downloads, the component store, job management, gallery, and common UI remain shared. Keep family-specific detection rules, component compatibility, parameter constraints, defaults, and measured memory profiles together in recipes and their validation fixtures.
+
+Adding a family already supported by the pinned runtime should normally require recipe data and validation evidence, not changes throughout the application. A family with genuinely new capabilities may require runtime, resolver, worker, or UI changes; recipes cannot implement an unsupported neural-network architecture. Add shared capabilities when concrete requirements justify them rather than introducing a general executable plugin system.
+
+Different models, including models from different families, may reuse compatible text encoders or VAEs. Compatibility must be explicitly validated; a similar name or component role is not sufficient. Store identical component files once by content hash and let logical models reference them; deduplication alone does not establish compatibility.
+
+The main ongoing cost is maintaining detection fixtures, runtime compatibility, reference-generation checks, and hardware-fit evidence for each supported recipe. Recipe-only expansion is a design goal, not a guarantee of automatic support for every new family. Exact module boundaries, directory layout, and recipe schema remain subject to DMS-005, DMS-006, and DMS-007.
+
 ### Worker lifecycle
 
 1. Core picks backend build for the target GPU.
@@ -367,7 +381,7 @@ The **resolver library and recipe contract are core architecture**, not a possib
 
 ## 8. Recipe format (draft)
 
-A recipe defines one architecture: how to detect it, what it needs, and how to run it.
+A recipe is a versioned, machine-readable instruction sheet for a supported architecture or variant: how to detect it, what compatible components it needs, and which settings the runtime can use to run it. A family may need multiple recipes when variants have different requirements. It contains neither model weights nor executable inference code; the shared resolver interprets the data and the runtime performs generation.
 
 ### Lifecycle and trust contract
 
@@ -455,7 +469,7 @@ Architecture identification is an empirical coverage problem, not a promise that
 
 | Workstream | Scope | Exit target |
 |---|---|---|
-| D0 — Corpus and taxonomy | Define architecture, component-role, format, confidence, and unsupported/ambiguous labels; assemble representative fixtures for the first four image recipes | Every fixture has an expected label, evidence, source, and licensing/provenance note |
+| D0 — Corpus and taxonomy | Define architecture, component-role, format, confidence, and unsupported/ambiguous labels; assemble representative fixtures for SD 1.5, SDXL, and FLUX.1 candidates selected in DMS-001 | Every fixture has an expected label, evidence, source, and licensing/provenance note |
 | D1 — Known-file detection | Header and tensor fingerprint rules for canonical supported files and quantizations | ≥ 98% correct classification on held-out canonical fixtures; zero confident false positives in the fixture set |
 | D2 — Variation and ambiguity | Renames, fine-tunes, merges, partial bundles, metadata gaps, and near-collisions | ≥ 95% correct classification for supported variants; ambiguous/unknown cases abstain rather than confidently misclassify |
 | D3 — Catalog and local ingestion | Test HF/CivitAI metadata and range-request behavior, plus local files/folders; measure source-specific failure modes | Report precision, recall, abstention, and coverage separately by source and file type; publish limitations before broadening the claim |
@@ -513,7 +527,7 @@ Do not start a broad catalog launch until detection, abstention, and fit claims 
 4. Bundle llama.cpp, or rely on external OpenAI-compatible endpoints only?
 5. CivitAI API key handling for gated/early-access models.
 6. macOS: sd.cpp Metal vs adding an MLX path for Apple Silicon performance parity with Draw Things? Now Phase 1 work since macOS is the first target (DMS-021, DMS-005).
-7. LoRA support scope in v1 (detection of LoRA base architecture is itself non-trivial).
+7. **Resolved in DMS-001:** LoRA application is deferred to DMS-020. Detection remains bounded by tested coverage; identifying a LoRA does not establish its base-model compatibility.
 8. Licensing for dmstudio itself (MIT/Apache vs AGPL). The repository currently carries an MIT `LICENSE` from the bootstrap; confirm or change it in DMS-023 (a change requires an ADR).
 9. Name: "dmstudio" availability (domain, GitHub org, trademark).
 10. Build on zig-ai (contribute/fork) or start fresh? Key disagreement: zig-ai links all backends in-process with a shared ggml (simpler build, no IPC, one crash kills the app) vs dmstudio's sidecar workers (isolation, per-vendor builds, independent pinning).
