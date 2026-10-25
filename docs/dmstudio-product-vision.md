@@ -1,6 +1,8 @@
 # dmstudio — Diffusion Model Studio
 
-**Status:** Draft v0.2 · **Date:** 2026-10-25 · **Owner:** Shivam
+**Status:** Draft v0.3 · **Date:** 2026-10-25 · **Owner:** Shivam
+
+**Changes in v0.3:** Added a proposed initial product boundary, maintainer/sustainability model, and strategic LM Studio approach. Made the resolver library a core architectural decision; specified recipe lifecycle, trust, and distribution; expanded architecture detection into research gates and Phase 2 sub-phases; clarified supported-model claims, requirements phasing, and success metrics.
 
 **Changes in v0.2:** Added §5 Gap analysis (12 products researched, capability matrix, per-product profiles, table-stakes vs unmet, implications). Rewrote §4 Landscape with sourced findings; corrected v0.1 claims about Amuse (partly Python), KoboldCpp (now has Wan 2.2 video and an MCP server), and added zig-ai and LocalAI. Renumbered later sections.
 
@@ -221,11 +223,42 @@ Notes:
 5. **Interoperate with LM Studio rather than compete.** Read its model directory; expose OpenAI + MCP endpoints LM Studio can drive.
 6. **Borrow proven designs:** Stability Matrix's model browser (catalog UX), InvokeAI's file probing (detection), Wan2GP's memory profiles (offload), LM Studio's VRAM badges (hardware fit).
 
+### 5.5 Proposed initial product boundary
+
+The vision spans several audiences and operating modes. To make the first release testable, use the following as a **proposed wedge**, not a permanent limitation:
+
+- **First user:** a technically curious local-generation user who can install a desktop app but does not want to manage Python environments or hand-assemble model components.
+- **First platform:** Windows and Linux with NVIDIA GPUs. Treat other vendors and macOS as explicit compatibility work, not assumed parity.
+- **First workflow:** discover or import a supported image model, understand its required files and hardware fit, download it, and produce a repeatable image.
+- **Defer from the first release:** video, bundled LLM/chat, MCP, model training, arbitrary node graphs, and broad plugin systems. Keep API/headless requirements in the architecture, but do not let them delay proving model resolution and a dependable desktop workflow.
+
+The initial supported-model promise is **any compatible file for a tested architecture and source**, not any model file on either catalog. Unknown, ambiguous, incomplete, gated, or unsupported models must be reported as such; never silently guess a recipe or imply a fit guarantee. Expand the promise only as measured coverage improves.
+
+### 5.6 Operating and sustainability model (proposal)
+
+The project needs an explicit maintenance boundary because the runtime, GPU matrix, model catalogs, and recipes all change independently.
+
+- Keep the **desktop app, resolver library, recipe schema, and recipe data** as separately versioned deliverables. Publish the resolver as a small Rust library and stable language-neutral spec/API so other projects can adopt it.
+- Pin each app release to a known recipe-index revision and compatible runtime versions. Recipe updates may ship independently, but must pass validation and be rollbackable.
+- Start with a **maintainer-led open-source project**: a named project owner, at least one release/security backup before promising ongoing support, documented areas of ownership, and a public issue triage policy. Until maintainers exist, state plainly that support is best-effort.
+- Keep core functionality and recipe contributions open. Possible sustainability paths are sponsorship/donations, grants, and optional paid support or hosted services; do not make a revenue stream or hosted service a launch dependency.
+- Set a support policy before public release: supported OS/GPU/backend combinations, runtime support window, security-reporting channel, and expected response level. Limit initial combinations to what maintainers can test on real hardware.
+
+These are proposed operating choices to validate with the project owner and likely contributors; they are not yet commitments.
+
+### 5.7 LM Studio strategy
+
+Treat LM Studio as both the UX benchmark and a potential distribution surface, not merely a competitor to watch. Make the resolver and recipe specification usable independently of the dmstudio UI, and provide stable local APIs and documented integration examples so LM Studio or other hosts can call dmstudio. Read LM Studio's model directory only as an opt-in interoperability feature; do not depend on undocumented paths or behavior.
+
+The strategic defense is a useful, trusted, cross-runtime resolution standard and a contributor ecosystem—not trying to out-distribute LM Studio as a desktop shell. Track adoption of the resolver/spec by external projects as a product signal. If LM Studio builds equivalent native resolution, dmstudio should still offer value as an open engine and compatibility service.
+
 ---
 
 ## 6. Requirements
 
-### 5.1 Functional
+These requirements describe the **eventual product**, not a commitment that every capability ships in v1. The phased plan in §10 is the release scope: phases 0–2 prove the initial Windows/Linux NVIDIA image workflow; video, LLM/MCP, broader platform coverage, and advanced editing follow only after the resolver and hardware-fit gates pass.
+
+### 6.1 Functional
 
 **Catalog & download**
 - FR-1: Search Hugging Face (model API) and CivitAI (public API) from within the app; unified result list with source badges.
@@ -265,15 +298,15 @@ Notes:
 - FR-25: MCP server exposing `generate_image`, `generate_video`, `list_models`, `job_status`; returns image content and file paths.
 - FR-26: Headless mode (server only, no UI).
 
-### 5.2 Non-functional
+### 6.2 Non-functional
 
 - NFR-1: **No Python** anywhere in install or runtime.
 - NFR-2: Installer size target: < 150 MB excluding backend GPU libraries; GPU backends downloaded on first run for the detected vendor.
 - NFR-3: Worker crash or OOM must never crash the UI; surface a recoverable error.
 - NFR-4: Output parity: each recipe validated against a reference output (ComfyUI or upstream) with fixed seed; perceptual similarity threshold documented.
-- NFR-5: Signed binaries on Windows and macOS.
+- NFR-5: Signed binaries on every supported desktop platform before public release; the initial platform target is Windows/Linux NVIDIA, with macOS signing required if and when macOS becomes supported.
 - NFR-6: Works fully offline after models are downloaded; no telemetry by default.
-- NFR-7: Low-VRAM target: core image recipes usable on 4–8 GB GPUs (e.g., RTX A1000) via quantization and offload.
+- NFR-7: Low-VRAM target: supported core image recipes usable on 4–8 GB NVIDIA GPUs (e.g., RTX A1000) via quantization and offload; publish per-recipe and per-resolution limits rather than implying every recipe fits.
 
 ---
 
@@ -313,7 +346,9 @@ Notes:
 | Inference integration | **Sidecar worker processes**, not in-process linking | Crash/OOM isolation; per-vendor builds swapped at runtime; independent sd.cpp version pinning |
 | Worker protocol | Length-prefixed JSON or MessagePack over stdio/local socket | Simple, debuggable, language-agnostic |
 | Model storage | Content-addressed store + logical model registry (SQLite) | Dedup shared encoders/VAEs; atomic downloads |
-| Architecture support | Declarative recipes (YAML/TOML) in separate repo | Community contributions without app releases |
+| Architecture support | Versioned declarative recipes in a separate, independently published repository; resolver available as a standalone library | Community contributions without app releases; enables adoption outside dmstudio |
+
+The **resolver library and recipe contract are core architecture**, not a possible later packaging exercise. Keep UI, catalogs, and inference workers behind interfaces so the resolver can be tested and adopted without the desktop app. Define a narrow stable API for detection, dependency planning, compatibility checks, and fit estimates. The library must not execute recipe-provided commands or treat recipe text as trusted code.
 
 ### Worker lifecycle
 
@@ -328,6 +363,17 @@ Notes:
 ## 8. Recipe format (draft)
 
 A recipe defines one architecture: how to detect it, what it needs, and how to run it.
+
+### Lifecycle and trust contract
+
+- Use a **schema major version** for incompatible format changes and a separate recipe revision for corrections. Each recipe declares supported resolver versions and minimum/maximum compatible runtime versions; the app records the exact recipe revision used for each model and generation.
+- Publish recipes through a signed, versioned index with immutable releases. The app verifies index signatures and hashes, pins a known-good index revision, supports rollback, and can import a local recipe with an explicit untrusted-content warning.
+- Recipes are data, not plugins: allow declarative detection rules, validated source references, parameter constraints, and allowlisted runtime flags only. No scripts, shell commands, arbitrary URLs outside declared source types, or executable hooks.
+- Require a schema check, fixture-based detection tests, dependency-resolution tests, runtime compatibility checks, and (where hardware is available) reference-generation validation before a recipe is marked stable. Keep experimental recipes visibly separate.
+- Record provenance for sources and checksums where available. A recipe can identify likely license metadata but must not claim that a model's license has been independently verified.
+- If an index is unavailable, use the last verified local snapshot. If signature, schema, or compatibility checks fail, reject the update and explain why; do not fall back to unverified content silently.
+
+The initial distribution can be a signed static index served from the project's release hosting. This avoids requiring a centralized recipe service while leaving room for mirrors. Define ownership, review expectations, deprecation policy, and vulnerability reporting for the recipe repository before inviting broad contributions.
 
 ```yaml
 id: z-image-turbo
@@ -390,13 +436,27 @@ Video recipes add `frames: {min, max, step}`, `fps`, and resolution multiples.
 ## 9. Model resolution flow
 
 1. User selects a file (catalog result or local import).
-2. Read header only (HTTP range request for remote files) → tensor names, shapes, dtypes, metadata.
-3. Match against recipe `detect` rules → architecture + component role + quant.
+2. Read available metadata (HTTP range request when supported) → tensor names, shapes, dtypes, metadata. If range requests are unavailable, explain the additional download required before scanning.
+3. Match against recipe `detect` rules → architecture + component role + quant, with a confidence and evidence record. A low-confidence or conflicting match requires user confirmation or remains unknown; do not auto-resolve from filename alone.
 4. Compute missing required components; check the local store by family/hash.
 5. Present plan: "This needs Qwen3-4B text encoder (Q8_0, 4.3 GB) and Flux VAE (335 MB). Total download 9.8 GB. Fits on your GPU with CPU offload."
 6. Download all; register as one logical model.
 
-Ambiguous matches (fine-tunes, merges) fall back to the base-architecture recipe with a warning.
+For fine-tunes, merges, and partial component sets, distinguish **detected base architecture** from **verified compatibility**. A fallback recipe may be suggested, but running it requires an explicit confirmation and a clear warning about unvalidated behavior.
+
+### Detection research plan and gates
+
+Architecture identification is an empirical coverage problem, not a promise that a finite ruleset can recognize arbitrary uploads. Maintain a versioned corpus with provenance and permission to use each fixture. Include clean upstream files, quantized variants, renamed files, fine-tunes, merges, partial bundles, malformed headers, and intentionally ambiguous cases. Keep test fixtures small where possible (headers/metadata rather than model weights).
+
+| Workstream | Scope | Exit target |
+|---|---|---|
+| D0 — Corpus and taxonomy | Define architecture, component-role, format, confidence, and unsupported/ambiguous labels; assemble representative fixtures for the first four image recipes | Every fixture has an expected label, evidence, source, and licensing/provenance note |
+| D1 — Known-file detection | Header and tensor fingerprint rules for canonical supported files and quantizations | ≥ 98% correct classification on held-out canonical fixtures; zero confident false positives in the fixture set |
+| D2 — Variation and ambiguity | Renames, fine-tunes, merges, partial bundles, metadata gaps, and near-collisions | ≥ 95% correct classification for supported variants; ambiguous/unknown cases abstain rather than confidently misclassify |
+| D3 — Catalog and local ingestion | Test HF/CivitAI metadata and range-request behavior, plus local files/folders; measure source-specific failure modes | Report precision, recall, abstention, and coverage separately by source and file type; publish limitations before broadening the claim |
+| D4 — Ongoing drift | Add regression fixtures for newly supported architectures and community-reported failures | Every recipe release runs the corpus; changes to detection quality are reviewable and versioned |
+
+These percentages are proposed release gates for the tested corpus, not claims about all files on HF or CivitAI. Expand the corpus before raising the coverage claim. Prioritize precision and safe abstention over maximizing automatic classification.
 
 ---
 
@@ -405,13 +465,17 @@ Ambiguous matches (fine-tunes, merges) fall back to the base-architecture recipe
 | Phase | Scope | Exit criteria |
 |---|---|---|
 | **0 — Spike** (1–2 wks) | Rust core spawns sd.cpp CLI/worker; generate one image from hard-coded paths; measure VRAM | Image produced on CUDA and Vulkan; worker crash doesn't kill core |
-| **1 — Curated images** | 4 recipes: Z-Image Turbo, FLUX.2 klein, Qwen-Image, SDXL. Generate UI, queue, gallery, metadata, OpenAI-compatible endpoint | End-to-end on Win + one other OS; recipes pass reference validation |
-| **2 — Open catalog** (the product) | HF + CivitAI search, header-based detection, component resolution, CAS store, VRAM-fit badges, local import | Arbitrary HF/CivitAI file for a supported architecture resolves and runs with zero manual steps |
+| **0A — Resolver feasibility** (in parallel with spike) | Define first-architecture taxonomy, recipe schema/API, fixture corpus, source metadata/range-request probes; prototype header detection and dependency plans | Known files can be detected without loading weights; unknown/ambiguous files reliably abstain; publish corpus baseline and limitations |
+| **1 — Curated images** | Windows/Linux NVIDIA first; 2–4 recipes selected for distinct component patterns; minimal generation UI, queue, gallery, metadata | A new user completes import/download → fit explanation → generation; reference tests pass on documented hardware. Add another OS only with a named test owner |
+| **2A — Detection beta** | Implement D0–D2 above; local import and HF metadata/header path; confidence/evidence UX | Meet D1/D2 corpus gates; no confident false positives in regression fixtures |
+| **2B — Resolution beta** | Dependency graph, source mapping, CAS store, resumable/checksummed downloads, license/source display | ≥ 95% of supported test bundles resolve from known supported sources without manual component selection; failures are actionable |
+| **2C — Catalog expansion** | CivitAI integration, gating/auth flows, NSFW defaults, source-specific error handling; broaden corpus with real catalog cases | Publish per-source precision/coverage and known limitations; no “any file” claim beyond verified support |
+| **2D — Hardware-fit beta** | Empirical memory measurements and offload tiers for supported recipes/hardware; conservative fit labels | Meet the fit/OOM target in §13 on a disclosed test matrix; unknown combinations show estimates as uncertain |
 | **3 — Video** | Wan 2.2 5B, LTX-2.x recipes; frame previews; offload presets; long-job UX | 3–5 s clip on 8 GB GPU with documented settings |
 | **4 — Text** | llama.cpp worker or external endpoint for prompt enhancement; MCP server; VRAM scheduler across LLM + diffusion | "Chat → image" works from LM Studio via MCP and from the built-in UI |
-| **5 — Ecosystem** | Public recipe repo, contribution flow, recipe CI (reference validation), img2img/edit/i2v | External contributor lands a new architecture without an app release |
+| **5 — Ecosystem** | Public recipe repo, signed index, contribution and deprecation flow, recipe CI, external resolver-library examples; img2img/edit/i2v only after core adoption | External contributor publishes a compatible recipe without an app release; at least one independent integration exercises the resolver/spec |
 
-Phase 2's detection and recipe engine (the unmet items in §5.3) should be designed in Phase 0–1, even if only partially implemented, because every later phase depends on it.
+Do not start a broad catalog launch until detection, abstention, and fit claims pass their gates. Phase 0A and the resolver contract are prerequisites to UI work, even if the production resolver implementation lands incrementally. Revisit scope at each phase gate against actual maintainer capacity; do not begin video or bundled LLM work while core resolution reliability is below target.
 
 ---
 
@@ -423,10 +487,14 @@ Phase 2's detection and recipe engine (the unmet items in §5.3) should be desig
 | sd.cpp API/flag churn | Breakage on upgrade | Sidecar isolation, pinned versions per recipe (`sdcpp_min_version`), integration tests |
 | Output quality gap vs ComfyUI | "Your Flux looks worse" | Reference-image validation per recipe; document sampler equivalences |
 | VRAM estimate inaccuracy | OOMs, broken trust | Empirical calibration per recipe/quant; auto-retry with more offload |
+| Detection overclaim / false positives | Wrong dependencies, failed jobs, loss of trust | Scope support to tested architectures; report confidence and evidence; abstain on ambiguous files; gate releases on a versioned corpus |
+| Recipe compromise or stale metadata | Malicious downloads, incompatible runtime flags, broken models | Signed immutable index; constrained data-only schema; source allowlists; compatibility checks; review and rollback |
 | Distribution size / GPU matrix | Large installers, support load | Download vendor backend on first run; Vulkan universal fallback |
 | Licensing of models | Users misuse non-commercial weights | Show license prominently; flag non-commercial |
 | CivitAI content / API terms | NSFW exposure, API changes | Default filters; abstraction layer over catalog sources |
 | Competitors close the gap | Reduced differentiation | Lead on the unmet items in §5.3 (resolution, recipes, VRAM-fit); ship the engine as a library others can adopt |
+| Maintainer capacity | Stalled releases, untested platform claims, unsafe recipe backlog | Limit initial platform/model matrix; publish support boundaries; require an owner and backup for release-critical areas before promising support |
+| LM Studio ships equivalent features | Desktop differentiation and distribution weaken | Keep resolver/spec independently useful; support documented APIs and opt-in interoperability; measure external integrations and community recipe adoption |
 
 ---
 
@@ -442,16 +510,21 @@ Phase 2's detection and recipe engine (the unmet items in §5.3) should be desig
 8. Licensing for dmstudio itself (MIT/Apache vs AGPL).
 9. Name: "dmstudio" availability (domain, GitHub org, trademark).
 10. Build on zig-ai (contribute/fork) or start fresh? Key disagreement: zig-ai links all backends in-process with a shared ggml (simpler build, no IPC, one crash kills the app) vs dmstudio's sidecar workers (isolation, per-vendor builds, independent pinning).
-11. Ship the recipe/resolution engine as a standalone library + spec for other apps (zig-ai, KoboldCpp, LocalAI) to adopt?
+11. **Resolved in this draft as a proposed architectural decision:** ship the resolver as a standalone library plus versioned, language-neutral recipe spec, with the desktop app as its first client. Validate the API and packaging in Phase 0A; revisit only if the prototype shows the boundary adds material cost without enabling independent testing or integration.
+12. Who will own release engineering, runtime upgrades, recipe review, security reports, and support for each OS/GPU combination? What contributor or funding path is credible before expanding the support matrix?
+13. What external integration would prove the resolver is useful independently of dmstudio, and what adoption signal is meaningful enough to prioritize compatibility work?
 
 ---
 
 ## 13. Success metrics
 
 - Time from install to first image: < 5 minutes on a supported GPU (excluding download time).
-- % of HF/CivitAI files for supported architectures that resolve with zero manual steps: > 90%.
+- Detection precision, recall, and abstention rate on the published held-out corpus, reported separately by architecture, source, and file type; initial detection release gates are defined in §9.
+- % of supported test bundles from supported sources that resolve with zero manual component selection: > 90%. Do not measure against all HF/CivitAI files or count unsupported/ambiguous files as successful resolutions.
 - OOM rate on jobs marked "Fits" / "Fits with offload": < 2%.
 - New architecture support latency after sd.cpp support lands: < 2 weeks.
+- Resolver adoption: at least one independent integration or external contributor using the published library/spec by the ecosystem phase; track recipe contributions, review latency, and stale/deprecated recipe rate.
+- Sustainability: every supported release-critical area has a named primary maintainer and backup, and each advertised platform/GPU combination has a documented test owner and test evidence.
 
 ---
 
