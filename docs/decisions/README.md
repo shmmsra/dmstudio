@@ -60,6 +60,7 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | # | Title | Status |
 |---|-------|--------|
 | [0001](0001-adopt-ai-sdlc.md) | Adopt the ai-sdlc-bootstrap workflow | Accepted |
+| [0002](0002-platform-agnostic-macos-first.md) | Platform-agnostic design, macOS first | Accepted |
 
 *Add new rows as ADRs accumulate.*
 

@@ -1,8 +1,10 @@
 # dmstudio — Diffusion Model Studio
 
-**Status:** Draft v0.3 · **Date:** 2026-10-25 · **Owner:** Shivam
+**Status:** Draft v0.4 · **Date:** 2026-10-25 · **Owner:** Shivam
 
-**Changes in v0.3:** Added a proposed initial product boundary, maintainer/sustainability model, and strategic LM Studio approach. Made the resolver library a core architectural decision; specified recipe lifecycle, trust, and distribution; expanded architecture detection into research gates and Phase 2 sub-phases; clarified supported-model claims, requirements phasing, and success metrics.
+**Changes in v0.4:** Replaced the Windows/Linux NVIDIA-first proposal with a platform-agnostic design and macOS on Apple Silicon as the first tested target ([ADR-002](decisions/0002-platform-agnostic-macos-first.md)). Hardware fit now covers unified memory.
+
+**Changes in v0.3:** Added a proposed initial product boundary, maintainer/sustainability model, and strategic LM Studio approach. Made the resolver library a core architectural decision; specified recipe lifecycle, trust, and distribution; expanded architecture detection into research gates and phase sub-phases; clarified supported-model claims, requirements phasing, and success metrics.
 
 **Changes in v0.2:** Added §5 Gap analysis (12 products researched, capability matrix, per-product profiles, table-stakes vs unmet, implications). Rewrote §4 Landscape with sourced findings; corrected v0.1 claims about Amuse (partly Python), KoboldCpp (now has Wan 2.2 video and an MCP server), and added zig-ai and LocalAI. Renumbered later sections.
 
@@ -61,7 +63,7 @@ All inference is native (C/C++ via stable-diffusion.cpp and llama.cpp). No Pytho
 |---|---|---|
 | **LM Studio user** (primary) | Same one-click experience for images/video | ComfyUI graphs, manual file placement, Python installs |
 | **Developer / agent builder** | Local image/video endpoint callable from code or MCP | Running ComfyUI as a headless API is brittle |
-| **Low-VRAM enthusiast** (4–8 GB GPUs) | Know what fits; get working offload settings | Trial-and-error OOMs |
+| **Low-memory enthusiast** (4–8 GB GPUs, 8–16 GB unified-memory Macs) | Know what fits; get working offload settings | Trial-and-error OOMs |
 | **Model explorer** | Try new architectures quickly | Waiting on tooling, figuring out component combos |
 
 **Non-target (v1):** power users who need arbitrary node graphs, ControlNet stacks, training/fine-tuning. ComfyUI serves them.
@@ -212,12 +214,12 @@ Notes:
 1. **Content-based architecture detection + open resolution across HF *and* CivitAI.** InvokeAI probes files but is Python and image-only; everyone native uses filenames or curated manifests.
 2. **VRAM-fit estimation for diffusion before download** (the LM Studio badge, for image/video, including offload tiers).
 3. **An open, versioned, validated recipe format** that third parties can contribute to without an app release.
-4. **A polished, native, non-graph desktop app on Windows/Linux NVIDIA** that combines all of the above. (Draw Things is this on Apple; nobody is this on Windows/Linux.)
+4. **A polished, native, non-graph, cross-platform desktop app** that combines all of the above. (Draw Things is a polished native app on Apple but uses a curated model list; nobody is this on Windows/Linux.)
 
 ### 5.4 Implications for dmstudio
 
 1. **Narrow the differentiation claim.** "Native + image + video + LLM + API" is no longer differentiated. The defensible core is items 1–3 in §5.3: the **resolution engine, recipe format, and hardware-fit model**.
-2. **Lead on Windows/Linux NVIDIA.** Draw Things owns Apple; zig-ai is macOS-first; Amuse is Windows-only and partly Python. Linux + Windows native is the open lane.
+2. **Be platform-agnostic; ship macOS first** ([ADR-002](decisions/0002-platform-agnostic-macos-first.md)). Design every layer for macOS, Windows, and Linux, with macOS on Apple Silicon as the first tested target. Draw Things and zig-ai are strong on Apple, so differentiation there must come from open content-based resolution, the open recipe format, catalog breadth, and local APIs rather than platform availability. Windows/Linux native remains an open lane to fill as test owners become available.
 3. **Consider shipping the recipe/resolution engine as a standalone library and spec.** It could be adopted by zig-ai, KoboldCpp or LocalAI — turning competitors into distribution, and giving the format a chance to become a standard.
 4. **Evaluate zig-ai before starting from scratch.** Options: contribute, fork, or reuse its component specs as a reference. Its in-process design is the main architectural disagreement (see §12).
 5. **Interoperate with LM Studio rather than compete.** Read its model directory; expose OpenAI + MCP endpoints LM Studio can drive.
@@ -228,7 +230,7 @@ Notes:
 The vision spans several audiences and operating modes. To make the first release testable, use the following as a **proposed wedge**, not a permanent limitation:
 
 - **First user:** a technically curious local-generation user who can install a desktop app but does not want to manage Python environments or hand-assemble model components.
-- **First platform:** Windows and Linux with NVIDIA GPUs. Treat other vendors and macOS as explicit compatibility work, not assumed parity.
+- **First platform:** platform-agnostic design; macOS on Apple Silicon (Metal) is the first tested target. Windows and Linux combinations join a release when they have test hardware and an owner; do not claim parity without test evidence.
 - **First workflow:** discover or import a supported image model, understand its required files and hardware fit, download it, and produce a repeatable image.
 - **Defer from the first release:** video, bundled LLM/chat, MCP, model training, arbitrary node graphs, and broad plugin systems. Keep API/headless requirements in the architecture, but do not let them delay proving model resolution and a dependable desktop workflow.
 
@@ -256,7 +258,7 @@ The strategic defense is a useful, trusted, cross-runtime resolution standard an
 
 ## 6. Requirements
 
-These requirements describe the **eventual product**, not a commitment that every capability ships in v1. The phased plan in §10 is the release scope: phases 0–2 prove the initial Windows/Linux NVIDIA image workflow; video, LLM/MCP, broader platform coverage, and advanced editing follow only after the resolver and hardware-fit gates pass.
+These requirements describe the **eventual product**, not a commitment that every capability ships in v1. The phased plan in §10 is the release scope: phases 1–3 decide, build, and prove the initial image workflow on macOS (Apple Silicon) with a platform-agnostic design (Phase 0 is the completed project bootstrap); video, LLM/MCP, broader platform coverage, and advanced editing follow only after the resolver and hardware-fit gates pass.
 
 ### 6.1 Functional
 
@@ -283,7 +285,7 @@ These requirements describe the **eventual product**, not a commitment that ever
 - FR-16 (later): Image-to-image, image editing (Qwen-Image-Edit, FLUX.2), image-to-video.
 
 **Hardware**
-- FR-17: Detect GPUs, vendor, VRAM, and system RAM at startup.
+- FR-17: Detect GPUs, vendor, VRAM or unified memory (and the GPU working-set limit on Apple Silicon), and system RAM at startup.
 - FR-18: Estimate peak memory per (recipe × quant × resolution × frames); show fit as Fits / Fits with offload / Won't fit.
 - FR-19: Auto-select offload flags (CPU offload, VAE tiling, flash attention) based on estimates.
 - FR-20: Choose backend build per GPU (CUDA / ROCm / Metal / Vulkan fallback).
@@ -304,22 +306,25 @@ These requirements describe the **eventual product**, not a commitment that ever
 - NFR-2: Installer size target: < 150 MB excluding backend GPU libraries; GPU backends downloaded on first run for the detected vendor.
 - NFR-3: Worker crash or OOM must never crash the UI; surface a recoverable error.
 - NFR-4: Output parity: each recipe validated against a reference output (ComfyUI or upstream) with fixed seed; perceptual similarity threshold documented.
-- NFR-5: Signed binaries on every supported desktop platform before public release; the initial platform target is Windows/Linux NVIDIA, with macOS signing required if and when macOS becomes supported.
+- NFR-5: Signed binaries on every supported desktop platform before public release; the initial target is macOS (Developer ID signing and notarization), with Windows and Linux signing required as those platforms become supported.
 - NFR-6: Works fully offline after models are downloaded; no telemetry by default.
-- NFR-7: Low-VRAM target: supported core image recipes usable on 4–8 GB NVIDIA GPUs (e.g., RTX A1000) via quantization and offload; publish per-recipe and per-resolution limits rather than implying every recipe fits.
+- NFR-7: Low-memory target: supported core image recipes usable on low-memory hardware (e.g., 16 GB unified-memory Apple Silicon Macs, 4–8 GB discrete GPUs) via quantization and offload; publish per-recipe and per-resolution limits rather than implying every recipe fits.
+- NFR-8: Platform-agnostic: core, resolver, recipes, worker protocol, and fit model make no OS- or GPU-vendor assumptions; platform-specific code sits behind interfaces, and CI builds and tests on macOS, Windows, and Linux.
 
 ---
 
 ## 7. Architecture
 
+The architecture below is a proposed target, not a fully approved implementation stack. In particular, the desktop shell/framework (including Tauri) and core language remain open pending the feasibility spike and decision in the project backlog. Keep the resolver contract independently testable regardless of those choices.
+
 ```
 ┌────────────────────────────────────────────────────────┐
-│                     UI (Tauri webview)                  │
+│                 Desktop UI (framework TBD)               │
 │   Catalog · Generate · Queue · Gallery · Settings       │
 └───────────────────────────┬────────────────────────────┘
                             │ IPC / local HTTP
 ┌───────────────────────────▼────────────────────────────┐
-│                     dmstudio core (Rust)                │
+│                 dmstudio core (language TBD)             │
 │  ┌────────────┐ ┌─────────────┐ ┌──────────────────┐   │
 │  │ Catalog    │ │ Model store │ │ Recipe engine     │   │
 │  │ (HF, Civit)│ │ (CAS, dedup)│ │ (detect, resolve) │   │
@@ -333,7 +338,7 @@ These requirements describe the **eventual product**, not a commitment that ever
         ┌────────────────┼──────────────────┐
 ┌───────▼───────┐ ┌──────▼────────┐ ┌───────▼────────┐
 │ sd worker     │ │ sd worker     │ │ llama worker   │
-│ (CUDA build)  │ │ (Vulkan build)│ │ (llama.cpp)    │
+│ (Metal build) │ │ (CUDA/Vulkan) │ │ (llama.cpp)    │
 └───────────────┘ └───────────────┘ └────────────────┘
 ```
 
@@ -341,8 +346,8 @@ These requirements describe the **eventual product**, not a commitment that ever
 
 | Decision | Choice | Rationale |
 |---|---|---|
-| Core language | Rust | Memory safety, good FFI to C/C++, single static binary |
-| UI shell | Tauri | Small footprint vs Electron; web UI reusable in headless/browser mode |
+| Core language | TBD (Rust is a candidate) | Evaluate memory safety, native FFI, packaging, ecosystem, and contributor familiarity |
+| UI shell | TBD (Tauri is a candidate) | Compare footprint, accessibility, platform support, IPC/security, and reuse of the UI in headless/browser mode |
 | Inference integration | **Sidecar worker processes**, not in-process linking | Crash/OOM isolation; per-vendor builds swapped at runtime; independent sd.cpp version pinning |
 | Worker protocol | Length-prefixed JSON or MessagePack over stdio/local socket | Simple, debuggable, language-agnostic |
 | Model storage | Content-addressed store + logical model registry (SQLite) | Dedup shared encoders/VAEs; atomic downloads |
@@ -462,20 +467,20 @@ These percentages are proposed release gates for the tested corpus, not claims a
 
 ## 10. Phased plan
 
+Phase numbers in this table are canonical across this vision, `docs/requirements.md`, and `docs/issues.md`. Phase 0 is the completed project bootstrap; implementation work starts in Phase 1.
+
 | Phase | Scope | Exit criteria |
 |---|---|---|
-| **0 — Spike** (1–2 wks) | Rust core spawns sd.cpp CLI/worker; generate one image from hard-coded paths; measure VRAM | Image produced on CUDA and Vulkan; worker crash doesn't kill core |
-| **0A — Resolver feasibility** (in parallel with spike) | Define first-architecture taxonomy, recipe schema/API, fixture corpus, source metadata/range-request probes; prototype header detection and dependency plans | Known files can be detected without loading weights; unknown/ambiguous files reliably abstain; publish corpus baseline and limitations |
-| **1 — Curated images** | Windows/Linux NVIDIA first; 2–4 recipes selected for distinct component patterns; minimal generation UI, queue, gallery, metadata | A new user completes import/download → fit explanation → generation; reference tests pass on documented hardware. Add another OS only with a named test owner |
-| **2A — Detection beta** | Implement D0–D2 above; local import and HF metadata/header path; confidence/evidence UX | Meet D1/D2 corpus gates; no confident false positives in regression fixtures |
-| **2B — Resolution beta** | Dependency graph, source mapping, CAS store, resumable/checksummed downloads, license/source display | ≥ 95% of supported test bundles resolve from known supported sources without manual component selection; failures are actionable |
-| **2C — Catalog expansion** | CivitAI integration, gating/auth flows, NSFW defaults, source-specific error handling; broaden corpus with real catalog cases | Publish per-source precision/coverage and known limitations; no “any file” claim beyond verified support |
-| **2D — Hardware-fit beta** | Empirical memory measurements and offload tiers for supported recipes/hardware; conservative fit labels | Meet the fit/OOM target in §13 on a disclosed test matrix; unknown combinations show estimates as uncertain |
-| **3 — Video** | Wan 2.2 5B, LTX-2.x recipes; frame previews; offload presets; long-job UX | 3–5 s clip on 8 GB GPU with documented settings |
-| **4 — Text** | llama.cpp worker or external endpoint for prompt enhancement; MCP server; VRAM scheduler across LLM + diffusion | "Chat → image" works from LM Studio via MCP and from the built-in UI |
-| **5 — Ecosystem** | Public recipe repo, signed index, contribution and deprecation flow, recipe CI, external resolver-library examples; img2img/edit/i2v only after core adoption | External contributor publishes a compatible recipe without an app release; at least one independent integration exercises the resolver/spec |
+| **0 — Bootstrap (complete)** | Agent workflow, project docs, CI whitespace gate, and ticket tracker | Bootstrap checklist in `docs/requirements.md` complete |
+| **1 — Decisions and feasibility** | Confirm product boundary, evaluate zig-ai, select initial support matrix, reconcile success metrics, choose stack/UI shell, validate a native worker spike, and define resolver contract/corpus | Decisions recorded; known files can be detected without loading weights; unknown/ambiguous files reliably abstain; publish corpus baseline and limitations |
+| **2 — Resolver, hardware, and UI foundation** | Versioned recipe contract; minimal desktop shell and IPC; content-based detection; empirical memory/offload model for supported image recipes | Meet D1/D2 corpus gates with no confident false positives; fit states have measured evidence and disclose uncertainty; shell/core contract is tested |
+| **3 — Curated image workflow** | Reliable downloads and CAS; dependency planning; local import and Hugging Face discovery; minimal generation UI, queue, gallery, and metadata | New user completes import/download → fit explanation → generation; ≥ 95% of supported test bundles resolve from known supported sources without manual component selection; fixed-seed reference tests pass on documented hardware |
+| **4 — Catalog expansion** | CivitAI integration, gating/auth flows, NSFW defaults, source-specific error handling; broaden corpus with real catalog cases | Publish per-source precision/coverage and known limitations; no “any file” claim beyond verified support |
+| **5 — Video** | Wan 2.2 5B, LTX-2.x recipes; frame previews; offload presets; long-job UX | 3–5 s clip on low-memory supported hardware (e.g., 16 GB unified-memory Mac or 8 GB GPU) with documented settings |
+| **6 — Local integrations** | OpenAI-compatible API, MCP, external prompt-enhancement endpoint; consider bundled LLM and VRAM scheduling separately | "Chat → image" works from LM Studio via MCP and from the built-in UI |
+| **7 — Resolver ecosystem and expansion** | Public resolver/spec and recipe repo, signed index, contribution/deprecation flow, recipe CI, external integration; evaluate img2img/edit/i2v and additional platforms against adoption and maintainer capacity | External contributor publishes a compatible recipe without an app release; at least one independent integration exercises the resolver/spec |
 
-Do not start a broad catalog launch until detection, abstention, and fit claims pass their gates. Phase 0A and the resolver contract are prerequisites to UI work, even if the production resolver implementation lands incrementally. Revisit scope at each phase gate against actual maintainer capacity; do not begin video or bundled LLM work while core resolution reliability is below target.
+Do not start a broad catalog launch until detection, abstention, and fit claims pass their gates. Define and test the resolver contract in Phase 1; the desktop shell in Phase 2 consumes it but does not own its semantics. Revisit scope at each phase gate against actual maintainer capacity; do not begin video or bundled LLM work while core resolution reliability is below target.
 
 ---
 
@@ -492,6 +497,8 @@ Do not start a broad catalog launch until detection, abstention, and fit claims 
 | Distribution size / GPU matrix | Large installers, support load | Download vendor backend on first run; Vulkan universal fallback |
 | Licensing of models | Users misuse non-commercial weights | Show license prominently; flag non-commercial |
 | CivitAI content / API terms | NSFW exposure, API changes | Default filters; abstraction layer over catalog sources |
+| Draw Things incumbency on macOS | macOS-first users already have a polished native app | Differentiate on open resolution, open recipes, catalog breadth, and local APIs; keep the design platform-agnostic so Windows/Linux can follow |
+| Platform-specific assumptions creep in | Costly porting later; macOS-only behavior | Platform-agnostic interfaces (NFR-8); CI on macOS, Windows, and Linux from the first product code |
 | Competitors close the gap | Reduced differentiation | Lead on the unmet items in §5.3 (resolution, recipes, VRAM-fit); ship the engine as a library others can adopt |
 | Maintainer capacity | Stalled releases, untested platform claims, unsafe recipe backlog | Limit initial platform/model matrix; publish support boundaries; require an owner and backup for release-critical areas before promising support |
 | LM Studio ships equivalent features | Desktop differentiation and distribution weaken | Keep resolver/spec independently useful; support documented APIs and opt-in interoperability; measure external integrations and community recipe adoption |
@@ -505,12 +512,12 @@ Do not start a broad catalog launch until detection, abstention, and fit claims 
 3. Architecture fingerprinting: hand-written rules vs a learned/hashed signature table?
 4. Bundle llama.cpp, or rely on external OpenAI-compatible endpoints only?
 5. CivitAI API key handling for gated/early-access models.
-6. macOS: sd.cpp Metal vs adding an MLX path for Apple Silicon performance parity with Draw Things?
+6. macOS: sd.cpp Metal vs adding an MLX path for Apple Silicon performance parity with Draw Things? Now Phase 1 work since macOS is the first target (DMS-021, DMS-005).
 7. LoRA support scope in v1 (detection of LoRA base architecture is itself non-trivial).
-8. Licensing for dmstudio itself (MIT/Apache vs AGPL).
+8. Licensing for dmstudio itself (MIT/Apache vs AGPL). The repository currently carries an MIT `LICENSE` from the bootstrap; confirm or change it in DMS-023 (a change requires an ADR).
 9. Name: "dmstudio" availability (domain, GitHub org, trademark).
 10. Build on zig-ai (contribute/fork) or start fresh? Key disagreement: zig-ai links all backends in-process with a shared ggml (simpler build, no IPC, one crash kills the app) vs dmstudio's sidecar workers (isolation, per-vendor builds, independent pinning).
-11. **Resolved in this draft as a proposed architectural decision:** ship the resolver as a standalone library plus versioned, language-neutral recipe spec, with the desktop app as its first client. Validate the API and packaging in Phase 0A; revisit only if the prototype shows the boundary adds material cost without enabling independent testing or integration.
+11. **Proposed architectural direction, pending validation:** ship the resolver as a standalone library plus versioned, language-neutral recipe spec, with the desktop app as its first client. Validate the API and packaging in Phase 1; revisit only if the prototype shows the boundary adds material cost without enabling independent testing or integration.
 12. Who will own release engineering, runtime upgrades, recipe review, security reports, and support for each OS/GPU combination? What contributor or funding path is credible before expanding the support matrix?
 13. What external integration would prove the resolver is useful independently of dmstudio, and what adoption signal is meaningful enough to prioritize compatibility work?
 

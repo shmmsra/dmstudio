@@ -44,19 +44,417 @@ Tickets use the prefix `DMS-NNN`, numbered sequentially (e.g. `DMS-001`, `DMS-00
 
 ## Open Issues
 
-### DMS-001 · P1 · OPEN · Bootstrap
-**First real feature**
+> **Proposed order, not approved scope.** These candidates translate the draft product vision (v0.4) into dependency-aware work. The order is a recommended sequence, not a schedule. Phase numbers are canonical across this tracker, `docs/requirements.md`, and §10 of the vision: Phase 0 Bootstrap; Phase 1 Decisions and feasibility; Phase 2 Resolver, hardware, and UI foundation; Phase 3 Curated image workflow; Phase 4 Catalog expansion; Phase 5 Video; Phase 6 Local integrations; Phase 7 Resolver ecosystem and expansion.
+>
+> **Vision review:** Keep the first release narrow (image workflow; platform-agnostic design with macOS on Apple Silicon as the first tested target per [ADR-002](decisions/0002-platform-agnostic-macos-first.md)) and make unsupported/ambiguous models abstain. Reconcile the resolver success thresholds (>90% in §13 versus ≥95% in §10), and treat the low-memory goal as recipe-specific, not a blanket guarantee. Tauri is one candidate, not a selected UI framework; DMS-005 must compare options before that choice is recorded.
+
+### Phase 1 — Decisions and feasibility
+
+#### DMS-001 · P0 · OPEN · Product scope
+**Confirm the first-release product boundary**
 
 **Acceptance criteria**:
-- [ ] *Add the first real piece of product functionality here*
-- [ ] Tests written, passing
-- [ ] Docs updated (CHANGELOG, STATUS, manual-testing)
+- [ ] Owner confirms or revises the first user, first workflow, and explicit first-release exclusions proposed in vision §5.5.
+- [ ] Select the first candidate image architectures (vision §9 assumes up to four) that the DMS-006 corpus and DMS-007 recipes will target.
+- [ ] Decide whether LoRA support is in first-release scope (vision §12, Q7); if not, leave it to DMS-020.
+- [ ] Clarify that this ticket decides product scope only; platform matrix, zig-ai strategy, and success thresholds have their own tickets.
+- [ ] Record the approved boundary in the vision and requirements.
 
-**Notes**: Replace this with the actual first ticket. The point of having `DMS-001` here is so agents see the file isn't empty and understand the format.
+**Notes**: This is a product decision, not a demand to accept every proposal.
+
+#### DMS-002 · P1 · OPEN · Architecture research
+**Evaluate zig-ai reuse, collaboration, and build-from-scratch options**
+
+**Acceptance criteria**:
+- [ ] Compare zig-ai's current capabilities, license, maintenance/activity, platform fit, model-resolution approach, and runtime integration with the approved product boundary.
+- [ ] Evaluate contribution, reuse, fork, and independent implementation paths, including practical technical and maintenance tradeoffs.
+- [ ] Recommend a path and document evidence, unknowns, and architecture implications for DMS-005.
+- [ ] Record the owner's decision and any material architectural commitment in an ADR; update the vision if needed.
+
+**Dependencies**: DMS-001. This is a bounded research ticket; it does not itself select a UI framework or implementation stack.
+
+#### DMS-003 · P1 · OPEN · Platform decisions
+**Confirm the initial supported platform and hardware matrix**
+
+**Acceptance criteria**:
+- [ ] Confirm the initial OS, GPU vendor/backend, and representative hardware combinations based on owner/tester availability.
+- [ ] Identify a test owner and evidence requirement for each combination; document unsupported combinations and best-effort support boundaries.
+- [ ] Starting from ADR-002 (macOS on Apple Silicon, Metal, first), confirm which chip generations and memory sizes are tested and whether Intel Macs are in scope.
+- [ ] Record which Windows/Linux GPU combinations have hardware and a test owner to join the first release; they must not block it.
+- [ ] Update the vision and `docs/agents/OVERVIEW.md` with the approved support matrix.
+
+**Dependencies**: DMS-001.
+
+#### DMS-004 · P1 · OPEN · Success metrics
+**Reconcile resolver and hardware-fit release thresholds**
+
+**Acceptance criteria**:
+- [ ] Resolve the difference between the ≥95% resolution target in vision §10 and >90% metric in §13; define one denominator, corpus/source scope, and release gate.
+- [ ] Define how detection precision, recall, and abstention gates relate to resolution success and hardware-fit/OOM targets.
+- [ ] Keep targets limited to supported architectures, sources, and disclosed test hardware; state treatment of unknown/ambiguous cases.
+- [ ] Update the vision and requirements with consistent metrics and references.
+
+**Dependencies**: DMS-001 and DMS-003.
+
+#### DMS-023 · P2 · OPEN · Project governance
+**Confirm the project name, licence, support policy, and security reporting**
+
+**Acceptance criteria**:
+- [ ] Check "dmstudio" availability (domain, GitHub org, package names, basic trademark search) and record the decision (vision §12, Q9).
+- [ ] Confirm the project licence; `LICENSE` is currently MIT from the bootstrap, and any change requires an ADR (vision §12, Q8).
+- [ ] Name a primary maintainer and backup for each release-critical area (release engineering, runtime upgrades, recipe review, security, each supported OS/GPU combination), or state plainly that support is best-effort (vision §5.6).
+- [ ] Add `SECURITY.md` with a reporting channel and expected response, and document the issue-triage policy and runtime support window.
+
+**Dependencies**: DMS-001 and DMS-003. Must be complete before DMS-030 packaging and the DMS-015 release.
+
+#### DMS-021 · P1 · OPEN · Feasibility spike
+**Validate a native stable-diffusion.cpp worker spike**
+
+**Acceptance criteria**:
+- [ ] On macOS Apple Silicon (Metal), run stable-diffusion.cpp in a separate worker process driven by a minimal parent process, and generate one image for one candidate architecture.
+- [ ] Build and run the spike on Windows and Linux as well (a CPU or Vulkan backend is enough) to surface platform-specific assumptions early.
+- [ ] Demonstrate that a worker crash or OOM is reported to the parent without terminating it.
+- [ ] Compare driving the sd.cpp CLI/server against linking it as a library via FFI inside the worker (vision §12, Q1): progress callbacks, resident models, cancellation, build/packaging cost.
+- [ ] Assess whether an MLX path is needed for acceptable Apple Silicon performance compared with sd.cpp Metal (vision §12, Q6).
+- [ ] Record findings, measurements, and hardware as input to DMS-005.
+
+**Dependencies**: DMS-003. Spike code is disposable and stays out of product source unless DMS-005 adopts it under the DMS-022 test gate.
+
+#### DMS-005 · P1 · OPEN · Engineering foundation
+**Select the implementation stack, desktop shell, and worker integration**
+
+**Acceptance criteria**:
+- [ ] Compare viable languages, desktop shells, and UI/core integration approaches against the approved product boundary and platform matrix; evaluate Tauri alongside reasonable alternatives without presuming it is selected.
+- [ ] Only select options that support macOS, Windows, and Linux; isolate any platform-specific component behind an interface (NFR-8, ADR-002).
+- [ ] Decide the core language, UI shell, worker protocol, sd.cpp integration mode (CLI/server vs FFI), and whether an MLX path is needed, using DMS-002 and DMS-021 evidence.
+- [ ] Decide how GPU backend builds are obtained, selected, and pinned for the supported matrix (bundled vs first-run download; NFR-2).
+- [ ] Record the rationale and alternatives in ADR(s) and update the architecture and tech-stack sections of `docs/agents/OVERVIEW.md`.
+
+**Dependencies**: DMS-001, DMS-002, DMS-003, and DMS-021.
+
+#### DMS-022 · P1 · OPEN · Engineering foundation
+**Set up the product toolchain, test runner, and CI gate**
+
+**Acceptance criteria**:
+- [ ] Scaffold the source layout for the selected stack.
+- [ ] Add the formatter, linter, and automated test runner; make `make check` run them plus relevant build/type checks, and show that a failing test fails the gate.
+- [ ] Run `make check` in CI on macOS, Windows, and Linux from the start, even where only macOS has GPU test hardware (ADR-002).
+- [ ] Add the stack's `.gitignore` blocks and IDE settings; update `CODEOWNERS` if ownership changes.
+- [ ] Document reproducible setup and the manual smoke test in `dev-setup.md`.
+
+**Dependencies**: DMS-005. No product code is committed before this gate exists.
+
+#### DMS-006 · P1 · OPEN · Resolver feasibility
+**Define the resolver contract, detection taxonomy, and baseline fixture corpus**
+
+**Acceptance criteria**:
+- [ ] Specify architecture, component role, format/quantization, confidence/evidence, ambiguity, and unsupported outcomes.
+- [ ] Define a narrow, language-neutral resolver API for detection, dependency planning, compatibility checks, and fit estimates.
+- [ ] Choose the fingerprinting approach (hand-written rules vs hashed signature table; vision §12, Q3) and record the rationale.
+- [ ] Assemble a provenance/licensing-noted fixture corpus for the architectures selected in DMS-001, including canonical, renamed, partial, malformed, ambiguous, and pickle-based (`.ckpt`/`.pt`) cases labelled unsupported.
+- [ ] Probe source metadata and HTTP range-request behavior; document when full downloads are required for detection.
+- [ ] Publish baseline classification/abstention measurements and limitations from a prototype detector; do not make an “any file” claim.
+- [ ] Make the API/spec deliverables independently testable and usable without the desktop UI; do not defer the resolver boundary to the ecosystem phase.
+
+**Dependencies**: DMS-001 for the contract, taxonomy, and corpus; DMS-022 before committing a prototype detector or measured baseline. Contract and corpus work can proceed in parallel with DMS-002, DMS-021, and DMS-005.
+
+### Phase 2 — Resolver, hardware, and UI foundation
+
+#### DMS-007 · P1 · OPEN · Recipe contract
+**Specify and validate the versioned, data-only recipe format**
+
+**Acceptance criteria**:
+- [ ] Choose the recipe serialization format (YAML vs TOML; vision §12, Q2) and record it in an ADR.
+- [ ] Define the recipe schema and compatibility rules for resolver and runtime versions, including immutable recipe revisions.
+- [ ] Validate source references, detection rules, parameters, and runtime flags against explicit allowlists; recipes cannot execute code or arbitrary commands.
+- [ ] Add schema and fixture-validation tests, with a clear distinction between experimental and stable recipes.
+- [ ] Document provenance, license hints, deprecation, and local untrusted-recipe behavior.
+- [ ] Add sample recipes for the initial candidate architectures using measured/verified values or clearly marked unknowns—no placeholder values presented as usable settings.
+
+**Dependencies**: DMS-006 and DMS-022.
+
+#### DMS-008 · P1 · OPEN · Desktop shell and IPC
+**Plan and build the basic desktop shell and core communication contract**
+
+**Acceptance criteria**:
+- [ ] Define the UI/core boundary and typed IPC or local-service contract for app startup, core health, capability discovery, and actionable errors.
+- [ ] Implement the minimal desktop shell with basic navigation for the planned model, generation, and settings areas; screens may be placeholders.
+- [ ] Demonstrate UI-to-core request/response and recoverable handling when the core or worker is unavailable.
+- [ ] Keep the contract independent of catalog, resolver, and generation implementation details; document compatibility/versioning expectations.
+- [ ] Add automated contract tests and a manual smoke test for startup, navigation, and core disconnect/reconnect behavior.
+
+**Dependencies**: DMS-005 and DMS-022. This ticket plans the shell/IPC before DMS-026 and DMS-014 build the image workflow on it.
+
+#### DMS-024 · P1 · OPEN · Worker runtime
+**Implement the worker supervisor and protocol**
+
+**Acceptance criteria**:
+- [ ] Implement the worker protocol selected in DMS-005 (versioned, framed messages) with contract tests.
+- [ ] Spawn the worker build that matches the detected GPU/backend for the supported matrix (Metal first; FR-20) behind a platform-neutral interface; refuse unsupported combinations with an actionable error.
+- [ ] Keep a model resident between jobs, unload it after a configurable idle TTL, and serialize VRAM-heavy jobs.
+- [ ] Stream progress events and support cancellation.
+- [ ] On crash, OOM, or hang: mark the job failed, capture stderr/diagnostics, restart the worker, and keep the core and UI running (NFR-3). Automatic OOM retry uses only DMS-010's validated offload profiles.
+- [ ] Add automated tests with a fake worker for crash, hang, timeout, and malformed messages.
+
+**Dependencies**: DMS-005, DMS-021, and DMS-022.
+
+#### DMS-009 · P1 · OPEN · Model detection
+**Implement content-based detection with safe abstention**
+
+**Acceptance criteria**:
+- [ ] Read safetensors headers and GGUF metadata without loading model weights where supported.
+- [ ] Treat model files as untrusted input: bound header sizes and allocations, reject malformed input safely, and fuzz the safetensors and GGUF header parsers.
+- [ ] Never deserialize pickle-based formats (`.ckpt`, `.pt`, pickle `.bin`); report them as unsupported.
+- [ ] Identify supported architecture, component role, and quantization using recipe rules and record evidence/confidence.
+- [ ] Return unknown or ambiguous for unsupported, conflicting, incomplete, or low-confidence matches; never silently select a recipe from a filename alone.
+- [ ] Meet the D1/D2 corpus gates from vision §9, reporting precision, recall, and abstention separately; no confident false positives in regression fixtures.
+- [ ] Run the corpus as a regression test for recipe changes.
+
+**Dependencies**: DMS-007.
+
+#### DMS-010 · P1 · OPEN · Hardware fit
+**Measure conservative memory-fit estimates for supported image recipes**
+
+**Acceptance criteria**:
+- [ ] Detect the GPU model/vendor, available VRAM or unified memory, and system RAM (FR-17) behind a platform-neutral interface; clearly distinguish unavailable or uncertain hardware data.
+- [ ] Model Apple Silicon unified memory (including the GPU working-set limit and memory used by other apps) separately from discrete VRAM; never present one as the other.
+- [ ] Measure peak memory by supported recipe, quantization, and resolution on a disclosed initial test matrix.
+- [ ] Show Fits / Fits with offload / Won’t fit / Unknown, with the estimate and its evidence/limits available to the user.
+- [ ] Add validated offload profiles only where measured and expose them to DMS-024's OOM retry; do not imply that every low-memory configuration (e.g., 16 GB Macs, 4–8 GB GPUs) can run every supported recipe.
+- [ ] Exercise the §13 OOM target for jobs labeled Fits/Fits with offload, and document results and unsupported combinations.
+
+**Dependencies**: DMS-024 and at least one supported recipe from DMS-007. This can progress alongside DMS-009.
+
+### Phase 3 — Curated image workflow
+
+#### DMS-025 · P1 · OPEN · Local data
+**Implement the model registry, app data layout, and credential storage**
+
+**Acceptance criteria**:
+- [ ] Define the logical model registry (SQLite per vision §7 unless DMS-005 decided otherwise): models, components, content hashes, sources, recipe revisions, detection evidence, and status.
+- [ ] Define the per-OS app data/cache layout and versioned schema migrations.
+- [ ] Persist user settings.
+- [ ] Store catalog credentials (Hugging Face token, later CivitAI key) in the OS credential store, never in plain-text config or logs.
+- [ ] Add automated tests for migrations, concurrent access, and recovery from a missing or corrupted database.
+
+**Dependencies**: DMS-022.
+
+#### DMS-011 · P1 · OPEN · Model storage
+**Implement reliable downloads and a deduplicated component store**
+
+**Acceptance criteria**:
+- [ ] Download declared model/component files with progress, resumability where the source supports it, and integrity verification when checksums are available.
+- [ ] Store files content-addressably, register them in the DMS-025 registry, and deduplicate shared components without corrupting active downloads.
+- [ ] Handle interruption, insufficient disk space, missing checksums, and source errors with actionable messages.
+- [ ] Preserve source, checksum/provenance, and license metadata without claiming independent license verification.
+- [ ] Add automated tests for interrupted/resumed downloads, deduplication, and failed integrity checks.
+
+**Dependencies**: DMS-007 and DMS-025.
+
+#### DMS-012 · P1 · OPEN · Dependency resolution
+**Plan and fetch required model components from recipes**
+
+**Acceptance criteria**:
+- [ ] Given a detected model and local store, produce a deterministic dependency plan with required/missing components, sources, sizes where known, and unresolved items.
+- [ ] Reuse compatible local components and identify uncertain compatibility instead of silently treating it as verified.
+- [ ] Require user confirmation before downloading the plan; report gated, unavailable, or unsupported sources explicitly.
+- [ ] Download/register the resolved bundle through DMS-011 and preserve recipe revision/provenance.
+- [ ] Test complete, partial, ambiguous, and already-cached bundles.
+
+**Dependencies**: DMS-009 and DMS-011.
+
+#### DMS-013 · P1 · OPEN · Model ingestion
+**Support local import and Hugging Face discovery**
+
+**Acceptance criteria**:
+- [ ] Import local files/folders without moving originals, with an optional copy or link into the store (FR-6); register detected models and unsupported/ambiguous files with their status.
+- [ ] Search and display Hugging Face results with source, file, license metadata, and detection/fit status where known; show licenses prominently and flag non-commercial terms.
+- [ ] Authenticate gated Hugging Face downloads using credentials stored via DMS-025.
+- [ ] Use the same resolver and dependency-plan path for catalog and local models.
+- [ ] Handle missing metadata, unavailable range requests, gated downloads, and upstream API failures with explicit explanations.
+- [ ] Keep catalog claims scoped to tested architectures/files and document source-specific coverage.
+
+**Dependencies**: DMS-009, DMS-012, and DMS-025. Use DMS-010 fit results when available; otherwise report fit as unknown rather than blocking ingestion.
+
+#### DMS-026 · P1 · OPEN · Generation UI
+**Build the text-to-image screen and job queue**
+
+**Acceptance criteria**:
+- [ ] Generate text-to-image with recipe defaults and resolution presets (FR-11).
+- [ ] Expose advanced overrides: seed, steps, CFG, sampler, negative prompt; LoRA only if DMS-001 put it in scope (FR-13).
+- [ ] Provide a job queue with live step progress, cancellation, and previews where the runtime supports them (FR-14).
+- [ ] Surface worker errors from DMS-024 as actionable, recoverable messages.
+- [ ] Add automated tests for job state transitions and a manual test for cancellation and worker crash mid-generation.
+
+**Dependencies**: DMS-008, DMS-012, and DMS-024.
+
+#### DMS-027 · P1 · OPEN · Gallery
+**Save outputs with reproducibility metadata and support re-runs**
+
+**Acceptance criteria**:
+- [ ] Embed generation metadata in outputs (PNG text chunks): prompt, parameters, seed, model/component hashes, recipe revision, and runtime version.
+- [ ] Browse outputs in a gallery and "re-run with these settings" (FR-15).
+- [ ] When a referenced model or recipe is missing or changed, explain the difference instead of silently substituting.
+- [ ] Add automated tests for metadata round-trip and re-run behavior.
+
+**Dependencies**: DMS-026.
+
+#### DMS-028 · P1 · OPEN · Output parity
+**Validate recipes against fixed-seed reference outputs**
+
+**Acceptance criteria**:
+- [ ] Produce fixed-seed reference outputs (ComfyUI or upstream) for each initial stable recipe, with documented provenance.
+- [ ] Define and document the comparison method and perceptual-similarity threshold (NFR-4).
+- [ ] Automate the comparison where hardware is available; record hardware, runtime, and recipe versions.
+- [ ] Prevent a recipe from being marked stable unless it passes.
+
+**Dependencies**: DMS-007 and DMS-024.
+
+#### DMS-029 · P1 · OPEN · Recipe trust
+**Implement the minimum recipe-index trust and rollback for the first release**
+
+**Acceptance criteria**:
+- [ ] Verify the signature and hashes of a versioned recipe index, and pin each app release to a known-good revision.
+- [ ] Keep the last verified local snapshot; reject updates that fail signature, schema, or compatibility checks with an explanation; support rollback.
+- [ ] Allow local recipe import only with an explicit untrusted-content warning.
+- [ ] Alternatively, bundle recipes with the app and gate remote updates until this is complete; record which option the release uses.
+- [ ] Add tests for tampered, stale, incompatible, and rolled-back indexes.
+
+**Dependencies**: DMS-007. DMS-019 owns the broader public ecosystem process.
+
+#### DMS-030 · P1 · OPEN · Distribution
+**Package, sign, and update the desktop app**
+
+**Acceptance criteria**:
+- [ ] Produce signed installers/packages for each platform advertised as supported (NFR-5): Developer ID signing and notarization for macOS first; Windows and Linux signing when those platforms are advertised.
+- [ ] Meet the NFR-2 installer-size target or record the deviation; if DMS-005 chose first-run backend download, download and verify the GPU backend for the detected vendor.
+- [ ] Define the app update and runtime/backend upgrade path, including pinning and rollback.
+- [ ] Build releases reproducibly in CI; manually test install, upgrade, and uninstall on each advertised combination.
+
+**Dependencies**: DMS-005, DMS-023, and DMS-024.
+
+#### DMS-014 · P1 · OPEN · First image workflow
+**Deliver the first end-to-end desktop image-generation path**
+
+**Acceptance criteria**:
+- [ ] A new user on the supported matrix can import or discover a supported image model, understand fit/dependencies, obtain required files, and generate an image entirely through the desktop app.
+- [ ] Fixed-seed reference validation (DMS-028) passes through the full app path for each initial stable recipe.
+- [ ] `docs/manual-testing.md` covers the full workflow, including failure and cancellation paths.
+
+**Dependencies**: DMS-010, DMS-013, DMS-027, and DMS-028.
+
+#### DMS-015 · P1 · OPEN · First release readiness
+**Harden and document the supported image release**
+
+**Acceptance criteria**:
+- [ ] Publish the exact tested OS/GPU/backend/recipe matrix, known limitations, support boundary (per DMS-023), and manual test results.
+- [ ] Verify offline generation after models are downloaded and no telemetry is sent by default.
+- [ ] Verify worker crash/OOM recovery and the documented fit/OOM gate on the release matrix.
+- [ ] Demonstrate the target install-to-first-image time (<5 minutes excluding model download) with release installers on disclosed supported hardware.
+- [ ] Release only DMS-030 signed artifacts for platforms actually tested; do not advertise untested combinations.
+- [ ] Confirm DMS-029 recipe trust is complete, or that remote recipe updates are gated.
+- [ ] Update `STATUS.md`, `CHANGELOG.md`, `requirements.md`, `manual-testing.md`, `README.md`, and `dev-setup.md` as applicable.
+
+**Dependencies**: DMS-014, DMS-023, DMS-029, and DMS-030.
+
+### Phase 4 — Catalog expansion
+
+#### DMS-016 · P2 · OPEN · Catalog expansion
+**Add CivitAI with safe content and access handling**
+
+**Acceptance criteria**:
+- [ ] Integrate the public API with source-specific errors and explicit handling for gated/authenticated content; store API keys via DMS-025.
+- [ ] Enable the NSFW filter by default and provide clear user-visible controls consistent with the vision.
+- [ ] Measure detection and coverage separately for CivitAI results and supported file types.
+- [ ] Document API terms, credentials handling, limitations, and supported content behavior.
+
+**Dependencies**: DMS-015.
+
+### Phase 5 — Video
+
+#### DMS-017 · P2 · OPEN · Video generation
+**Add a measured, low-memory video workflow**
+
+**Acceptance criteria**:
+- [ ] Select and validate initial video recipes only after image-resolution and fit gates pass.
+- [ ] Constrain frames, FPS, and resolution to recipe-valid values and present validated offload settings.
+- [ ] Support long-job progress, cancellation, output metadata, and recovery from worker failure.
+- [ ] Demonstrate the vision’s 3–5 second clip target on low-memory supported hardware (vision §10) with documented settings, or revise the claim based on evidence.
+
+**Dependencies**: DMS-015 and passing fit/resolution release gates. **Epic**: split into recipe, fit, and UI tickets before starting.
+
+### Phase 6 — Local integrations
+
+#### DMS-018 · P2 · OPEN · Local API
+**Expose a secure local HTTP API and headless mode**
+
+**Acceptance criteria**:
+- [ ] Specify and test the OpenAI-compatible `POST /v1/images/generations` endpoint plus native model, job, and download endpoints (FR-23, FR-24).
+- [ ] Support headless mode (server only, no UI; FR-26).
+- [ ] Use secure defaults: bind to loopback, validate the Host header against DNS rebinding, no permissive CORS, and require a token for any non-loopback binding; document the threat model.
+- [ ] Keep the service usable headlessly without making API work a dependency of the first desktop release.
+- [ ] Document and test integration with an independent client.
+
+**Dependencies**: DMS-015.
+
+#### DMS-031 · P2 · OPEN · MCP
+**Add an MCP server for supported operations**
+
+**Acceptance criteria**:
+- [ ] Expose `generate_image`, `list_models`, and `job_status` (and `generate_video` once Phase 5 ships) with bounded, documented inputs (FR-25).
+- [ ] Return image content and file paths, with useful job and error responses.
+- [ ] Demonstrate "chat → image" from LM Studio via MCP.
+
+**Dependencies**: DMS-018.
+
+#### DMS-032 · P2 · OPEN · Prompt enhancement
+**Support optional prompt enhancement through an external LLM endpoint**
+
+**Acceptance criteria**:
+- [ ] Let the user configure any OpenAI-compatible endpoint (e.g., LM Studio at `localhost:1234/v1`); disabled by default.
+- [ ] Make clear when prompts are sent to a non-local endpoint.
+- [ ] Degrade gracefully when the endpoint is unavailable or slow.
+- [ ] Demonstrate "chat → image" from the built-in UI.
+
+**Dependencies**: DMS-015. A bundled llama.cpp worker and VRAM-aware multi-worker scheduling (FR-21b, FR-22) need a separate follow-up ticket if justified.
+
+#### DMS-033 · P3 · OPEN · LM Studio interoperability
+**Opt-in import from the LM Studio model directory**
+
+**Acceptance criteria**:
+- [ ] Let the user opt in to scanning LM Studio's model directory, using only documented locations or a user-selected path.
+- [ ] Register supported files through the shared resolver path without moving them; report unsupported files as such.
+- [ ] Do not depend on undocumented LM Studio behavior.
+
+**Dependencies**: DMS-013 and DMS-015.
+
+### Phase 7 — Resolver ecosystem and expansion
+
+#### DMS-019 · P3 · OPEN · Resolver ecosystem
+**Publish and govern the independent resolver and recipe ecosystem**
+
+**Acceptance criteria**:
+- [ ] Publish the resolver library and language-neutral specification with compatibility and versioning guarantees.
+- [ ] Establish signed-index release, verification, pinning, rollback, review, deprecation, and vulnerability-reporting processes.
+- [ ] Provide contribution guidance and CI for schema, fixture, dependency, runtime-compatibility, and reference-generation validation.
+- [ ] Demonstrate one independent integration or external recipe contribution without requiring a desktop-app release.
+- [ ] Track adoption, recipe review latency, and stale/deprecated recipe rate.
+
+**Dependencies**: DMS-006, DMS-007, DMS-029, and DMS-015. The contract and resolver implementation are Phase 1/2 work; this ticket covers public release and ecosystem governance. **Epic**: split before starting.
+
+#### DMS-020 · P3 · OPEN · Editing and platform expansion
+**Evaluate post-launch modalities and additional hardware platforms**
+
+**Acceptance criteria**:
+- [ ] Use user evidence and maintainer/test-owner capacity to prioritize image-to-image, editing, LoRA, image-to-video, or additional OS/GPU combinations (e.g., Windows/Linux with NVIDIA, AMD, or Intel) not covered by the first release.
+- [ ] For each selected capability, define a tested model/runtime/hardware matrix and measurable exit criteria before implementation.
+- [ ] Do not advertise platform parity or general model compatibility without corresponding test evidence and an identified test owner.
+
+**Dependencies**: DMS-015 and a scope decision based on observed use and maintenance capacity.
 
 ---
 
-*Add new tickets below this line. Use the same format: heading with ID · priority · status · brief category; then bold one-line title; then acceptance criteria as checkboxes; then notes.*
+*Add new tickets to their phase section using the next sequential ID (next: DMS-034). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence.*
 
 ---
 
@@ -64,6 +462,6 @@ Tickets use the prefix `DMS-NNN`, numbered sequentially (e.g. `DMS-001`, `DMS-00
 
 | Date | Ticket | Title | Commit |
 |------|--------|-------|--------|
-| 2026-10-25 | — | ai-sdlc-bootstrap scaffold | pending |
+| 2026-10-25 | — | ai-sdlc-bootstrap scaffold | 2b81343 |
 
 *When a ticket is closed: move it to this table, set the commit hash, and remove it from the Open section. Keep the last ~20 closures here; archive older ones to `docs/CHANGELOG.md`.*

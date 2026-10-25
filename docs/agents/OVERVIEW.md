@@ -7,7 +7,7 @@
 
 ## What is this project?
 
-**DM Studio** — A platform for running diffusion-model inference across multiple environments.
+**DM Studio** — A native, Python-free desktop app for discovering, downloading, and running local image and video generation models: the LM Studio experience for diffusion models. See the draft [product vision](../dmstudio-product-vision.md); scope and stack are not yet approved (DMS-001, DMS-005).
 
 **Owner**: Shivam Mishra
 **AI-first SDLC**: Designed to be built by humans and multiple AI agents across many sessions. Every significant decision and status change is committed to this repo so agents never need manual context transfer.
@@ -16,7 +16,7 @@
 
 ## Architecture
 
-Architecture and component boundaries have not yet been specified. Confirm them with the project owner before making design assumptions.
+Architecture and component boundaries have not yet been specified. Confirm them with the project owner before making design assumptions. One constraint is fixed: per ADR-002, nothing may assume a specific OS or GPU vendor; platform-specific code sits behind interfaces, and macOS on Apple Silicon is the first tested target.
 
 ---
 
@@ -27,6 +27,7 @@ Full ADRs in [`docs/decisions/`](../decisions/). Read the ADR before changing an
 | # | Decision | Short rationale |
 |---|----------|-----------------|
 | [ADR-001](../decisions/0001-adopt-ai-sdlc.md) | Adopt the ai-sdlc-bootstrap workflow | Plan-first, TDD-enforced, docs-as-done, multi-agent compatible |
+| [ADR-002](../decisions/0002-platform-agnostic-macos-first.md) | Platform-agnostic design; macOS on Apple Silicon first | Owner direction; avoid OS/vendor lock-in; CI on all three OSes |
 
 *Add new rows as ADRs accumulate.*
 
@@ -91,4 +92,4 @@ If the project later requires credentials, document the variables in `docs/dev-s
 
 External docs / wikis that were used to inform this scaffold (read these for deeper context):
 
-*(none — no external documents were shared)*
+- [DM Studio product vision (draft v0.4)](../dmstudio-product-vision.md) — problem, landscape, requirements, proposed architecture, and phased plan.
