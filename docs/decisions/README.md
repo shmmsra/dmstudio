@@ -62,6 +62,7 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0001](0001-adopt-ai-sdlc.md) | Adopt the ai-sdlc-bootstrap workflow | Accepted |
 | [0002](0002-platform-agnostic-macos-first.md) | Platform-agnostic design, macOS first | Accepted |
 | [0003](0003-independent-implementation-zig-ai-reference.md) | Independent implementation, zig-ai as a reference | Accepted |
+| [0004](0004-initial-platform-and-hardware-matrix.md) | Initial platform and hardware test matrix | Accepted |
 
 *Add new rows as ADRs accumulate.*
 

@@ -16,7 +16,7 @@
 
 ## Architecture
 
-Architecture and component boundaries have not yet been specified. Confirm them with the project owner before making design assumptions. One constraint is fixed: per ADR-002, nothing may assume a specific OS or GPU vendor; platform-specific code sits behind interfaces, and macOS on Apple Silicon is the first tested target.
+Architecture and component boundaries have not yet been specified. Confirm them with the project owner before making design assumptions. Per ADR-002, nothing may assume a specific OS or GPU vendor; platform-specific code sits behind interfaces. The DMS-003 initial hardware test baselines are macOS 26.6.2 on an Apple M3 Max with 48 GB unified memory (Metal), and Windows 11 Enterprise x64 on an NVIDIA RTX A1000 Laptop GPU with 4 GB VRAM (CUDA-capable). Both are available test targets, not yet runtime-validated support claims. macOS is the release blocker; Windows is non-blocking. Other Apple Silicon configurations are best-effort until tested; Intel Macs and Linux are outside the initial release matrix.
 
 ---
 
@@ -29,6 +29,7 @@ Full ADRs in [`docs/decisions/`](../decisions/). Read the ADR before changing an
 | [ADR-001](../decisions/0001-adopt-ai-sdlc.md) | Adopt the ai-sdlc-bootstrap workflow | Plan-first, TDD-enforced, docs-as-done, multi-agent compatible |
 | [ADR-002](../decisions/0002-platform-agnostic-macos-first.md) | Platform-agnostic design; macOS on Apple Silicon first | Owner direction; avoid OS/vendor lock-in; CI on all three OSes |
 | [ADR-003](../decisions/0003-independent-implementation-zig-ai-reference.md) | Implement independently; use zig-ai as a reference | Owner direction; learn from its UI and workflow without adopting it as the application base |
+| [ADR-004](../decisions/0004-initial-platform-and-hardware-matrix.md) | Initial platform and hardware matrix | M3 Max/48 GB macOS baseline; non-blocking Windows RTX A1000 target |
 
 *Add new rows as ADRs accumulate.*
 

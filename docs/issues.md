@@ -46,21 +46,9 @@ Tickets use the prefix `DMS-NNN`, numbered sequentially (e.g. `DMS-001`, `DMS-00
 
 > **Proposed order, not a schedule.** These candidates translate the draft product vision (v0.4) into dependency-aware work. The first-release product boundary is owner-approved in DMS-001; other decisions remain open unless explicitly recorded. Phase numbers are canonical across this tracker, `docs/requirements.md`, and §10 of the vision: Phase 0 Bootstrap; Phase 1 Decisions and feasibility; Phase 2 Resolver, hardware, and UI foundation; Phase 3 Curated image workflow; Phase 4 Catalog expansion; Phase 5 Video; Phase 6 Local integrations; Phase 7 Resolver ecosystem and expansion.
 >
-> **Vision review:** Keep the first release narrow (image workflow; platform-agnostic design with macOS on Apple Silicon as the first tested target per [ADR-002](decisions/0002-platform-agnostic-macos-first.md)) and make unsupported/ambiguous models abstain. Reconcile the resolver success thresholds (>90% in §13 versus ≥95% in §10), and treat the low-memory goal as recipe-specific, not a blanket guarantee. Tauri is one candidate, not a selected UI framework; DMS-005 must compare options before that choice is recorded.
+> **Vision review:** Keep the first release narrow (image workflow; platform-agnostic design with a macOS M3 Max/48 GB primary test baseline and a non-blocking Windows RTX A1000/4 GB target per [ADR-004](decisions/0004-initial-platform-and-hardware-matrix.md)) and make unsupported/ambiguous models abstain. Reconcile the resolver success thresholds (>90% in §13 versus ≥95% in §10), and treat the low-memory goal as recipe-specific, not a blanket guarantee. Tauri is one candidate, not a selected UI framework; DMS-005 must compare options before that choice is recorded.
 
 ### Phase 1 — Decisions and feasibility
-
-#### DMS-003 · P1 · OPEN · Platform decisions
-**Confirm the initial supported platform and hardware matrix**
-
-**Acceptance criteria**:
-- [ ] Confirm the initial OS, GPU vendor/backend, and representative hardware combinations based on owner/tester availability.
-- [ ] Identify a test owner and evidence requirement for each combination; document unsupported combinations and best-effort support boundaries.
-- [ ] Starting from ADR-002 (macOS on Apple Silicon, Metal, first), confirm which chip generations and memory sizes are tested and whether Intel Macs are in scope.
-- [ ] Record which Windows/Linux GPU combinations have hardware and a test owner to join the first release; they must not block it.
-- [ ] Update the vision and `docs/agents/OVERVIEW.md` with the approved support matrix.
-
-**Dependencies**: DMS-001.
 
 #### DMS-004 · P1 · OPEN · Success metrics
 **Reconcile resolver and hardware-fit release thresholds**
@@ -441,6 +429,7 @@ Tickets use the prefix `DMS-NNN`, numbered sequentially (e.g. `DMS-001`, `DMS-00
 
 | Date | Ticket | Title | Commit |
 |------|--------|-------|--------|
+| 2026-10-26 | DMS-003 · DONE | Confirm initial platform and hardware test matrix: macOS M3 Max/48 GB as the release-blocking baseline; Windows RTX A1000/4 GB as a non-blocking target; Intel Macs and Linux excluded; other Apple Silicon best-effort. [ADR-004](decisions/0004-initial-platform-and-hardware-matrix.md). | pending |
 | 2026-10-26 | DMS-002 · DONE | Evaluated zig-ai; owner chose independent implementation with zig-ai as inspiration/reference. [Research](research/dms-002-zig-ai-evaluation.md); [ADR-003](decisions/0003-independent-implementation-zig-ai-reference.md). Stack selection remains DMS-005. | bec949d |
 | 2026-10-25 | DMS-001 · DONE | Confirm first-release product boundary: SD 1.5, SDXL, FLUX.1 candidates; LoRA application deferred. Approved boundary: vision §5.5. | 4c6bdc1 |
 | 2026-10-25 | — | ai-sdlc-bootstrap scaffold | 2b81343 |

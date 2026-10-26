@@ -20,7 +20,7 @@
 
 ## Proposed product milestones
 
-> Proposed sequence derived from [`dmstudio-product-vision.md`](dmstudio-product-vision.md), not a schedule. The first-release product boundary is owner-approved in DMS-001 (vision §5.5); the platform matrix in DMS-003 and stack/UI choice in DMS-005 remain open. Track execution detail and acceptance criteria in [`issues.md`](issues.md).
+> Proposed sequence derived from [`dmstudio-product-vision.md`](dmstudio-product-vision.md), not a schedule. The first-release product boundary is owner-approved in DMS-001 (vision §5.5), and the initial platform/hardware matrix is recorded in DMS-003 (vision §5.5); stack/UI choice in DMS-005 remains open. Track execution detail and acceptance criteria in [`issues.md`](issues.md).
 > Phase numbers here are canonical across this file, the vision's §10, and the issue tracker.
 
 **Approved first-release boundary (DMS-001, 2026-10-25)**: Serve a technically curious desktop user who does not want Python setup or manual component assembly. Discover through Hugging Face or import a supported local image model, inspect dependencies and hardware fit, download required files, and generate a repeatable image. Initial candidate families are **SD 1.5, SDXL, and FLUX.1**, subject to runtime, variant, and hardware validation; this is not blanket checkpoint support. Defer LoRA application to DMS-020, while identifying LoRA inputs where supported and explaining that they cannot yet be used. Video, bundled LLM/chat, MCP, training, arbitrary node graphs, and broad plugin systems are excluded; API/headless delivery and editing remain later work. CivitAI remains post-release catalog expansion. This scope decision does not select a stack, zig-ai strategy, hardware matrix, or success threshold; ADR-002 remains the platform direction.
@@ -29,7 +29,7 @@
 
 - [x] Confirm the first-release product boundary, initial image architectures, and LoRA scope (DMS-001; 4c6bdc1)
 - [x] Evaluate zig-ai reuse/collaboration versus independent implementation (DMS-002; independent implementation with zig-ai as a reference approved 2026-10-26, ADR-003)
-- [ ] Confirm the initial supported platform and hardware matrix, starting from macOS on Apple Silicon per ADR-002 (DMS-003)
+- [x] Confirm the initial platform and hardware test matrix: macOS Apple M3 Max/48 GB, plus non-blocking Windows RTX A1000/4 GB; other Apple Silicon best-effort, Intel Macs and Linux out of scope until tested (DMS-003; ADR-004)
 - [ ] Reconcile resolver and hardware-fit success thresholds (DMS-004)
 - [ ] Confirm the project name, licence, support policy, and security reporting (DMS-023)
 - [ ] Validate a native stable-diffusion.cpp worker spike, including CLI vs FFI integration (DMS-021)

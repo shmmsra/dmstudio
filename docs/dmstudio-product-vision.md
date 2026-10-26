@@ -230,15 +230,26 @@ Notes:
 Approved by Shivam on 2026-10-25. This boundary keeps the first release testable; it is not a permanent limitation on the product.
 
 - **First user:** a technically curious local-generation user who can install a desktop app but does not want to manage Python environments or hand-assemble model components.
-- **First platform:** platform-agnostic design; macOS on Apple Silicon (Metal) is the first tested target. Windows and Linux combinations join a release when they have test hardware and an owner; do not claim parity without test evidence.
+- **First platform:** platform-agnostic design; the DMS-003 test matrix and support boundaries are recorded below. Do not claim platform or model parity without test evidence.
 - **First workflow:** discover or import a supported image model, understand its required files and hardware fit, download it, and produce a repeatable image.
 - **Initial candidate image families:** SD 1.5, SDXL, and FLUX.1. These are the targets for the DMS-006 detection corpus and DMS-007 recipes, not a claim that every checkpoint, variant, or quantization will run. Exact variants, component combinations, and supported settings require runtime and hardware validation before release.
 - **LoRA scope:** defer applying LoRAs to DMS-020. Recognize LoRA inputs where detection is supported and explain that application is not yet supported; do not load them as standalone image models.
 - **Defer from the first release:** video, bundled LLM/chat, MCP, model training, arbitrary node graphs, and broad plugin systems. Keep API/headless requirements in the architecture, but do not let them delay proving model resolution and a dependable desktop workflow. Image-to-image and editing remain later work under FR-16/DMS-020.
 
-The initial delivery sequence uses local import and Hugging Face discovery (DMS-013); CivitAI follows after the first release (DMS-016). DMS-001 decides product scope only. The zig-ai strategy is resolved in DMS-002/ADR-003: implement independently, using zig-ai as inspiration/reference where useful. The hardware/platform matrix (DMS-003), success thresholds (DMS-004), and implementation stack (DMS-005) remain separate, open decisions. ADR-002 remains the approved platform direction.
+The initial delivery sequence uses local import and Hugging Face discovery (DMS-013); CivitAI follows after the first release (DMS-016). DMS-001 decides product scope only. The zig-ai strategy is resolved in DMS-002/ADR-003: implement independently, using zig-ai as inspiration/reference where useful. DMS-003 records the initial hardware test matrix in §5.5.1; success thresholds (DMS-004) and implementation stack (DMS-005) remain open. ADR-002 remains the approved platform direction.
 
 The initial supported-model promise is **any compatible file for a tested architecture and source**, not any model file on either catalog. Unknown, ambiguous, incomplete, gated, or unsupported models must be reported as such; never silently guess a recipe or imply a fit guarantee. Expand the promise only as measured coverage improves.
+
+### 5.5.1 Initial platform and hardware test matrix (DMS-003)
+
+The matrix below identifies hardware available for first-release validation; it does not claim that the application, runtime, GPU backend, or any model architecture has already passed on these devices. A platform/model combination becomes a tested support claim only after its evidence is recorded. Shivam is the test owner for both listed targets.
+
+| Platform and baseline hardware | GPU/backend target | Release status | Evidence required before claiming support |
+|---|---|---|---|
+| macOS 26.6.2 (build 25G83), MacBook Pro (Mac15,9), Apple M3 Max, 48 GB unified memory | Apple GPU / Metal | Primary first-release target; macOS validation is release-blocking | Record OS/build, chip, memory, runtime/backend versions, and reproducible generation and hardware-fit results for each architecture claimed supported. |
+| Windows 11 Enterprise x64 (build 26200), Dell Precision 5570, Intel Core i7-12800H, 64 GB RAM, NVIDIA RTX A1000 Laptop GPU with 4 GB VRAM (compute capability 8.6; driver 610.60) | NVIDIA CUDA-capable target; actual runtime/backend integration remains to be validated | Non-blocking first-release test target; does not block the macOS release | Record OS/build, GPU/driver, runtime/backend versions, and reproducible generation and hardware-fit results for each architecture claimed supported. |
+
+**Boundaries:** Other Apple Silicon models and memory tiers are best-effort until individually tested; do not imply blanket Apple Silicon parity. Intel Macs and Linux are outside the initial release matrix. No Linux hardware/test owner was identified for this release. The Windows target is included because hardware and a test owner are available, but passing it is not a macOS release gate. Keep the design platform-agnostic per ADR-002, and treat unsupported configurations as unsupported rather than silently falling back.
 
 ### 5.6 Operating and sustainability model (proposal)
 

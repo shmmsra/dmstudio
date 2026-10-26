@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-10-26 — DMS-003 initial platform and hardware matrix
+
+**What changed**: Recorded the owner-confirmed primary macOS test baseline (Apple M3 Max, 48 GB unified memory, Metal) and the non-blocking Windows test target (NVIDIA RTX A1000 Laptop GPU, 4 GB VRAM, CUDA-capable) in the vision and agent context. Named Shivam as test owner for both. Intel Macs and Linux are outside the initial matrix; other Apple Silicon configurations remain best-effort until tested. Added ADR-004 and updated the requirements and ticket tracker.
+
+**Why**: Make platform support claims track actual owner/tester availability while preserving the platform-agnostic architecture and macOS-first release boundary from ADR-002.
+
+**What was rejected**: Claiming all Apple Silicon configurations are tested, including Intel Macs, or making Windows validation a first-release blocker. Linux has no identified hardware/test owner for this release.
+
+**What's next**: DMS-004 reconciles success thresholds; DMS-021 validates the native worker against the available hardware targets; DMS-005 selects the implementation stack after the required evidence is available.
+
 ## 2026-10-26 — DMS-002 independent implementation decision
 
 **What changed**: Recorded the owner's decision in ADR-003: implement DM Studio independently, taking inspiration/references from zig-ai where useful. Added the owner's trial observations to the research memo, distinguishing the reported model-load failure from an unverified cause. Closed DMS-002 and aligned the vision, requirements, decision index, and agent context.
