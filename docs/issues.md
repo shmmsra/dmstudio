@@ -418,7 +418,7 @@ Tickets use the prefix `DMS-NNN`, numbered sequentially (e.g. `DMS-001`, `DMS-00
 
 | Date | Ticket | Title | Commit |
 |------|--------|-------|--------|
-| 2026-10-26 | DMS-004 · DONE | Reconciled the resolver gate at ≥95% eligible supported-bundle resolution; defined held-out detection metrics and gates, unknown/ambiguous abstention, and hardware-specific OOM limits. | pending |
+| 2026-10-26 | DMS-004 · DONE | Reconciled the resolver gate at ≥95% eligible supported-bundle resolution; defined held-out detection metrics and gates, unknown/ambiguous abstention, and hardware-specific OOM limits. | 2704c35 |
 | 2026-10-26 | DMS-003 · DONE | Confirm initial platform and hardware test matrix: macOS M3 Max/48 GB as the release-blocking baseline; Windows RTX A1000/4 GB as a non-blocking target; Intel Macs and Linux excluded; other Apple Silicon best-effort. [ADR-004](decisions/0004-initial-platform-and-hardware-matrix.md). | fdde16e |
 | 2026-10-26 | DMS-002 · DONE | Evaluated zig-ai; owner chose independent implementation with zig-ai as inspiration/reference. [Research](research/dms-002-zig-ai-evaluation.md); [ADR-003](decisions/0003-independent-implementation-zig-ai-reference.md). Stack selection remains DMS-005. | bec949d |
 | 2026-10-25 | DMS-001 · DONE | Confirm first-release product boundary: SD 1.5, SDXL, FLUX.1 candidates; LoRA application deferred. Approved boundary: vision §5.5. | 4c6bdc1 |
