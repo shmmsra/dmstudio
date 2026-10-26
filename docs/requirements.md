@@ -30,7 +30,7 @@
 - [x] Confirm the first-release product boundary, initial image architectures, and LoRA scope (DMS-001; 4c6bdc1)
 - [x] Evaluate zig-ai reuse/collaboration versus independent implementation (DMS-002; independent implementation with zig-ai as a reference approved 2026-10-26, ADR-003)
 - [x] Confirm the initial platform and hardware test matrix: macOS Apple M3 Max/48 GB, plus non-blocking Windows RTX A1000/4 GB; other Apple Silicon best-effort, Intel Macs and Linux out of scope until tested (DMS-003; ADR-004)
-- [ ] Reconcile resolver and hardware-fit success thresholds (DMS-004)
+- [x] Reconcile resolver and hardware-fit success thresholds (DMS-004; vision §§9, 10, 13)
 - [ ] Confirm the project name, licence, support policy, and security reporting (DMS-023)
 - [ ] Validate a native stable-diffusion.cpp worker spike, including CLI vs FFI integration (DMS-021)
 - [ ] Select the implementation stack, desktop shell, worker integration, and GPU backend distribution (DMS-005)

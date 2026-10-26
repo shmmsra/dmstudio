@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-10-26 — DMS-004 resolver and hardware-fit success thresholds
+
+**What changed**: Reconciled the bundle-resolution release gate at ≥95% for eligible supported test bundles from currently supported sources. Defined the held-out corpus denominator and detection precision, recall, abstention, and D1/D2 gate relationship; unknown and ambiguous fixtures must abstain and are never resolution successes. Set the <2% OOM gate per claimed hardware configuration, with the macOS baseline blocking and Windows target non-blocking. Updated the requirements and issue tracker.
+
+**Why**: Resolve conflicting thresholds and make the release claims measurable without overgeneralizing beyond validated architectures, sources, or hardware.
+
+**What was rejected**: Counting unsupported or ambiguous cases as successes, pooling hardware results, or claiming fit on untested configurations.
+
+**What's next**: DMS-021 validates the native worker against the available hardware targets; DMS-005 selects the implementation stack after the required evidence is available.
+
 ## 2026-10-26 — DMS-003 initial platform and hardware matrix
 
 **What changed**: Recorded the owner-confirmed primary macOS test baseline (Apple M3 Max, 48 GB unified memory, Metal) and the non-blocking Windows test target (NVIDIA RTX A1000 Laptop GPU, 4 GB VRAM, CUDA-capable) in the vision and agent context. Named Shivam as test owner for both. Intel Macs and Linux are outside the initial matrix; other Apple Silicon configurations remain best-effort until tested. Added ADR-004 and updated the requirements and ticket tracker.
@@ -14,7 +24,7 @@
 
 **What was rejected**: Claiming all Apple Silicon configurations are tested, including Intel Macs, or making Windows validation a first-release blocker. Linux has no identified hardware/test owner for this release.
 
-**What's next**: DMS-004 reconciles success thresholds; DMS-021 validates the native worker against the available hardware targets; DMS-005 selects the implementation stack after the required evidence is available.
+**What's next**: DMS-021 validates the native worker against the available hardware targets; DMS-005 selects the implementation stack after the required evidence is available.
 
 ## 2026-10-26 — DMS-002 independent implementation decision
 
