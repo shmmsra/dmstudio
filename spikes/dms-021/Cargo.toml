@@ -1,0 +1,22 @@
+[package]
+name = "dms-021-spike"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "dms-021"
+path = "src/main.rs"
+
+[[bin]]
+name = "dms-021-worker-cli"
+path = "src/bin/worker_cli.rs"
+
+[[bin]]
+name = "dms-021-worker-ffi"
+path = "src/bin/worker_ffi.rs"
+
+[dependencies]
+ctrlc = "3.4"
+image = { version = "0.25", default-features = false, features = ["png", "pnm"] }
+libloading = "0.8"

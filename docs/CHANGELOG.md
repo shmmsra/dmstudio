@@ -6,6 +6,20 @@
 
 ---
 
+## 2026-10-26 — DMS-021 native worker spike (partial)
+
+**What changed**: Added a disposable Rust supervisor with CLI and C-ABI/FFI worker paths, built against pinned stable-diffusion.cpp. On the macOS 26.6.2 Apple M3 Max/48 GB Metal baseline, both paths wrote 512×512 files, survived a controlled worker kill, and exercised cancellation. Owner manual testing exposed uniform white output, invalidating the earlier successful-generation claim. Diagnosed the pinned runtime's Metal batched-CFG/GROUP_NORM defect (upstream #2149); explicitly disabled batched CFG in both paths without falling back to CPU. Added shared PNG/PPM output decoding, dimension and uniform-color checks, and six regression tests (11 spike tests total). Corrected full-Metal outputs passed pixel and visual inspection; cancellation and crash handling still work. Recorded corrected measurements separately from failed-run timings.
+
+**Why**: Gather measured worker-integration evidence for DMS-005 without prematurely choosing the product runtime or adopting spike code into product source.
+
+**What was rejected**: Treating one macOS SD 1.5 run as cross-platform or family-wide support evidence; inducing a real OOM; deciding that MLX is unnecessary without a defined latency threshold and comparable benchmark.
+
+**Testing clarification**: Owner directed agents to test only on the current device's native OS, never launching Docker, containers, VMs, emulators, or remote environments. Added an already-built macOS quick start with exact local artifact paths; other platforms are human manual verification only.
+
+**Artifact retention**: Owner accepted the corrected Mac results and requested local artifacts under the repository's git-ignored `tmp/`. Relocated the upstream checkout, checkpoint, images, and logs; recreated the native build and rebuilt Cargo output against the new paths. Updated commands and agent guidance; test fixtures also use repo-local scratch storage. The original native build is archived under `tmp/archive/` because its CMake cache is not relocatable.
+
+**What's next**: Human manual verification on Windows and Linux, and establishing whether an MLX comparison is needed. DMS-021 remains open; DMS-005 and the product core-runtime decision remain unselected.
+
 ## 2026-10-26 — DMS-004 resolver and hardware-fit success thresholds
 
 **What changed**: Reconciled the bundle-resolution release gate at ≥95% for eligible supported test bundles from currently supported sources. Defined the held-out corpus denominator and detection precision, recall, abstention, and D1/D2 gate relationship; unknown and ambiguous fixtures must abstain and are never resolution successes. Set the <2% OOM gate per claimed hardware configuration, with the macOS baseline blocking and Windows target non-blocking. Updated the requirements and issue tracker.

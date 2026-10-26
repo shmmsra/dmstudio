@@ -32,7 +32,7 @@
 - [x] Confirm the initial platform and hardware test matrix: macOS Apple M3 Max/48 GB, plus non-blocking Windows RTX A1000/4 GB; other Apple Silicon best-effort, Intel Macs and Linux out of scope until tested (DMS-003; ADR-004)
 - [x] Reconcile resolver and hardware-fit success thresholds (DMS-004; vision §§9, 10, 13)
 - [ ] Confirm the project name, licence, support policy, and security reporting (DMS-023)
-- [ ] Validate a native stable-diffusion.cpp worker spike, including CLI vs FFI integration (DMS-021)
+- [ ] Validate a native stable-diffusion.cpp worker spike, including CLI vs FFI integration (DMS-021; owner accepted Metal blank-output workaround with batched CFG off and image-content checks; Windows/Linux human manual verification and MLX assessment pending)
 - [ ] Select the implementation stack, desktop shell, worker integration, and GPU backend distribution (DMS-005)
 - [ ] Set up the product toolchain, test runner, and CI gate (DMS-022)
 - [ ] Define the resolver contract and establish the first detection fixture corpus and baseline (DMS-006)

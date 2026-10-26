@@ -49,7 +49,8 @@
 
 **Project-specific domain rules**:
 
-No project-specific hard constraints have been provided yet. Confirm any new constraints with the project owner before treating them as policy.
+- **Test only on the current device and its native OS.** Do not launch Docker, containers, VMs, emulators, or remote environments for testing. Leave other platforms to human manual verification and record their results as pending until supplied.
+- **Keep local test artifacts in the repository's git-ignored `tmp/` directory**, not OS temporary storage, so checkpoints, build outputs, generated images, and logs remain available for later inspection. Never stage or commit its contents.
 
 ## 4. Approval-gated operations
 

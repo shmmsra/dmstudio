@@ -10,6 +10,20 @@
 
 The application stack has not been selected yet, so no language toolchain is currently required. Choose the stack before the first product-code implementation, then record its supported version and installation instructions here.
 
+The disposable DMS-021 feasibility spike additionally uses Rust stable, CMake 3.20+, and a C/C++17 toolchain. These are spike-only prerequisites, not a decision about the application stack. See [`spikes/dms-021/README.md`](../spikes/dms-021/README.md) for pinned-source and platform-specific build commands.
+
+Cargo installs the spike's `ctrlc`, `libloading`, and `image` dependencies during the
+documented build; `image` enables only PNG/PNM decoding for generated-output checks.
+Both Rust workers and the C++ bridge must be rebuilt for the Metal batched-CFG
+workaround. Agents run tests only on the current native device; other platforms are
+human manual verification, not container or VM runs.
+
+Keep local test artifacts in the repository's git-ignored `tmp/` directory. DMS-021
+uses `tmp/dms021-sdcpp` for upstream source, `tmp/dms021-build-mac` for the native
+Mac build, `tmp/dms021-cargo-target` for Rust output, and
+`tmp/dms021-sd15.safetensors` for the model. Generated images and diagnostic logs
+are also retained under `tmp/`; none of these are committed.
+
 ---
 
 ## 2. Clone and install dependencies
@@ -33,6 +47,8 @@ After choosing a language/framework, add its exact dependency installation comma
 |------|---------|---------|
 | `git` | Version control | Pre-installed on macOS/Linux |
 | `make` | Build entry point | `brew install make` / `apt install make` |
+| `rustc` / `cargo` | DMS-021 disposable Rust harness only | Install the current stable toolchain with [rustup](https://rustup.rs/) |
+| `cmake` and C/C++17 compiler | DMS-021 native runtime and FFI bridge only | `brew install cmake` plus Xcode tools / Visual Studio C++ tools / distro compiler |
 
 *Add rows for project-specific tools — e.g. `gh` CLI, `terraform`, `docker`, `kubectl`, `psql`, language-specific formatters/linters not bundled with the toolchain.*
 

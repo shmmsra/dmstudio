@@ -18,6 +18,13 @@ For every feature area, this file lists:
 
 The agent writes these for every new runtime-affecting change. The human runs them before commit approval.
 
+Agents test only on the current device's native OS. Do not launch Docker, containers,
+VMs, emulators, or remote environments for testing. Other platforms are human manual
+verification only; leave their results pending until supplied.
+
+Local model checkpoints, build outputs, generated images, and logs live in the
+repository's git-ignored `tmp/` directory for later inspection. Do not commit them.
+
 ---
 
 ## Test template (copy this when adding a new section)
@@ -63,6 +70,33 @@ make check
 - Exit code non-zero
 - Whitespace errors in staged or unstaged changes
 - Pre-commit hook missing or not executable (`.git/hooks/pre-commit` should exist after `make setup-hooks`)
+
+## DMS-021 native worker feasibility spike
+
+**Test command(s)**:
+
+On the current Mac, use the [already-built quick start](../spikes/dms-021/README.md#quick-start-on-the-current-mac-already-built), including its copy-paste generation, output inspection, and cancellation commands. For fresh builds and human verification on other devices, follow the platform-specific build and launch commands in that README. On each manually tested platform, run both `--mode cli` and `--mode ffi` with `--exercise-crash`; run each with `--repeats 2` to compare reload versus resident-context behavior. Also run the FFI mode with `--cancel-after-ms 3000` and the CLI mode with `--cancel-after-ms 7000` to exercise cancellation during generation.
+
+**Setup**: Use the pinned stable-diffusion.cpp commit, the same SD 1.5 checkpoint, prompt, dimensions, steps, and seed for both paths. Review the checkpoint's CreativeML OpenRAIL-M license and verify its SHA-256 as documented in the spike README. Record OS/build toolchain, CPU/GPU/backend, memory, and exact build settings.
+
+**What to observe**:
+- Both worker modes load the model and write an image; the CLI path writes PNG and the FFI path writes PPM.
+- `--exercise-crash` reports a killed worker while the parent remains alive and proceeds to the requested generation.
+- FFI logs include progress callbacks and model-load time; repeated FFI generations reuse one worker context.
+- Both modes print `image-content validation passed` for each image. The CLI worker passes `--batched-cfg off` and the FFI bridge uses the equivalent setting to avoid upstream Metal issue #2149; both still use the requested Metal backend.
+- Cancellation returns a failed/cancelled job without terminating the parent.
+- Record wall time and peak memory for the cold load and each generation where measurable.
+
+**Pass criteria**:
+- On macOS Apple Silicon with Metal, both paths generate a 512×512 image from the selected candidate model, the parent survives the crash probe, and the evidence is recorded.
+- Open the generated images and confirm they contain visible, nonblank image content. Correct dimensions, a valid file format, and exit code 0 alone are not a pass. Older builds produced white output; rebuild both Rust workers and the native bridge before retesting the fix.
+- Windows and Linux each build and run the same spike with CPU or Vulkan; a compile-only result does not count as a run.
+- Failure, cancellation, and any platform-specific limitations are reported explicitly. Do not claim broader model or hardware support from this spike.
+
+**Fail indicators**:
+- The parent exits when a worker is killed or reports a failed worker as successful.
+- Either integration path cannot produce a nonblank image on a required test target, cancellation cannot be observed, or build/link/runtime errors prevent a valid comparison.
+- The tested model/hash, hardware/backend, or output measurements are missing or differ between comparisons without explanation.
 
 ---
 

@@ -65,12 +65,12 @@ Tickets use the prefix `DMS-NNN`, numbered sequentially (e.g. `DMS-001`, `DMS-00
 **Validate a native stable-diffusion.cpp worker spike**
 
 **Acceptance criteria**:
-- [ ] On macOS Apple Silicon (Metal), run stable-diffusion.cpp in a separate worker process driven by a minimal parent process, and generate one image for one candidate architecture.
+- [x] On macOS Apple Silicon (Metal), run stable-diffusion.cpp in a separate worker process driven by a minimal parent process, and generate one image for one candidate architecture. (Original blank-output claim withdrawn; disabling batched CFG fixes the pinned runtime's Metal defect. Both worker paths now produce pixel-checked, visually inspected nonblank SD 1.5 output on the DMS-003 baseline; owner accepted corrected results.)
 - [ ] Build and run the spike on Windows and Linux as well (a CPU or Vulkan backend is enough) to surface platform-specific assumptions early.
-- [ ] Demonstrate that a worker crash or OOM is reported to the parent without terminating it.
-- [ ] Compare driving the sd.cpp CLI/server against linking it as a library via FFI inside the worker (vision §12, Q1): progress callbacks, resident models, cancellation, build/packaging cost.
+- [x] Demonstrate that a worker crash or OOM is reported to the parent without terminating it. (Controlled SIGKILL probe; no real OOM induced.)
+- [x] Compare driving the sd.cpp CLI/server against linking it as a library via FFI inside the worker (vision §12, Q1): progress callbacks, resident models, cancellation, build/packaging cost. (CLI and FFI results recorded in `docs/research/dms-021-native-worker-spike.md`.)
 - [ ] Assess whether an MLX path is needed for acceptable Apple Silicon performance compared with sd.cpp Metal (vision §12, Q6).
-- [ ] Record findings, measurements, and hardware as input to DMS-005.
+- [x] Record findings, measurements, and hardware as input to DMS-005. (See `docs/research/dms-021-native-worker-spike.md`.)
 
 **Dependencies**: DMS-003. Spike code is disposable and stays out of product source unless DMS-005 adopts it under the DMS-022 test gate.
 
