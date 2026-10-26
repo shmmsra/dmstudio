@@ -98,6 +98,61 @@ On the current Mac, use the [already-built quick start](../spikes/dms-021/README
 - Either integration path cannot produce a nonblank image on a required test target, cancellation cannot be observed, or build/link/runtime errors prevent a valid comparison.
 - The tested model/hash, hardware/backend, or output measurements are missing or differ between comparisons without explanation.
 
+### Windows RTX A1000 CUDA output review and rerun
+
+**Setup**: Use this Windows worktree and the retained artifacts in its ignored
+`tmp\` directory. CUDA outputs were agent-verified; owner review is still pending.
+These commands assume the already-built CUDA runtime, Rust workers, and verified
+checkpoint described in the research report.
+
+**Test command(s)** (PowerShell at the repository root):
+
+```powershell
+Invoke-Item '.\tmp\dms021-windows-cuda-cli.png'
+Invoke-Item '.\tmp\dms021-windows-cuda-cli-2.png'
+Invoke-Item '.\tmp\dms021-windows-cuda-ffi-preview.png'
+Invoke-Item '.\tmp\dms021-windows-cuda-ffi-2-preview.png'
+
+$root = (Get-Location).Path
+$env:DMS_SD_CLI = "$root\tmp\dms021-build-windows-cuda-msvc\bin\sd-cli.exe"
+$env:DMS_SD_BRIDGE = "$root\tmp\dms021-build-windows-cuda-msvc\bin\dms-sdcpp-bridge.dll"
+$env:PATH = "$env:CUDA_PATH\bin;$env:PATH"
+$exe = "$root\tmp\dms021-cargo-target\release\dms-021.exe"
+$model = "$root\tmp\dms021-sd15.safetensors"
+& $exe --mode cli --backend cuda0 --model $model `
+  --output "$root\tmp\dms021-owner-cuda-cli.png" `
+  --prompt "a red paper kite in a blue sky" --width 512 --height 512 `
+  --steps 20 --seed 42 --repeats 2 --exercise-crash
+& $exe --mode ffi --backend cuda0 --model $model `
+  --output "$root\tmp\dms021-owner-cuda-ffi.ppm" `
+  --prompt "a red paper kite in a blue sky" --width 512 --height 512 `
+  --steps 20 --seed 42 --repeats 2 --exercise-crash
+& $exe --mode cli --backend cuda0 --model $model `
+  --output "$root\tmp\dms021-owner-cuda-cancel-cli.png" `
+  --prompt "a red paper kite in a blue sky" --width 512 --height 512 `
+  --steps 20 --seed 42 --cancel-after-ms 7000
+& $exe --mode ffi --backend cuda0 --model $model `
+  --output "$root\tmp\dms021-owner-cuda-cancel-ffi.ppm" `
+  --prompt "a red paper kite in a blue sky" --width 512 --height 512 `
+  --steps 20 --seed 42 --cancel-after-ms 3000
+```
+
+**What to observe**: Open each retained image and confirm visible, nonblank content.
+The FFI preview PNGs are conversions of the original PPMs. For reruns, generation
+should return exit 0, print two `image-content validation passed` messages and
+`crash probe: parent survived`; cancellation should return nonzero, with explicit
+cancellation/failure messages. In another terminal, `nvidia-smi -l 1` should show
+GPU activity during inference. Inspect CLI auto-fit logs for CUDA0 computation
+and parameter placement; host-resident weights are allowed and must be recorded.
+
+**Pass criteria**: Both CUDA paths generate visible 512x512 images, worker-kill
+probes leave the supervisor alive, cancellation is reported as failure, and GPU
+activity is observed. No fully GPU-resident or general 4 GB support claim follows.
+
+**Fail indicators**: Blank images, DLL-load errors, missing CUDA device, OOM,
+unreported CPU computation, or cancellation reported as success. GPU sampling is
+device-wide and may miss short peaks; do not treat it as exact process VRAM usage.
+
 ---
 
 *Add new sections below this line as features land. Group by feature area (e.g. CLI, API, UI, integrations).*

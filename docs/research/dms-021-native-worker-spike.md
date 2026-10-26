@@ -8,7 +8,9 @@ dimensions, and exit status were checked previously, but image content was not; 
 earlier successful-generation claim is withdrawn. With batched CFG explicitly disabled,
 both worker paths now generate nonblank images on Metal, with pixel checks and visual
 inspection. The worker-kill probe passed.
-Windows/Linux manual verification and an MLX assessment remain outstanding.
+Windows CPU and RTX A1000 CUDA runs have now passed agent verification on the
+current native device; owner review of the Windows outputs remains pending.
+Linux manual verification and an MLX assessment remain outstanding.
 DMS-021 stays open.
 
 ## Test setup
@@ -139,12 +141,77 @@ that worker and supervisor now reject the image with exit code 1.
 
 ## Outstanding acceptance evidence
 
-- Build and run the harness on Windows and Linux with CPU or Vulkan, as required by
-  DMS-021, through human manual verification on those devices. Agents test only on the
+- Obtain owner review of the Windows outputs below and build/run the harness on
+  Linux with CPU or Vulkan. Agents test only on the
   current native device, without containers or VMs. The reproducible steps are in
   [`../../spikes/dms-021/README.md`](../../spikes/dms-021/README.md).
 - Decide whether a meaningful MLX comparison is required after establishing the
   performance threshold for “acceptable.”
+
+## Windows CPU and RTX A1000 CUDA verification (2026-10-26)
+
+These runs were executed by the agent on the current native Windows device, without
+containers, VMs, or remote test environments. They are not yet owner-accepted manual
+verification. The owner reviewed and accepted the checkpoint license before download;
+the checkpoint SHA-256 matches the test setup above.
+
+| Item | Value |
+|---|---|
+| OS / CPU / memory | Windows 11 Enterprise x64, build 26200; Intel Core i7-12800H; 68,374,552,576 bytes reported physical memory |
+| GPU / driver | NVIDIA RTX A1000 Laptop GPU, 4,096 MiB reported by nvidia-smi; driver 610.60; compute capability 8.6 |
+| Toolchain | Rust 1.97.1; CMake 3.27.7; MSVC 19.44.35222; CUDA 12.6.68 |
+| CUDA configuration | Release, Ninja, `SD_CUDA=ON`, `SD_METAL=OFF`, `SD_WEBP=OFF`, `SD_WEBM=OFF`, `CMAKE_CUDA_ARCHITECTURES=86` |
+| Runtime / workload | Same pinned revision, SD 1.5 hash, prompt, 512x512 dimensions, 20 steps, seed 42, and batched CFG off as the Mac comparison |
+
+Both CPU and CUDA builds produced the native CLI and FFI bridge; the same Rust
+release workers drove each build. All 11 harness tests passed on Windows.
+
+| Backend / path | Per-image wall times | Supervisor total |
+|---|---|---|
+| CPU / CLI | 204.128 s, 201.943 s | 406.109 s |
+| CPU / FFI | 283.690 s, 282.157 s | 566.137 s |
+| CUDA / CLI | 12.303 s, 11.265 s | 23.606 s |
+| CUDA / FFI | 11.124 s, 9.172 s | 20.970 s |
+
+Each trial generated two outputs and passed the controlled worker-kill probe.
+All outputs passed the harness's dimensions/nonuniform-content guard. The agent
+visually inspected the first CPU output from each path and all four CUDA outputs;
+they show a red-and-white kite-like subject, not a blank frame. This is not a
+prompt-adherence or release-quality assessment.
+
+CUDA CLI logs explicitly place diffusion, text encoding, and VAE computation on
+CUDA0 while auto-fit selects `diffusion=cpu,te=cpu,vae=cpu` parameter storage.
+This is GPU computation with host-resident weights streamed as needed, not fully
+GPU-resident inference or a CPU-compute fallback. The FFI bridge does not expose
+the same placement logs; its CUDA request and GPU activity were verified, but its
+exact parameter placement was not independently logged. GPU-wide nvidia-smi samples
+approximately one second apart observed peaks of 2,367 MiB for CLI and 2,489 MiB
+for FFI, with utilization reaching 100% in both. These are sampled device-wide
+observations, not exact per-process peaks or a general 4 GB fit guarantee.
+
+CLI cancellation at 7,000 ms returned supervisor exit 1 in 7.269 s on CUDA;
+FFI requested cancellation at 3,000 ms and returned exit 1 in 3.715 s. Both
+cancelled during generation and propagated failure without crashing the supervisor.
+CPU cancellation also passed (7.237 s CLI, 17.323 s FFI). No real OOM was induced.
+The runs were sequential and uncontrolled, with no cache reset; timings demonstrate
+feasibility, not a rigorous performance ranking.
+
+Artifacts remain in this worktree's ignored `tmp\` directory:
+
+- CPU build: `dms021-build-windows\bin\Release`; CUDA build:
+  `dms021-build-windows-cuda-msvc\bin`.
+- CPU images: `dms021-windows-cli{,-2}.png`, `dms021-windows-ffi{,-2}.ppm`.
+- CUDA images: `dms021-windows-cuda-cli{,-2}.png`,
+  `dms021-windows-cuda-ffi{,-2}.ppm`; FFI PNG previews use `-preview.png`.
+- CUDA evidence: `dms021-windows-cuda-*-stdout.log`, corresponding stderr logs
+  and `*-gpu.csv` samples, plus `dms021-windows-cuda-results.json`.
+- Reproduction helper: `dms021-run-cuda.ps1`; build log:
+  `dms021-cuda-msvc-build.log`. This helper is a local test artifact, not product code.
+
+An initial attempt to select MSVC 14.37 failed because that installed directory
+contained no compiler/libraries. Explicitly selecting `cl` with the complete
+MSVC 14.44 environment built successfully with CUDA 12.6; no unsupported-compiler
+override or runtime-source patch was used.
 
 ## Retained local artifacts
 

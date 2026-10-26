@@ -6,6 +6,24 @@
 
 ---
 
+## 2026-10-26 — DMS-021 Windows CPU and RTX A1000 CUDA evidence
+
+**What changed**: Built and ran the pinned disposable spike on native Windows 11
+Enterprise using CPU, then a separate CUDA 12.6/MSVC build targeting the RTX A1000
+Laptop GPU (4 GB, compute capability 8.6). Both CLI and FFI paths generated two
+nonblank images, survived controlled worker kills, and propagated cancellation.
+All 11 harness tests passed. Recorded timings, CUDA logs, and sampled GPU-wide
+memory peaks (2,367 MiB CLI, 2,489 MiB FFI); CUDA CLI uses GPU computation with
+host-resident weights, not fully GPU-resident inference. No product/runtime code
+changed; artifacts stay in the worktree's ignored `tmp/`.
+
+**Why**: CPU checks establish Windows portability but do not validate the documented
+NVIDIA target. The CUDA runs provide device-specific feasibility evidence without
+claiming broader model/hardware support or a controlled performance ranking.
+
+**What's next**: Owner review of Windows outputs, Linux manual verification, and
+the MLX assessment. DMS-021 remains open; no implementation stack was selected.
+
 ## 2026-10-26 — DMS-021 native worker spike (partial)
 
 **What changed**: Added a disposable Rust supervisor with CLI and C-ABI/FFI worker paths, built against pinned stable-diffusion.cpp. On the macOS 26.6.2 Apple M3 Max/48 GB Metal baseline, both paths wrote 512×512 files, survived a controlled worker kill, and exercised cancellation. Owner manual testing exposed uniform white output, invalidating the earlier successful-generation claim. Diagnosed the pinned runtime's Metal batched-CFG/GROUP_NORM defect (upstream #2149); explicitly disabled batched CFG in both paths without falling back to CPU. Added shared PNG/PPM output decoding, dimension and uniform-color checks, and six regression tests (11 spike tests total). Corrected full-Metal outputs passed pixel and visual inspection; cancellation and crash handling still work. Recorded corrected measurements separately from failed-run timings.

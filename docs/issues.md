@@ -66,13 +66,25 @@ Tickets use the prefix `DMS-NNN`, numbered sequentially (e.g. `DMS-001`, `DMS-00
 
 **Acceptance criteria**:
 - [x] On macOS Apple Silicon (Metal), run stable-diffusion.cpp in a separate worker process driven by a minimal parent process, and generate one image for one candidate architecture. (Original blank-output claim withdrawn; disabling batched CFG fixes the pinned runtime's Metal defect. Both worker paths now produce pixel-checked, visually inspected nonblank SD 1.5 output on the DMS-003 baseline; owner accepted corrected results.)
-- [ ] Build and run the spike on Windows and Linux as well (a CPU or Vulkan backend is enough) to surface platform-specific assumptions early.
+- [ ] Build and run the spike on Windows and Linux as well (a CPU or Vulkan backend is enough) to surface platform-specific assumptions early. (Windows CPU and RTX A1000 CUDA CLI/FFI generation, crash probes, and cancellation passed native-device agent verification; Windows owner review and Linux runs remain pending. CUDA memory/placement evidence is in the research report.)
 - [x] Demonstrate that a worker crash or OOM is reported to the parent without terminating it. (Controlled SIGKILL probe; no real OOM induced.)
 - [x] Compare driving the sd.cpp CLI/server against linking it as a library via FFI inside the worker (vision §12, Q1): progress callbacks, resident models, cancellation, build/packaging cost. (CLI and FFI results recorded in `docs/research/dms-021-native-worker-spike.md`.)
 - [ ] Assess whether an MLX path is needed for acceptable Apple Silicon performance compared with sd.cpp Metal (vision §12, Q6).
 - [x] Record findings, measurements, and hardware as input to DMS-005. (See `docs/research/dms-021-native-worker-spike.md`.)
 
 **Dependencies**: DMS-003. Spike code is disposable and stays out of product source unless DMS-005 adopts it under the DMS-022 test gate.
+
+**Windows manual test evidence and owner review (2026-10-26)**:
+
+- **Environment**: Native Windows 11 Enterprise x64, Intel Core i7-12800H, NVIDIA RTX A1000 Laptop GPU (4 GB), driver 610.60, CUDA 12.6.68. Both CPU and CUDA builds use the pinned runtime and verified SD 1.5 checkpoint from the [research report](research/dms-021-native-worker-spike.md#windows-cpu-and-rtx-a1000-cuda-verification-2026-10-26).
+- **Paths compared**: CLI launches `sd-cli.exe` in a subprocess and reloads the model per image; FFI loads `dms-sdcpp-bridge.dll` inside the isolated worker and reuses its model context. Neither selects the product integration yet.
+- **Executed by the agent**: Both paths generated two 512x512 images with 20 steps, seed 42, prompt "a red paper kite in a blue sky", and batched CFG off. All outputs passed dimension/nonuniform-content checks; all four CUDA outputs were visually inspected by the agent. Both paths passed worker-kill and cancellation checks; all 11 harness tests passed. No real OOM was induced.
+- **CUDA measurements**: CLI 12.303 s / 11.265 s per image; FFI 11.124 s / 9.172 s. Sampled device-wide peak VRAM was 2,367 MiB / 2,489 MiB respectively. CLI logs confirm CUDA computation with host-resident weights; the FFI path showed GPU activity but did not independently log parameter placement. These are feasibility observations, not a controlled benchmark or fully GPU-resident support claim.
+- **Test command(s)**: Follow [Windows RTX A1000 CUDA output review and rerun](manual-testing.md#windows-rtx-a1000-cuda-output-review-and-rerun) for exact PowerShell commands, including generation, crash probes, cancellation, and GPU observation. Run from this worktree's repository root, not the main checkout.
+- **Artifacts to review**: Open `tmp\dms021-windows-cuda-cli.png`, `tmp\dms021-windows-cuda-cli-2.png`, `tmp\dms021-windows-cuda-ffi-preview.png`, and `tmp\dms021-windows-cuda-ffi-2-preview.png`. Original FFI images are PPMs; previews are PNG conversions. CUDA stdout/stderr logs, `*-gpu.csv` samples, and `dms021-windows-cuda-results.json` remain in this worktree's ignored `tmp\`.
+- **Pass criteria / what to observe**: Visible nonblank image content; two `image-content validation passed` messages and `worker completed` per generation command; `crash probe: parent survived`; explicit cancellation/failure with nonzero exit; CUDA device activity during inference. Host-resident weights are acceptable when documented.
+- **Fail indicators**: Blank/corrupt output, missing CUDA device or DLL, OOM, unreported CPU computation, supervisor crash, or cancellation reported as success.
+- **Acceptance still pending**: Owner confirmation of Windows image review/manual verification, Linux build-and-run evidence, and the MLX assessment. Keep DMS-021 open; do not treat the agent's visual inspection as owner acceptance.
 
 #### DMS-005 · P1 · OPEN · Engineering foundation
 **Select the implementation stack, desktop shell, and worker integration**
