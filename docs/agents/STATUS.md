@@ -47,7 +47,7 @@ The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.
 
 | Date | Ticket | Summary | Commit |
 |------|--------|---------|--------|
-| 2026-10-26 | DMS-003 | Confirmed initial hardware test matrix (ADR-004) | pending |
+| 2026-10-26 | DMS-003 | Confirmed initial hardware test matrix (ADR-004) | fdde16e |
 | 2026-10-26 | DMS-002 | Approved independent implementation with zig-ai as inspiration/reference (ADR-003) | bec949d |
 | 2026-10-25 | DMS-001 | Approved first-release image workflow, candidate families, and deferred LoRA application | 4c6bdc1 |
 | 2026-10-25 | — | ai-sdlc-bootstrap scaffold | 2b81343 |
