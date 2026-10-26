@@ -1,6 +1,6 @@
 # DM Studio — Current Status & Backlog
 
-> Updated: 2026-10-25
+> Updated: 2026-10-26
 > For the full feature history see [`docs/CHANGELOG.md`](../CHANGELOG.md).
 > For per-ticket detail see [`docs/issues.md`](../issues.md).
 > For the full phase breakdown see [`docs/requirements.md`](../requirements.md).
@@ -32,13 +32,15 @@ Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the
 
 **DMS-001 complete (4c6bdc1).** Owner approved the first user/workflow/exclusions, selected SD 1.5, SDXL, and FLUX.1 as candidate families subject to validation, and deferred LoRA application to DMS-020. Full approved boundary: vision §5.5. Do not reopen these product choices without new owner direction.
 
-1. **DMS-002** — Evaluate zig-ai reuse, collaboration, and build-from-scratch options.
-2. **DMS-003** — Confirm the initial supported platform and hardware matrix.
-3. **DMS-004** — Reconcile success thresholds after DMS-003.
+**DMS-002 complete (uncommitted).** Owner chose independent implementation with zig-ai as inspiration/reference where useful ([ADR-003](../decisions/0003-independent-implementation-zig-ai-reference.md)). No implementation stack or UI framework was selected.
 
-Once DMS-003 is confirmed, the DMS-021 worker spike can run in parallel with DMS-002; DMS-005 depends on both.
+1. **DMS-003** — Confirm the initial supported platform and hardware matrix.
+2. **DMS-004** — Reconcile success thresholds after DMS-003.
+3. **DMS-021** — Validate the native worker spike after DMS-003.
 
-The remaining ticket sequence is proposed from draft vision v0.4. DMS-001 approves product scope only; ADR-002 approves platform-agnostic design with macOS on Apple Silicon first. Other product/architecture decisions remain open. Tauri is not selected. Update this list when work starts or decisions change.
+Once DMS-003 is confirmed, DMS-004 and DMS-021 can proceed independently; DMS-005 requires the platform matrix and worker-spike evidence as well as completed DMS-001 and DMS-002.
+
+The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.md`](../research/dms-002-zig-ai-evaluation.md). The remaining ticket sequence is proposed from draft vision v0.4. DMS-001 approves product scope; ADR-002 approves platform-agnostic design with macOS on Apple Silicon first; ADR-003 approves independent implementation with zig-ai as a reference. Other product/architecture decisions remain open. Tauri is not selected.
 
 ---
 
@@ -46,6 +48,7 @@ The remaining ticket sequence is proposed from draft vision v0.4. DMS-001 approv
 
 | Date | Ticket | Summary | Commit |
 |------|--------|---------|--------|
+| 2026-10-26 | DMS-002 | Approved independent implementation with zig-ai as inspiration/reference (ADR-003) | pending |
 | 2026-10-25 | DMS-001 | Approved first-release image workflow, candidate families, and deferred LoRA application | 4c6bdc1 |
 | 2026-10-25 | — | ai-sdlc-bootstrap scaffold | 2b81343 |
 

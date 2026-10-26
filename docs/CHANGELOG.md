@@ -6,6 +6,30 @@
 
 ---
 
+## 2026-10-26 — DMS-002 independent implementation decision
+
+**What changed**: Recorded the owner's decision in ADR-003: implement DM Studio independently, taking inspiration/references from zig-ai where useful. Added the owner's trial observations to the research memo, distinguishing the reported model-load failure from an unverified cause. Closed DMS-002 and aligned the vision, requirements, decision index, and agent context.
+
+**Why**: Preserve the owner's chosen direction and useful interface feedback without treating one failed model workflow as proof of general unreliability.
+
+**What was rejected**: Adopting/forking zig-ai as the application base or making upstream collaboration a prerequisite. References remain welcome; code or asset copying is not authorized by this decision.
+
+**What's next**: DMS-003 confirms the initial supported platform and hardware matrix. DMS-021 and DMS-005 still determine feasibility and implementation choices.
+
+---
+
+## 2026-10-25 — DMS-002 zig-ai evaluation
+
+**What changed**: Added a source-linked evaluation of zig-ai's capabilities, licensing, recent activity, platform claims, model discovery, and runtime integration; compared upstream contribution, reuse/fork, and independent implementation paths. The ticket's research criteria are complete, but DMS-002 remains open pending the owner's decision.
+
+**Why**: Establish evidence and tradeoffs before DMS-005 selects an implementation stack and worker integration.
+
+**What was rejected**: Reusing or forking zig-ai by default. The repository does not declare a license, its filename-based GGUF discovery does not meet the proposed resolver boundary, and its in-process backend design differs from the proposed worker isolation.
+
+**What's next**: The owner reviews the recommendation and decides whether to implement independently, approach the maintainer about collaboration, or defer the strategy. No architecture decision was recorded.
+
+---
+
 ## 2026-10-25 — DMS-001 first-release product boundary
 
 **What changed**: Recorded the owner's approval of the first user, image workflow, and exclusions in vision §5.5 and the requirements. Selected SD 1.5, SDXL, and FLUX.1 as initial candidate families, subject to runtime and hardware validation. Deferred LoRA application to DMS-020; supported detection should identify LoRA inputs without loading them as standalone models. Updated agent context and closed DMS-001 after owner review in commit `4c6bdc1`. Clarified recipes and proposed shared multi-family services in vision §7–8 without selecting an implementation structure.

@@ -50,17 +50,6 @@ Tickets use the prefix `DMS-NNN`, numbered sequentially (e.g. `DMS-001`, `DMS-00
 
 ### Phase 1 — Decisions and feasibility
 
-#### DMS-002 · P1 · OPEN · Architecture research
-**Evaluate zig-ai reuse, collaboration, and build-from-scratch options**
-
-**Acceptance criteria**:
-- [ ] Compare zig-ai's current capabilities, license, maintenance/activity, platform fit, model-resolution approach, and runtime integration with the approved product boundary.
-- [ ] Evaluate contribution, reuse, fork, and independent implementation paths, including practical technical and maintenance tradeoffs.
-- [ ] Recommend a path and document evidence, unknowns, and architecture implications for DMS-005.
-- [ ] Record the owner's decision and any material architectural commitment in an ADR; update the vision if needed.
-
-**Dependencies**: DMS-001. This is a bounded research ticket; it does not itself select a UI framework or implementation stack.
-
 #### DMS-003 · P1 · OPEN · Platform decisions
 **Confirm the initial supported platform and hardware matrix**
 
@@ -452,6 +441,7 @@ Tickets use the prefix `DMS-NNN`, numbered sequentially (e.g. `DMS-001`, `DMS-00
 
 | Date | Ticket | Title | Commit |
 |------|--------|-------|--------|
+| 2026-10-26 | DMS-002 · DONE | Evaluated zig-ai; owner chose independent implementation with zig-ai as inspiration/reference. [Research](research/dms-002-zig-ai-evaluation.md); [ADR-003](decisions/0003-independent-implementation-zig-ai-reference.md). Stack selection remains DMS-005. | pending |
 | 2026-10-25 | DMS-001 · DONE | Confirm first-release product boundary: SD 1.5, SDXL, FLUX.1 candidates; LoRA application deferred. Approved boundary: vision §5.5. | 4c6bdc1 |
 | 2026-10-25 | — | ai-sdlc-bootstrap scaffold | 2b81343 |
 
