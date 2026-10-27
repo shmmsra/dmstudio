@@ -42,6 +42,30 @@ panel, resizing, and clean window close on 2026-10-27.
 inference CMake builds in a fresh ignored directory when next rebuilding after
 the spike source move.
 
+## 2026-10-27 — DMS-007 versioned recipe format (manual verification pending)
+
+**What changed**: Chose strict YAML schema v1 and recorded the decision in
+ADR-009. Added typed recipe parsing and validation to the standalone resolver,
+including immutable revisions, resolver/runtime compatibility, Hugging Face
+source references, declarative detection rules, parameter/runtime-flag
+allowlists, provenance/license/deprecation metadata, and stable-versus-
+experimental validation requirements. Added experimental SD 1.5, SDXL, and
+FLUX.1 fixtures using only the DMS-006 prototype signatures; unknown sources,
+runtime versions, and generation defaults remain explicit.
+
+**Why**: DMS-009 and later recipe consumers need a versioned contract that is
+reviewable, independently testable, and cannot carry executable instructions or
+invent unsupported model settings.
+
+**What was rejected**: TOML, permissive unknown fields, arbitrary URLs or
+commands, regex/script detection, and treating a stable label or local recipe as
+trusted proof. Recipe index signatures, downloads/rollback, model detection,
+and measured generation defaults remain outside DMS-007.
+
+**Verification**: Recipe fixture and invalid-input tests pass; the owner ran the
+documented recipe test and Clippy commands successfully on native macOS.
+Commit approval is pending.
+
 ## 2026-10-27 — DMS-006 resolver contract and prototype
 
 **What changed**: Added a standalone Rust resolver crate with a versioned

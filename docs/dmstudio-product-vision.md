@@ -415,59 +415,11 @@ A recipe is a versioned, machine-readable instruction sheet for a supported arch
 
 The initial distribution can be a signed static index served from the project's release hosting. This avoids requiring a centralized recipe service while leaving room for mirrors. Define ownership, review expectations, deprecation policy, and vulnerability reporting for the recipe repository before inviting broad contributions.
 
-```yaml
-id: z-image-turbo
-display_name: Z-Image Turbo
-family: z-image
-modality: text-to-image
-license_hint: apache-2.0
-sdcpp_min_version: "master-2025-12-01"
-
-detect:
-  any_tensor_prefix: ["<fingerprint tensors here>"]
-  hidden_size: 3840            # example shape check
-
-components:
-  diffusion_model:
-    required: true
-    formats: [gguf, safetensors]
-  text_encoder:
-    role: llm
-    required: true
-    accepts:
-      - family: qwen3-4b
-        sources:
-          - hf: <repo>/<file-q8_0.gguf>
-          - hf: <repo>/<file-bf16.safetensors>
-  vae:
-    required: true
-    accepts:
-      - family: flux-vae
-        sources:
-          - hf: <repo>/<ae.safetensors>
-
-defaults:
-  sampler: euler
-  steps: 8
-  cfg_scale: 1.0
-  resolutions: [[1024,1024],[1152,896],[896,1152],[1216,832],[832,1216]]
-
-sdcpp_args:
-  - "--diffusion-fa"
-
-memory_model:
-  # coefficients for peak VRAM estimate per quant
-  base_mb: { q4_k: 0, q8_0: 0, bf16: 0 }
-  per_megapixel_mb: 0
-  offload_options: ["--offload-to-cpu", "--vae-tiling"]
-
-validation:
-  reference_prompt: "a red fox in snow, photo"
-  seed: 42
-  reference_image: refs/z-image-turbo-42.png
-```
-
-*Values shown are placeholders; fill per architecture from sd.cpp docs and measurements.*
+The concrete v1 schema, versioning policy, trust boundary, and allowlists are
+defined in the [DMS-007 recipe format specification](recipe-format.md) and
+[ADR-009](decisions/0009-versioned-data-only-recipe-format.md). Initial SD 1.5,
+SDXL, and FLUX.1 fixtures are explicitly experimental and contain no invented
+sources, runtime versions, or generation defaults.
 
 Video recipes add `frames: {min, max, step}`, `fps`, and resolution multiples.
 
@@ -543,7 +495,9 @@ Do not start a broad catalog launch until detection, abstention, and fit claims 
 ## 12. Open questions
 
 1. Link sd.cpp as a library via FFI inside the worker, or drive its server/CLI? (Library gives progress callbacks and resident models; CLI is simpler to start.)
-2. Recipe format: YAML vs TOML; how to version recipes vs app.
+2. **Resolved in DMS-007/ADR-009:** use strict YAML recipe schema major version
+   1, immutable recipe revisions, and explicit resolver/runtime compatibility.
+   See the [recipe format specification](recipe-format.md).
 3. **Resolved in DMS-006 (initial prototype):** use explicit hand-written
    tensor-name/shape rules instead of a hashed signature table so every match
    has inspectable evidence; revisit if corpus growth makes the rules difficult

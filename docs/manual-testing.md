@@ -139,6 +139,30 @@ window close on the same date. Other-platform verification remains pending
 until supplied; this migration adds no runtime support claim. The native
 inference runtime was not rebuilt and image generation was not rerun.
 
+## DMS-007 recipe schema and fixtures
+
+**Test command(s)**:
+```bash
+cargo test -p dmstudio-resolver --test recipe --locked
+cargo clippy -p dmstudio-resolver --all-targets --locked -- -D warnings
+```
+
+**Setup**: Install the pinned Rust toolchain from `rust-toolchain.toml`. No
+model weights, source credentials, or desktop runtime are required.
+
+**What to observe**: Each initial candidate recipe parses as `experimental`.
+Unsupported schema versions, arbitrary source URLs, traversal paths, unknown
+detection predicates, unlisted runtime flags, invalid parameter bounds,
+duplicate flags, incompatible resolver ranges, and stable recipes without
+complete validation or an exact runtime version must be rejected.
+
+**Pass criteria**: Both commands exit 0. SD 1.5, SDXL, and FLUX.1 fixtures pass
+without claiming runtime versions, external sources, or generation defaults;
+invalid recipe cases fail validation. No recipe content is executed or fetched.
+
+**Fail indicators**: A fixture is rejected, unsafe or unknown data is accepted,
+an unverified default is exposed as usable, or either command fails.
+
 ## DMS-006 standalone resolver prototype
 
 **Test command(s)**:

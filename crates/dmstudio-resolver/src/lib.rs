@@ -1,6 +1,16 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod recipe;
+
+pub use recipe::{
+    parse_recipe, AllowedCategory, CategoricalParameter, Deprecation, DetectionPredicate,
+    DetectionRule, DetectionSpec, GenerationDefaults, GenerationProfile, GenerationStatus,
+    NumericParameter, NumericRange, ParameterConstraints, Provenance, Recipe, RecipeError,
+    RecipeStatus, Runtime, RuntimeCompatibility, RuntimeFlag, SourceReference, ValidationEvidence,
+    VersionRange,
+};
+
 pub const RESOLVER_API_VERSION: &str = "1.0";
 const MAX_HEADER_BYTES: usize = 16 * 1024 * 1024;
 

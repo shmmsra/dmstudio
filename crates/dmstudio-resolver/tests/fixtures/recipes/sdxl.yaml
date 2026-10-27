@@ -1,0 +1,43 @@
+schema_version: 1
+id: stable-diffusion-xl
+revision: 1
+display_name: Stable Diffusion XL
+status: experimental
+architecture: stable-diffusion-xl
+resolver_compatibility:
+  min: 0.1.0
+  max: 0.1.0
+runtime_compatibility:
+  runtime: stable-diffusion-cpp
+  versions: []
+sources: []
+provenance:
+  basis: DMS-006 prototype signatures; synthetic-fixture validated only
+  references: []
+license_hint: null
+deprecation: null
+detection:
+  minimum_matches: 2
+  rules:
+    - id: sdxl-cross-attention-key-v1
+      all:
+        - kind: tensor_name_suffix
+          value: .attn2.to_k.weight
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 2048
+    - id: sdxl-cross-attention-value-v1
+      all:
+        - kind: tensor_name_suffix
+          value: .attn2.to_v.weight
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 2048
+parameters:
+  numeric: {}
+  categorical: {}
+generation:
+  status: unknown
+  defaults: null
+runtime_flags: []
+validation: null

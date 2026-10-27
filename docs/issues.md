@@ -154,16 +154,16 @@ is necessary or adopting it on performance grounds.
 
 ### Phase 2 — Resolver, hardware, and UI foundation
 
-#### DMS-007 · P1 · OPEN · Recipe contract
+#### DMS-007 · P1 · IN PROGRESS (2026-10-27; owner manual verification passed) · Recipe contract
 **Specify and validate the versioned, data-only recipe format**
 
 **Acceptance criteria**:
-- [ ] Choose the recipe serialization format (YAML vs TOML; vision §12, Q2) and record it in an ADR.
-- [ ] Define the recipe schema and compatibility rules for resolver and runtime versions, including immutable recipe revisions.
-- [ ] Validate source references, detection rules, parameters, and runtime flags against explicit allowlists; recipes cannot execute code or arbitrary commands.
-- [ ] Add schema and fixture-validation tests, with a clear distinction between experimental and stable recipes.
-- [ ] Document provenance, license hints, deprecation, and local untrusted-recipe behavior.
-- [ ] Add sample recipes for the initial candidate architectures using measured/verified values or clearly marked unknowns—no placeholder values presented as usable settings.
+- [x] Choose strict YAML schema v1 and record it in [ADR-009](decisions/0009-versioned-data-only-recipe-format.md); document resolver/runtime compatibility and immutable revisions in the [recipe specification](recipe-format.md).
+- [x] Define typed schema validation, including compatibility rules and immutable positive recipe revisions.
+- [x] Validate Hugging Face source references, declarative detection rules, parameter bounds, and runtime flags against allowlists; reject executable or unknown fields.
+- [x] Add schema and fixture-validation tests, with stable recipes requiring complete validation and experimental recipes clearly distinguished.
+- [x] Document provenance, license hints, deprecation, and untrusted local-recipe handling in the [recipe specification](recipe-format.md).
+- [x] Add experimental SD 1.5, SDXL, and FLUX.1 sample recipes using DMS-006 signatures; unknown sources/runtime versions/defaults are explicit, not placeholders.
 
 **Dependencies**: DMS-006 and DMS-022.
 

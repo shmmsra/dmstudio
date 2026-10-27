@@ -67,6 +67,7 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0006](0006-react-vite-frontend-foundation.md) | React, Vite, and Vitest frontend foundation | Accepted |
 | [0007](0007-native-cpp-toolchain-baseline.md) | Native C++ toolchain baselines | Accepted |
 | [0008](0008-repository-layout-and-naming.md) | Purpose-based repository layout and naming | Accepted |
+| [0009](0009-versioned-data-only-recipe-format.md) | Versioned data-only recipe format | Accepted |
 
 *Add new rows as ADRs accumulate.*
 

@@ -1,0 +1,41 @@
+schema_version: 1
+id: flux-1
+revision: 1
+display_name: FLUX.1
+status: experimental
+architecture: flux.1
+resolver_compatibility:
+  min: 0.1.0
+  max: 0.1.0
+runtime_compatibility:
+  runtime: stable-diffusion-cpp
+  versions: []
+sources: []
+provenance:
+  basis: DMS-006 prototype signatures; synthetic-fixture validated only
+  references: []
+license_hint: null
+deprecation: null
+detection:
+  minimum_matches: 2
+  rules:
+    - id: flux-img-in-v1
+      all:
+        - kind: tensor_name_exact
+          value: img_in.weight
+    - id: flux-double-block-qkv-v1
+      all:
+        - kind: tensor_name_exact
+          value: double_blocks.0.img_attn.qkv.weight
+    - id: flux-single-block-linear-v1
+      all:
+        - kind: tensor_name_exact
+          value: single_blocks.0.linear1.weight
+parameters:
+  numeric: {}
+  categorical: {}
+generation:
+  status: unknown
+  defaults: null
+runtime_flags: []
+validation: null

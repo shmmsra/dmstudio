@@ -1,0 +1,547 @@
+use crate::Architecture;
+use semver::Version;
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::fmt;
+
+const RECIPE_SCHEMA_VERSION: u32 = 1;
+const VALID_RESOLVER_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Recipe {
+    pub schema_version: u32,
+    pub id: String,
+    pub revision: u64,
+    pub display_name: String,
+    pub status: RecipeStatus,
+    pub architecture: Architecture,
+    pub resolver_compatibility: VersionRange,
+    pub runtime_compatibility: RuntimeCompatibility,
+    pub sources: Vec<SourceReference>,
+    pub provenance: Provenance,
+    pub license_hint: Option<String>,
+    pub deprecation: Option<Deprecation>,
+    pub detection: DetectionSpec,
+    pub parameters: ParameterConstraints,
+    pub generation: GenerationProfile,
+    pub runtime_flags: Vec<RuntimeFlag>,
+    pub validation: Option<ValidationEvidence>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RecipeStatus {
+    Experimental,
+    Stable,
+    Deprecated,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VersionRange {
+    pub min: String,
+    pub max: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeCompatibility {
+    pub runtime: Runtime,
+    pub versions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Runtime {
+    StableDiffusionCpp,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SourceReference {
+    HuggingFace {
+        repo_id: String,
+        file: String,
+        sha256: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Provenance {
+    pub basis: String,
+    pub references: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Deprecation {
+    pub reason: String,
+    pub replacement: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DetectionSpec {
+    pub minimum_matches: usize,
+    pub rules: Vec<DetectionRule>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DetectionRule {
+    pub id: String,
+    pub all: Vec<DetectionPredicate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DetectionPredicate {
+    TensorNameExact { value: String },
+    TensorNamePrefix { value: String },
+    TensorNameSuffix { value: String },
+    ShapeDimensionEquals { axis: usize, value: u64 },
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ParameterConstraints {
+    pub numeric: BTreeMap<NumericParameter, NumericRange>,
+    pub categorical: BTreeMap<CategoricalParameter, Vec<AllowedCategory>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NumericParameter {
+    Steps,
+    CfgScale,
+    Width,
+    Height,
+    FlowShift,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NumericRange {
+    pub minimum: Option<f64>,
+    pub maximum: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CategoricalParameter {
+    Sampler,
+    Scheduler,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AllowedCategory {
+    Euler,
+    EulerA,
+    Heun,
+    Dpmpp2m,
+    Normal,
+    Karras,
+    Exponential,
+    SgmUniform,
+}
+
+impl AllowedCategory {
+    fn matches_parameter(self, parameter: CategoricalParameter) -> bool {
+        match parameter {
+            CategoricalParameter::Sampler => matches!(
+                self,
+                Self::Euler | Self::EulerA | Self::Heun | Self::Dpmpp2m
+            ),
+            CategoricalParameter::Scheduler => {
+                matches!(
+                    self,
+                    Self::Normal | Self::Karras | Self::Exponential | Self::SgmUniform
+                )
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GenerationProfile {
+    pub status: GenerationStatus,
+    pub defaults: Option<GenerationDefaults>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GenerationStatus {
+    Unknown,
+    Verified,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GenerationDefaults {
+    pub sampler: Option<AllowedCategory>,
+    pub scheduler: Option<AllowedCategory>,
+    pub steps: Option<u32>,
+    pub cfg_scale: Option<f64>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub flow_shift: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+pub enum RuntimeFlag {
+    #[serde(rename = "--diffusion-fa")]
+    DiffusionFlashAttention,
+    #[serde(rename = "--offload-to-cpu")]
+    OffloadToCpu,
+    #[serde(rename = "--vae-tiling")]
+    VaeTiling,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ValidationEvidence {
+    pub schema: bool,
+    pub detection: bool,
+    pub dependencies: bool,
+    pub runtime_compatibility: bool,
+    pub reference_generation: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecipeError(String);
+
+impl fmt::Display for RecipeError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for RecipeError {}
+
+pub fn parse_recipe(yaml: &str) -> Result<Recipe, RecipeError> {
+    let recipe: Recipe = yaml_serde::from_str(yaml)
+        .map_err(|error| RecipeError(format!("invalid recipe YAML: {error}")))?;
+    validate(&recipe)?;
+    Ok(recipe)
+}
+
+fn validate(recipe: &Recipe) -> Result<(), RecipeError> {
+    if recipe.schema_version != RECIPE_SCHEMA_VERSION {
+        return invalid("unsupported recipe schema version");
+    }
+    if !is_slug(&recipe.id) || recipe.display_name.trim().is_empty() {
+        return invalid("recipe id or display name is invalid");
+    }
+    if recipe.revision == 0 {
+        return invalid("recipe revision must be a positive immutable revision");
+    }
+    validate_version_range(&recipe.resolver_compatibility)?;
+    let current_version = Version::parse(VALID_RESOLVER_VERSION)
+        .expect("Cargo package version must be valid semantic versioning");
+    let minimum = Version::parse(&recipe.resolver_compatibility.min)
+        .map_err(|_| RecipeError("resolver minimum version is invalid".into()))?;
+    let maximum = recipe
+        .resolver_compatibility
+        .max
+        .as_deref()
+        .map(Version::parse)
+        .transpose()
+        .map_err(|_| RecipeError("resolver maximum version is invalid".into()))?;
+    if current_version < minimum || maximum.is_some_and(|max| current_version > max) {
+        return invalid("recipe is incompatible with this resolver version");
+    }
+
+    if recipe.runtime_compatibility.versions.iter().any(|version| {
+        version.is_empty()
+            || !version.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b'+')
+            })
+    }) {
+        return invalid("runtime compatibility contains an invalid version identifier");
+    }
+    if !is_unique(
+        recipe
+            .runtime_compatibility
+            .versions
+            .iter()
+            .map(String::as_str),
+    ) {
+        return invalid("runtime compatibility versions must be unique");
+    }
+    validate_sources(&recipe.sources)?;
+    if recipe.provenance.basis.trim().is_empty()
+        || recipe
+            .provenance
+            .references
+            .iter()
+            .any(|reference| reference.trim().is_empty())
+    {
+        return invalid("recipe provenance must contain non-empty evidence");
+    }
+    if recipe
+        .license_hint
+        .as_deref()
+        .is_some_and(|license| license.trim().is_empty())
+    {
+        return invalid("license hint must not be empty");
+    }
+    if recipe.status == RecipeStatus::Deprecated {
+        let Some(deprecation) = &recipe.deprecation else {
+            return invalid("deprecated recipes require a deprecation reason");
+        };
+        if deprecation.reason.trim().is_empty()
+            || deprecation
+                .replacement
+                .as_deref()
+                .is_some_and(|replacement| !is_slug(replacement))
+        {
+            return invalid("deprecation details are invalid");
+        }
+    } else if recipe.deprecation.is_some() {
+        return invalid("only deprecated recipes may include deprecation details");
+    }
+
+    validate_detection(&recipe.detection)?;
+    validate_parameters(&recipe.parameters)?;
+    validate_generation(&recipe.generation, &recipe.parameters)?;
+    if !is_unique(recipe.runtime_flags.iter().map(|flag| match flag {
+        RuntimeFlag::DiffusionFlashAttention => "--diffusion-fa",
+        RuntimeFlag::OffloadToCpu => "--offload-to-cpu",
+        RuntimeFlag::VaeTiling => "--vae-tiling",
+    })) {
+        return invalid("runtime flags must be unique");
+    }
+
+    if recipe.status == RecipeStatus::Stable {
+        let Some(validation) = &recipe.validation else {
+            return invalid("stable recipes require complete validation evidence");
+        };
+        if recipe.runtime_compatibility.versions.is_empty()
+            || !validation.schema
+            || !validation.detection
+            || !validation.dependencies
+            || !validation.runtime_compatibility
+            || !validation.reference_generation
+            || recipe.generation.status != GenerationStatus::Verified
+        {
+            return invalid(
+                "stable recipes require passing validation and verified generation defaults",
+            );
+        }
+    }
+
+    Ok(())
+}
+
+fn validate_version_range(range: &VersionRange) -> Result<(), RecipeError> {
+    let minimum = Version::parse(&range.min)
+        .map_err(|_| RecipeError("resolver minimum version is invalid".into()))?;
+    if let Some(maximum) = &range.max {
+        let maximum = Version::parse(maximum)
+            .map_err(|_| RecipeError("resolver maximum version is invalid".into()))?;
+        if minimum > maximum {
+            return invalid("resolver compatibility range is inverted");
+        }
+    }
+    Ok(())
+}
+
+fn validate_sources(sources: &[SourceReference]) -> Result<(), RecipeError> {
+    for source in sources {
+        match source {
+            SourceReference::HuggingFace {
+                repo_id,
+                file,
+                sha256,
+            } => {
+                let mut repo_parts = repo_id.split('/');
+                let owner = repo_parts.next();
+                let repository = repo_parts.next();
+                let valid_repo_part = |part: Option<&str>| {
+                    part.is_some_and(|part| {
+                        !part.is_empty()
+                            && part != "."
+                            && part != ".."
+                            && part.bytes().all(|byte| {
+                                byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')
+                            })
+                    })
+                };
+                if !valid_repo_part(owner)
+                    || !valid_repo_part(repository)
+                    || repo_parts.next().is_some()
+                    || file.starts_with('/')
+                    || file.contains('\\')
+                    || file.contains(':')
+                    || file
+                        .split('/')
+                        .any(|part| part.is_empty() || part == "." || part == "..")
+                    || !file.is_ascii()
+                    || file
+                        .bytes()
+                        .any(|byte| byte.is_ascii_control() || matches!(byte, b'?' | b'#'))
+                {
+                    return invalid("Hugging Face source reference is invalid");
+                }
+                if sha256.as_deref().is_some_and(|digest| {
+                    digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+                }) {
+                    return invalid("source SHA-256 digest must contain 64 hexadecimal characters");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_detection(detection: &DetectionSpec) -> Result<(), RecipeError> {
+    if detection.minimum_matches == 0 || detection.minimum_matches > detection.rules.len() {
+        return invalid("detection minimum_matches must be covered by declared rules");
+    }
+    if !is_unique(detection.rules.iter().map(|rule| rule.id.as_str())) {
+        return invalid("detection rule ids must be unique");
+    }
+    for rule in &detection.rules {
+        if !is_slug(&rule.id) || rule.all.is_empty() {
+            return invalid("detection rules require a valid id and at least one predicate");
+        }
+        for predicate in &rule.all {
+            match predicate {
+                DetectionPredicate::TensorNameExact { value }
+                | DetectionPredicate::TensorNamePrefix { value }
+                | DetectionPredicate::TensorNameSuffix { value }
+                    if value.trim().is_empty() =>
+                {
+                    return invalid("tensor-name detection values must not be empty");
+                }
+                DetectionPredicate::ShapeDimensionEquals { axis, .. } if *axis > 7 => {
+                    return invalid("tensor shape axis exceeds the schema limit");
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_parameters(parameters: &ParameterConstraints) -> Result<(), RecipeError> {
+    for (parameter, range) in &parameters.numeric {
+        if range.minimum.is_none() && range.maximum.is_none()
+            || range.minimum.is_some_and(|value| !value.is_finite())
+            || range.maximum.is_some_and(|value| !value.is_finite())
+            || matches!((range.minimum, range.maximum), (Some(min), Some(max)) if min > max)
+        {
+            return invalid("numeric parameter ranges must be finite and ordered");
+        }
+        let valid = match parameter {
+            NumericParameter::Steps => bounded(range, 1.0, 150.0),
+            NumericParameter::CfgScale => bounded(range, 0.0, 100.0),
+            NumericParameter::Width | NumericParameter::Height => bounded(range, 64.0, 8192.0),
+            NumericParameter::FlowShift => bounded(range, 0.0, 100.0),
+        };
+        if !valid {
+            return invalid("numeric parameter range exceeds its schema limits");
+        }
+    }
+    for (parameter, values) in &parameters.categorical {
+        if values.is_empty() {
+            return invalid("categorical parameter allowlists must not be empty");
+        }
+        if values
+            .iter()
+            .any(|value| !value.matches_parameter(*parameter))
+        {
+            return invalid("categorical value is not valid for its parameter");
+        }
+    }
+    Ok(())
+}
+
+fn bounded(range: &NumericRange, allowed_minimum: f64, allowed_maximum: f64) -> bool {
+    range
+        .minimum
+        .is_none_or(|minimum| minimum >= allowed_minimum)
+        && range
+            .maximum
+            .is_none_or(|maximum| maximum <= allowed_maximum)
+}
+
+fn validate_generation(
+    generation: &GenerationProfile,
+    parameters: &ParameterConstraints,
+) -> Result<(), RecipeError> {
+    if generation.status == GenerationStatus::Unknown {
+        if generation.defaults.is_some() {
+            return invalid("unknown generation profiles cannot provide usable defaults");
+        }
+        return Ok(());
+    }
+    let Some(defaults) = &generation.defaults else {
+        return invalid("verified generation profiles require defaults");
+    };
+    if defaults.sampler.is_none()
+        && defaults.scheduler.is_none()
+        && defaults.steps.is_none()
+        && defaults.cfg_scale.is_none()
+        && defaults.width.is_none()
+        && defaults.height.is_none()
+        && defaults.flow_shift.is_none()
+    {
+        return invalid("verified generation profiles require at least one usable default");
+    }
+
+    for (parameter, value) in [
+        (NumericParameter::Steps, defaults.steps.map(f64::from)),
+        (NumericParameter::CfgScale, defaults.cfg_scale),
+        (NumericParameter::Width, defaults.width.map(f64::from)),
+        (NumericParameter::Height, defaults.height.map(f64::from)),
+        (NumericParameter::FlowShift, defaults.flow_shift),
+    ] {
+        if let Some(value) = value {
+            let Some(range) = parameters.numeric.get(&parameter) else {
+                return invalid("generation default is not in the parameter allowlist");
+            };
+            if range.minimum.is_some_and(|minimum| value < minimum)
+                || range.maximum.is_some_and(|maximum| value > maximum)
+            {
+                return invalid("generation default is outside its declared parameter range");
+            }
+        }
+    }
+    for (parameter, value) in [
+        (CategoricalParameter::Sampler, defaults.sampler),
+        (CategoricalParameter::Scheduler, defaults.scheduler),
+    ] {
+        if let Some(value) = value {
+            let Some(allowed) = parameters.categorical.get(&parameter) else {
+                return invalid("generation default is not in the parameter allowlist");
+            };
+            if !value.matches_parameter(parameter) || !allowed.contains(&value) {
+                return invalid("generation default is not in the categorical allowlist");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn is_slug(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        && !value.starts_with('-')
+        && !value.ends_with('-')
+}
+
+fn is_unique<'a>(mut values: impl Iterator<Item = &'a str>) -> bool {
+    let mut seen = std::collections::BTreeSet::new();
+    values.all(|value| seen.insert(value))
+}
+
+fn invalid<T>(message: &str) -> Result<T, RecipeError> {
+    Err(RecipeError(message.to_owned()))
+}

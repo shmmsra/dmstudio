@@ -1,0 +1,84 @@
+# DM Studio Recipe Format v1
+
+**Status:** DMS-007 contract; schema major version `1`
+
+A recipe is declarative data describing one architecture candidate: its
+compatibility, source references, detection evidence, parameter constraints,
+and optional generation defaults. Recipes do not contain weights, executable
+code, arbitrary URLs, shell commands, or plugin hooks. The Rust resolver's
+`parse_recipe` function is the reference validator; unknown fields and values
+outside the enums below are rejected.
+
+## Versioning and lifecycle
+
+- `schema_version` is the integer major version. An incompatible schema change
+  requires a new major version. Version 1 accepts only fields defined here;
+  unknown fields are not ignored.
+- `id` is a stable lowercase slug. A published `(id, revision)` is immutable.
+  Correcting a recipe creates a strictly higher positive `revision`; it does
+  not replace a published revision.
+- `resolver_compatibility` is a semantic-version range, inclusive at both
+  bounds. `max: null` means there is no declared upper bound. The resolver
+  rejects recipes whose range excludes its own version.
+- `runtime_compatibility.versions` lists exact runtime release, tag, or commit
+  identifiers. An empty list means compatibility is unknown, not unrestricted.
+- `experimental` recipes may contain partial evidence but cannot claim usable
+  generation defaults while their generation status is `unknown`.
+- A `stable` status requires passing schema, detection, dependency,
+  compatibility, and reference-generation validation records plus verified
+  generation defaults and at least one exact runtime version identifier.
+  These fields are recipe metadata, not cryptographic proof; DMS-029 owns
+  signed-index verification and rollback.
+- `deprecated` recipes require a reason and may name a replacement recipe.
+  Other statuses must not include deprecation details.
+
+## Allowed data
+
+| Field | Contract |
+|---|---|
+| `architecture` | `stable-diffusion-1.5`, `stable-diffusion-xl`, or `flux.1` |
+| `sources` | Only Hugging Face references with a two-part `repo_id`, relative `file` path, and optional 64-hex SHA-256. No free-form URL or local path. An empty list means no source is currently established. |
+| `detection.rules` | A rule has a unique slug ID and non-empty `all` list. Predicates are exact/prefix/suffix tensor-name matches or a tensor dimension equality. Regexes, scripts, and arbitrary expressions are not part of v1. `minimum_matches` must be positive and no greater than the rule count. |
+| `parameters.numeric` | Keys are `steps`, `cfg_scale`, `width`, `height`, and `flow_shift`; each has finite ordered bounds. Schema limits are 1–150 steps, 0–100 CFG/flow shift, and 64–8192 for each dimension. |
+| `parameters.categorical` | Keys are `sampler` and `scheduler`. Samplers: `euler`, `euler_a`, `heun`, `dpmpp2m`. Schedulers: `normal`, `karras`, `exponential`, `sgm_uniform`. Lists must be non-empty and cannot mix values from the two categories. |
+| `runtime_flags` | Only `--diffusion-fa`, `--offload-to-cpu`, and `--vae-tiling`; duplicates are rejected. No argument strings or commands can be supplied. |
+| `generation` | `unknown` requires `defaults: null`. `verified` requires defaults to be present, allowlisted, and inside the declared parameter constraints. Missing values remain unknown; the schema does not invent defaults. |
+| `license_hint` | Optional descriptive metadata only. It is not a verified license determination. |
+| `provenance` | Required non-empty basis and a references list (which may be empty) describing where recipe evidence came from. |
+
+`runtime_compatibility.runtime` is currently `stable-diffusion-cpp`.
+Unknown runtime versions, sources, parameters, and generation settings must
+remain explicitly unknown or absent; they must not be presented as usable
+values. The limits above bound what a recipe can declare and do not claim that a
+particular architecture, model, or runtime supports every value in those
+limits.
+
+## Trust boundary
+
+A parser-valid recipe is not automatically trusted. Imported local recipes must
+be presented as untrusted content, with no silent promotion based on their
+`status` field. Consumers must not execute a recipe or use its metadata as
+authorization to fetch arbitrary locations. Only a verified recipe index may
+establish trusted distribution; index signatures, hashes, pinning, and rollback
+are intentionally deferred to DMS-029.
+
+## Initial candidate fixtures
+
+The resolver test fixtures at
+[`crates/dmstudio-resolver/tests/fixtures/recipes/`](../crates/dmstudio-resolver/tests/fixtures/recipes/)
+cover SD 1.5, SDXL, and FLUX.1. They are experimental and only encode the
+prototype detection rules already exercised by DMS-006's fixtures. Runtime
+versions, sources, generation parameters, and output validation remain unknown.
+They establish no real-checkpoint coverage or runtime-support claim.
+
+## Validation
+
+Run the schema and fixture tests from the repository root:
+
+```bash
+cargo test -p dmstudio-resolver --test recipe --locked
+```
+
+The tests cover all three candidate fixtures, strict field/value allowlists,
+duplicate runtime flags, compatibility ranges, parameter bounds, stable-status
+requirements, and Hugging Face source-path validation.
