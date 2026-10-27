@@ -33,16 +33,15 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
-**DMS-034 in progress (2026-10-27; plan owner-approved)**: Desktop source now
+**DMS-034 complete (2026-10-27; `ccad399`)**: Desktop source now
 lives under `apps/desktop/`; `crates/dmstudio-resolver/` is unchanged and the
 disposable spike lives in `spikes/native-worker/`. Root npm commands are
 preserved through an npm workspace. ADR-008 and the canonical conventions
 document future placement/naming rules. Clean installation, the product gate,
 11 standalone spike tests, Tauri discovery/debug build, and frontend serving
 passed on native macOS. The owner supplied passing command output and confirmed
-the desktop welcome panel, resizing, and clean close on 2026-10-27. Diff review
-and separate commit approval are pending; other-platform verification is not
-claimed.
+the desktop welcome panel, resizing, and clean close on 2026-10-27. The owner
+approved the commit; other-platform verification is not claimed.
 
 **DMS-001 complete (4c6bdc1).** Owner approved the first user/workflow/exclusions, selected SD 1.5, SDXL, and FLUX.1 as candidate families subject to validation, and deferred LoRA application to DMS-020. Full approved boundary: vision §5.5. Do not reopen these product choices without new owner direction.
 
@@ -75,6 +74,7 @@ The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.
 
 | Date | Ticket | Summary | Commit |
 |------|--------|---------|--------|
+| 2026-10-27 | DMS-034 | Purpose-based repository layout, root workspace commands, and lasting naming rules (ADR-008) | ccad399 |
 | 2026-10-27 | DMS-021 | Native worker feasibility and Rust MLX trial; Linux deferred, MLX experimental | f2b1a85 |
 | 2026-10-26 | DMS-003 | Confirmed initial hardware test matrix (ADR-004) | fdde16e |
 | 2026-10-26 | DMS-002 | Approved independent implementation with zig-ai as inspiration/reference (ADR-003) | bec949d |

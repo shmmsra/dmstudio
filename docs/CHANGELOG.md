@@ -36,9 +36,11 @@ native inference-runtime rebuild is claimed. The owner supplied passing product
 gate, spike-test, discovery, and launch output, and confirmed the desktop welcome
 panel, resizing, and clean window close on 2026-10-27.
 
-**What's next**: Diff review and separate commit approval. Reconfigure native
-inference CMake builds in a fresh ignored
-directory when next rebuilding after the spike source move.
+**Closure**: Owner approved committing; implementation landed in `ccad399`.
+
+**What's next**: Follow ADR-008 for future development. Reconfigure native
+inference CMake builds in a fresh ignored directory when next rebuilding after
+the spike source move.
 
 ## 2026-10-27 — DMS-006 resolver contract and prototype
 
