@@ -1,0 +1,1 @@
+{"model.diffusion_model.input_blocks.4.1.transformer_blocks.0.attn2.to_k.weight":{"dtype":"F16","shape":[640,2048],"data_offsets":[0,2621440]},"model.diffusion_model.input_blocks.4.1.transformer_blocks.0.attn2.to_v.weight":{"dtype":"F16","shape":[640,2048],"data_offsets":[2621440,5242880]}}

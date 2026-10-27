@@ -92,6 +92,31 @@ make check
 - Whitespace errors in staged or unstaged changes
 - Pre-commit hook missing or not executable (`.git/hooks/pre-commit` should exist after `make setup-hooks`)
 
+## DMS-006 standalone resolver prototype
+
+**Test command(s)**:
+```bash
+cargo test -p dmstudio-resolver
+cargo clippy -p dmstudio-resolver --all-targets -- -D warnings
+```
+
+**Setup**: Install the pinned Rust toolchain from `rust-toolchain.toml`. No
+model weights, source credentials, or desktop runtime are required.
+
+**What to observe**: All resolver tests pass for synthetic SD 1.5, SDXL, and
+FLUX.1 headers, the real SDXL-derived header excerpt, renamed files,
+partial/conflicting signatures, malformed metadata, unsupported pickle
+extensions, response versioning, and the unimplemented GGUF outcome.
+
+**Pass criteria**: Both commands exit 0; recognized fixture headers serialize
+as API `1.0` detections with evidence; partial and conflicting metadata return
+`ambiguous`; malformed, pickle-based, and GGUF inputs return `unsupported`.
+No model payload is read or deserialized.
+
+**Fail indicators**: A fixture is confidently misclassified, abstention/error
+cases appear as detections, pickle input is parsed, API version/evidence fields
+are absent, or either command fails.
+
 ## DMS-021 native worker feasibility spike
 
 **Test command(s)**:

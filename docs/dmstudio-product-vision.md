@@ -544,7 +544,11 @@ Do not start a broad catalog launch until detection, abstention, and fit claims 
 
 1. Link sd.cpp as a library via FFI inside the worker, or drive its server/CLI? (Library gives progress callbacks and resident models; CLI is simpler to start.)
 2. Recipe format: YAML vs TOML; how to version recipes vs app.
-3. Architecture fingerprinting: hand-written rules vs a learned/hashed signature table?
+3. **Resolved in DMS-006 (initial prototype):** use explicit hand-written
+   tensor-name/shape rules instead of a hashed signature table so every match
+   has inspectable evidence; revisit if corpus growth makes the rules difficult
+   to maintain. This is a prototype decision, not a coverage claim. See the
+   [DMS-006 baseline](research/dms-006-resolver-baseline.md).
 4. Bundle llama.cpp, or rely on external OpenAI-compatible endpoints only?
 5. CivitAI API key handling for gated/early-access models.
 6. macOS: sd.cpp Metal vs adding an MLX path for Apple Silicon performance parity with Draw Things? Now Phase 1 work since macOS is the first target (DMS-021, DMS-005).

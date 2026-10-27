@@ -44,7 +44,7 @@ Full ADRs in [`docs/decisions/`](../decisions/). Read the ADR before changing an
 
 | Layer | Tech | Key files |
 |-------|------|-----------|
-| Core / worker | Rust 1.93.1; C++17 stable-diffusion.cpp through a C ABI inside the worker | `rust-toolchain.toml`; compiler baselines in ADR-007 |
+| Core / resolver / worker | Rust 1.93.1; standalone resolver crate; C++17 stable-diffusion.cpp through a C ABI inside the worker | `crates/dmstudio-resolver/`, `rust-toolchain.toml`; compiler baselines in ADR-007 |
 | Desktop UI | Tauri v2 with React 19, TypeScript, and Vite | `src-tauri/`, `src/`; [ADR-005](../decisions/0005-rust-tauri-inference-worker.md) |
 | Worker protocol | Versioned, length-prefixed UTF-8 JSON over stdio | DMS-024 specification and tests |
 | Testing | Rust unit tests; Vitest 5.0.5; TypeScript 6.0.3 | `make check` |
@@ -94,6 +94,8 @@ If the project later requires credentials, document the variables in `docs/dev-s
 ├── Makefile                # `make check`, `make setup-hooks`
 ├── .github/workflows/ci.yml # Cross-platform checks
 ├── src/                     # React/TypeScript desktop UI
+├── crates/
+│   └── dmstudio-resolver/    # Standalone resolver contract and detection prototype
 └── src-tauri/               # Tauri shell and Rust application core
 ```
 

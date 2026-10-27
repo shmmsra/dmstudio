@@ -5,6 +5,29 @@
 > Update at the end of every session. Newest entries at the top.
 ---
 
+## 2026-10-27 — DMS-006 resolver contract and prototype
+
+**What changed**: Added a standalone Rust resolver crate with a versioned
+SafeTensors header detector, explicit tensor-name/shape evidence, conservative
+abstention for partial/conflicting signatures, and safe unsupported outcomes
+for malformed headers, pickle-based checkpoints, and unimplemented GGUF.
+Defined the language-neutral detection, dependency-planning, compatibility, and
+fit-estimate contract. Added a provenance-noted fixture corpus, a baseline
+report, and source metadata/range probes.
+
+**Why**: DMS-006 requires an independently testable resolver boundary and
+empirical evidence before the desktop UI or recipe contract depends on it.
+
+**What was rejected**: A hashed signature table for the initial small corpus,
+filename-based positive detection, pickle deserialization, and claims of
+general model coverage. Dependency planning, compatibility, fit calculation,
+GGUF support, and a real SD 1.5/FLUX.1-derived corpus remain unimplemented or
+unvalidated.
+
+**What's next**: Expand the permitted real-model fixture corpus and run a
+held-out evaluation before treating this as a D1/D2 baseline. The current
+fixture baseline does not support a broad coverage claim.
+
 ## 2026-10-27 — DMS-022 CI toolchain and line-ending fixes
 
 **What changed**: Explicitly install `rustfmt` and `clippy` in the CI toolchain

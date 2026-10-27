@@ -152,20 +152,6 @@ SDXL 1024x1024/20-step goal, explicitly unverified at that resolution. Retain th
 matched-comparison limitation; require performance evidence before claiming MLX
 is necessary or adopting it on performance grounds.
 
-#### DMS-006 · P1 · OPEN · Resolver feasibility
-**Define the resolver contract, detection taxonomy, and baseline fixture corpus**
-
-**Acceptance criteria**:
-- [ ] Specify architecture, component role, format/quantization, confidence/evidence, ambiguity, and unsupported outcomes.
-- [ ] Define a narrow, language-neutral resolver API for detection, dependency planning, compatibility checks, and fit estimates.
-- [ ] Choose the fingerprinting approach (hand-written rules vs hashed signature table; vision §12, Q3) and record the rationale.
-- [ ] Assemble a provenance/licensing-noted fixture corpus for the architectures selected in DMS-001, including canonical, renamed, partial, malformed, ambiguous, and pickle-based (`.ckpt`/`.pt`) cases labelled unsupported.
-- [ ] Probe source metadata and HTTP range-request behavior; document when full downloads are required for detection.
-- [ ] Publish baseline classification/abstention measurements and limitations from a prototype detector; do not make an “any file” claim.
-- [ ] Make the API/spec deliverables independently testable and usable without the desktop UI; do not defer the resolver boundary to the ecosystem phase.
-
-**Dependencies**: DMS-001 for the contract, taxonomy, and corpus; DMS-022 before committing a prototype detector or measured baseline. Contract and corpus work can proceed in parallel with DMS-002, DMS-021, and DMS-005.
-
 ### Phase 2 — Resolver, hardware, and UI foundation
 
 #### DMS-007 · P1 · OPEN · Recipe contract
@@ -472,6 +458,7 @@ is necessary or adopting it on performance grounds.
 
 | Date | Ticket | Title | Commit |
 |------|--------|-------|--------|
+| 2026-10-27 | DMS-006 · DONE | Defined the standalone resolver contract and detection baseline; added a conservative SafeTensors prototype, provenance-noted fixtures, and documented source/range probes and limitations. | pending |
 | 2026-10-27 | DMS-021 · DONE | Native worker feasibility and Rust MLX trial; owner-accepted outputs, Linux deferred, unverified performance target carried to DMS-005. | f2b1a85 |
 | 2026-10-26 | DMS-004 · DONE | Reconciled the resolver gate at ≥95% eligible supported-bundle resolution; defined held-out detection metrics and gates, unknown/ambiguous abstention, and hardware-specific OOM limits. | 2704c35 |
 | 2026-10-26 | DMS-003 · DONE | Confirm initial platform and hardware test matrix: macOS M3 Max/48 GB as the release-blocking baseline; Windows RTX A1000/4 GB as a non-blocking target; Intel Macs and Linux excluded; other Apple Silicon best-effort. [ADR-004](decisions/0004-initial-platform-and-hardware-matrix.md). | fdde16e |

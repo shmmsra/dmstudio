@@ -1,0 +1,1 @@
+{"img_in.weight":{"dtype":"BF16","shape":[3072,64],"data_offsets":[0,393216]},"double_blocks.0.img_attn.qkv.weight":{"dtype":"BF16","shape":[9216,3072],"data_offsets":[393216,56950784]},"single_blocks.0.linear1.weight":{"dtype":"BF16","shape":[18432,3072],"data_offsets":[56950784,170393600]}}
