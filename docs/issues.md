@@ -61,7 +61,7 @@ Tickets use the prefix `DMS-NNN`, numbered sequentially (e.g. `DMS-001`, `DMS-00
 
 **Dependencies**: DMS-001 and DMS-003. Must be complete before DMS-030 packaging and the DMS-015 release.
 
-#### DMS-021 · P1 · DONE · Feasibility spike (closure uncommitted)
+#### DMS-021 · P1 · DONE · Feasibility spike (f2b1a85; retained evidence)
 **Validate a native stable-diffusion.cpp worker spike**
 
 **Acceptance criteria**:
@@ -114,8 +114,8 @@ release gate, or claim about other models/devices.
 **Carry-forward to DMS-005**: The 1024x1024 target is unverified. Resolve the
 same-weight sd.cpp SDXL format-detection limitation and compare equivalent workloads
 if MLX adoption is considered or the baseline misses the target. Do not block stack
-evaluation on further upstream repairs. Documentation closure awaits a separately
-authorized commit; retained evidence stays here until its closure commit is recorded.
+evaluation on further upstream repairs. Closure recorded in `f2b1a85`; this
+completed-ticket detail is retained as the DMS-005 evidence handoff.
 
 #### DMS-005 · P1 · OPEN · Engineering foundation
 **Select the implementation stack, desktop shell, and worker integration**
@@ -472,6 +472,7 @@ is necessary or adopting it on performance grounds.
 
 | Date | Ticket | Title | Commit |
 |------|--------|-------|--------|
+| 2026-10-27 | DMS-021 · DONE | Native worker feasibility and Rust MLX trial; owner-accepted outputs, Linux deferred, unverified performance target carried to DMS-005. | f2b1a85 |
 | 2026-10-26 | DMS-004 · DONE | Reconciled the resolver gate at ≥95% eligible supported-bundle resolution; defined held-out detection metrics and gates, unknown/ambiguous abstention, and hardware-specific OOM limits. | 2704c35 |
 | 2026-10-26 | DMS-003 · DONE | Confirm initial platform and hardware test matrix: macOS M3 Max/48 GB as the release-blocking baseline; Windows RTX A1000/4 GB as a non-blocking target; Intel Macs and Linux excluded; other Apple Silicon best-effort. [ADR-004](decisions/0004-initial-platform-and-hardware-matrix.md). | fdde16e |
 | 2026-10-26 | DMS-002 · DONE | Evaluated zig-ai; owner chose independent implementation with zig-ai as inspiration/reference. [Research](research/dms-002-zig-ai-evaluation.md); [ADR-003](decisions/0003-independent-implementation-zig-ai-reference.md). Stack selection remains DMS-005. | bec949d |

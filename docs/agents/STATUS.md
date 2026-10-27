@@ -39,7 +39,7 @@ Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the
 
 **DMS-003 recorded.** The primary, release-blocking test baseline is macOS 26.6.2 on Apple M3 Max/48 GB unified memory with Metal; the non-blocking Windows target is Windows 11 Enterprise x64 on NVIDIA RTX A1000/4 GB VRAM (CUDA-capable). Shivam is the test owner for both. DMS-021 now provides owner-confirmed SD 1.5 worker evidence on both targets, not general product or model-family support. Other Apple Silicon is best-effort; Intel Macs and Linux are outside the initial release matrix. See [ADR-004](../decisions/0004-initial-platform-and-hardware-matrix.md).
 
-**DMS-021 feasibility complete (closure uncommitted).** Owner accepted corrected
+**DMS-021 feasibility complete (f2b1a85).** Owner accepted corrected
 macOS/Windows worker evidence and both MLX images, deferred Linux verification,
 and delegated setting a performance expectation before moving on. The provisional
 goal is resident SDXL at 1024x1024/20 steps, median ≤30 s over five measured runs
@@ -62,6 +62,7 @@ The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.
 
 | Date | Ticket | Summary | Commit |
 |------|--------|---------|--------|
+| 2026-10-27 | DMS-021 | Native worker feasibility and Rust MLX trial; Linux deferred, MLX experimental | f2b1a85 |
 | 2026-10-26 | DMS-003 | Confirmed initial hardware test matrix (ADR-004) | fdde16e |
 | 2026-10-26 | DMS-002 | Approved independent implementation with zig-ai as inspiration/reference (ADR-003) | bec949d |
 | 2026-10-25 | DMS-001 | Approved first-release image workflow, candidate families, and deferred LoRA application | 4c6bdc1 |

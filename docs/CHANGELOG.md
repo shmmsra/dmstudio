@@ -38,7 +38,7 @@ Concluded DMS-021 feasibility with MLX experimental, necessity unproven, and a
 provisional resident SDXL 1024x1024/20-step median goal of ≤30 s on M3 Max/48 GB
 (five runs after warm-up; generation/decode only). That resolution/target is
 unverified; the blocked comparator is not represented as a successful benchmark.
-Linux remains deferred, not passed. Ticket closure is uncommitted.
+Linux remains deferred, not passed. Ticket closure recorded in `f2b1a85`.
 
 **What's next**: DMS-005 selects the product stack, Rust/C++ first, carrying the
 unverified target and matched-comparison limitation. Obtain performance evidence
