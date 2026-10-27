@@ -8,10 +8,14 @@ dimensions, and exit status were checked previously, but image content was not; 
 earlier successful-generation claim is withdrawn. With batched CFG explicitly disabled,
 both worker paths now generate nonblank images on Metal, with pixel checks and visual
 inspection. The worker-kill probe passed.
-Windows CPU and RTX A1000 CUDA runs have now passed agent verification on the
-current native device; owner review of the Windows outputs remains pending.
-Linux manual verification and an MLX assessment remain outstanding.
-DMS-021 stays open.
+Windows CPU and RTX A1000 CUDA runs passed verification on their native device;
+the owner subsequently confirmed Windows verification. A separate native Rust MLX
+trial on the Mac now generates nonblank SDXL images. Its matched sd.cpp comparison
+is blocked by model-format detection, so it does not establish a speed advantage
+or whether MLX is necessary. The owner accepted both MLX images and deferred Linux
+verification on 2026-10-27, then delegated the performance expectation and directed
+moving on. DMS-021 feasibility is complete (closure uncommitted); MLX remains
+experimental with necessity unproven. Linux verification is deferred, not passed.
 
 ## Test setup
 
@@ -141,18 +145,21 @@ that worker and supervisor now reject the image with exit code 1.
 
 ## Outstanding acceptance evidence
 
-- Obtain owner review of the Windows outputs below and build/run the harness on
-  Linux with CPU or Vulkan. Agents test only on the
+- Linux CPU/Vulkan verification is explicitly owner-deferred (2026-10-27), not
+  an active closure blocker or a support claim. Windows verification was
+  confirmed by the owner. If Linux verification resumes, agents test only on the
   current native device, without containers or VMs. The reproducible steps are in
   [`../../spikes/dms-021/README.md`](../../spikes/dms-021/README.md).
-- Decide whether a meaningful MLX comparison is required after establishing the
-  performance threshold for “acceptable.”
+- The owner accepted both Rust MLX outputs and delegated a provisional performance
+  goal, recorded below. Resolve the matched-comparison limitation before claiming
+  that an additional backend is needed; follow up during DMS-005 if considering MLX.
 
 ## Windows CPU and RTX A1000 CUDA verification (2026-10-26)
 
-These runs were executed by the agent on the current native Windows device, without
-containers, VMs, or remote test environments. They are not yet owner-accepted manual
-verification. The owner reviewed and accepted the checkpoint license before download;
+These runs were executed by the agent on the native Windows device, without
+containers, VMs, or remote test environments. The owner subsequently confirmed
+Windows verification before requesting the MLX trial. The owner reviewed and
+accepted the checkpoint license before download;
 the checkpoint SHA-256 matches the test setup above.
 
 | Item | Value |
@@ -213,6 +220,145 @@ contained no compiler/libraries. Explicitly selecting `cl` with the complete
 MSVC 14.44 environment built successfully with CUDA 12.6; no unsupported-compiler
 override or runtime-source patch was used.
 
+## Native Rust MLX trial (2026-10-27)
+
+The owner requested Rust or C++ options before introducing another implementation
+language, raised concerns about candidate maturity, and approved an isolated pinned
+build/GPU/image trial. This is feasibility evidence, not adoption of MLX or a
+product runtime. Generation uses Rust and native MLX bindings, not Python or Swift
+inference. A local Python HTTP/hash-verification helper downloaded the model only.
+All testing ran on the current native Mac; no containers, VMs, or remote devices
+were used.
+
+### Candidate and build
+
+| Item | Observed value |
+|---|---|
+| Pipeline | `SceneWorks/mlx-gen` at `45428fa9727c569f3f3723c7343c96b0944f9007` (Apache-2.0) |
+| Bindings | `michaeltrefry/mlx-rs` at `38e1cc1730a11b1e40c2c8ecda01606763a12d51`; `pmetal-mlx-rs 0.25.8`, `pmetal-mlx-sys 0.2.4`, MLX 0.31.2 |
+| Native environment | Same Apple M3 Max / 48 GB Mac; Xcode 26.6 build 17F113 |
+| Compiler | Installed Rust/Cargo 1.93.1 via `+stable`; **not** the candidate's requested Rust 1.96.0 |
+| Metal prerequisite | Apple Metal Toolchain 17F109, compiler 32023.883; `MACOSX_DEPLOYMENT_TARGET=26.2` |
+| Build/test scope | Locked upstream dependencies; optimized SDXL example; 54 upstream library tests passed, 4 real-weight training tests ignored |
+
+The initial build failed because the Metal compiler component was absent.
+`xcrun --find metal` located a launcher but did not prove the compiler was installed.
+Downloading Apple's Metal Toolchain installed the OS-managed component and retained
+its export under `tmp/dms021-metal-toolchain/`; `xcrun metal --version` then worked
+and the unchanged locked candidate built. This is an additional local development
+prerequisite, not a new product dependency.
+
+The only candidate-checkout addition is a disposable local Rust example,
+`mlx-gen-sdxl/examples/dms021_smoke.rs`. No upstream implementation or dependency
+patch was made. It evaluates a GPU matrix multiplication on `Device(gpu, 0)`,
+loads SDXL, and generates twice on one model handle. Shape, exactly one returned
+image, and nonuniform RGB content are required before saving each output.
+The release executable links native Metal/Accelerate frameworks and does not
+require a Python inference process.
+
+The 54 upstream tests are separate from DM Studio's 11 worker-spike tests. They do
+not include the ignored real-weight training tests or Python-golden end-to-end
+parity tests. Public macOS CI and this native trial are positive evidence, not
+proof of numerical parity or production reliability. At assessment, mlx-gen had
+11 stars and 5 forks; the upstream `oxiglade/mlx-rs` binding project had 383 stars
+and 72 forks. mlx-gen depends on a binding fork, so the latter's adoption must not
+be presented as mlx-gen's own maturity.
+
+### Model and generation
+
+| Item | Value |
+|---|---|
+| Model | `stabilityai/stable-diffusion-xl-base-1.0`, revision `462165984030d82259a11f4367a4eed129e94a7b` |
+| License | CreativeML Open RAIL++-M; retained as `tmp/dms021-sdxl-base/LICENSE.md`; not bundled with product code |
+| Weights | Published fp16 U-Net and both text encoders; published f32 VAE because the candidate warns about fp16 VAE instability |
+| Provenance | Selected file sizes and published LFS SHA-256 verified; retained in `tmp/dms021-sdxl-files.json`; no quantization or conversion |
+| Workload | 512x512, 20 steps, seed 42, guidance 7, Euler/discrete, empty negative prompt, `"a red paper kite in a blue sky"` |
+| Output | `tmp/dms021-mlx-sdxl-1.png`, `tmp/dms021-mlx-sdxl-2.png` |
+
+The downloaded snapshot occupies about 6.6 GiB. The candidate's model loader
+prefers fp16 variants for U-Net/text encoders and falls back to the f32 VAE.
+This is SDXL, not the SD 1.5 checkpoint used for the earlier worker comparison;
+those earlier timings cannot establish an MLX speedup.
+
+| Observation | Result |
+|---|---|
+| Generation calls, first / second | 10.620 s / 9.226 s |
+| Reported model-handle load call | 0.023 s; MLX is lazy, so this is **not** fully evaluated cold-load time |
+| Whole process elapsed | 20.52 s |
+| Maximum RSS (`/usr/bin/time -l`) | 4,764,041,216 bytes |
+| Peak memory footprint (`/usr/bin/time -l`) | 21,563,775,912 bytes; zero swaps |
+| Image pixels, both | 512x512, RGB range 0-255, 68,604 distinct colors |
+| PNG SHA-256, both | `c82dadc67e53755ca9ef36005efba3825694844b24983a46e3481d522e6e8ec0` |
+
+Both images were visually inspected: a red/pink kite-like paper object against
+blue, with a white/red border, rather than a blank or noise-only frame. The repeated
+seed produced byte-identical PNGs in these two calls; this is not a general
+determinism guarantee. The owner confirmed both generated images look fine on
+2026-10-27.
+
+Generation timing includes the evaluated generation/decode call, but excludes PNG
+saving; deferred loading/evaluation can be charged to the first call. These are
+sequential, uncontrolled runs, not a cold/warm benchmark. Process RSS alone
+understates the observed unified-memory footprint; neither metric is a dedicated
+GPU-allocation measurement. The test resolution is below SDXL's usual 1024x1024
+resolution and does not validate normal-resolution quality or fit.
+
+### Matched sd.cpp comparison limitation
+
+The pinned sd.cpp runtime was given the same physical SDXL component files,
+prompt, size, steps, seed, guidance, Euler/discrete settings, and f32 VAE rule.
+Directory loading required filename symlinks to the existing fp16 variant files;
+no extra multi-gigabyte checkpoint was downloaded. With Metal and batched CFG off,
+the directory loader logged `Version: SD 1.x` and rejected missing model metadata
+before inference. Explicit `--diffusion-model`, `--clip_l`, `--clip_g`, and `--vae`
+paths instead failed with `get sd version from file failed`.
+
+The trial stopped rather than patching upstream, adding another inference stack,
+or downloading a second full checkpoint on a disk with roughly 5.4 GiB free.
+Logs are `tmp/dms021-sdcpp-sdxl-1.log` and
+`tmp/dms021-sdcpp-sdxl-components-1.log`. This is a comparator-format limitation,
+not evidence that sd.cpp cannot run SDXL generally. No successful sd.cpp SDXL
+generation or speed ratio was obtained. Even a successful comparison would need
+sampler/RNG and CFG-batching differences disclosed; identical seeds across engines
+do not imply identical pixels.
+
+### Assessment and reproduction boundary
+
+There is now concrete confidence that this pinned Rust MLX pipeline can build and
+generate real SDXL images on the specified Mac without Python/Swift inference.
+Confidence in it as a product dependency remains limited: small adoption, a
+binding fork, unrun parity tests, and untested cancellation/crash isolation,
+packaging, other model families, and other hardware. The successful example is
+not integrated with DM Studio's supervisor or worker protocol.
+
+Keep the candidate experimental. No new product stack, supported backend, general
+performance advantage, or target-attainment claim is selected here. The owner
+accepted both images, delegated setting the expectation, and directed moving on.
+Conclude this bounded feasibility spike with MLX experimental, not established as
+necessary. Linux verification is owner-deferred, not passed.
+
+The agent-defined provisional goal is SDXL base, 1024x1024, 20 steps, batch 1 on
+the M3 Max/48 GB baseline: median resident-model generation/decode time at most
+30 seconds over five sequential measured runs after one warm-up. Synchronize GPU
+completion, exclude model load and PNG saving, and report first-generation and
+model-load latency separately. Outputs must be nonblank and visually usable,
+without OOM or silent fallback. This is a practical interactive-use goal, not a
+benchmark-derived guarantee, formal release gate, or cross-device/model promise.
+The existing 512x512 trials do not verify it.
+
+Carry the unverified target and blocked same-weight comparison into DMS-005.
+Obtain matched evidence if considering MLX adoption or if the selected baseline
+misses the goal; do not make further upstream repair a prerequisite to stack
+evaluation. No implementation language or product backend is selected by this
+closure. DMS-021's feasibility assessment is complete; its closure is uncommitted.
+
+Exact local review/build/rerun commands are in
+[`../manual-testing.md`](../manual-testing.md#rust-mlx-sdxl-local-trial).
+Source, Cargo cache/target, weights, images, download manifests, and logs remain
+under ignored `tmp/dms021-*`. The local harness/download helpers are intentionally
+untracked: these rerun commands require the retained artifacts on this Mac, not
+just a fresh repository clone. No commit was made for this trial.
+
 ## Retained local artifacts
 
 The owner accepted the corrected macOS results and requested repository-local
@@ -234,3 +380,6 @@ locations in the spike README.
 - [Upstream Metal batched-CFG/GROUP_NORM defect #2149](https://github.com/leejet/stable-diffusion.cpp/issues/2149)
 - [SD 1.5 archive and model card](https://huggingface.co/Comfy-Org/stable-diffusion-v1-5-archive)
 - [CreativeML OpenRAIL-M license](https://huggingface.co/spaces/CompVis/stable-diffusion-license)
+- [Pinned Rust MLX pipeline](https://github.com/SceneWorks/mlx-gen/tree/45428fa9727c569f3f3723c7343c96b0944f9007)
+- [Pinned MLX binding fork](https://github.com/michaeltrefry/mlx-rs/tree/38e1cc1730a11b1e40c2c8ecda01606763a12d51)
+- [Pinned SDXL model snapshot and license](https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/tree/462165984030d82259a11f4367a4eed129e94a7b)

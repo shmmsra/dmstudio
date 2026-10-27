@@ -234,3 +234,18 @@ dimensions, backend logs, cancellation behavior, and build/packaging artifacts. 
 comparison, use the same model, dimensions, steps, seed, and machine. Report whether the
 Metal run is acceptable on the DMS-003 baseline and whether the evidence warrants a separate
 MLX evaluation; this spike does not establish support beyond the tested hardware.
+
+## Optional Rust MLX SDXL experiment
+
+A separate, pinned Rust MLX example now generates SDXL images on the current
+M3 Max Mac without Python/Swift inference. Its upstream checkout, local example,
+weights, builds, images, and logs are retained under ignored `tmp/dms021-*`;
+the example is not part of this Cargo package or the supervisor/worker protocol.
+The local rerun requires those retained artifacts, not just a fresh clone.
+
+For exact image-review, GPU-smoke, rebuild, and generation commands, follow
+[`docs/manual-testing.md`](../../docs/manual-testing.md#rust-mlx-sdxl-local-trial).
+The [research assessment](../../docs/research/dms-021-native-worker-spike.md#native-rust-mlx-trial-2026-10-27)
+records pins, toolchain prerequisites, model license, timings, memory, and maturity
+caveats. The same-weight sd.cpp SDXL comparison failed model detection, so there
+is no valid speedup claim or product adoption decision.

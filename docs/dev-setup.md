@@ -24,6 +24,34 @@ Mac build, `tmp/dms021-cargo-target` for Rust output, and
 `tmp/dms021-sd15.safetensors` for the model. Generated images and diagnostic logs
 are also retained under `tmp/`; none of these are committed.
 
+The optional DMS-021 Rust MLX experiment additionally needs Xcode's **Metal
+Toolchain component**. `xcrun --find metal` alone can find a launcher without the
+compiler: confirm `xcrun metal --version` works. On the tested Mac the component
+was installed using:
+
+```sh
+xcodebuild -downloadComponent MetalToolchain \
+  -exportPath "$PWD/tmp/dms021-metal-toolchain"
+xcrun metal --version
+```
+
+Apple stores the installed component in an OS-managed location; its exported
+bundle remains under repo `tmp/`. The verified build used Xcode 26.6, component
+17F109, installed Rust 1.93.1 via `cargo +stable` (overriding the candidate's
+requested 1.96.0), locked dependencies, and `MACOSX_DEPLOYMENT_TARGET=26.2`.
+Set that deployment target and `RUST_TEST_THREADS=1` explicitly when building
+through `--manifest-path` from the repository root; the child checkout's Cargo
+configuration is not automatically applied there.
+
+This is a spike-only Rust/native-MLX pipeline, not a Python/Swift inference
+dependency or product-stack selection. Source/cache/builds use
+`tmp/dms021-mlx-gen`, `tmp/dms021-mlx-cargo-home`, and `tmp/dms021-mlx-target`;
+the verified SDXL snapshot is `tmp/dms021-sdxl-base` (CreativeML Open RAIL++-M).
+Model and build artifacts together exceed 10 GiB; check free disk before
+rebuilding/downloading and do not discard retained evidence automatically.
+See the [local MLX runbook](manual-testing.md#rust-mlx-sdxl-local-trial) for
+commands and its retained-artifact prerequisite.
+
 ---
 
 ## 2. Clone and install dependencies

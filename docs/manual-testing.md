@@ -101,7 +101,8 @@ On the current Mac, use the [already-built quick start](../spikes/dms-021/README
 ### Windows RTX A1000 CUDA output review and rerun
 
 **Setup**: Use this Windows worktree and the retained artifacts in its ignored
-`tmp\` directory. CUDA outputs were agent-verified; owner review is still pending.
+`tmp\` directory. CUDA outputs were agent-verified and the owner subsequently
+confirmed Windows verification.
 These commands assume the already-built CUDA runtime, Rust workers, and verified
 checkpoint described in the research report.
 
@@ -152,6 +153,66 @@ activity is observed. No fully GPU-resident or general 4 GB support claim follow
 **Fail indicators**: Blank images, DLL-load errors, missing CUDA device, OOM,
 unreported CPU computation, or cancellation reported as success. GPU sampling is
 device-wide and may miss short peaks; do not treat it as exact process VRAM usage.
+
+### Rust MLX SDXL local trial
+
+**Setup**: Current native M3 Max Mac only. This is an unintegrated, disposable
+example, not a supervisor worker. Commands require the retained local
+`tmp/dms021-mlx-gen` checkout (including its untracked `dms021_smoke.rs` example),
+release binary, and hash-verified `tmp/dms021-sdxl-base` snapshot.
+They do not work from a fresh repository clone alone. See the
+[research report](research/dms-021-native-worker-spike.md#native-rust-mlx-trial-2026-10-27)
+for pins, model license, file provenance, memory, and comparison limitations.
+Do not use the failing combined comparison script as the image rerun command.
+
+**Test command(s)** (from the repository root):
+
+```sh
+# Inspect retained output without rerunning inference.
+open tmp/dms021-mlx-sdxl-1.png tmp/dms021-mlx-sdxl-2.png
+
+# Explicit GPU evaluation, without loading model weights.
+tmp/dms021-mlx-target/release/examples/dms021_smoke
+
+# Generate twice on one loaded model; retain original evidence in tmp/.
+/usr/bin/time -l tmp/dms021-mlx-target/release/examples/dms021_smoke \
+  "$PWD/tmp/dms021-sdxl-base" "$PWD/tmp/dms021-mlx-owner-review"
+open tmp/dms021-mlx-owner-review/dms021-mlx-sdxl-1.png \
+  tmp/dms021-mlx-owner-review/dms021-mlx-sdxl-2.png
+```
+
+If the local example needs rebuilding, first confirm `xcrun metal --version`
+works; the component prerequisite is in [dev setup](dev-setup.md). Then:
+
+```sh
+CARGO_HOME="$PWD/tmp/dms021-mlx-cargo-home" \
+CARGO_TARGET_DIR="$PWD/tmp/dms021-mlx-target" \
+MACOSX_DEPLOYMENT_TARGET=26.2 RUST_TEST_THREADS=1 \
+cargo +stable build --release --locked \
+  --manifest-path tmp/dms021-mlx-gen/Cargo.toml \
+  -p mlx-gen-sdxl --example dms021_smoke
+```
+
+**What to observe**: `MLX GPU smoke passed: Device(gpu, 0)`, 20-step progress for
+each generation, and two `image-content validation passed` messages. Open both
+images; expect visible red/pink kite-like content against blue rather than
+all-white, uniform-color, or noise-only images. The workload is fixed in the
+local example: SDXL, 512x512, 20 steps, seed 42, guidance 7, Euler/discrete.
+The original two outputs are identical for this seed. Record wall time and both
+maximum RSS and peak memory footprint; do not report the lazy model-handle
+construction time as fully evaluated cold load.
+
+**Pass criteria**: GPU evaluation and generation exit 0, two visible nonblank
+512x512 RGB outputs pass shape/content guards, and the owner accepts their
+appearance as smoke-test output. This does not establish speed versus sd.cpp,
+1024x1024 quality, cancellation/crash isolation, production stability, or other
+hardware/model support.
+
+**Fail indicators**: Missing compiler/model/local harness, GPU or allocation
+errors, unexpected image shape, uniform or visually unusable output, or runtime
+failure. The matched sd.cpp SDXL load attempts currently fail model detection;
+do not treat that failure as a successful comparison or silently switch model,
+backend, or inference language.
 
 ---
 

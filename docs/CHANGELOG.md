@@ -6,6 +6,44 @@
 
 ---
 
+## 2026-10-27 — DMS-021 Rust MLX SDXL trial and Windows acceptance
+
+**What changed**: Recorded the owner's Windows verification and ran a bounded,
+pinned Rust MLX experiment on the native M3 Max Mac. After installing Apple's
+missing Metal compiler component, the unchanged locked candidate built with the
+installed Rust 1.93.1 override; 54 upstream library tests passed (4 ignored), GPU
+evaluation passed, and two nonblank SDXL images were generated and visually
+inspected. Generation calls took 10.620 s / 9.226 s at 512x512/20 steps.
+Peak process footprint was 21.6 GB versus 4.8 GB RSS. Local prototype, weights,
+builds, images, and logs stay under ignored `tmp/`; tracked changes are documentation.
+Split the Windows/Linux ticket criterion so accepted Windows evidence is checked
+off independently, and carried the Rust/C++-first constraint and experimental MLX
+status into DMS-005.
+
+**Why**: Evaluate a real Rust/C++ route before introducing another implementation
+language, and replace speculation about low-adoption libraries with bounded
+native-device evidence.
+
+**What was rejected**: Product adoption based on this smoke test; conflating SDXL
+timings with the earlier SD 1.5 runs; reporting RSS as total unified-memory cost;
+patching upstream or downloading another full checkpoint to rescue the comparison.
+The same-weight sd.cpp directory and explicit-component loads failed model
+detection before inference, so no speedup claim is supported.
+
+**Owner follow-up**: Both MLX images accepted; native Linux verification explicitly
+deferred, without a Linux support claim or an active DMS-021 closure blocker.
+
+The owner then delegated defining the expectation and directed moving on.
+Concluded DMS-021 feasibility with MLX experimental, necessity unproven, and a
+provisional resident SDXL 1024x1024/20-step median goal of ≤30 s on M3 Max/48 GB
+(five runs after warm-up; generation/decode only). That resolution/target is
+unverified; the blocked comparator is not represented as a successful benchmark.
+Linux remains deferred, not passed. Ticket closure is uncommitted.
+
+**What's next**: DMS-005 selects the product stack, Rust/C++ first, carrying the
+unverified target and matched-comparison limitation. Obtain performance evidence
+before adopting MLX on performance grounds; no further owner latency input needed.
+
 ## 2026-10-26 — DMS-021 Windows CPU and RTX A1000 CUDA evidence
 
 **What changed**: Built and ran the pinned disposable spike on native Windows 11

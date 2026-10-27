@@ -1,6 +1,6 @@
 # DM Studio — Current Status & Backlog
 
-> Updated: 2026-10-26
+> Updated: 2026-10-27
 > For the full feature history see [`docs/CHANGELOG.md`](../CHANGELOG.md).
 > For per-ticket detail see [`docs/issues.md`](../issues.md).
 > For the full phase breakdown see [`docs/requirements.md`](../requirements.md).
@@ -24,6 +24,9 @@
 
 **Current test counts**: 11 tests for the disposable DMS-021 spike; product tests are not configured, and the language-neutral `make check` still checks staged and unstaged whitespace only. Select a stack and configure the product test gate before the first product-code implementation.
 
+The isolated Rust MLX candidate additionally passed 54 upstream library tests
+(4 ignored); these are not product or supervisor tests.
+
 ---
 
 ## What's next
@@ -34,10 +37,22 @@ Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the
 
 **DMS-002 complete (bec949d).** Owner chose independent implementation with zig-ai as inspiration/reference where useful ([ADR-003](../decisions/0003-independent-implementation-zig-ai-reference.md)). No implementation stack or UI framework was selected.
 
-**DMS-003 recorded.** The primary, release-blocking test baseline is macOS 26.6.2 on Apple M3 Max/48 GB unified memory with Metal; the non-blocking Windows target is Windows 11 Enterprise x64 on NVIDIA RTX A1000/4 GB VRAM (CUDA-capable). Shivam is the test owner for both. Neither target is runtime-validated yet. Other Apple Silicon is best-effort; Intel Macs and Linux are outside the initial release matrix. See [ADR-004](../decisions/0004-initial-platform-and-hardware-matrix.md).
+**DMS-003 recorded.** The primary, release-blocking test baseline is macOS 26.6.2 on Apple M3 Max/48 GB unified memory with Metal; the non-blocking Windows target is Windows 11 Enterprise x64 on NVIDIA RTX A1000/4 GB VRAM (CUDA-capable). Shivam is the test owner for both. DMS-021 now provides owner-confirmed SD 1.5 worker evidence on both targets, not general product or model-family support. Other Apple Silicon is best-effort; Intel Macs and Linux are outside the initial release matrix. See [ADR-004](../decisions/0004-initial-platform-and-hardware-matrix.md).
 
-1. **DMS-021** — Owner accepted the corrected macOS Metal results. The original blank-output generation-success claim is withdrawn; both paths now disable batched CFG to avoid the pinned runtime's Metal GROUP_NORM defect and reject uniform output. Windows CPU and RTX A1000 CUDA builds, CLI/FFI generation, crash isolation, and cancellation passed agent verification on this native device; Windows owner review, Linux verification, and the MLX assessment remain open. CUDA CLI uses GPU computation with host-resident weights; sampled GPU memory peaks were 2,367 MiB CLI and 2,489 MiB FFI. Artifacts and CUDA logs remain in this worktree's ignored `tmp/`; see the research report. Agents test only on the current device's native OS, without launching Docker, containers, VMs, emulators, or remote environments.
-2. **DMS-005** — Select the implementation stack and worker integration using DMS-021 evidence.
+**DMS-021 feasibility complete (closure uncommitted).** Owner accepted corrected
+macOS/Windows worker evidence and both MLX images, deferred Linux verification,
+and delegated setting a performance expectation before moving on. The provisional
+goal is resident SDXL at 1024x1024/20 steps, median ≤30 s over five measured runs
+after a warm-up on M3 Max/48 GB. This is unverified, not a release gate. Only
+512x512 MLX smoke timings exist; the matched sd.cpp comparison failed model
+detection. MLX necessity is unproven; keep it experimental. No product stack was
+adopted. Native-device-only testing and ignored repo-local `tmp/` artifacts remain
+required.
+
+1. **DMS-005** — Select the implementation stack and worker integration using
+   DMS-021 evidence. Evaluate Rust/C++ first per owner direction. Carry the
+   unverified performance goal and comparator limitation into the evaluation;
+   obtain matched evidence before adopting MLX on performance grounds.
 
 The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.md`](../research/dms-002-zig-ai-evaluation.md). The remaining ticket sequence is proposed from draft vision v0.4. DMS-001 approves product scope; ADR-002 approves platform-agnostic design with macOS on Apple Silicon first; ADR-003 approves independent implementation with zig-ai as a reference; ADR-004 records the initial hardware test matrix. DMS-004 now defines the resolver and hardware-fit gates in the vision. DMS-005 still requires DMS-021 worker-spike evidence as well as completed DMS-001, DMS-002, and DMS-003. Other product/architecture decisions remain open. Tauri is not selected.
 

@@ -61,15 +61,16 @@ Tickets use the prefix `DMS-NNN`, numbered sequentially (e.g. `DMS-001`, `DMS-00
 
 **Dependencies**: DMS-001 and DMS-003. Must be complete before DMS-030 packaging and the DMS-015 release.
 
-#### DMS-021 · P1 · OPEN · Feasibility spike
+#### DMS-021 · P1 · DONE · Feasibility spike (closure uncommitted)
 **Validate a native stable-diffusion.cpp worker spike**
 
 **Acceptance criteria**:
 - [x] On macOS Apple Silicon (Metal), run stable-diffusion.cpp in a separate worker process driven by a minimal parent process, and generate one image for one candidate architecture. (Original blank-output claim withdrawn; disabling batched CFG fixes the pinned runtime's Metal defect. Both worker paths now produce pixel-checked, visually inspected nonblank SD 1.5 output on the DMS-003 baseline; owner accepted corrected results.)
-- [ ] Build and run the spike on Windows and Linux as well (a CPU or Vulkan backend is enough) to surface platform-specific assumptions early. (Windows CPU and RTX A1000 CUDA CLI/FFI generation, crash probes, and cancellation passed native-device agent verification; Windows owner review and Linux runs remain pending. CUDA memory/placement evidence is in the research report.)
+- [x] Build and run the spike on Windows (a CPU or Vulkan backend is enough) to surface platform-specific assumptions early. (Windows CPU and RTX A1000 CUDA CLI/FFI generation, crash probes, and cancellation passed native-device verification; the owner confirmed Windows verification. CUDA memory/placement evidence is in the research report.)
+- [ ] **DEFERRED by owner (2026-10-27)**: Build and run the spike on Linux with CPU or Vulkan. Not an active DMS-021 closure blocker; resume when a native Linux test device/owner is available. No Linux support claim follows, and agents must not launch containers, VMs, or remote environments for verification.
 - [x] Demonstrate that a worker crash or OOM is reported to the parent without terminating it. (Controlled SIGKILL probe; no real OOM induced.)
 - [x] Compare driving the sd.cpp CLI/server against linking it as a library via FFI inside the worker (vision §12, Q1): progress callbacks, resident models, cancellation, build/packaging cost. (CLI and FFI results recorded in `docs/research/dms-021-native-worker-spike.md`.)
-- [ ] Assess whether an MLX path is needed for acceptable Apple Silicon performance compared with sd.cpp Metal (vision §12, Q6).
+- [x] Assess whether an MLX path is needed for acceptable Apple Silicon performance compared with sd.cpp Metal (vision §12, Q6). (Assessment: MLX feasibility demonstrated, but necessity is not established; keep experimental rather than requiring it for the initial stack. Owner delegated the performance expectation and directed moving on. Provisional target and unverified benchmark follow-up recorded below; no speedup or target-attainment claim.)
 - [x] Record findings, measurements, and hardware as input to DMS-005. (See `docs/research/dms-021-native-worker-spike.md`.)
 
 **Dependencies**: DMS-003. Spike code is disposable and stays out of product source unless DMS-005 adopts it under the DMS-022 test gate.
@@ -84,7 +85,37 @@ Tickets use the prefix `DMS-NNN`, numbered sequentially (e.g. `DMS-001`, `DMS-00
 - **Artifacts to review**: Open `tmp\dms021-windows-cuda-cli.png`, `tmp\dms021-windows-cuda-cli-2.png`, `tmp\dms021-windows-cuda-ffi-preview.png`, and `tmp\dms021-windows-cuda-ffi-2-preview.png`. Original FFI images are PPMs; previews are PNG conversions. CUDA stdout/stderr logs, `*-gpu.csv` samples, and `dms021-windows-cuda-results.json` remain in this worktree's ignored `tmp\`.
 - **Pass criteria / what to observe**: Visible nonblank image content; two `image-content validation passed` messages and `worker completed` per generation command; `crash probe: parent survived`; explicit cancellation/failure with nonzero exit; CUDA device activity during inference. Host-resident weights are acceptable when documented.
 - **Fail indicators**: Blank/corrupt output, missing CUDA device or DLL, OOM, unreported CPU computation, supervisor crash, or cancellation reported as success.
-- **Acceptance still pending**: Owner confirmation of Windows image review/manual verification, Linux build-and-run evidence, and the MLX assessment. Keep DMS-021 open; do not treat the agent's visual inspection as owner acceptance.
+- **Owner confirmation**: The owner reported Windows verification, accepted the MLX images, deferred Linux verification, and delegated defining the performance expectation before moving on.
+
+**Rust MLX trial (2026-10-27)**: Native Rust/C++ MLX bindings, not Python/Swift
+inference; pinned candidate generated two visually inspected SDXL images at
+512x512/20 steps in 10.620 s / 9.226 s. Peak process footprint was about 21.6 GB.
+The same-weight sd.cpp comparison failed model detection, so these numbers cannot
+rank engines or establish that MLX is required. Candidate maturity and product
+integration remain unproven. See the [research assessment](research/dms-021-native-worker-spike.md#native-rust-mlx-trial-2026-10-27)
+and [local image review/rerun steps](manual-testing.md#rust-mlx-sdxl-local-trial).
+
+**Owner MLX acceptance (2026-10-27)**: Both generated images look fine.
+
+**Closure assessment (2026-10-27)**: Bounded feasibility work is complete.
+MLX is not established as necessary and remains an experimental option, not a
+required product dependency. No additional inference language or product backend
+was approved. Linux verification remains deferred, not passed.
+
+**Provisional performance expectation** (agent-defined under owner delegation):
+On the M3 Max/48 GB baseline, SDXL base at 1024x1024, 20 steps, batch 1,
+resident model, completed denoising/VAE decode within 30 seconds. Measure the
+median of five sequential generations after one warm-up, synchronize GPU work,
+exclude model load/PNG saving, and report first-generation and model-load latency
+separately. Require nonblank, visually usable output without OOM or silent backend
+fallback. This is an interactive-use engineering goal, not a measured guarantee,
+release gate, or claim about other models/devices.
+
+**Carry-forward to DMS-005**: The 1024x1024 target is unverified. Resolve the
+same-weight sd.cpp SDXL format-detection limitation and compare equivalent workloads
+if MLX adoption is considered or the baseline misses the target. Do not block stack
+evaluation on further upstream repairs. Documentation closure awaits a separately
+authorized commit; retained evidence stays here until its closure commit is recorded.
 
 #### DMS-005 · P1 · OPEN · Engineering foundation
 **Select the implementation stack, desktop shell, and worker integration**
@@ -97,6 +128,17 @@ Tickets use the prefix `DMS-NNN`, numbered sequentially (e.g. `DMS-001`, `DMS-00
 - [ ] Record the rationale and alternatives in ADR(s) and update the architecture and tech-stack sections of `docs/agents/OVERVIEW.md`.
 
 **Dependencies**: DMS-001, DMS-002, DMS-003, and DMS-021.
+
+**DMS-021 input (2026-10-27)**: Corrected macOS Metal and Windows CPU/CUDA
+worker results are owner-confirmed. Rust MLX can generate SDXL on the tested Mac,
+but its low-adoption pipeline/binding fork remains experimental and no matched
+performance advantage was established. Evaluate Rust/C++ routes first, per owner
+direction; introduce another implementation language only if necessary. Neither
+Rust nor MLX is selected for the product. DMS-021 feasibility assessment is complete;
+this ticket's stack decision is next. Use DMS-021's provisional 30-second resident
+SDXL 1024x1024/20-step goal, explicitly unverified at that resolution. Retain the
+matched-comparison limitation; require performance evidence before claiming MLX
+is necessary or adopting it on performance grounds.
 
 #### DMS-022 · P1 · OPEN · Engineering foundation
 **Set up the product toolchain, test runner, and CI gate**
