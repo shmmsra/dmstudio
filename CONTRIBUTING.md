@@ -52,7 +52,10 @@ If you can't write a test for a bug, describe why in the commit message. This is
 
 ### Test framework
 
-The project stack and test framework are not selected yet. Before the first product-code implementation, choose a framework and update this guide, `docs/agents/OVERVIEW.md`, and `Makefile` so `make check` runs the project tests.
+The product stack is selected in DMS-005/ADR-005; the test framework is deferred
+to DMS-022. Before the first product-code implementation, choose a framework and
+update this guide, `docs/agents/OVERVIEW.md`, and `Makefile` so `make check` runs
+the project tests.
 
 ### Naming
 

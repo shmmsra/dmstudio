@@ -20,7 +20,7 @@
 
 ## Proposed product milestones
 
-> Proposed sequence derived from [`dmstudio-product-vision.md`](dmstudio-product-vision.md), not a schedule. The first-release product boundary is owner-approved in DMS-001 (vision §5.5), and the initial platform/hardware matrix is recorded in DMS-003 (vision §5.5); stack/UI choice in DMS-005 remains open. Track execution detail and acceptance criteria in [`issues.md`](issues.md).
+> Proposed sequence derived from [`dmstudio-product-vision.md`](dmstudio-product-vision.md), not a schedule. The first-release product boundary is owner-approved in DMS-001 (vision §5.5), the initial platform/hardware matrix is recorded in DMS-003 (vision §5.5), and the stack is selected in DMS-005/ADR-005. Track execution detail and acceptance criteria in [`issues.md`](issues.md).
 > Phase numbers here are canonical across this file, the vision's §10, and the issue tracker.
 
 **Approved first-release boundary (DMS-001, 2026-10-25)**: Serve a technically curious desktop user who does not want Python setup or manual component assembly. Discover through Hugging Face or import a supported local image model, inspect dependencies and hardware fit, download required files, and generate a repeatable image. Initial candidate families are **SD 1.5, SDXL, and FLUX.1**, subject to runtime, variant, and hardware validation; this is not blanket checkpoint support. Defer LoRA application to DMS-020, while identifying LoRA inputs where supported and explaining that they cannot yet be used. Video, bundled LLM/chat, MCP, training, arbitrary node graphs, and broad plugin systems are excluded; API/headless delivery and editing remain later work. CivitAI remains post-release catalog expansion. This scope decision does not select a stack, zig-ai strategy, hardware matrix, or success threshold; ADR-002 remains the platform direction.
@@ -33,7 +33,7 @@
 - [x] Reconcile resolver and hardware-fit success thresholds (DMS-004; vision §§9, 10, 13)
 - [ ] Confirm the project name, licence, support policy, and security reporting (DMS-023)
 - [x] Validate a native stable-diffusion.cpp worker spike, including CLI vs FFI integration (DMS-021; f2b1a85; macOS/Windows and MLX smoke images owner-accepted; Linux owner-deferred. MLX remains experimental, necessity unproven. Agent-defined resident SDXL 1024x1024/20-step goal: median ≤30 s, unverified; matched benchmarking carried to DMS-005 if needed.)
-- [ ] Select the implementation stack, desktop shell, worker integration, and GPU backend distribution (DMS-005)
+- [x] Select the Rust core, Tauri v2 shell, isolated stable-diffusion.cpp worker, and first-run pinned backend-artifact distribution (DMS-005; ADR-005)
 - [ ] Set up the product toolchain, test runner, and CI gate (DMS-022)
 - [ ] Define the resolver contract and establish the first detection fixture corpus and baseline (DMS-006)
 

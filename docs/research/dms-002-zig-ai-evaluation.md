@@ -8,7 +8,7 @@
 
 Build DM Studio's resolver and application independently. Treat zig-ai as a useful feasibility reference, not a code or architecture base. Consider collaboration only after its maintainer clarifies licensing and contribution terms and confirms interest.
 
-The owner selected independent implementation on 2026-10-26, with zig-ai available as inspiration/reference where useful. DMS-005 remains responsible for selecting the implementation stack and worker integration.
+The owner selected independent implementation on 2026-10-26, with zig-ai available as inspiration/reference where useful. DMS-005 later selected Rust for the app core/worker and Tauri for the desktop shell (ADR-005), without adopting zig-ai's implementation.
 
 ## Owner trial and decision
 
@@ -41,7 +41,7 @@ zig-ai is a Zig desktop proof of concept for local chat, image/video generation,
 
 ## Implications for DMS-005
 
-- Compare Zig and other viable stacks on their own merits; this ticket does not select or rule out Zig as a language.
+- Compare Zig and other viable stacks on their own merits; DMS-005 selected Rust for the app core/worker and Tauri for the desktop shell (ADR-005), without adopting zig-ai's implementation.
 - Do not inherit zig-ai's UI, in-process inference design, source code, or curated manifest by default.
 - Preserve the independently testable resolver boundary and evaluate crash isolation, backend pinning, and per-platform builds explicitly.
 - Validate candidate-family and hardware coverage using the DMS-003 matrix and DMS-021 spike rather than treating zig-ai's README as compatibility evidence.

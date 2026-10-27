@@ -46,7 +46,7 @@ Tickets use the prefix `DMS-NNN`, numbered sequentially (e.g. `DMS-001`, `DMS-00
 
 > **Proposed order, not a schedule.** These candidates translate the draft product vision (v0.4) into dependency-aware work. The first-release product boundary is owner-approved in DMS-001; other decisions remain open unless explicitly recorded. Phase numbers are canonical across this tracker, `docs/requirements.md`, and §10 of the vision: Phase 0 Bootstrap; Phase 1 Decisions and feasibility; Phase 2 Resolver, hardware, and UI foundation; Phase 3 Curated image workflow; Phase 4 Catalog expansion; Phase 5 Video; Phase 6 Local integrations; Phase 7 Resolver ecosystem and expansion.
 >
-> **Vision review:** Keep the first release narrow (image workflow; platform-agnostic design with a macOS M3 Max/48 GB primary test baseline and a non-blocking Windows RTX A1000/4 GB target per [ADR-004](decisions/0004-initial-platform-and-hardware-matrix.md)) and make unsupported/ambiguous models abstain. Reconcile the resolver success thresholds (>90% in §13 versus ≥95% in §10), and treat the low-memory goal as recipe-specific, not a blanket guarantee. Tauri is one candidate, not a selected UI framework; DMS-005 must compare options before that choice is recorded.
+> **Vision review:** Keep the first release narrow (image workflow; platform-agnostic design with a macOS M3 Max/48 GB primary test baseline and a non-blocking Windows RTX A1000/4 GB target per [ADR-004](decisions/0004-initial-platform-and-hardware-matrix.md)) and make unsupported/ambiguous models abstain. Reconcile the resolver success thresholds (>90% in §13 versus ≥95% in §10), and treat the low-memory goal as recipe-specific, not a blanket guarantee. DMS-005 selected Rust + Tauri v2 and the isolated stable-diffusion.cpp worker (ADR-005).
 
 ### Phase 1 — Decisions and feasibility
 
@@ -117,25 +117,37 @@ if MLX adoption is considered or the baseline misses the target. Do not block st
 evaluation on further upstream repairs. Closure recorded in `f2b1a85`; this
 completed-ticket detail is retained as the DMS-005 evidence handoff.
 
-#### DMS-005 · P1 · OPEN · Engineering foundation
+#### DMS-005 · P1 · DONE (2026-10-27) · Engineering foundation
 **Select the implementation stack, desktop shell, and worker integration**
 
 **Acceptance criteria**:
-- [ ] Compare viable languages, desktop shells, and UI/core integration approaches against the approved product boundary and platform matrix; evaluate Tauri alongside reasonable alternatives without presuming it is selected.
-- [ ] Only select options that support macOS, Windows, and Linux; isolate any platform-specific component behind an interface (NFR-8, ADR-002).
-- [ ] Decide the core language, UI shell, worker protocol, sd.cpp integration mode (CLI/server vs FFI), and whether an MLX path is needed, using DMS-002 and DMS-021 evidence.
-- [ ] Decide how GPU backend builds are obtained, selected, and pinned for the supported matrix (bundled vs first-run download; NFR-2).
-- [ ] Record the rationale and alternatives in ADR(s) and update the architecture and tech-stack sections of `docs/agents/OVERVIEW.md`.
+- [x] Compare viable languages, desktop shells, and UI/core integration approaches against the approved product boundary and platform matrix; evaluate Tauri alongside reasonable alternatives without presuming it is selected.
+- [x] Select options that build for macOS, Windows, and Linux; isolate platform-specific components behind interfaces (NFR-8, ADR-002). Linux runtime support remains unclaimed pending native-device validation.
+- [x] Decide the Rust core, Tauri v2 shell, worker protocol, stable-diffusion.cpp C API integration, and MLX status using DMS-002 and DMS-021 evidence.
+- [x] Decide per-platform/backend worker artifacts are pinned and fetched during first-run setup, with signature/digest verification and local retention (NFR-2).
+- [x] Record the rationale and alternatives in ADR-005; update the architecture and tech-stack sections of `docs/agents/OVERVIEW.md` and the product vision.
 
 **Dependencies**: DMS-001, DMS-002, DMS-003, and DMS-021.
+
+**Workflow state**: Decision and documentation are complete; this documentation
+commit closes the ticket.
+
+**Decision (owner-approved 2026-10-27)**: Rust application core/resolver; Tauri
+v2 shell with a TypeScript web frontend (specific UI library deferred to DMS-022);
+an isolated persistent Rust worker calling the pinned stable-diffusion.cpp C API
+through a C ABI adapter; versioned length-prefixed JSON over stdio; platform and
+backend-specific signed artifacts downloaded during first-run setup and retained offline.
+Initial tested backend targets remain macOS Metal and Windows CUDA. Linux is a
+build target only until native runtime validation. MLX remains experimental and
+is not required. See [ADR-005](decisions/0005-rust-tauri-inference-worker.md)
+and the [architecture/flow diagrams](architecture/dms-005-stack-architecture.drawio.xml).
 
 **DMS-021 input (2026-10-27)**: Corrected macOS Metal and Windows CPU/CUDA
 worker results are owner-confirmed. Rust MLX can generate SDXL on the tested Mac,
 but its low-adoption pipeline/binding fork remains experimental and no matched
 performance advantage was established. Evaluate Rust/C++ routes first, per owner
-direction; introduce another implementation language only if necessary. Neither
-Rust nor MLX is selected for the product. DMS-021 feasibility assessment is complete;
-this ticket's stack decision is next. Use DMS-021's provisional 30-second resident
+direction. DMS-021 feasibility assessment is complete; DMS-005 selected the
+product stack in ADR-005. Use DMS-021's provisional 30-second resident
 SDXL 1024x1024/20-step goal, explicitly unverified at that resolution. Retain the
 matched-comparison limitation; require performance evidence before claiming MLX
 is necessary or adopting it on performance grounds.
@@ -475,7 +487,8 @@ is necessary or adopting it on performance grounds.
 | 2026-10-27 | DMS-021 · DONE | Native worker feasibility and Rust MLX trial; owner-accepted outputs, Linux deferred, unverified performance target carried to DMS-005. | f2b1a85 |
 | 2026-10-26 | DMS-004 · DONE | Reconciled the resolver gate at ≥95% eligible supported-bundle resolution; defined held-out detection metrics and gates, unknown/ambiguous abstention, and hardware-specific OOM limits. | 2704c35 |
 | 2026-10-26 | DMS-003 · DONE | Confirm initial platform and hardware test matrix: macOS M3 Max/48 GB as the release-blocking baseline; Windows RTX A1000/4 GB as a non-blocking target; Intel Macs and Linux excluded; other Apple Silicon best-effort. [ADR-004](decisions/0004-initial-platform-and-hardware-matrix.md). | fdde16e |
-| 2026-10-26 | DMS-002 · DONE | Evaluated zig-ai; owner chose independent implementation with zig-ai as inspiration/reference. [Research](research/dms-002-zig-ai-evaluation.md); [ADR-003](decisions/0003-independent-implementation-zig-ai-reference.md). Stack selection remains DMS-005. | bec949d |
+| 2026-10-27 | DMS-005 · DONE | Selected Rust core, Tauri v2 shell, and isolated stable-diffusion.cpp worker; recorded ADR-005 and architecture diagrams. | pending |
+| 2026-10-26 | DMS-002 · DONE | Evaluated zig-ai; owner chose independent implementation with zig-ai as inspiration/reference. [Research](research/dms-002-zig-ai-evaluation.md); [ADR-003](decisions/0003-independent-implementation-zig-ai-reference.md). DMS-005 later selected the product stack. | bec949d |
 | 2026-10-25 | DMS-001 · DONE | Confirm first-release product boundary: SD 1.5, SDXL, FLUX.1 candidates; LoRA application deferred. Approved boundary: vision §5.5. | 4c6bdc1 |
 | 2026-10-25 | — | ai-sdlc-bootstrap scaffold | 2b81343 |
 

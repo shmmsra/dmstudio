@@ -8,9 +8,18 @@
 
 ## 1. Prerequisites — language toolchains
 
-The application stack has not been selected yet, so no language toolchain is currently required. Choose the stack before the first product-code implementation, then record its supported version and installation instructions here.
+The application stack is selected by DMS-005: Rust core and worker, Tauri v2
+desktop shell with a TypeScript web frontend, and a C++17 stable-diffusion.cpp
+worker adapter. DMS-022 will pin supported versions, select the frontend library
+and package manager, and document reproducible installation/build commands before
+product code is added. Tauri's platform-specific system dependencies are listed
+in §3; exact versions remain pending DMS-022.
 
-The disposable DMS-021 feasibility spike additionally uses Rust stable, CMake 3.20+, and a C/C++17 toolchain. These are spike-only prerequisites, not a decision about the application stack. See [`spikes/dms-021/README.md`](../spikes/dms-021/README.md) for pinned-source and platform-specific build commands.
+The DMS-021 feasibility spike used Rust stable, CMake 3.20+, and a C/C++17
+toolchain; DMS-005 selects Rust and C/C++ for the product core/worker boundary,
+but does not adopt the spike harness or MLX pipeline. DMS-022 will pin product
+tool versions. See [`spikes/dms-021/README.md`](../spikes/dms-021/README.md)
+for pinned-source and platform-specific spike build commands.
 
 Cargo installs the spike's `ctrlc`, `libloading`, and `image` dependencies during the
 documented build; `image` enables only PNG/PNM decoding for generated-output checks.
@@ -60,12 +69,13 @@ commands and its retained-artifact prerequisite.
 git clone <repo-url>
 cd dmstudio
 
-# No application dependencies are configured until the stack is selected.
+# Product toolchain configuration and test gate are DMS-022 work.
 make setup-hooks
 make check
 ```
 
-After choosing a language/framework, add its exact dependency installation command here and update `make check`.
+After DMS-022 pins the toolchain, add exact dependency installation commands here
+and update `make check`.
 
 ---
 
@@ -75,8 +85,10 @@ After choosing a language/framework, add its exact dependency installation comma
 |------|---------|---------|
 | `git` | Version control | Pre-installed on macOS/Linux |
 | `make` | Build entry point | `brew install make` / `apt install make` |
-| `rustc` / `cargo` | DMS-021 disposable Rust harness only | Install the current stable toolchain with [rustup](https://rustup.rs/) |
-| `cmake` and C/C++17 compiler | DMS-021 native runtime and FFI bridge only | `brew install cmake` plus Xcode tools / Visual Studio C++ tools / distro compiler |
+| `rustc` / `cargo` | Selected Rust app core and worker; also DMS-021 spike | Install with [rustup](https://rustup.rs/); supported version to be pinned in DMS-022 |
+| Node.js LTS and package manager | Tauri TypeScript frontend build | Install from [Node.js](https://nodejs.org/); exact version and package manager to be selected in DMS-022 |
+| `cmake` and C/C++17 compiler | Build the stable-diffusion.cpp native worker adapter | `brew install cmake` plus Xcode tools / Visual Studio C++ tools / distro compiler; versions to be pinned in DMS-022 |
+| Tauri platform dependencies | Native desktop build and WebView | macOS: Xcode Command Line Tools; Windows: Microsoft C++ Build Tools and WebView2; Linux: WebKitGTK 4.1 development libraries and build tools. See [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/); exact setup commands to be recorded in DMS-022. |
 
 *Add rows for project-specific tools — e.g. `gh` CLI, `terraform`, `docker`, `kubectl`, `psql`, language-specific formatters/linters not bundled with the toolchain.*
 
@@ -115,7 +127,9 @@ You only need to run `make setup-hooks` once per clone. Re-run it if you delete 
 make check
 ```
 
-The current gate checks staged and unstaged whitespace only. No product tests, type checker, or linter are configured until a stack is selected.
+The current gate checks staged and unstaged whitespace only. No product tests,
+type checker, or linter are configured yet; DMS-022 must add them before the
+first product-code implementation.
 
 ---
 

@@ -236,7 +236,7 @@ Approved by Shivam on 2026-10-25. This boundary keeps the first release testable
 - **LoRA scope:** defer applying LoRAs to DMS-020. Recognize LoRA inputs where detection is supported and explain that application is not yet supported; do not load them as standalone image models.
 - **Defer from the first release:** video, bundled LLM/chat, MCP, model training, arbitrary node graphs, and broad plugin systems. Keep API/headless requirements in the architecture, but do not let them delay proving model resolution and a dependable desktop workflow. Image-to-image and editing remain later work under FR-16/DMS-020.
 
-The initial delivery sequence uses local import and Hugging Face discovery (DMS-013); CivitAI follows after the first release (DMS-016). DMS-001 decides product scope only. The zig-ai strategy is resolved in DMS-002/ADR-003: implement independently, using zig-ai as inspiration/reference where useful. DMS-003 records the initial hardware test matrix in §5.5.1; DMS-004 defines the success thresholds in §13. Implementation stack (DMS-005) remains open. ADR-002 remains the approved platform direction.
+The initial delivery sequence uses local import and Hugging Face discovery (DMS-013); CivitAI follows after the first release (DMS-016). DMS-001 decides product scope only. The zig-ai strategy is resolved in DMS-002/ADR-003: implement independently, using zig-ai as inspiration/reference where useful. DMS-003 records the initial hardware test matrix in §5.5.1; DMS-004 defines the success thresholds in §13. DMS-005 selected Rust + Tauri v2 and an isolated stable-diffusion.cpp worker in ADR-005. ADR-002 remains the approved platform direction.
 
 The initial supported-model promise is **any compatible file for a tested architecture and source**, not any model file on either catalog. Unknown, ambiguous, incomplete, gated, or unsupported models must be reported as such; never silently guess a recipe or imply a fit guarantee. Expand the promise only as measured coverage improves.
 
@@ -330,16 +330,19 @@ These requirements describe the **eventual product**, not a commitment that ever
 
 ## 7. Architecture
 
-The architecture below is a proposed target, not a fully approved implementation stack. In particular, the desktop shell/framework (including Tauri) and core language remain open pending the feasibility spike and decision in the project backlog. Keep the resolver contract independently testable regardless of those choices.
+The stack and inference boundary below are owner-approved in DMS-005/ADR-005.
+The detailed component and generation-flow diagrams are in
+[`docs/architecture/dms-005-stack-architecture.drawio.xml`](architecture/dms-005-stack-architecture.drawio.xml).
+The UI library, exact toolchain versions, and test runner remain DMS-022 work.
 
 ```
 ┌────────────────────────────────────────────────────────┐
-│                 Desktop UI (framework TBD)               │
+│ Tauri v2 WebView / TypeScript UI                          │
 │   Catalog · Generate · Queue · Gallery · Settings       │
 └───────────────────────────┬────────────────────────────┘
-                            │ IPC / local HTTP
+                            │ Tauri IPC
 ┌───────────────────────────▼────────────────────────────┐
-│                 dmstudio core (language TBD)             │
+│ Rust app core / catalog / resolver / jobs                │
 │  ┌────────────┐ ┌─────────────┐ ┌──────────────────┐   │
 │  │ Catalog    │ │ Model store │ │ Recipe engine     │   │
 │  │ (HF, Civit)│ │ (CAS, dedup)│ │ (detect, resolve) │   │
@@ -349,24 +352,31 @@ The architecture below is a proposed target, not a fully approved implementation
 │  │ mem model  │ │ scheduler   │ │ (OpenAI + MCP)    │   │
 │  └────────────┘ └──────┬──────┘ └──────────────────┘   │
 └────────────────────────┼───────────────────────────────┘
-                         │ spawn / RPC (stdio or local socket)
-        ┌────────────────┼──────────────────┐
-┌───────▼───────┐ ┌──────▼────────┐ ┌───────▼────────┐
-│ sd worker     │ │ sd worker     │ │ llama worker   │
-│ (Metal build) │ │ (CUDA/Vulkan) │ │ (llama.cpp)    │
-└───────────────┘ └───────────────┘ └────────────────┘
+                         │ versioned, length-prefixed JSON over stdio
+                         ▼
+┌──────────────────────────────────────────────────────────────┐
+│ Isolated Rust worker / stable-diffusion.cpp runtime       │
+│ C ABI adapter / resident model / pinned backend           │
+└──────────────────────────────────────────────────────────────┘
 ```
 
 ### Key decisions
 
 | Decision | Choice | Rationale |
 |---|---|---|
-| Core language | TBD (Rust is a candidate) | Evaluate memory safety, native FFI, packaging, ecosystem, and contributor familiarity |
-| UI shell | TBD (Tauri is a candidate) | Compare footprint, accessibility, platform support, IPC/security, and reuse of the UI in headless/browser mode |
-| Inference integration | **Sidecar worker processes**, not in-process linking | Crash/OOM isolation; per-vendor builds swapped at runtime; independent sd.cpp version pinning |
-| Worker protocol | Length-prefixed JSON or MessagePack over stdio/local socket | Simple, debuggable, language-agnostic |
+| Core language | Rust | Memory-safe resolver/core, native FFI available for the worker boundary |
+| UI shell | Tauri v2 with a TypeScript web frontend; UI library deferred to DMS-022 | Avoids bundling a separate Chromium runtime; platform WebView dependencies are accepted and must be tested |
+| Inference integration | **Isolated Rust worker process** using the stable-diffusion.cpp C API through a C ABI adapter | Crash/OOM isolation while retaining a resident model and structured progress/cancellation callbacks |
+| Worker protocol | Versioned, length-prefixed UTF-8 JSON over stdio | Language-neutral, inspectable framing; details and limits belong to DMS-024 |
+| Backend distribution | Pinned, signed per-platform/backend artifact, downloaded during first-run setup, verified, and cached | Aligns with NFR-2; avoids packaging every GPU backend; cached artifacts permit offline operation |
 | Model storage | Content-addressed store + logical model registry (SQLite) | Dedup shared encoders/VAEs; atomic downloads |
 | Architecture support | Versioned declarative recipes in a separate, independently published repository; resolver available as a standalone library | Community contributions without app releases; enables adoption outside dmstudio |
+
+The tested DMS-021 backend evidence is limited to SD 1.5 on the specified macOS
+Metal and Windows CPU/CUDA devices. This decision does not claim SDXL or FLUX.1
+support, Linux runtime support, or attainment of the provisional SDXL performance
+goal. MLX remains experimental; see ADR-005 and the
+[DMS-021 evidence](research/dms-021-native-worker-spike.md).
 
 The **resolver library and recipe contract are core architecture**, not a possible later packaging exercise. Keep UI, catalogs, and inference workers behind interfaces so the resolver can be tested and adopted without the desktop app. Define a narrow stable API for detection, dependency planning, compatibility checks, and fit estimates. The library must not execute recipe-provided commands or treat recipe text as trusted code.
 

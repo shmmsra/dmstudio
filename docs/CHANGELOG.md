@@ -3,8 +3,39 @@
 > Chronological log of what changed in this repo and *why*. The "why" matters more than the "what" — the diff already shows the what.
 >
 > Update at the end of every session. Newest entries at the top.
-
 ---
+
+## 2026-10-27 — DMS-005 stack and worker architecture selected
+
+**What changed**: Recorded the owner-approved Rust application core/resolver,
+Tauri v2 desktop shell, TypeScript frontend boundary, and isolated persistent
+Rust worker calling the pinned stable-diffusion.cpp C API. The worker protocol is
+versioned length-prefixed JSON over stdio. Platform/backend worker artifacts are
+pinned, signature/digest-verified, downloaded during first-run setup, and retained for
+offline generation. Added ADR-005, updated the architecture/overview and
+onboarding docs, and added component-architecture and generation-flow diagrams.
+The specific TypeScript UI library and exact toolchain/test versions remain
+assigned to DMS-022.
+
+**Why**: DMS-021 showed nonblank SD 1.5 worker feasibility on the native Mac Metal
+and Windows CPU/CUDA test targets. Rust plus Tauri aligns the resolver/core with
+the native worker boundary and the installer-size target, while process isolation
+keeps native inference failures out of the UI process. The FFI path supports
+resident models and structured callbacks; a per-request CLI reload is not the
+product choice.
+
+**What was rejected**: Electron as the first choice because its bundled Chromium
+runtime is less aligned with the installer target; Qt/C++ remains a viable
+alternative but was not selected for this Rust-first core and deployment path.
+In-process inference and one CLI process per image were rejected for isolation
+and model-reuse reasons. MLX remains experimental: the matched SDXL comparison
+failed before inference, and the provisional 1024x1024 performance goal remains
+unverified. No SDXL, FLUX.1, Linux runtime, or broad hardware support claim follows.
+
+**What's next**: DMS-022 pins the toolchain, chooses the frontend library and
+test runner, scaffolds the source layout, and configures cross-platform CI before
+product-code implementation. DMS-024 specifies and tests the worker protocol and
+backend lifecycle.
 
 ## 2026-10-27 — DMS-021 Rust MLX SDXL trial and Windows acceptance
 

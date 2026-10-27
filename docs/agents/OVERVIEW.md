@@ -7,7 +7,7 @@
 
 ## What is this project?
 
-**DM Studio** — A native, Python-free desktop app for discovering, downloading, and running local image and video generation models: the LM Studio experience for diffusion models. The [first-release product boundary](../dmstudio-product-vision.md#55-approved-initial-product-boundary-dms-001) was owner-approved in DMS-001 on 2026-10-25: a desktop image workflow, initially targeting SD 1.5, SDXL, and FLUX.1 candidates subject to validation. LoRA application is deferred to DMS-020. The implementation stack remains open (DMS-005); broader video/integration capabilities remain later work.
+**DM Studio** — A native, Python-free desktop app for discovering, downloading, and running local image and video generation models: the LM Studio experience for diffusion models. The [first-release product boundary](../dmstudio-product-vision.md#55-approved-initial-product-boundary-dms-001) was owner-approved in DMS-001 on 2026-10-25: a desktop image workflow, initially targeting SD 1.5, SDXL, and FLUX.1 candidates subject to validation. LoRA application is deferred to DMS-020. The DMS-005 stack decision is recorded in [ADR-005](../decisions/0005-rust-tauri-inference-worker.md); broader video/integration capabilities remain later work.
 
 **Owner**: Shivam Mishra
 **AI-first SDLC**: Designed to be built by humans and multiple AI agents across many sessions. Every significant decision and status change is committed to this repo so agents never need manual context transfer.
@@ -16,7 +16,9 @@
 
 ## Architecture
 
-Architecture and component boundaries have not yet been specified. Confirm them with the project owner before making design assumptions. Per ADR-002, nothing may assume a specific OS or GPU vendor; platform-specific code sits behind interfaces. The DMS-003 initial hardware test baselines are macOS 26.6.2 on an Apple M3 Max with 48 GB unified memory (Metal), and Windows 11 Enterprise x64 on an NVIDIA RTX A1000 Laptop GPU with 4 GB VRAM (CUDA-capable). Both are available test targets, not yet runtime-validated support claims. macOS is the release blocker; Windows is non-blocking. Other Apple Silicon configurations are best-effort until tested; Intel Macs and Linux are outside the initial release matrix.
+The owner-approved DMS-005 architecture uses a Tauri v2 desktop shell, a Rust application core/resolver, and an isolated Rust worker that calls the pinned stable-diffusion.cpp runtime through a C ABI. The UI communicates with Rust through Tauri commands; the app supervisor communicates with the worker through a versioned, length-prefixed JSON protocol over stdio. Platform/backend worker artifacts are pinned, verified, and fetched during first-run setup before model setup is considered complete. See [ADR-005](../decisions/0005-rust-tauri-inference-worker.md) and the [architecture and generation-flow diagrams](../architecture/dms-005-stack-architecture.drawio.xml).
+
+Per ADR-002, core, resolver, worker protocol, and fit logic remain platform-agnostic; platform-specific builds sit behind interfaces. The DMS-003 test baselines are macOS 26.6.2 on an Apple M3 Max with 48 GB unified memory (Metal) and Windows 11 Enterprise x64 on an NVIDIA RTX A1000 Laptop GPU with 4 GB VRAM (CUDA-capable). DMS-021 verifies only bounded SD 1.5 worker feasibility on those targets, not general product or model support. macOS is release-blocking; Windows is non-blocking. Other Apple Silicon configurations are best-effort; Linux is a build target but remains outside the initial runtime support matrix pending native-device validation.
 
 ---
 
@@ -30,6 +32,7 @@ Full ADRs in [`docs/decisions/`](../decisions/). Read the ADR before changing an
 | [ADR-002](../decisions/0002-platform-agnostic-macos-first.md) | Platform-agnostic design; macOS on Apple Silicon first | Owner direction; avoid OS/vendor lock-in; CI on all three OSes |
 | [ADR-003](../decisions/0003-independent-implementation-zig-ai-reference.md) | Implement independently; use zig-ai as a reference | Owner direction; learn from its UI and workflow without adopting it as the application base |
 | [ADR-004](../decisions/0004-initial-platform-and-hardware-matrix.md) | Initial platform and hardware matrix | M3 Max/48 GB macOS baseline; non-blocking Windows RTX A1000 target |
+| [ADR-005](../decisions/0005-rust-tauri-inference-worker.md) | Rust core, Tauri shell, isolated stable-diffusion.cpp worker | Lightweight cross-platform shell; process-isolated native inference |
 
 *Add new rows as ADRs accumulate.*
 
@@ -39,10 +42,12 @@ Full ADRs in [`docs/decisions/`](../decisions/). Read the ADR before changing an
 
 | Layer | Tech | Key files |
 |-------|------|-----------|
-| Language(s) | Not selected (stack deferred) | — |
-| Testing | Not selected (stack deferred) | — |
+| Core / worker | Rust; C++17 stable-diffusion.cpp through a C ABI inside the worker | DMS-022 pins toolchain and establishes the gate |
+| Desktop UI | Tauri v2 with a TypeScript web frontend; UI library deferred to DMS-022 | [ADR-005](../decisions/0005-rust-tauri-inference-worker.md) |
+| Worker protocol | Versioned, length-prefixed UTF-8 JSON over stdio | DMS-024 specification and tests |
+| Testing | Product test runner not selected | DMS-022 |
 | CI | GitHub Actions | `.github/workflows/ci.yml` |
-| Build | make | `Makefile` |
+| Build | make (language-neutral gate pending DMS-022 setup) | `Makefile` |
 
 *Add rows for: framework(s), databases, external services, third-party API integrations, deploy target.*
 
@@ -68,8 +73,9 @@ If the project later requires credentials, document the variables in `docs/dev-s
 ├── README.md               # Project description + dev-setup pointer
 ├── LICENSE                 # PolyForm Strict 1.0.0
 ├── CODEOWNERS              # Default ownership
-├── .gitignore              # Shared ignores; language blocks are pending stack selection
+├── .gitignore              # Shared ignores; selected-stack blocks are part of DMS-022
 ├── docs/                   # All project documentation
+│   ├── architecture/       # Approved architecture and flow diagrams
 │   ├── agents/             # AGENT-CRITICAL: OVERVIEW.md, CONVENTIONS.md, STATUS.md
 │   ├── decisions/          # ADRs
 │   ├── CHANGELOG.md
@@ -83,7 +89,7 @@ If the project later requires credentials, document the variables in `docs/dev-s
 ├── CONTRIBUTING.md         # Workflow + merge policy + hygiene
 ├── Makefile                # `make check`, `make setup-hooks`
 ├── .github/workflows/ci.yml
-└── src/ (or equivalent)
+└── src/ (to be scaffolded in DMS-022)
 ```
 
 *Update this tree as the project grows. Agents read it to navigate.*
