@@ -1,5 +1,6 @@
 [workspace]
-members = ["src-tauri", "crates/dmstudio-resolver"]
+members = ["apps/desktop/src-tauri", "crates/dmstudio-resolver"]
+exclude = ["spikes/native-worker"]
 resolver = "2"
 
 [workspace.package]

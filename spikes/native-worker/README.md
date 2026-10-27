@@ -5,6 +5,10 @@ application stack. It uses a Rust supervisor and worker processes to compare the
 stable-diffusion.cpp CLI with a Rust worker that loads a narrow C ABI bridge to
 stable-diffusion.cpp.
 
+The descriptive `spikes/native-worker/` directory retains the DMS-021 package,
+binary, and artifact names. It is excluded from the product Cargo workspace and
+has its own lockfile; run its tests separately from `make check`.
+
 The runtime is pinned to stable-diffusion.cpp commit
 `e41fbcf455e0fbb45e08bd535b00d6cba865e921`. The Rust build script rejects a
 different checkout when `SDCPP_SOURCE_DIR` is set.
@@ -96,6 +100,10 @@ Run from the repository root. Keep source, build output, model checkpoints, gene
 images, and logs inside the git-ignored `tmp/` directory, not OS temporary storage.
 Native build caches embed absolute paths: reconfigure in a fresh build directory after
 moving a checkout, rather than reusing an old CMake cache.
+This also applies after the DMS-034 source move from `spikes/dms-021/` to
+`spikes/native-worker/`. Retain existing `tmp/dms021-*` evidence; for a native
+rebuild, choose a fresh build directory such as `tmp/dms021-build-mac-layout-v2`
+and point `DMS_SD_CLI` and `DMS_SD_BRIDGE` at its artifacts.
 
 ```sh
 mkdir -p tmp
@@ -108,12 +116,12 @@ git -C "$PWD/tmp"/dms021-sdcpp submodule update --init --recursive --depth 1
 macOS Apple Silicon Metal:
 
 ```sh
-cmake -S spikes/dms-021 -B "$PWD/tmp"/dms021-build-mac \
+cmake -S spikes/native-worker -B "$PWD/tmp"/dms021-build-mac \
   -DSDCPP_SOURCE_DIR="$PWD/tmp"/dms021-sdcpp -DSD_METAL=ON \
   -DSD_WEBP=OFF -DSD_WEBM=OFF -DCMAKE_BUILD_TYPE=Release
 cmake --build "$PWD/tmp"/dms021-build-mac --target sd-cli dms-sdcpp-bridge --parallel
 CARGO_TARGET_DIR="$PWD/tmp"/dms021-cargo-target SDCPP_SOURCE_DIR="$PWD/tmp"/dms021-sdcpp cargo build \
-  --manifest-path spikes/dms-021/Cargo.toml --release --bins
+  --manifest-path spikes/native-worker/Cargo.toml --release --bins
 ```
 
 Windows and Linux CPU smoke builds use `-DSD_METAL=OFF` and `--backend cpu`. A
@@ -122,12 +130,12 @@ successful cross-compile is not a run; capture a generation on each OS separatel
 Linux, from the repository root:
 
 ```sh
-cmake -S spikes/dms-021 -B "$PWD/tmp"/dms021-build-linux \
+cmake -S spikes/native-worker -B "$PWD/tmp"/dms021-build-linux \
   -DSDCPP_SOURCE_DIR="$PWD/tmp"/dms021-sdcpp -DSD_METAL=OFF \
   -DSD_WEBP=OFF -DSD_WEBM=OFF -DCMAKE_BUILD_TYPE=Release
 cmake --build "$PWD/tmp"/dms021-build-linux --target sd-cli dms-sdcpp-bridge --parallel
 CARGO_TARGET_DIR="$PWD/tmp"/dms021-cargo-target SDCPP_SOURCE_DIR="$PWD/tmp"/dms021-sdcpp \
-  cargo build --manifest-path spikes/dms-021/Cargo.toml --release --bins
+  cargo build --manifest-path spikes/native-worker/Cargo.toml --release --bins
 export DMS_SD_CLI="$PWD/tmp"/dms021-build-linux/bin/sd-cli
 export DMS_SD_BRIDGE="$PWD/tmp"/dms021-build-linux/bin/libdms-sdcpp-bridge.so
 ```
@@ -141,14 +149,14 @@ git clone --no-checkout --filter=blob:none https://github.com/leejet/stable-diff
 git -C "$artifacts\dms021-sdcpp" fetch --depth 1 origin e41fbcf455e0fbb45e08bd535b00d6cba865e921
 git -C "$artifacts\dms021-sdcpp" checkout --detach e41fbcf455e0fbb45e08bd535b00d6cba865e921
 git -C "$artifacts\dms021-sdcpp" submodule update --init --recursive --depth 1
-cmake -S spikes/dms-021 -B "$artifacts\dms021-build-windows" `
+cmake -S spikes/native-worker -B "$artifacts\dms021-build-windows" `
   "-DSDCPP_SOURCE_DIR=$artifacts\dms021-sdcpp" -DSD_METAL=OFF `
   -DSD_WEBP=OFF -DSD_WEBM=OFF -DCMAKE_BUILD_TYPE=Release
 cmake --build "$artifacts\dms021-build-windows" --config Release `
   --target sd-cli dms-sdcpp-bridge --parallel
 $env:CARGO_TARGET_DIR = "$artifacts\dms021-cargo-target"
 $env:SDCPP_SOURCE_DIR = "$artifacts\dms021-sdcpp"
-cargo build --manifest-path spikes/dms-021/Cargo.toml --release --bins
+cargo build --manifest-path spikes/native-worker/Cargo.toml --release --bins
 $env:DMS_SD_CLI = "$artifacts\dms021-build-windows\bin\Release\sd-cli.exe"
 $env:DMS_SD_BRIDGE = "$artifacts\dms021-build-windows\bin\Release\dms-sdcpp-bridge.dll"
 curl.exe -L --fail --retry 3 `
@@ -169,7 +177,7 @@ Run the harness unit tests with:
 
 ```sh
 CARGO_TARGET_DIR="$PWD/tmp"/dms021-cargo-target cargo test \
-  --manifest-path spikes/dms-021/Cargo.toml --all-targets
+  --manifest-path spikes/native-worker/Cargo.toml --all-targets --locked
 ```
 
 ## Prepare the test model

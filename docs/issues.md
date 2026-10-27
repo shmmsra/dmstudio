@@ -154,6 +154,39 @@ is necessary or adopting it on performance grounds.
 
 ### Phase 2 — Resolver, hardware, and UI foundation
 
+#### DMS-034 · P2 · IN PROGRESS (2026-10-27) · Repository organization
+**Group applications by purpose and document repository naming conventions**
+
+**Acceptance criteria**:
+- [x] Group the existing React UI and Tauri shell under `apps/desktop/`, retaining the conventional `src/` and `src-tauri/` names inside that application.
+- [x] Keep `crates/dmstudio-resolver/` and its package name unchanged; document matching `dmstudio-<responsibility>` folder/package names for reusable Rust crates.
+- [x] Rename the disposable `spikes/dms-021/` harness to `spikes/native-worker/`, retaining its ticket identity and experimental status in the README.
+- [x] Update Cargo workspace paths, npm manifests/lockfile, frontend tooling, Tauri build paths, ignores, and CI together. Preserve root-level `npm ci`, existing npm commands, and `make check` through a thin npm workspace entry point.
+- [x] Update live documentation links and rerun commands without rewriting historical measurements or relocating retained `tmp/` evidence. Explain that native CMake build caches must be reconfigured after the source move.
+- [x] Record the layout decision in ADR-008 and the future placement/naming rules in `docs/agents/CONVENTIONS.md`; update both repository maps, onboarding, contribution instructions, and the manual runbook.
+- [x] Verify the existing product gate, Cargo/Tauri project discovery, and the relocated spike's tests on the current native device. Provide the owner with the desktop smoke-test commands; other-platform verification remains pending until supplied.
+- [x] Preserve product behavior and resolver independence; do not introduce new production crates, adopt spike code, or add a monorepo build framework.
+- [x] Obtain owner confirmation of the native desktop smoke test after relocation.
+
+**Dependencies**: DMS-022 and DMS-006.
+
+**Workflow state**: Owner approved the specific migration plan on 2026-10-27.
+Implementation and documentation updates are complete. Native macOS automated
+verification passed: clean `npm ci`, `make check` (six resolver tests and one
+UI test), 11 standalone spike tests, Cargo membership, Tauri discovery/debug
+build, root command argument forwarding, and HTTP serving of the relocated UI.
+Relocated source/configuration/icons are byte-identical except the updated
+spike README; all previously locked dependency versions are unchanged.
+Explicitly excluding the spike also resolves the pre-migration standalone-test
+workspace-membership error without adding it to the product gate.
+The owner's supplied output confirms the product gate, all 11 spike tests,
+Tauri discovery, and desktop launch. The owner additionally confirmed that the
+welcome panel displayed correctly, resizing worked, and the window closed
+without errors on 2026-10-27. Diff review and separate commit approval are
+pending; the ticket remains IN PROGRESS until committed. Other-platform
+verification and a native inference-runtime rebuild/rerun are not claimed. See the
+[manual runbook](manual-testing.md#dms-034-repository-layout-and-command-forwarding).
+
 #### DMS-007 · P1 · OPEN · Recipe contract
 **Specify and validate the versioned, data-only recipe format**
 

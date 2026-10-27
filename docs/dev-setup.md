@@ -20,7 +20,7 @@ The DMS-021 feasibility spike used Rust stable, CMake 3.20+, and a C/C++17
 toolchain; DMS-005 selects Rust and C/C++ for the product core/worker boundary,
 but does not adopt the spike harness or MLX pipeline. The product Rust and
 frontend tool versions are pinned above; the worker's C++ tool versions will be
-selected with its implementation ticket. See [`spikes/dms-021/README.md`](../spikes/dms-021/README.md)
+selected with its implementation ticket. See [`spikes/native-worker/README.md`](../spikes/native-worker/README.md)
 for pinned-source and platform-specific spike build commands.
 
 Cargo installs the spike's `ctrlc`, `libloading`, and `image` dependencies during the
@@ -80,6 +80,31 @@ make check
 The repository's `rust-toolchain.toml` selects Rust 1.93.1 and its `rustfmt` and
 `clippy` components. Use Node.js 24.16.0 as pinned in `.nvmrc`; `package-lock.json`
 and `Cargo.lock` keep dependency resolution reproducible.
+
+Run installation and developer commands from the repository root. The root npm
+manifest forwards commands to the private `@dmstudio/desktop` workspace in
+`apps/desktop/`; its manifest owns frontend dependencies and tool configuration.
+Use the single root `package-lock.json`; do not create an app-local lockfile.
+The root Cargo workspace includes `apps/desktop/src-tauri/` and
+`crates/dmstudio-resolver/`, sharing root `Cargo.lock` and `target/`.
+
+```bash
+npm run tauri dev   # launch the native desktop app
+npm run dev        # frontend-only Vite server on 127.0.0.1:1420
+npm test           # desktop UI tests
+npm run build      # frontend build into apps/desktop/dist/
+cargo test -p dmstudio-resolver
+```
+
+The native-worker spike is excluded from the product Cargo workspace and has
+its own lockfile and [build/test commands](../spikes/native-worker/README.md).
+After DMS-034's source move, existing CMake caches still point to the old source
+directory. Reconfigure native spike builds in a fresh ignored directory, such
+as `tmp/dms021-build-mac-layout-v2`, and update the worker artifact environment
+variables. Keep the existing `tmp/dms021-*` evidence; it does not need to move.
+Older ignored root `dist/` output is not the current desktop build output.
+See [ADR-008](decisions/0008-repository-layout-and-naming.md) and the
+[placement rules](agents/CONVENTIONS.md#8-repository-layout-and-naming).
 
 ---
 

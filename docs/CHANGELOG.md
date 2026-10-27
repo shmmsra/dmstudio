@@ -5,6 +5,41 @@
 > Update at the end of every session. Newest entries at the top.
 ---
 
+## 2026-10-27 — DMS-034 purpose-based repository organization
+
+**What changed**: Grouped the desktop UI, Tauri shell, and frontend tooling under
+`apps/desktop/`, keeping conventional `src/` and `src-tauri/` names inside the
+app. Retained `crates/dmstudio-resolver/` and moved the disposable DMS-021 harness
+to `spikes/native-worker/`. Added a thin npm workspace with unchanged root
+developer commands and a single root lockfile; all existing locked dependency
+versions are preserved. Updated Cargo membership, ignores, CI, live links,
+onboarding, both repository maps, and the manual runbook. Recorded ADR-008 and
+future placement/naming rules in the canonical conventions. Corrected stale
+whitespace-only and unconfigured-test descriptions in README/CONTRIBUTING.
+
+**Why**: The owner requested clearer repository boundaries and conventions that
+future development can follow, and approved the specific migration plan.
+Explicit Cargo exclusion keeps the spike independent and fixes the existing
+standalone-test workspace-membership error exposed during baseline verification.
+
+**What was rejected**: Renaming the resolver package, adding a monorepo build
+framework, scaffolding future components, changing product behavior, or promoting
+disposable spike code into production. Retained local artifacts and historical
+measurements were not relocated or deleted.
+
+**Verification**: Clean npm installation, the product gate (six resolver tests,
+one UI test), 11 standalone spike tests, Cargo/Tauri project discovery, the native
+debug desktop build, argument forwarding, frontend HTTP serving, and relative
+Markdown link checks passed on native macOS. Relocated source/tooling/icons are
+byte-identical except the updated spike README. No other-platform result or
+native inference-runtime rebuild is claimed. The owner supplied passing product
+gate, spike-test, discovery, and launch output, and confirmed the desktop welcome
+panel, resizing, and clean window close on 2026-10-27.
+
+**What's next**: Diff review and separate commit approval. Reconfigure native
+inference CMake builds in a fresh ignored
+directory when next rebuilding after the spike source move.
+
 ## 2026-10-27 — DMS-006 resolver contract and prototype
 
 **What changed**: Added a standalone Rust resolver crate with a versioned

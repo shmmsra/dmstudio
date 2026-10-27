@@ -17,7 +17,7 @@ Quick start (assumes prerequisites already installed — see dev-setup.md for th
 ```bash
 git clone <repo-url>
 cd dmstudio
-# install dependencies — see docs/dev-setup.md §2
+npm ci             # install all npm workspace dependencies
 make setup-hooks    # one-time: installs the pre-commit hook
 make check   # verify baseline
 ```
@@ -25,25 +25,53 @@ make check   # verify baseline
 ## Project layout
 
 ```
-docs/
-├── agents/             # AI-agent rules — read FIRST on every session
-│   ├── OVERVIEW.md     # Context, architecture, tech stack
-│   ├── CONVENTIONS.md  # Hard constraints — non-negotiable
-│   └── STATUS.md       # Current state + what's next
-├── dev-setup.md        # Onboarding
-├── decisions/          # ADRs — read before changing anything covered
-├── CHANGELOG.md
-├── requirements.md
-├── manual-testing.md
-└── issues.md           # Ticket tracker (in-repo)
+.
+├── apps/
+│   └── desktop/
+│       ├── src/                 # React/TypeScript UI and colocated tests
+│       ├── src-tauri/           # Tauri shell, native adapters, capabilities, icons
+│       └── package.json         # Desktop dependencies and tool commands
+├── crates/
+│   └── dmstudio-resolver/       # Independent Rust resolver and fixtures
+├── spikes/
+│   └── native-worker/          # Disposable DMS-021 feasibility harness
+├── docs/
+│   ├── agents/                 # Canonical context, conventions, and status
+│   ├── decisions/              # Architecture decision records
+│   ├── dev-setup.md            # Onboarding
+│   ├── manual-testing.md       # Native verification runbook
+│   └── issues.md               # In-repo ticket tracker
+├── scripts/                    # Repository maintenance scripts
+├── Cargo.toml / Cargo.lock     # Product Rust workspace and shared lockfile
+├── package.json                # npm workspace and root command forwarding
+├── package-lock.json           # Single product npm lockfile
+└── Makefile                    # Shared local/CI check gate
 ```
+
+Group applications by purpose; retain framework conventions inside each app.
+Reusable Rust packages use matching `dmstudio-<responsibility>` folder/package
+names. Experiments stay separate from production. See
+[repository conventions](docs/agents/CONVENTIONS.md#8-repository-layout-and-naming)
+and [ADR-008](docs/decisions/0008-repository-layout-and-naming.md).
+
+Run commands from the repository root:
+
+```bash
+npm run tauri dev   # native desktop development
+npm run dev        # frontend-only development
+make check         # product Rust and frontend checks
+```
+
+Generated `node_modules/`, `target/`, `apps/desktop/dist/`, and retained local
+`tmp/` artifacts are ignored, not source modules. The spike has a separate
+lockfile and test command documented in its [README](spikes/native-worker/README.md).
 
 ## AI-Driven SDLC
 
 This project is built by humans collaborating with multiple AI coding agents (Claude, Codex, Cursor, Gemini) across many sessions. The workflow is documented in **[`CONTRIBUTING.md`](CONTRIBUTING.md)** and is non-optional. Highlights:
 
 - **Plan first** — agents write a plan and wait for explicit human approval before coding.
-- **Pre-commit gate** — `make check` currently checks staged and unstaged whitespace; choose a stack and configure tests before product implementation.
+- **Pre-commit gate** — `make check` runs whitespace checks, Rust formatting/lint/tests/build checks, and frontend formatting/lint/type-check/tests/build.
 - **Docs as part of done** — every feature updates `STATUS.md`, `CHANGELOG.md`, `requirements.md`, `issues.md`, and (if dependencies changed) `dev-setup.md`.
 - **Commit attribution** — no co-author trailer or automatic audit is enabled; see `CONTRIBUTING.md`.
 - **Merge policy**: `direct` (see [`CONTRIBUTING.md §6`](CONTRIBUTING.md)).

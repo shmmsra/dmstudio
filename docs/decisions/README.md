@@ -66,6 +66,7 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0005](0005-rust-tauri-inference-worker.md) | Rust core, Tauri desktop shell, and isolated inference worker | Accepted |
 | [0006](0006-react-vite-frontend-foundation.md) | React, Vite, and Vitest frontend foundation | Accepted |
 | [0007](0007-native-cpp-toolchain-baseline.md) | Native C++ toolchain baselines | Accepted |
+| [0008](0008-repository-layout-and-naming.md) | Purpose-based repository layout and naming | Accepted |
 
 *Add new rows as ADRs accumulate.*
 

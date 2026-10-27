@@ -149,7 +149,7 @@ that worker and supervisor now reject the image with exit code 1.
   an active closure blocker or a support claim. Windows verification was
   confirmed by the owner. If Linux verification resumes, agents test only on the
   current native device, without containers or VMs. The reproducible steps are in
-  [`../../spikes/dms-021/README.md`](../../spikes/dms-021/README.md).
+  [`../../spikes/native-worker/README.md`](../../spikes/native-worker/README.md).
 - The owner accepted both Rust MLX outputs and delegated a provisional performance
   goal, recorded below. Resolve the matched-comparison limitation before claiming
   that an additional backend is needed; follow up during DMS-005 if considering MLX.

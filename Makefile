@@ -3,7 +3,8 @@
 help:
 	@echo "Available targets: check, whitespace, rust-check, frontend-check, setup-hooks"
 
-# Pre-commit gate: keep local checks and CI aligned.
+# Root entry point; npm forwards frontend checks to apps/desktop.
+# Keep local checks and CI aligned.
 check: whitespace rust-check frontend-check
 
 whitespace:

@@ -52,14 +52,16 @@ If you can't write a test for a bug, describe why in the commit message. This is
 
 ### Test framework
 
-The product stack is selected in DMS-005/ADR-005; the test framework is deferred
-to DMS-022. Before the first product-code implementation, choose a framework and
-update this guide, `docs/agents/OVERVIEW.md`, and `Makefile` so `make check` runs
-the project tests.
+The product uses Rust's test harness for native code and Vitest with jsdom and
+Testing Library for the React UI (DMS-022/ADR-006). `make check` runs both product
+test suites with the other quality gates. The disposable native-worker spike
+is excluded from the product workspace and is tested separately.
 
 ### Naming
 
-- Set the test directory in `docs/agents/OVERVIEW.md` once the stack is selected.
+- Colocate UI tests as `*.test.tsx` in `apps/desktop/src/`; shared UI test setup
+  lives in `apps/desktop/src/test/`. Rust unit tests live beside implementation;
+  crate integration tests and fixtures live under each crate's `tests/`.
 - Test names should describe the invariant in plain English: *"returns null when the input is missing a required field"*, not *"test null case"*.
 
 ---
@@ -72,7 +74,9 @@ Before every commit, run:
 make check
 ```
 
-Until a language and test framework are selected, this runs staged and unstaged whitespace checks only. Configure type checking, linting, and tests before the first product-code implementation.
+This runs committed/staged/unstaged whitespace checks, Rust formatting, Clippy,
+tests, and build checks, plus frontend formatting, ESLint, TypeScript checking,
+Vitest, and a Vite production build. Run `npm ci` from the repository root first.
 
 **Set up the automated git hook once** (after cloning):
 
@@ -123,7 +127,15 @@ The human runs the test (or confirms it was run). Only after an explicit confirm
 
 These are load-bearing rules. Violating them silently breaks the system in ways that only appear at runtime.
 
-No project-specific hard constraints have been provided yet. Confirm any new constraints with the project owner before treating them as policy.
+Follow the platform, process-isolation, and native-device testing constraints in
+[`docs/agents/CONVENTIONS.md`](docs/agents/CONVENTIONS.md) and the accepted ADRs.
+Repository placement and naming follow
+[ADR-008](docs/decisions/0008-repository-layout-and-naming.md): applications go
+under `apps/<purpose>/`, reusable Rust crates under
+`crates/dmstudio-<responsibility>/`, and disposable experiments under
+`spikes/<purpose>/`. Keep Tauri adapters thin and framework-independent logic
+outside the desktop shell. Add packages only for real implementation boundaries,
+not speculative future components.
 
 ---
 
@@ -200,7 +212,17 @@ If you are uncertain whether an operation requires approval, ask. The cost of as
 # Full pre-commit gate
 make check
 
-# Test and type-check commands are not configured until a stack is selected.
+# Product Rust tests or just the independent resolver
+cargo test --workspace --all-targets
+cargo test -p dmstudio-resolver
+
+# Desktop UI tests and type checking (forwarded to apps/desktop)
+npm test
+npm run typecheck
+
+# Disposable spike; deliberately outside the product workspace
+CARGO_TARGET_DIR="$PWD/tmp/dms021-cargo-target" cargo test \
+  --manifest-path spikes/native-worker/Cargo.toml --all-targets --locked
 ```
 
 See `docs/agents/OVERVIEW.md` for per-subpackage commands if the project has multiple build targets.

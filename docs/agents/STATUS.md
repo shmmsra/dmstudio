@@ -33,6 +33,17 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
+**DMS-034 in progress (2026-10-27; plan owner-approved)**: Desktop source now
+lives under `apps/desktop/`; `crates/dmstudio-resolver/` is unchanged and the
+disposable spike lives in `spikes/native-worker/`. Root npm commands are
+preserved through an npm workspace. ADR-008 and the canonical conventions
+document future placement/naming rules. Clean installation, the product gate,
+11 standalone spike tests, Tauri discovery/debug build, and frontend serving
+passed on native macOS. The owner supplied passing command output and confirmed
+the desktop welcome panel, resizing, and clean close on 2026-10-27. Diff review
+and separate commit approval are pending; other-platform verification is not
+claimed.
+
 **DMS-001 complete (4c6bdc1).** Owner approved the first user/workflow/exclusions, selected SD 1.5, SDXL, and FLUX.1 as candidate families subject to validation, and deferred LoRA application to DMS-020. Full approved boundary: vision §5.5. Do not reopen these product choices without new owner direction.
 
 **DMS-002 complete (bec949d).** Owner chose independent implementation with zig-ai as inspiration/reference where useful ([ADR-003](../decisions/0003-independent-implementation-zig-ai-reference.md)). DMS-005 later selected the implementation stack; DMS-022 selected React/Vite and its test runner ([ADR-006](../decisions/0006-react-vite-frontend-foundation.md)).

@@ -35,6 +35,7 @@ Full ADRs in [`docs/decisions/`](../decisions/). Read the ADR before changing an
 | [ADR-005](../decisions/0005-rust-tauri-inference-worker.md) | Rust core, Tauri shell, isolated stable-diffusion.cpp worker | Lightweight cross-platform shell; process-isolated native inference |
 | [ADR-006](../decisions/0006-react-vite-frontend-foundation.md) | React, Vite, and Vitest frontend foundation | TypeScript UI and shared frontend tooling |
 | [ADR-007](../decisions/0007-native-cpp-toolchain-baseline.md) | Native C++ toolchain baselines | C++17 and per-OS compiler/CMake versions |
+| [ADR-008](../decisions/0008-repository-layout-and-naming.md) | Purpose-based repository layout and naming | Desktop app grouped under `apps/desktop/`; reusable prefixed crates; isolated spikes |
 
 *Add new rows as ADRs accumulate.*
 
@@ -45,7 +46,7 @@ Full ADRs in [`docs/decisions/`](../decisions/). Read the ADR before changing an
 | Layer | Tech | Key files |
 |-------|------|-----------|
 | Core / resolver / worker | Rust 1.93.1; standalone resolver crate; C++17 stable-diffusion.cpp through a C ABI inside the worker | `crates/dmstudio-resolver/`, `rust-toolchain.toml`; compiler baselines in ADR-007 |
-| Desktop UI | Tauri v2 with React 19, TypeScript, and Vite | `src-tauri/`, `src/`; [ADR-005](../decisions/0005-rust-tauri-inference-worker.md) |
+| Desktop UI | Tauri v2 with React 19, TypeScript, and Vite | `apps/desktop/src-tauri/`, `apps/desktop/src/`; [ADR-005](../decisions/0005-rust-tauri-inference-worker.md) |
 | Worker protocol | Versioned, length-prefixed UTF-8 JSON over stdio | DMS-024 specification and tests |
 | Testing | Rust unit tests; Vitest 5.0.5; TypeScript 6.0.3 | `make check` |
 | CI | GitHub Actions on macOS, Windows, and Linux | `.github/workflows/ci.yml` |
@@ -60,7 +61,17 @@ Full ADRs in [`docs/decisions/`](../decisions/). Read the ADR before changing an
 ```bash
 make check   # pre-commit gate — run before every commit
 make setup-hooks    # one-time: installs the pre-commit hook
+npm ci              # install all npm workspace dependencies from the root
+npm run tauri dev   # native desktop development
 ```
+
+Run these commands from the repository root. Root npm scripts forward to
+`@dmstudio/desktop`; app-specific tooling lives in `apps/desktop/`.
+Rust unit tests are colocated with implementation; integration tests and fixtures
+live under each crate's `tests/`. UI tests are colocated `*.test.tsx` files in
+`apps/desktop/src/`, with shared setup in `src/test/`. The disposable spike is
+excluded from the product Cargo workspace and has its own test command in
+[`spikes/native-worker/README.md`](../../spikes/native-worker/README.md).
 
 **First-time setup**: see [`docs/dev-setup.md`](../dev-setup.md) for the full bootstrap (dependencies, tools, MCP servers, skills, language toolchains, environment variables). The dev-setup doc is the single source of truth for onboarding — if it's out of date, fix it in the same commit as whatever broke it.
 
@@ -75,9 +86,22 @@ If the project later requires credentials, document the variables in `docs/dev-s
 ├── README.md               # Project description + dev-setup pointer
 ├── LICENSE                 # PolyForm Strict 1.0.0
 ├── CODEOWNERS              # Default ownership
-├── .gitignore              # Shared ignores; selected-stack blocks are part of DMS-022
+├── .gitignore              # Shared and selected-stack build/cache ignores
 ├── Cargo.toml / Cargo.lock # Rust workspace and locked dependencies
-├── package.json            # Frontend scripts and dependencies
+├── package.json            # npm workspace and root command forwarding
+├── package-lock.json       # Single product npm lockfile
+├── .prettierrc.json         # Shared frontend formatting policy
+├── apps/
+│   └── desktop/
+│       ├── src/             # React/TypeScript UI and colocated tests
+│       ├── src-tauri/       # Tauri shell, native adapters, capabilities, icons
+│       ├── package.json     # Desktop dependencies and scripts
+│       ├── index.html       # Vite HTML entry
+│       └── *.config.* / tsconfig.json # Desktop lint/test/build configuration
+├── crates/
+│   └── dmstudio-resolver/   # Independent resolver contract/detection and tests
+├── spikes/
+│   └── native-worker/      # Disposable DMS-021 harness; separate Cargo lockfile
 ├── docs/                   # All project documentation
 │   ├── architecture/       # Approved architecture and flow diagrams
 │   ├── agents/             # AGENT-CRITICAL: OVERVIEW.md, CONVENTIONS.md, STATUS.md
@@ -92,14 +116,15 @@ If the project later requires credentials, document the variables in `docs/dev-s
 ├── CLAUDE.md / AGENTS.md / GEMINI.md / .cursor/rules/   # Agent entry points
 ├── CONTRIBUTING.md         # Workflow + merge policy + hygiene
 ├── Makefile                # `make check`, `make setup-hooks`
-├── .github/workflows/ci.yml # Cross-platform checks
-├── src/                     # React/TypeScript desktop UI
-├── crates/
-│   └── dmstudio-resolver/    # Standalone resolver contract and detection prototype
-└── src-tauri/               # Tauri shell and Rust application core
+└── .github/workflows/ci.yml # Cross-platform checks
 ```
 
-*Update this tree as the project grows. Agents read it to navigate.*
+Follow [repository naming rules](CONVENTIONS.md#8-repository-layout-and-naming)
+and [ADR-008](../decisions/0008-repository-layout-and-naming.md) when adding code.
+Application names describe purpose; reusable Rust folder/package names match
+`dmstudio-<responsibility>`. Keep framework conventions within apps, Tauri
+adapters thin, and experiments separate. Add no speculative packages.
+Update this tree and the README map together as the project grows.
 
 ---
 

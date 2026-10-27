@@ -3,35 +3,19 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "workspaces": [
+    "apps/desktop"
+  ],
   "scripts": {
-    "dev": "vite --host 127.0.0.1 --port 1420",
-    "build": "tsc --noEmit && vite build",
-    "lint": "eslint src",
-    "test": "vitest run",
-    "typecheck": "tsc --noEmit",
-    "tauri": "tauri",
-    "format:check": "prettier --check src *.json *.js *.ts .prettierrc.json"
-  },
-  "dependencies": {
-    "@tauri-apps/api": "2.12.4",
-    "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "dev": "npm run dev --workspace @dmstudio/desktop --",
+    "build": "npm run build --workspace @dmstudio/desktop --",
+    "lint": "npm run lint --workspace @dmstudio/desktop --",
+    "test": "npm test --workspace @dmstudio/desktop --",
+    "typecheck": "npm run typecheck --workspace @dmstudio/desktop --",
+    "tauri": "npm run tauri --workspace @dmstudio/desktop --",
+    "format:check": "prettier --check *.json .prettierrc.json && npm run format:check --workspace @dmstudio/desktop --"
   },
   "devDependencies": {
-    "@testing-library/jest-dom": "7.0.1",
-    "@testing-library/react": "16.3.3",
-    "@types/node": "26.6.5",
-    "@types/react": "19.3.0",
-    "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.1.2",
-    "eslint": "10.13.0",
-    "eslint-plugin-react-hooks": "7.1.1",
-    "jsdom": "30.1.3",
-    "prettier": "3.9.10",
-    "typescript": "6.0.3",
-    "typescript-eslint": "8.72.1",
-    "vite": "8.3.5",
-    "vitest": "5.0.5",
-    "@tauri-apps/cli": "2.12.4"
+    "prettier": "3.9.10"
   }
 }

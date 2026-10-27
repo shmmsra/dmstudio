@@ -92,6 +92,53 @@ make check
 - Whitespace errors in staged or unstaged changes
 - Pre-commit hook missing or not executable (`.git/hooks/pre-commit` should exist after `make setup-hooks`)
 
+## DMS-034 repository layout and command forwarding
+
+**Test command(s)** (from the repository root):
+```bash
+npm ci
+make check
+npm run tauri info
+CARGO_TARGET_DIR="$PWD/tmp/dms021-cargo-target" cargo test \
+  --manifest-path spikes/native-worker/Cargo.toml --all-targets --locked
+npm run tauri dev
+```
+
+**Setup**: Follow [dev setup](dev-setup.md) for the current native device.
+No inference runtime or model weights are required for these checks.
+Do not run the frontend-only Vite server concurrently on port 1420.
+
+**What to observe**: Installation uses the root npm lockfile; frontend commands
+run in `apps/desktop/` and the production frontend output is
+`apps/desktop/dist/`. Tauri discovers the desktop app and reports React/Vite,
+`frontendDist: ../dist`, and port 1420. The product Rust workspace contains the
+desktop shell and resolver, not the spike. The standalone spike runs 11 tests.
+The native desktop opens the same welcome panel as the product foundation smoke
+test above; resize it and close it normally, then stop development with Ctrl-C.
+
+**Pass criteria**: Installation and all check commands exit 0. Tauri discovers
+the relocated application from the unchanged root command. The window title is
+"DM Studio", the "Local image generation" welcome panel appears, and resizing
+and closing work without errors.
+
+**Fail indicators**: Missing workspace/configuration/source errors, a spike
+"believes it's in a workspace" error, incorrect frontend output location,
+missing assets, or desktop startup/resize/close regressions.
+
+**Native build-cache note**: These checks do not rebuild the native inference
+runtime. For a later spike runtime rebuild, follow its
+[README](../spikes/native-worker/README.md#fetch-and-build-the-pinned-runtime)
+and choose a fresh ignored CMake build directory after the source move. Do not
+delete or move retained `tmp/dms021-*` evidence.
+
+**Verification state**: Native macOS clean installation, the product gate, all
+11 spike tests, Cargo/Tauri discovery, a native debug desktop build, argument
+forwarding, and frontend HTTP serving passed on 2026-10-27. The owner supplied
+passing command output and confirmed the welcome panel, resizing, and clean
+window close on the same date. Other-platform verification remains pending
+until supplied; this migration adds no runtime support claim. The native
+inference runtime was not rebuilt and image generation was not rerun.
+
 ## DMS-006 standalone resolver prototype
 
 **Test command(s)**:
@@ -121,7 +168,7 @@ are absent, or either command fails.
 
 **Test command(s)**:
 
-On the current Mac, use the [already-built quick start](../spikes/dms-021/README.md#quick-start-on-the-current-mac-already-built), including its copy-paste generation, output inspection, and cancellation commands. For fresh builds and human verification on other devices, follow the platform-specific build and launch commands in that README. On each manually tested platform, run both `--mode cli` and `--mode ffi` with `--exercise-crash`; run each with `--repeats 2` to compare reload versus resident-context behavior. Also run the FFI mode with `--cancel-after-ms 3000` and the CLI mode with `--cancel-after-ms 7000` to exercise cancellation during generation.
+On the current Mac, use the [already-built quick start](../spikes/native-worker/README.md#quick-start-on-the-current-mac-already-built), including its copy-paste generation, output inspection, and cancellation commands. For fresh builds and human verification on other devices, follow the platform-specific build and launch commands in that README. On each manually tested platform, run both `--mode cli` and `--mode ffi` with `--exercise-crash`; run each with `--repeats 2` to compare reload versus resident-context behavior. Also run the FFI mode with `--cancel-after-ms 3000` and the CLI mode with `--cancel-after-ms 7000` to exercise cancellation during generation.
 
 **Setup**: Use the pinned stable-diffusion.cpp commit, the same SD 1.5 checkpoint, prompt, dimensions, steps, and seed for both paths. Review the checkpoint's CreativeML OpenRAIL-M license and verify its SHA-256 as documented in the spike README. Record OS/build toolchain, CPU/GPU/backend, memory, and exact build settings.
 

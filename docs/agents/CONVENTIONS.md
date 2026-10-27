@@ -90,3 +90,47 @@ These files are project artefacts, not metadata. **Keep them current.** Updating
 | `docs/dev-setup.md` | **New dependency, MCP, skill, language toolchain, or required tool** — onboarding will break otherwise |
 | `docs/decisions/` | Architectural choice another agent might wonder about |
 See `CONTRIBUTING.md §11` for the full policy.
+
+---
+
+## 8. Repository layout and naming
+
+Follow [ADR-008](../decisions/0008-repository-layout-and-naming.md). Name
+application boundaries by purpose and reusable packages by responsibility;
+preserve ecosystem conventions within those boundaries.
+
+- **Applications**: `apps/<purpose>/`. The desktop app owns its frontend source,
+  configuration, and dependencies in `apps/desktop/`. Retain `src/` for the React
+  UI and `src-tauri/` for the Tauri shell, native adapters, capabilities, and
+  icons. Do not introduce top-level `react/`, `rust/`, or generic `backend/`
+  directories.
+- **Reusable Rust code**: `crates/dmstudio-<responsibility>/`, with the same
+  Cargo package name. Keep `dmstudio-resolver` independent of Tauri. Put reusable
+  application/domain logic and worker protocol code in responsibility-specific
+  crates when those implementations need an independent boundary; keep Tauri
+  command handlers thin. Rust library identifiers use underscores as usual.
+- **New executables**: put application entry points under `apps/<purpose>/`
+  when implemented; shared libraries belong in `crates/`. A production worker
+  remains a separate process, not code imported from the experimental harness.
+  Do not scaffold empty apps or crates for future features.
+- **Experiments**: `spikes/<purpose>/`, with the ticket ID, evidence, and
+  limitations recorded in the spike README. Keep them out of product workspaces
+  and dependency graphs. The DMS-021 harness lives in `spikes/native-worker/`
+  and retains its existing package/binary names and separate Cargo lockfile.
+- **Tests**: colocate UI `*.test.tsx` files with source, with shared setup under
+  `src/test/`. Rust unit tests sit beside implementation; integration tests and
+  fixtures live in each crate's `tests/`. Do not create a root test directory
+  merely to consolidate unrelated suites.
+- **Tooling**: keep Cargo and npm workspace manifests/lockfiles, shared formatting
+  policy, toolchain pins, and `Makefile` at the root. Keep desktop-specific
+  configuration in `apps/desktop/`. Use root `npm ci`, `npm run ...`, and
+  `make check`; the root npm scripts forward to the desktop workspace. Maintain
+  one product npm lockfile and one product Cargo lockfile.
+- **Documentation and artifacts**: project documentation belongs in `docs/`;
+  maintenance scripts in `scripts/`. Keep generated output ignored and local
+  test evidence under root `tmp/`; never move it into source directories.
+
+Any layout change must update workspace membership, scripts, build paths, CI,
+ignores, documentation links, and both repository maps together. Reconfigure
+native CMake builds in a fresh directory after a source move; do not delete
+retained evidence or reuse an old cache with embedded source paths.
