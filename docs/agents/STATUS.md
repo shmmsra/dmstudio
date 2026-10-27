@@ -22,7 +22,7 @@
 
 *Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked.*
 
-**Current test counts**: 11 tests for the disposable DMS-021 spike and one product UI-shell test. DMS-022 implementation and the owner's native desktop smoke test passed; the ticket is awaiting commit approval. Rust/Tauri and React/TypeScript/Vite are scaffolded, with formatting, lint, test, type-check, build, and cross-platform CI gates configured.
+**Current test counts**: 11 tests for the disposable DMS-021 spike and one product UI-shell test. DMS-022 implementation and the owner's native desktop smoke test passed; the ticket is complete in `1284943`. Rust/Tauri and React/TypeScript/Vite are scaffolded, with formatting, lint, test, type-check, build, and cross-platform CI gates configured.
 
 The isolated Rust MLX candidate additionally passed 54 upstream library tests
 (4 ignored); these are not product or supervisor tests.
@@ -49,10 +49,10 @@ failed model detection. MLX necessity is unproven; keep it experimental.
 Native-device-only testing and ignored repo-local `tmp/` artifacts remain required.
 
 1. **DMS-005 complete** — Stack selected with owner approval; ADR-005, architecture
-   overview, and diagrams are documented. **DMS-022 implementation and manual
-   smoke are complete; commit approval is pending.** Next, define the resolver
-   contract in DMS-006. Keep the SDXL performance goal unverified and obtain
-   matched evidence before adopting MLX on performance grounds.
+   overview, and diagrams are documented. **DMS-022 is complete
+   (`1284943`)**. Next, define the resolver contract in DMS-006. Keep the SDXL
+   performance goal unverified and obtain matched evidence before adopting MLX
+   on performance grounds.
 
 The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.md`](../research/dms-002-zig-ai-evaluation.md). The remaining ticket sequence is proposed from draft vision v0.4. DMS-001 approves product scope; ADR-002 approves platform-agnostic design with macOS on Apple Silicon first; ADR-003 approves independent implementation with zig-ai as a reference; ADR-004 records the initial hardware test matrix; ADR-005 records the owner-approved Rust/Tauri/isolated-worker stack; ADR-006 records the React/Vite frontend foundation; ADR-007 records the native C++ toolchain baselines. DMS-004 defines the resolver and hardware-fit gates in the vision. DMS-005 used the DMS-021 worker-spike evidence and completed DMS-001, DMS-002, and DMS-003. Other product/architecture decisions remain open.
 

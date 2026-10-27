@@ -476,7 +476,7 @@ is necessary or adopting it on performance grounds.
 | 2026-10-26 | DMS-004 · DONE | Reconciled the resolver gate at ≥95% eligible supported-bundle resolution; defined held-out detection metrics and gates, unknown/ambiguous abstention, and hardware-specific OOM limits. | 2704c35 |
 | 2026-10-26 | DMS-003 · DONE | Confirm initial platform and hardware test matrix: macOS M3 Max/48 GB as the release-blocking baseline; Windows RTX A1000/4 GB as a non-blocking target; Intel Macs and Linux excluded; other Apple Silicon best-effort. [ADR-004](decisions/0004-initial-platform-and-hardware-matrix.md). | fdde16e |
 | 2026-10-27 | DMS-005 · DONE | Selected Rust core, Tauri v2 shell, and isolated stable-diffusion.cpp worker; recorded ADR-005 and architecture diagrams. | 74ecc51 |
-| 2026-10-27 | DMS-022 · DONE | Pinned Rust, frontend, and native C++ toolchains; scaffolded Tauri/React app; added product checks and macOS/Windows/Linux CI. Owner passed native macOS smoke. ADR-006/007. | pending |
+| 2026-10-27 | DMS-022 · DONE | Pinned Rust, frontend, and native C++ toolchains; scaffolded Tauri/React app; added product checks and macOS/Windows/Linux CI. Owner passed native macOS smoke. ADR-006/007. | 1284943 |
 | 2026-10-26 | DMS-002 · DONE | Evaluated zig-ai; owner chose independent implementation with zig-ai as inspiration/reference. [Research](research/dms-002-zig-ai-evaluation.md); [ADR-003](decisions/0003-independent-implementation-zig-ai-reference.md). DMS-005 later selected the product stack. | bec949d |
 | 2026-10-25 | DMS-001 · DONE | Confirm first-release product boundary: SD 1.5, SDXL, FLUX.1 candidates; LoRA application deferred. Approved boundary: vision §5.5. | 4c6bdc1 |
 | 2026-10-25 | — | ai-sdlc-bootstrap scaffold | 2b81343 |

@@ -22,7 +22,7 @@ product implementation starts.
 **What was rejected**: Adding model discovery, inference, or worker integration
 to the foundation; those remain in their own tickets.
 
-**What's next**: Commit DMS-022 after approval, then begin DMS-006.
+**What's next**: Begin DMS-006.
 
 ## 2026-10-27 — DMS-005 stack and worker architecture selected
 
