@@ -154,18 +154,6 @@ is necessary or adopting it on performance grounds.
 
 ### Phase 2 — Resolver, hardware, and UI foundation
 
-#### DMS-008 · P1 · OPEN · Desktop shell and IPC
-**Plan and build the basic desktop shell and core communication contract**
-
-**Acceptance criteria**:
-- [ ] Define the UI/core boundary and typed IPC or local-service contract for app startup, core health, capability discovery, and actionable errors.
-- [ ] Implement the minimal desktop shell with basic navigation for the planned model, generation, and settings areas; screens may be placeholders.
-- [ ] Demonstrate UI-to-core request/response and recoverable handling when the core or worker is unavailable.
-- [ ] Keep the contract independent of catalog, resolver, and generation implementation details; document compatibility/versioning expectations.
-- [ ] Add automated contract tests and a manual smoke test for startup, navigation, and core disconnect/reconnect behavior.
-
-**Dependencies**: DMS-005 and DMS-022. This ticket plans the shell/IPC before DMS-026 and DMS-014 build the image workflow on it.
-
 #### DMS-024 · P1 · OPEN · Worker runtime
 **Implement the worker supervisor and protocol**
 
@@ -445,6 +433,7 @@ is necessary or adopting it on performance grounds.
 
 | Date | Ticket | Title | Commit |
 |------|--------|-------|--------|
+| 2026-10-27 | DMS-008 · DONE | Added versioned Tauri health/capability IPC, typed frontend validation, recoverable connection errors, and Models/Generate/Settings navigation. Automated tests, full `make check`, and owner native startup/navigation/disconnect-reconnect smoke test passed; worker supervision remains DMS-024. | pending |
 | 2026-10-27 | DMS-007 · DONE | Defined strict YAML recipe schema v1 with resolver/runtime compatibility, immutable revisions, data-only allowlists, validation rules, and experimental fixtures for the initial architecture candidates; owner manual verification passed. Unknown support settings remain unspecified. | e1ae673 |
 | 2026-10-27 | DMS-034 · DONE | Grouped desktop source under `apps/desktop/`, retained prefixed resolver names, isolated `spikes/native-worker/`, and documented future placement rules in ADR-008. Root commands preserved; product gate, 11 spike tests, and owner desktop smoke passed. Native inference runtime was not rebuilt/rerun; other-platform verification is not claimed. | ccad399 |
 | 2026-10-27 | DMS-006 · DONE | Defined the standalone resolver contract and detection baseline; added a conservative SafeTensors prototype, provenance-noted fixtures, and documented source/range probes and limitations. | d5cdaaf |

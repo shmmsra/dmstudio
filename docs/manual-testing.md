@@ -70,6 +70,39 @@ expected title and welcome copy, and closes cleanly.
 **Fail indicators**: The app does not launch, the window is blank, the title or
 welcome content is missing, or the process crashes on close.
 
+## DMS-008 desktop shell and core IPC
+
+**Test command(s)**:
+```bash
+# Start the frontend without the Tauri core to exercise the unavailable-core UI.
+npm run dev --workspace @dmstudio/desktop
+
+# After stopping the frontend-only server, start the native app.
+npm run tauri dev
+```
+
+**Setup**: Follow [dev setup](dev-setup.md), install dependencies with `npm ci`,
+and open `http://127.0.0.1:1420` in a browser for the frontend-only check. No
+worker binary or model weights are required.
+
+**What to observe**: In the frontend-only browser, the core connection error
+offers actionable guidance and a retry button without blocking navigation.
+After launching the native app, the core status is available, the worker is
+explicitly reported as unavailable with generation guidance, and the Models,
+Generate, and Settings sections can each be selected. Core capability names
+`core.health` and `core.capabilities` appear in the connection details. Close
+and relaunch the native app and confirm it returns to the available-core state.
+
+**Pass criteria**: Both commands start successfully; browser-only mode displays
+a recoverable core error, while native mode displays the versioned core
+response, accurate worker-unavailable state, and all three navigable
+placeholders. Restarting the app restores the core status without losing the
+ability to navigate.
+
+**Fail indicators**: Blank or frozen UI, a retry action that leaves the app
+stuck, a false claim that the worker is available, missing navigation, or an
+incompatible contract response presented as a successful connection.
+
 ## Product check gate
 
 **Test command(s)**:

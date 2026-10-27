@@ -5,6 +5,28 @@
 > Update at the end of every session. Newest entries at the top.
 ---
 
+## 2026-10-27 — DMS-008 desktop shell and core IPC
+
+**What changed**: Added a versioned Tauri contract for core health and capability
+discovery, with explicit worker-unavailable status and recovery guidance. Added
+a typed frontend bridge that validates contract versions and normalizes core
+connection failures, plus placeholder navigation for models, generation, and
+settings. Added Rust and UI tests for contract responses, command names,
+navigation, incompatible versions, and retry after a simulated disconnect.
+
+**Why**: The app needs a stable UI/core boundary and recoverable startup behavior
+before later tickets build model discovery and generation on the shell.
+
+**What was rejected**: Implementing worker supervision, model discovery,
+resolver integration, or generation; these remain in DMS-024 and later tickets.
+
+**Verification**: Targeted UI and Rust tests and the full `make check` pass.
+The owner also confirmed native startup/navigation/disconnect-reconnect
+verification on 2026-10-27.
+
+**Status**: Implementation and owner verification are complete; commit approval
+is pending.
+
 ## 2026-10-27 — DMS-034 purpose-based repository organization
 
 **What changed**: Grouped the desktop UI, Tauri shell, and frontend tooling under

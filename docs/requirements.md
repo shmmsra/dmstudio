@@ -41,7 +41,7 @@
 
 - [x] Group desktop source under `apps/desktop/` and document application/crate/spike placement and naming conventions (DMS-034; ccad399; automated checks and owner desktop smoke passed 2026-10-27)
 - [x] Specify and validate the versioned, data-only recipe contract (DMS-007; e1ae673; owner manual verification passed)
-- [ ] Build the basic desktop shell and IPC contract (DMS-008)
+- [x] Build the basic desktop shell and IPC contract (DMS-008; implementation, automated checks, and owner manual verification passed 2026-10-27; commit approval pending)
 - [ ] Implement the worker supervisor, protocol, and backend selection (DMS-024)
 - [ ] Implement content-based detection with confidence/evidence, safe abstention, and hardened parsers (DMS-009)
 - [ ] Measure conservative fit estimates and offload tiers for the initial support matrix (DMS-010)
