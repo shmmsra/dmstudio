@@ -433,7 +433,7 @@ is necessary or adopting it on performance grounds.
 
 | Date | Ticket | Title | Commit |
 |------|--------|-------|--------|
-| 2026-10-27 | DMS-008 · DONE | Added versioned Tauri health/capability IPC, typed frontend validation, recoverable connection errors, and Models/Generate/Settings navigation. Automated tests, full `make check`, and owner native startup/navigation/disconnect-reconnect smoke test passed; worker supervision remains DMS-024. | pending |
+| 2026-10-27 | DMS-008 · DONE | Added versioned Tauri health/capability IPC, typed frontend validation, recoverable connection errors, and Models/Generate/Settings navigation. Automated tests, full `make check`, and owner native startup/navigation/disconnect-reconnect smoke test passed; worker supervision remains DMS-024. | 52e23e6 |
 | 2026-10-27 | DMS-007 · DONE | Defined strict YAML recipe schema v1 with resolver/runtime compatibility, immutable revisions, data-only allowlists, validation rules, and experimental fixtures for the initial architecture candidates; owner manual verification passed. Unknown support settings remain unspecified. | e1ae673 |
 | 2026-10-27 | DMS-034 · DONE | Grouped desktop source under `apps/desktop/`, retained prefixed resolver names, isolated `spikes/native-worker/`, and documented future placement rules in ADR-008. Root commands preserved; product gate, 11 spike tests, and owner desktop smoke passed. Native inference runtime was not rebuilt/rerun; other-platform verification is not claimed. | ccad399 |
 | 2026-10-27 | DMS-006 · DONE | Defined the standalone resolver contract and detection baseline; added a conservative SafeTensors prototype, provenance-noted fixtures, and documented source/range probes and limitations. | d5cdaaf |

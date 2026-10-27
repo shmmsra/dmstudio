@@ -24,8 +24,7 @@ resolver integration, or generation; these remain in DMS-024 and later tickets.
 The owner also confirmed native startup/navigation/disconnect-reconnect
 verification on 2026-10-27.
 
-**Status**: Implementation and owner verification are complete; commit approval
-is pending.
+**Closure**: Owner approved committing; implementation landed in `52e23e6`.
 
 ## 2026-10-27 — DMS-034 purpose-based repository organization
 

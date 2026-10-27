@@ -22,7 +22,7 @@
 
 *Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked.*
 
-**Current test counts**: 11 tests for the disposable DMS-021 spike, six product UI tests, and 14 product Rust tests (two Tauri-core and 12 resolver). DMS-008 implementation, automated tests, the full project gate, and owner native manual smoke test passed; commit approval is pending. DMS-022 implementation and the owner's native desktop smoke test passed; the ticket is complete in `1284943`. DMS-006's resolver prototype and owner manual verification passed; implementation landed in `d5cdaaf`. DMS-007's schema, validator, documentation, automated tests, and owner manual verification passed; implementation landed in `e1ae673`. Rust/Tauri and React/TypeScript/Vite are scaffolded, with formatting, lint, test, type-check, build, and cross-platform CI gates configured.
+**Current test counts**: 11 tests for the disposable DMS-021 spike, six product UI tests, and 14 product Rust tests (two Tauri-core and 12 resolver). DMS-008 implementation, automated tests, the full project gate, and owner native manual smoke test passed; implementation landed in `52e23e6`. DMS-022 implementation and the owner's native desktop smoke test passed; the ticket is complete in `1284943`. DMS-006's resolver prototype and owner manual verification passed; implementation landed in `d5cdaaf`. DMS-007's schema, validator, documentation, automated tests, and owner manual verification passed; implementation landed in `e1ae673`. Rust/Tauri and React/TypeScript/Vite are scaffolded, with formatting, lint, test, type-check, build, and cross-platform CI gates configured.
 
 The isolated Rust MLX candidate additionally passed 54 upstream library tests
 (4 ignored); these are not product or supervisor tests.
@@ -37,7 +37,7 @@ Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the
 documentation, and initial experimental fixtures are implemented and owner
 verified. DMS-009's DMS-007 dependency is now satisfied.
 
-**DMS-008 complete (2026-10-27; commit approval pending)**: A versioned Tauri
+**DMS-008 complete (2026-10-27; `52e23e6`)**: A versioned Tauri
 health/capability contract, placeholder navigation, and recoverable
 connection-error UI are implemented. The full project gate and owner native
 startup/navigation/disconnect-reconnect smoke test passed. DMS-024 worker
