@@ -40,7 +40,7 @@
 ### Phase 2 — Resolver, hardware, and UI foundation
 
 - [x] Group desktop source under `apps/desktop/` and document application/crate/spike placement and naming conventions (DMS-034; ccad399; automated checks and owner desktop smoke passed 2026-10-27)
-- [ ] Specify and validate the versioned, data-only recipe contract (DMS-007; implementation and owner manual verification complete, commit pending)
+- [x] Specify and validate the versioned, data-only recipe contract (DMS-007; e1ae673; owner manual verification passed)
 - [ ] Build the basic desktop shell and IPC contract (DMS-008)
 - [ ] Implement the worker supervisor, protocol, and backend selection (DMS-024)
 - [ ] Implement content-based detection with confidence/evidence, safe abstention, and hardened parsers (DMS-009)

@@ -154,19 +154,6 @@ is necessary or adopting it on performance grounds.
 
 ### Phase 2 — Resolver, hardware, and UI foundation
 
-#### DMS-007 · P1 · IN PROGRESS (2026-10-27; owner manual verification passed) · Recipe contract
-**Specify and validate the versioned, data-only recipe format**
-
-**Acceptance criteria**:
-- [x] Choose strict YAML schema v1 and record it in [ADR-009](decisions/0009-versioned-data-only-recipe-format.md); document resolver/runtime compatibility and immutable revisions in the [recipe specification](recipe-format.md).
-- [x] Define typed schema validation, including compatibility rules and immutable positive recipe revisions.
-- [x] Validate Hugging Face source references, declarative detection rules, parameter bounds, and runtime flags against allowlists; reject executable or unknown fields.
-- [x] Add schema and fixture-validation tests, with stable recipes requiring complete validation and experimental recipes clearly distinguished.
-- [x] Document provenance, license hints, deprecation, and untrusted local-recipe handling in the [recipe specification](recipe-format.md).
-- [x] Add experimental SD 1.5, SDXL, and FLUX.1 sample recipes using DMS-006 signatures; unknown sources/runtime versions/defaults are explicit, not placeholders.
-
-**Dependencies**: DMS-006 and DMS-022.
-
 #### DMS-008 · P1 · OPEN · Desktop shell and IPC
 **Plan and build the basic desktop shell and core communication contract**
 
@@ -458,6 +445,7 @@ is necessary or adopting it on performance grounds.
 
 | Date | Ticket | Title | Commit |
 |------|--------|-------|--------|
+| 2026-10-27 | DMS-007 · DONE | Defined strict YAML recipe schema v1 with resolver/runtime compatibility, immutable revisions, data-only allowlists, validation rules, and experimental fixtures for the initial architecture candidates; owner manual verification passed. Unknown support settings remain unspecified. | e1ae673 |
 | 2026-10-27 | DMS-034 · DONE | Grouped desktop source under `apps/desktop/`, retained prefixed resolver names, isolated `spikes/native-worker/`, and documented future placement rules in ADR-008. Root commands preserved; product gate, 11 spike tests, and owner desktop smoke passed. Native inference runtime was not rebuilt/rerun; other-platform verification is not claimed. | ccad399 |
 | 2026-10-27 | DMS-006 · DONE | Defined the standalone resolver contract and detection baseline; added a conservative SafeTensors prototype, provenance-noted fixtures, and documented source/range probes and limitations. | d5cdaaf |
 | 2026-10-27 | DMS-021 · DONE | Native worker feasibility and Rust MLX trial; owner-accepted outputs, Linux deferred, unverified performance target carried to DMS-005. | f2b1a85 |

@@ -13,7 +13,7 @@
 |-------|--------|
 | 0 — Project bootstrap | ✅ Complete |
 | 1 — Decisions and feasibility | 🔄 In progress |
-| 2 — Resolver, hardware, and UI foundation | 📋 Planned |
+| 2 — Resolver, hardware, and UI foundation | 🔄 In progress |
 | 3 — Curated image workflow | 📋 Planned |
 | 4 — Catalog expansion | 📋 Planned |
 | 5 — Video | 📋 Planned |
@@ -22,7 +22,7 @@
 
 *Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked.*
 
-**Current test counts**: 11 tests for the disposable DMS-021 spike, one product UI-shell test, and 12 standalone resolver tests. DMS-022 implementation and the owner's native desktop smoke test passed; the ticket is complete in `1284943`. DMS-006's resolver prototype and owner manual verification passed; implementation landed in `d5cdaaf`. DMS-007's schema, validator, documentation, automated tests, and owner manual verification passed; commit approval is pending. Rust/Tauri and React/TypeScript/Vite are scaffolded, with formatting, lint, test, type-check, build, and cross-platform CI gates configured.
+**Current test counts**: 11 tests for the disposable DMS-021 spike, one product UI-shell test, and 12 standalone resolver tests. DMS-022 implementation and the owner's native desktop smoke test passed; the ticket is complete in `1284943`. DMS-006's resolver prototype and owner manual verification passed; implementation landed in `d5cdaaf`. DMS-007's schema, validator, documentation, automated tests, and owner manual verification passed; implementation landed in `e1ae673`. Rust/Tauri and React/TypeScript/Vite are scaffolded, with formatting, lint, test, type-check, build, and cross-platform CI gates configured.
 
 The isolated Rust MLX candidate additionally passed 54 upstream library tests
 (4 ignored); these are not product or supervisor tests.
@@ -33,9 +33,9 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
-**DMS-007 implementation and manual verification passed**: strict YAML recipe
-schema v1 and initial experimental fixtures are complete. Commit is pending.
-Do not start dependent DMS-009 until DMS-007 is closed.
+**DMS-007 complete (`e1ae673`)**: strict YAML recipe schema v1, validation,
+documentation, and initial experimental fixtures are implemented and owner
+verified. DMS-009's DMS-007 dependency is now satisfied.
 
 **DMS-034 complete (2026-10-27; `ccad399`)**: Desktop source now
 lives under `apps/desktop/`; `crates/dmstudio-resolver/` is unchanged and the

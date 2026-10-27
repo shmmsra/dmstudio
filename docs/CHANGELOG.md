@@ -42,7 +42,7 @@ panel, resizing, and clean window close on 2026-10-27.
 inference CMake builds in a fresh ignored directory when next rebuilding after
 the spike source move.
 
-## 2026-10-27 — DMS-007 versioned recipe format (manual verification pending)
+## 2026-10-27 — DMS-007 versioned recipe format
 
 **What changed**: Chose strict YAML schema v1 and recorded the decision in
 ADR-009. Added typed recipe parsing and validation to the standalone resolver,
@@ -62,9 +62,11 @@ commands, regex/script detection, and treating a stable label or local recipe as
 trusted proof. Recipe index signatures, downloads/rollback, model detection,
 and measured generation defaults remain outside DMS-007.
 
-**Verification**: Recipe fixture and invalid-input tests pass; the owner ran the
-documented recipe test and Clippy commands successfully on native macOS.
-Commit approval is pending.
+**Verification**: All 12 resolver tests and the full `make check` passed. The
+owner ran the documented recipe test and Clippy commands successfully on
+native macOS.
+
+**Closure**: Owner approved committing; implementation landed in `e1ae673`.
 
 ## 2026-10-27 — DMS-006 resolver contract and prototype
 
