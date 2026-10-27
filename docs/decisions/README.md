@@ -64,6 +64,8 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0003](0003-independent-implementation-zig-ai-reference.md) | Independent implementation, zig-ai as a reference | Accepted |
 | [0004](0004-initial-platform-and-hardware-matrix.md) | Initial platform and hardware test matrix | Accepted |
 | [0005](0005-rust-tauri-inference-worker.md) | Rust core, Tauri desktop shell, and isolated inference worker | Accepted |
+| [0006](0006-react-vite-frontend-foundation.md) | React, Vite, and Vitest frontend foundation | Accepted |
+| [0007](0007-native-cpp-toolchain-baseline.md) | Native C++ toolchain baselines | Accepted |
 
 *Add new rows as ADRs accumulate.*
 

@@ -34,7 +34,7 @@
 - [ ] Confirm the project name, licence, support policy, and security reporting (DMS-023)
 - [x] Validate a native stable-diffusion.cpp worker spike, including CLI vs FFI integration (DMS-021; f2b1a85; macOS/Windows and MLX smoke images owner-accepted; Linux owner-deferred. MLX remains experimental, necessity unproven. Agent-defined resident SDXL 1024x1024/20-step goal: median ≤30 s, unverified; matched benchmarking carried to DMS-005 if needed.)
 - [x] Select the Rust core, Tauri v2 shell, isolated stable-diffusion.cpp worker, and first-run pinned backend-artifact distribution (DMS-005; ADR-005)
-- [ ] Set up the product toolchain, test runner, and CI gate (DMS-022)
+- [x] Set up the product toolchain, test runner, and CI gate (DMS-022; owner smoke passed 2026-10-27; ADR-006 and ADR-007)
 - [ ] Define the resolver contract and establish the first detection fixture corpus and baseline (DMS-006)
 
 ### Phase 2 — Resolver, hardware, and UI foundation

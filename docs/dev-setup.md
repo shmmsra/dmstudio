@@ -9,16 +9,18 @@
 ## 1. Prerequisites — language toolchains
 
 The application stack is selected by DMS-005: Rust core and worker, Tauri v2
-desktop shell with a TypeScript web frontend, and a C++17 stable-diffusion.cpp
-worker adapter. DMS-022 will pin supported versions, select the frontend library
-and package manager, and document reproducible installation/build commands before
-product code is added. Tauri's platform-specific system dependencies are listed
-in §3; exact versions remain pending DMS-022.
+desktop shell, and a C++17 stable-diffusion.cpp worker adapter. DMS-022 pins the
+foundation to Rust 1.93.1, Node.js 24.16.0/npm, React 19.3.1, TypeScript 6.0.3,
+Vite 8.3.5, and Vitest 5.0.5. Cargo and npm lockfiles pin resolved dependencies.
+The C++17 compiler and CMake baselines are platform-specific; see
+[`ADR-007`](decisions/0007-native-cpp-toolchain-baseline.md). These are native
+spike/build baselines, not a claim that the product worker has been validated.
 
 The DMS-021 feasibility spike used Rust stable, CMake 3.20+, and a C/C++17
 toolchain; DMS-005 selects Rust and C/C++ for the product core/worker boundary,
-but does not adopt the spike harness or MLX pipeline. DMS-022 will pin product
-tool versions. See [`spikes/dms-021/README.md`](../spikes/dms-021/README.md)
+but does not adopt the spike harness or MLX pipeline. The product Rust and
+frontend tool versions are pinned above; the worker's C++ tool versions will be
+selected with its implementation ticket. See [`spikes/dms-021/README.md`](../spikes/dms-021/README.md)
 for pinned-source and platform-specific spike build commands.
 
 Cargo installs the spike's `ctrlc`, `libloading`, and `image` dependencies during the
@@ -69,13 +71,15 @@ commands and its retained-artifact prerequisite.
 git clone <repo-url>
 cd dmstudio
 
-# Product toolchain configuration and test gate are DMS-022 work.
+rustup toolchain install 1.93.1 --component rustfmt --component clippy
+npm ci
 make setup-hooks
 make check
 ```
 
-After DMS-022 pins the toolchain, add exact dependency installation commands here
-and update `make check`.
+The repository's `rust-toolchain.toml` selects Rust 1.93.1 and its `rustfmt` and
+`clippy` components. Use Node.js 24.16.0 as pinned in `.nvmrc`; `package-lock.json`
+and `Cargo.lock` keep dependency resolution reproducible.
 
 ---
 
@@ -85,10 +89,14 @@ and update `make check`.
 |------|---------|---------|
 | `git` | Version control | Pre-installed on macOS/Linux |
 | `make` | Build entry point | `brew install make` / `apt install make` |
-| `rustc` / `cargo` | Selected Rust app core and worker; also DMS-021 spike | Install with [rustup](https://rustup.rs/); supported version to be pinned in DMS-022 |
-| Node.js LTS and package manager | Tauri TypeScript frontend build | Install from [Node.js](https://nodejs.org/); exact version and package manager to be selected in DMS-022 |
-| `cmake` and C/C++17 compiler | Build the stable-diffusion.cpp native worker adapter | `brew install cmake` plus Xcode tools / Visual Studio C++ tools / distro compiler; versions to be pinned in DMS-022 |
-| Tauri platform dependencies | Native desktop build and WebView | macOS: Xcode Command Line Tools; Windows: Microsoft C++ Build Tools and WebView2; Linux: WebKitGTK 4.1 development libraries and build tools. See [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/); exact setup commands to be recorded in DMS-022. |
+| `rustc` / `cargo` | Selected Rust app core and worker | Install with [rustup](https://rustup.rs/); `rust-toolchain.toml` pins 1.93.1 plus `rustfmt` and `clippy` |
+| Node.js / npm | Tauri React/TypeScript frontend | Install Node.js 24.16.0 from [Node.js](https://nodejs.org/); `.nvmrc` pins the version |
+| React / TypeScript / Vite / Vitest | UI, type-checking, bundling, and frontend tests | `npm ci` installs exact versions from `package-lock.json` |
+| ESLint / Prettier | Frontend linting and formatting | Installed by `npm ci` |
+| Tauri CLI | Desktop development and build commands | Installed by `npm ci` |
+| `cmake` and C++17 compiler | Build the stable-diffusion.cpp native worker adapter | macOS: Xcode 26.6 / AppleClang 21.0.0.21000101 and CMake 4.1.1; Windows: Visual Studio 2022 / MSVC 19.44.35222 and CMake 3.27.7; Linux build-only baseline: Ubuntu 24.04 / GCC 13.3.0 and CMake 3.28.3. See [ADR-007](decisions/0007-native-cpp-toolchain-baseline.md). |
+| Tauri platform dependencies | Native desktop build and WebView | macOS: Xcode Command Line Tools; Windows: Microsoft C++ Build Tools and WebView2; Linux: WebKitGTK 4.1 development libraries and build tools. See [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). |
+| `make` | Shared local and CI check entry point | `brew install make` / `apt install make`; Windows: install GNU Make, e.g. `choco install make` |
 
 *Add rows for project-specific tools — e.g. `gh` CLI, `terraform`, `docker`, `kubectl`, `psql`, language-specific formatters/linters not bundled with the toolchain.*
 
@@ -127,9 +135,10 @@ You only need to run `make setup-hooks` once per clone. Re-run it if you delete 
 make check
 ```
 
-The current gate checks staged and unstaged whitespace only. No product tests,
-type checker, or linter are configured yet; DMS-022 must add them before the
-first product-code implementation.
+The gate checks staged and unstaged whitespace, Rust formatting/lint/tests/build,
+frontend formatting/lint/type-check/tests/build. Install dependencies with
+`npm ci` first. CI runs this same gate on macOS, Windows, and Linux; only native
+macOS manual desktop verification is performed by this session.
 
 ---
 
@@ -137,7 +146,7 @@ first product-code implementation.
 
 The repo carries workspace settings for the IDEs the team uses. Open the repo in your editor of choice and accept the recommended extensions when prompted.
 
-- **VS Code**: `.vscode/extensions.json` lists recommended extensions; settings in `.vscode/settings.json`.
+- **VS Code**: `.vscode/extensions.json` recommends rust-analyzer, ESLint, and Prettier alongside the shared project extensions; settings are in `.vscode/settings.json`.
 - **Cursor**: `.cursor/rules/dm-studio.mdc` configures the project rules. Cursor reads it automatically.
 - **JetBrains / Zed / other**: see project-specific notes if present.
 

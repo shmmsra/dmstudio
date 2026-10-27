@@ -1,6 +1,6 @@
 # DM Studio — Manual Testing Runbook
 
-> Canonical runbook for manual verification before commit. Automated tests and manual checks prove correctness; the project test framework is not configured until a stack is selected.
+> Canonical runbook for manual verification before commit. Automated tests and manual checks prove correctness; DMS-022 configures the Rust and frontend test runners.
 >
 > **When you add a new feature, CLI flag, UI element, or API route, add a section here in the same commit.**
 
@@ -50,21 +50,42 @@ repository's git-ignored `tmp/` directory for later inspection. Do not commit th
 
 ---
 
-## Bootstrap sanity check
+## Product foundation smoke test
+
+**Test command(s)**:
+```bash
+npm run tauri dev
+```
+
+**Setup**: Follow [dev setup](dev-setup.md); install the native Tauri
+prerequisites for the current OS and run `npm ci` from the repository root.
+
+**What to observe**: A native desktop window opens with the title “DM Studio” and
+shows the centered “Local image generation” welcome panel. Confirm the window
+can be resized and closed normally.
+
+**Pass criteria**: The app starts without a build/runtime error, displays the
+expected title and welcome copy, and closes cleanly.
+
+**Fail indicators**: The app does not launch, the window is blank, the title or
+welcome content is missing, or the process crashes on close.
+
+## Product check gate
 
 **Test command(s)**:
 ```bash
 make check
 ```
 
-**Setup**: Fresh clone; dependencies installed; `make setup-hooks` has been run once.
+**Setup**: Fresh clone; Rust toolchain from `rust-toolchain.toml` and Node.js from
+`.nvmrc` installed; `npm ci` and `make setup-hooks` have been run.
 
 **What to observe**: Full output of the check pipeline.
 
 **Pass criteria**:
 - Exit code 0
-- Staged and unstaged whitespace checks pass
-- No product tests, type checker, or linter are configured yet
+- Rust and frontend format, lint, test, type-check, and build checks pass
+- The gate exits nonzero when any configured check fails yet
 
 **Fail indicators**:
 - Exit code non-zero

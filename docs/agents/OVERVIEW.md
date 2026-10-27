@@ -33,6 +33,8 @@ Full ADRs in [`docs/decisions/`](../decisions/). Read the ADR before changing an
 | [ADR-003](../decisions/0003-independent-implementation-zig-ai-reference.md) | Implement independently; use zig-ai as a reference | Owner direction; learn from its UI and workflow without adopting it as the application base |
 | [ADR-004](../decisions/0004-initial-platform-and-hardware-matrix.md) | Initial platform and hardware matrix | M3 Max/48 GB macOS baseline; non-blocking Windows RTX A1000 target |
 | [ADR-005](../decisions/0005-rust-tauri-inference-worker.md) | Rust core, Tauri shell, isolated stable-diffusion.cpp worker | Lightweight cross-platform shell; process-isolated native inference |
+| [ADR-006](../decisions/0006-react-vite-frontend-foundation.md) | React, Vite, and Vitest frontend foundation | TypeScript UI and shared frontend tooling |
+| [ADR-007](../decisions/0007-native-cpp-toolchain-baseline.md) | Native C++ toolchain baselines | C++17 and per-OS compiler/CMake versions |
 
 *Add new rows as ADRs accumulate.*
 
@@ -42,12 +44,12 @@ Full ADRs in [`docs/decisions/`](../decisions/). Read the ADR before changing an
 
 | Layer | Tech | Key files |
 |-------|------|-----------|
-| Core / worker | Rust; C++17 stable-diffusion.cpp through a C ABI inside the worker | DMS-022 pins toolchain and establishes the gate |
-| Desktop UI | Tauri v2 with a TypeScript web frontend; UI library deferred to DMS-022 | [ADR-005](../decisions/0005-rust-tauri-inference-worker.md) |
+| Core / worker | Rust 1.93.1; C++17 stable-diffusion.cpp through a C ABI inside the worker | `rust-toolchain.toml`; compiler baselines in ADR-007 |
+| Desktop UI | Tauri v2 with React 19, TypeScript, and Vite | `src-tauri/`, `src/`; [ADR-005](../decisions/0005-rust-tauri-inference-worker.md) |
 | Worker protocol | Versioned, length-prefixed UTF-8 JSON over stdio | DMS-024 specification and tests |
-| Testing | Product test runner not selected | DMS-022 |
-| CI | GitHub Actions | `.github/workflows/ci.yml` |
-| Build | make (language-neutral gate pending DMS-022 setup) | `Makefile` |
+| Testing | Rust unit tests; Vitest 5.0.5; TypeScript 6.0.3 | `make check` |
+| CI | GitHub Actions on macOS, Windows, and Linux | `.github/workflows/ci.yml` |
+| Build | GNU Make, Cargo, npm; Node.js 24.16.0 | `Makefile`, `.nvmrc` |
 
 *Add rows for: framework(s), databases, external services, third-party API integrations, deploy target.*
 
@@ -74,6 +76,8 @@ If the project later requires credentials, document the variables in `docs/dev-s
 ├── LICENSE                 # PolyForm Strict 1.0.0
 ├── CODEOWNERS              # Default ownership
 ├── .gitignore              # Shared ignores; selected-stack blocks are part of DMS-022
+├── Cargo.toml / Cargo.lock # Rust workspace and locked dependencies
+├── package.json            # Frontend scripts and dependencies
 ├── docs/                   # All project documentation
 │   ├── architecture/       # Approved architecture and flow diagrams
 │   ├── agents/             # AGENT-CRITICAL: OVERVIEW.md, CONVENTIONS.md, STATUS.md
@@ -88,8 +92,9 @@ If the project later requires credentials, document the variables in `docs/dev-s
 ├── CLAUDE.md / AGENTS.md / GEMINI.md / .cursor/rules/   # Agent entry points
 ├── CONTRIBUTING.md         # Workflow + merge policy + hygiene
 ├── Makefile                # `make check`, `make setup-hooks`
-├── .github/workflows/ci.yml
-└── src/ (to be scaffolded in DMS-022)
+├── .github/workflows/ci.yml # Cross-platform checks
+├── src/                     # React/TypeScript desktop UI
+└── src-tauri/               # Tauri shell and Rust application core
 ```
 
 *Update this tree as the project grows. Agents read it to navigate.*

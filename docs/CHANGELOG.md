@@ -5,6 +5,25 @@
 > Update at the end of every session. Newest entries at the top.
 ---
 
+## 2026-10-27 — DMS-022 product foundation
+
+**What changed**: Added a pinned Rust/Tauri v2 and React/TypeScript/Vite desktop
+foundation, one UI-shell test, and a shared `make check` gate for formatting,
+linting, tests, type checking, and builds. GitHub Actions now runs the gate on
+macOS, Windows, and Linux. Recorded platform-specific C++17/CMake/compiler
+baselines in ADR-007. Updated onboarding and the manual runbook with exact tool
+versions and the native desktop smoke test. Verified the gate stops on an
+intentionally failing temporary test; the temporary case was removed afterward.
+The owner passed the native macOS desktop smoke test.
+
+**Why**: DMS-005 selected the stack, and the product test/CI gate must exist before
+product implementation starts.
+
+**What was rejected**: Adding model discovery, inference, or worker integration
+to the foundation; those remain in their own tickets.
+
+**What's next**: Commit DMS-022 after approval, then begin DMS-006.
+
 ## 2026-10-27 — DMS-005 stack and worker architecture selected
 
 **What changed**: Recorded the owner-approved Rust application core/resolver,

@@ -1,6 +1,6 @@
 # DM Studio — .gitignore
 #
-# Shared ignores; add language-specific entries when the application stack is selected.
+# Shared ignores; language-specific entries follow the selected application stack.
 # Append project-specific entries below the marker line — never overwrite this
 # file wholesale; add new entries only.
 
@@ -36,11 +36,14 @@ secrets/
 # For larger teams where preferences diverge per person, uncomment:
 # .claude/memory/
 
-# ── Language-specific blocks ─────────────────────────────────────────────────
-# (The scaffold inserts the right blocks here based on detected languages.
-#  See reference/language-presets.md.)
+# ── Rust / Tauri ──────────────────────────────────────────────────────────────
+/target/
+/src-tauri/target/
+/src-tauri/gen/
 
-
+# ── Node / Vite ───────────────────────────────────────────────────────────────
+/node_modules/
+/dist/
 
 # ── Project-specific (add new entries below this line) ───────────────────────
 /tmp/

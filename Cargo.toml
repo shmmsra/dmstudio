@@ -1,0 +1,9 @@
+[workspace]
+members = ["src-tauri"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+license = "LicenseRef-PolyForm-Strict-1.0.0"
+rust-version = "1.93.1"
+version = "0.1.0"

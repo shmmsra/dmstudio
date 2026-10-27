@@ -1,13 +1,28 @@
-.PHONY: check setup-hooks help
+.PHONY: check whitespace rust-check frontend-check setup-hooks help
 
 help:
-	@echo "Available targets: check, setup-hooks"
+	@echo "Available targets: check, whitespace, rust-check, frontend-check, setup-hooks"
 
-# Stack and test framework are pending; expand this gate before product code.
-check:
+# Pre-commit gate: keep local checks and CI aligned.
+check: whitespace rust-check frontend-check
+
+whitespace:
 	git show --check --format= HEAD
 	git diff --check --cached
 	git diff --check
+
+rust-check:
+	cargo fmt --all -- --check
+	cargo clippy --workspace --all-targets -- -D warnings
+	cargo test --workspace --all-targets
+	cargo check --workspace
+
+frontend-check:
+	npm run format:check
+	npm run lint
+	npm run typecheck
+	npm test
+	npm run build
 
 # ── Hook installation ─────────────────────────────────────────────────────────
 
