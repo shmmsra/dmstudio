@@ -5,6 +5,21 @@
 > Update at the end of every session. Newest entries at the top.
 ---
 
+## 2026-10-27 — DMS-022 CI toolchain and line-ending fixes
+
+**What changed**: Explicitly install `rustfmt` and `clippy` in the CI toolchain
+setup. Add `.gitattributes` to enforce LF checkouts for text files, matching
+`.editorconfig`, while leaving binary assets unconverted.
+
+**Why**: All three CI targets initially lacked Rust check components. After
+fixing that setup, macOS and Ubuntu passed, but Windows reported Prettier errors
+across otherwise formatted files, consistent with CRLF checkout conversion.
+
+**What was rejected**: Relaxing Prettier's line-ending checks or reformatting
+correctly formatted source files to accommodate platform-dependent checkouts.
+
+**What's next**: Rerun Windows CI after the line-ending fix is published.
+
 ## 2026-10-27 — DMS-022 product foundation
 
 **What changed**: Added a pinned Rust/Tauri v2 and React/TypeScript/Vite desktop
