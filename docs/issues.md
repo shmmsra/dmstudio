@@ -458,7 +458,7 @@ is necessary or adopting it on performance grounds.
 
 | Date | Ticket | Title | Commit |
 |------|--------|-------|--------|
-| 2026-10-27 | DMS-006 · DONE | Defined the standalone resolver contract and detection baseline; added a conservative SafeTensors prototype, provenance-noted fixtures, and documented source/range probes and limitations. | pending |
+| 2026-10-27 | DMS-006 · DONE | Defined the standalone resolver contract and detection baseline; added a conservative SafeTensors prototype, provenance-noted fixtures, and documented source/range probes and limitations. | d5cdaaf |
 | 2026-10-27 | DMS-021 · DONE | Native worker feasibility and Rust MLX trial; owner-accepted outputs, Linux deferred, unverified performance target carried to DMS-005. | f2b1a85 |
 | 2026-10-26 | DMS-004 · DONE | Reconciled the resolver gate at ≥95% eligible supported-bundle resolution; defined held-out detection metrics and gates, unknown/ambiguous abstention, and hardware-specific OOM limits. | 2704c35 |
 | 2026-10-26 | DMS-003 · DONE | Confirm initial platform and hardware test matrix: macOS M3 Max/48 GB as the release-blocking baseline; Windows RTX A1000/4 GB as a non-blocking target; Intel Macs and Linux excluded; other Apple Silicon best-effort. [ADR-004](decisions/0004-initial-platform-and-hardware-matrix.md). | fdde16e |
