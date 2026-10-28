@@ -5,7 +5,27 @@
 > Update at the end of every session. Newest entries at the top.
 ---
 
-## 2026-10-27 — DMS-024 worker protocol and supervisor (in progress)
+## 2026-10-28 — DMS-024 Windows validation and ticket completion
+
+**What changed**: Marked DMS-024 complete and synchronized the ticket,
+requirements, status, and verification records with native Windows evidence.
+
+**Why**: Windows CUDA verification was the remaining validation item.
+
+**Verification**: Runtime/model pins matched; product CUDA bridge/worker and
+native debug desktop builds passed on the RTX A1000/4 GB device. All 12 worker,
+six UI, and three desktop-core tests passed. The native supervisor generated
+a non-uniform 512x512 SD 1.5 image with progress in 11.28 seconds; sampled GPU
+utilization reached 100% and memory use 2,367 MiB. Owner confirmation covered
+missing-bridge guidance, recovery, tab switching, and window functionality.
+Logs and images remain in ignored `tmp/dms024-*` directories. Windows used
+Node 24.18.0 rather than pinned 24.16.0; the project pin is unchanged.
+
+**Scope unchanged**: This records bounded SD 1.5 validation, not broad model
+support or a performance benchmark. Signed artifact publishing, first-run
+downloads, and verification remain deferred to DMS-030.
+
+## 2026-10-27 — DMS-024 worker protocol and supervisor
 
 **What changed**: Added a versioned, size-bounded, length-prefixed JSON worker
 protocol and a Rust supervisor with strict backend matching, serialized jobs,
@@ -28,7 +48,8 @@ and verification are deferred to DMS-030 by owner-approved scope.
 **Verification**: Worker protocol/supervisor tests passed; the local native
 Metal bridge built against the pinned source; a 512x512 SD 1.5 generation
 through the supervisor passed on the current macOS device. Owner desktop
-verification passed on 2026-10-28. Windows CUDA verification remains pending.
+verification passed on 2026-10-28. Windows CUDA verification subsequently
+passed on 2026-10-28 as recorded above.
 
 ## 2026-10-27 — DMS-008 desktop shell and core IPC
 

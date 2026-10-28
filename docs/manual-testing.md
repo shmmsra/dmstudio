@@ -149,7 +149,15 @@ worker is unavailable.
 
 **Verification state**: Product protocol/supervisor tests and one native macOS
 Metal generation smoke test passed on 2026-10-27. The owner desktop smoke test
-passed on 2026-10-28; Windows CUDA verification remains pending. Signed artifact
+passed on 2026-10-28. Windows RTX A1000 validation also passed on 2026-10-28:
+product CUDA bridge/worker and desktop builds, 12 worker tests, six UI tests,
+three desktop-core tests, and the 512x512 SD 1.5 native smoke test (11.28 seconds).
+The owner confirmed missing-bridge guidance, configured-state recovery, tab
+switching, and window functionality. `Core: available` is the expected status;
+a configured worker removes the unavailable banner rather than displaying a
+configured-worker message. Evidence is retained under `tmp/dms024-validation/`
+and `tmp/dms024-native-smoke/`. Windows used Node 24.18.0 rather than pinned
+24.16.0; this does not change the pin. Signed artifact
 publishing, first-run download, and verification are deferred to DMS-030.
 
 ## Product check gate

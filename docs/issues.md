@@ -154,12 +154,12 @@ is necessary or adopting it on performance grounds.
 
 ### Phase 2 — Resolver, hardware, and UI foundation
 
-#### DMS-024 · P1 · IN PROGRESS (2026-10-27) · Worker runtime
+#### DMS-024 · P1 · DONE (2026-10-28) · Worker runtime
 **Implement the worker supervisor and protocol**
 
 **Acceptance criteria**:
 - [x] Implement the worker protocol selected in DMS-005 (versioned, framed messages) with contract tests.
-- [x] Spawn the worker build matching the selected backend behind a platform-neutral supervisor; refuse unsupported backends with an actionable error. Native Metal build/smoke passed on macOS; Windows CUDA verification remains pending.
+- [x] Spawn the worker build matching the selected backend behind a platform-neutral supervisor; refuse unsupported backends with an actionable error. Native Metal build/smoke passed on macOS; native CUDA build/smoke passed on the Windows RTX A1000 baseline.
 - [x] Keep a model resident between jobs, unload it after a configurable idle TTL, and serialize jobs per worker.
 - [x] Stream progress events and support cancellation by terminating the isolated worker process.
 - [x] On crash, OOM, or hang: mark the job failed, capture stderr/diagnostics, restart on the next job, and keep the core and UI running (NFR-3). Automatic OOM retry remains disabled until DMS-010 provides validated profiles.
@@ -171,7 +171,19 @@ is necessary or adopting it on performance grounds.
 [`architecture/dms-024-worker-protocol.md`](architecture/dms-024-worker-protocol.md).
 Signed artifact publishing, first-run downloads, and verification are deferred
 to DMS-030 by owner-approved scope. Owner native app verification passed on
-2026-10-28; Windows CUDA verification remains pending.
+2026-10-28 on both macOS and Windows. Implementation landed in `4395bda`.
+
+**Windows validation (2026-10-28)**: Pinned runtime commit and SD 1.5 checkpoint
+hash matched. Product CUDA bridge/worker and native debug desktop builds passed;
+12 protocol/supervisor tests, six UI tests, and three desktop-core tests passed.
+The native supervisor smoke test generated a non-uniform 512x512 image with
+progress in 11.28 seconds. GPU telemetry reached 100% utilization and sampled
+2,367 MiB memory use. The owner confirmed missing-bridge guidance, recovery
+after restoring the bridge, tab switching, and window functionality. Logs are
+retained locally under `tmp/dms024-validation/`; image and PNG preview are under
+`tmp/dms024-native-smoke/`. Validation used Node 24.18.0 rather than pinned
+24.16.0; the project pin is unchanged. This is bounded SD 1.5 evidence, not
+general model support or a performance benchmark.
 
 **Dependencies**: DMS-005, DMS-021, and DMS-022.
 
@@ -441,6 +453,7 @@ to DMS-030 by owner-approved scope. Owner native app verification passed on
 
 | Date | Ticket | Title | Commit |
 |------|--------|-------|--------|
+| 2026-10-28 | DMS-024 · DONE | Implemented the isolated worker protocol/supervisor and native bridge; macOS Metal and Windows CUDA smoke tests and owner desktop verification passed. Signed artifact distribution remains DMS-030. | 4395bda |
 | 2026-10-27 | DMS-008 · DONE | Added versioned Tauri health/capability IPC, typed frontend validation, recoverable connection errors, and Models/Generate/Settings navigation. Automated tests, full `make check`, and owner native startup/navigation/disconnect-reconnect smoke test passed; worker supervision remains DMS-024. | 52e23e6 |
 | 2026-10-27 | DMS-007 · DONE | Defined strict YAML recipe schema v1 with resolver/runtime compatibility, immutable revisions, data-only allowlists, validation rules, and experimental fixtures for the initial architecture candidates; owner manual verification passed. Unknown support settings remain unspecified. | e1ae673 |
 | 2026-10-27 | DMS-034 · DONE | Grouped desktop source under `apps/desktop/`, retained prefixed resolver names, isolated `spikes/native-worker/`, and documented future placement rules in ADR-008. Root commands preserved; product gate, 11 spike tests, and owner desktop smoke passed. Native inference runtime was not rebuilt/rerun; other-platform verification is not claimed. | ccad399 |

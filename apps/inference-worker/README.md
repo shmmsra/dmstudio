@@ -23,6 +23,8 @@ cargo build -p dmstudio-inference-worker --locked
 
 Set `DMS_SD_BRIDGE` to the bridge library in `tmp/dms024-build-mac/bin/` when
 launching the worker. The supervisor sets this variable from its configured
-local bridge path. Windows CUDA runtime verification remains a human-run check
-on the supported Windows device; Linux inference is not supported by this
-ticket.
+local bridge path. Windows CUDA build and native SD 1.5 supervisor smoke
+verification passed on the supported RTX A1000 device on 2026-10-28, with owner
+desktop verification also passed. See the verification record in
+[`docs/manual-testing.md`](../../docs/manual-testing.md#dms-024-worker-protocol-supervisor-and-native-smoke-test).
+Linux inference is not supported by this ticket.

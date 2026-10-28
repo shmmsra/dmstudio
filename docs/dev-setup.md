@@ -14,8 +14,9 @@ foundation to Rust 1.93.1, Node.js 24.16.0/npm, React 19.3.1, TypeScript 6.0.3,
 Vite 8.3.5, and Vitest 5.0.5. Cargo and npm lockfiles pin resolved dependencies.
 The C++17 compiler and CMake baselines are platform-specific; see
 [`ADR-007`](decisions/0007-native-cpp-toolchain-baseline.md). The promoted
-product worker passed local macOS Metal smoke verification; Windows CUDA
-verification remains pending.
+product worker passed native macOS Metal and Windows RTX A1000 CUDA smoke
+verification. Windows validation on 2026-10-28 used Node 24.18.0 rather than
+pinned 24.16.0; the required project version remains unchanged.
 
 The DMS-021 feasibility spike used Rust stable, CMake 3.20+, and a C/C++17
 toolchain. DMS-024 promotes the pinned stable-diffusion.cpp C ABI path into the
