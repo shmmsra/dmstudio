@@ -21,8 +21,9 @@ const coreStatus = {
   core: { state: "available", message: null, recovery: null },
   worker: {
     state: "unavailable",
-    message: "The inference worker is not connected.",
-    recovery: "Generation will be available after worker support is installed.",
+    message: "The local inference worker is not installed or configured.",
+    recovery:
+      "Configure the local worker and native bridge to enable generation.",
   },
 };
 
@@ -66,11 +67,13 @@ describe("application shell", () => {
     });
 
     expect(
-      await screen.findByText(/inference worker is not connected/i),
+      await screen.findByText(
+        /local inference worker is not installed or configured/i,
+      ),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        /generation will be available after worker support is installed/i,
+        /configure the local worker and native bridge to enable generation/i,
       ),
     ).toBeInTheDocument();
   });
@@ -104,7 +107,9 @@ describe("application shell", () => {
       expect(invokeMock).toHaveBeenCalledTimes(4);
     });
     expect(
-      await screen.findByText(/inference worker is not connected/i),
+      await screen.findByText(
+        /local inference worker is not installed or configured/i,
+      ),
     ).toBeInTheDocument();
   });
 

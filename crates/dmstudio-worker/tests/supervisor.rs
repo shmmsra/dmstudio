@@ -1,0 +1,165 @@
+use dmstudio_worker::backend::Backend;
+use dmstudio_worker::supervisor::{GenerationRequest, WorkerConfig, WorkerError, WorkerSupervisor};
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+static NEXT_MARKER: AtomicU64 = AtomicU64::new(0);
+
+fn test_marker() -> PathBuf {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp/dms024-worker-tests");
+    std::fs::create_dir_all(&root).expect("create repository-local test artifacts");
+    root.join(format!(
+        "worker-{}-{}.marker",
+        std::process::id(),
+        NEXT_MARKER.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
+fn config(mode: &str, marker: Option<PathBuf>) -> WorkerConfig {
+    let mut environment = vec![(OsString::from("DMS_FAKE_WORKER_MODE"), OsString::from(mode))];
+    if let Some(marker) = marker {
+        environment.push((
+            OsString::from("DMS_FAKE_WORKER_MARKER"),
+            marker.into_os_string(),
+        ));
+    }
+    WorkerConfig {
+        executable: PathBuf::from(env!("CARGO_BIN_EXE_dmstudio-worker-fake")),
+        arguments: Vec::new(),
+        environment,
+        bridge_library: None,
+        backend: Backend::for_current_platform().unwrap_or(Backend::Metal),
+        startup_timeout: Duration::from_secs(2),
+        request_timeout: Duration::from_millis(250),
+        idle_ttl: Duration::from_secs(30),
+    }
+}
+
+fn request() -> GenerationRequest {
+    GenerationRequest {
+        job_id: "job-test".to_owned(),
+        model_path: "/models/test.safetensors".to_owned(),
+        output_path: "/outputs/test.ppm".to_owned(),
+        prompt: "test image".to_owned(),
+        width: 64,
+        height: 64,
+        steps: 2,
+        seed: 42,
+    }
+}
+
+#[test]
+fn streams_progress_and_completes_generation_requests() {
+    let supervisor = WorkerSupervisor::new(config("normal", None));
+    let progress = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let progress_sink = Arc::clone(&progress);
+    let output = supervisor
+        .generate(&request(), &AtomicBool::new(false), |step, total| {
+            progress_sink.lock().unwrap().push((step, total));
+        })
+        .unwrap();
+    assert_eq!(output, "/outputs/test.ppm");
+    assert_eq!(*progress.lock().unwrap(), [(1, 2)]);
+}
+
+#[test]
+fn reports_worker_crashes_with_stderr_diagnostics_and_restarts_on_next_job() {
+    let marker = test_marker();
+    let supervisor = WorkerSupervisor::new(config("crash-once", Some(marker.clone())));
+    let error = supervisor
+        .generate(&request(), &AtomicBool::new(false), |_, _| {})
+        .unwrap_err();
+    assert!(matches!(error, WorkerError::WorkerExited(_)), "{error}");
+    assert!(error.to_string().contains("fake worker crash diagnostic"));
+    assert_eq!(
+        supervisor
+            .generate(&request(), &AtomicBool::new(false), |_, _| {})
+            .unwrap(),
+        "/outputs/test.ppm"
+    );
+    std::fs::remove_file(marker).unwrap();
+}
+
+#[test]
+fn restarts_after_worker_job_failures() {
+    let marker = test_marker();
+    let supervisor = WorkerSupervisor::new(config("failed-once", Some(marker.clone())));
+    assert!(matches!(
+        supervisor.generate(&request(), &AtomicBool::new(false), |_, _| {}),
+        Err(WorkerError::JobFailed { code, .. }) if code == "out-of-memory"
+    ));
+    assert_eq!(
+        supervisor
+            .generate(&request(), &AtomicBool::new(false), |_, _| {})
+            .unwrap(),
+        "/outputs/test.ppm"
+    );
+    std::fs::remove_file(marker).unwrap();
+}
+
+#[test]
+fn kills_hung_workers_after_the_request_timeout() {
+    let supervisor = WorkerSupervisor::new(config("hang", None));
+    let error = supervisor
+        .generate(&request(), &AtomicBool::new(false), |_, _| {})
+        .unwrap_err();
+    assert!(matches!(error, WorkerError::Timeout(_)), "{error}");
+}
+
+#[test]
+fn reports_malformed_worker_messages_and_rejects_bad_handshakes() {
+    let supervisor = WorkerSupervisor::new(config("malformed", None));
+    assert!(matches!(
+        supervisor.generate(&request(), &AtomicBool::new(false), |_, _| {}),
+        Err(WorkerError::Protocol(_))
+    ));
+
+    let supervisor = WorkerSupervisor::new(config("wrong-version", None));
+    assert!(matches!(
+        supervisor.generate(&request(), &AtomicBool::new(false), |_, _| {}),
+        Err(WorkerError::UnsupportedProtocol(_))
+    ));
+
+    let supervisor = WorkerSupervisor::new(config("backend-mismatch", None));
+    assert!(matches!(
+        supervisor.generate(&request(), &AtomicBool::new(false), |_, _| {}),
+        Err(WorkerError::BackendMismatch { .. })
+    ));
+}
+
+#[test]
+fn cancellation_terminates_the_worker_and_reports_cancelled() {
+    let supervisor = WorkerSupervisor::new(config("hang", None));
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let signal = Arc::clone(&cancelled);
+    let cancellation = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(100));
+        signal.store(true, Ordering::Relaxed);
+    });
+    let error = supervisor
+        .generate(&request(), &cancelled, |_, _| {})
+        .unwrap_err();
+    cancellation.join().unwrap();
+    assert_eq!(error, WorkerError::Cancelled);
+}
+
+#[test]
+fn unloads_idle_workers_and_starts_a_fresh_process_for_the_next_job() {
+    let marker = test_marker();
+    let mut config = config("normal", Some(marker.clone()));
+    config.idle_ttl = Duration::from_millis(100);
+    let supervisor = WorkerSupervisor::new(config);
+    supervisor
+        .generate(&request(), &AtomicBool::new(false), |_, _| {})
+        .unwrap();
+    thread::sleep(Duration::from_millis(250));
+    supervisor
+        .generate(&request(), &AtomicBool::new(false), |_, _| {})
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&marker).unwrap().lines().count(), 2);
+    std::fs::remove_file(marker).unwrap();
+}

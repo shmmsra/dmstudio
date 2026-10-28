@@ -641,9 +641,18 @@ dependencies = [
 name = "dmstudio"
 version = "0.1.0"
 dependencies = [
+ "dmstudio-worker",
  "serde",
  "tauri",
  "tauri-build",
+]
+
+[[package]]
+name = "dmstudio-inference-worker"
+version = "0.1.0"
+dependencies = [
+ "dmstudio-worker",
+ "libloading 0.8.9",
 ]
 
 [[package]]
@@ -654,6 +663,14 @@ dependencies = [
  "serde",
  "serde_json",
  "yaml_serde",
+]
+
+[[package]]
+name = "dmstudio-worker"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1679,7 +1696,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e9ec52138abedcc58dc17a7c6c0c00a2bdb4f3427c7f63fa97fd0d859155caf"
 dependencies = [
  "gtk-sys",
- "libloading",
+ "libloading 0.7.4",
  "once_cell",
 ]
 
@@ -1706,6 +1723,16 @@ checksum = "b67380fd3b2fbe7527a606e18729d21c6f3951633d0500574c4dc22d2d638b9f"
 dependencies = [
  "cfg-if",
  "winapi",
+]
+
+[[package]]
+name = "libloading"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
+dependencies = [
+ "cfg-if",
+ "windows-link",
 ]
 
 [[package]]

@@ -1,0 +1,10 @@
+[package]
+name = "dmstudio-inference-worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+dmstudio-worker = { path = "../../crates/dmstudio-worker" }
+libloading = "0.8"

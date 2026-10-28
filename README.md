@@ -27,12 +27,14 @@ make check   # verify baseline
 ```
 .
 ├── apps/
-│   └── desktop/
-│       ├── src/                 # React/TypeScript UI and colocated tests
-│       ├── src-tauri/           # Tauri shell, native adapters, capabilities, icons
-│       └── package.json         # Desktop dependencies and tool commands
+│   ├── desktop/
+│   │   ├── src/                 # React/TypeScript UI and colocated tests
+│   │   ├── src-tauri/           # Tauri shell, native adapters, capabilities, icons
+│   │   └── package.json         # Desktop dependencies and tool commands
+│   └── inference-worker/       # Isolated Rust worker and pinned native bridge
 ├── crates/
-│   └── dmstudio-resolver/       # Independent Rust resolver and fixtures
+│   ├── dmstudio-resolver/       # Independent Rust resolver and fixtures
+│   └── dmstudio-worker/         # Worker protocol and process supervisor
 ├── spikes/
 │   └── native-worker/          # Disposable DMS-021 feasibility harness
 ├── docs/
@@ -63,8 +65,10 @@ make check         # product Rust and frontend checks
 ```
 
 Generated `node_modules/`, `target/`, `apps/desktop/dist/`, and retained local
-`tmp/` artifacts are ignored, not source modules. The spike has a separate
-lockfile and test command documented in its [README](spikes/native-worker/README.md).
+`tmp/` artifacts are ignored, not source modules. The disposable spike has a
+separate lockfile and test command documented in its
+[README](spikes/native-worker/README.md). Local product worker build instructions
+are in [`apps/inference-worker/README.md`](apps/inference-worker/README.md).
 
 ## AI-Driven SDLC
 

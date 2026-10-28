@@ -1,0 +1,297 @@
+use dmstudio_worker::backend::Backend;
+use dmstudio_worker::protocol::{
+    read_frame, write_frame, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerRequest,
+    PROTOCOL_VERSION,
+};
+use libloading::Library;
+use std::ffi::{c_char, c_void, CStr, CString};
+use std::io::{self, BufReader};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+type Create =
+    unsafe extern "C" fn(*const c_char, *const c_char, i32, *mut c_char, usize) -> *mut c_void;
+type Generate = unsafe extern "C" fn(
+    *mut c_void,
+    *const c_char,
+    *const c_char,
+    i32,
+    i32,
+    i32,
+    i64,
+    Option<ProgressCallback>,
+    *mut c_void,
+    *mut c_char,
+    usize,
+) -> i32;
+type Destroy = unsafe extern "C" fn(*mut c_void);
+type ProgressCallback = unsafe extern "C" fn(i32, i32, *mut c_void);
+
+struct LoadedModel {
+    _library: Library,
+    context: *mut c_void,
+    generate: Generate,
+    destroy: Destroy,
+    model_path: PathBuf,
+    backend: Backend,
+}
+
+impl Drop for LoadedModel {
+    fn drop(&mut self) {
+        unsafe { (self.destroy)(self.context) };
+    }
+}
+
+struct ProgressSink {
+    output: Arc<Mutex<io::Stdout>>,
+    request_id: u64,
+    job_id: String,
+}
+
+struct GenerationInput {
+    request_id: u64,
+    job_id: String,
+    model_path: String,
+    output_path: String,
+    prompt: String,
+    width: u32,
+    height: u32,
+    steps: u32,
+    seed: i64,
+}
+
+unsafe extern "C" fn write_progress(step: i32, steps: i32, user_data: *mut c_void) {
+    if user_data.is_null() || step < 0 || steps <= 0 {
+        return;
+    }
+    let sink = unsafe { &*(user_data.cast::<ProgressSink>()) };
+    let Ok(mut output) = sink.output.lock() else {
+        return;
+    };
+    let event = WorkerEvent {
+        protocol_version: PROTOCOL_VERSION.to_owned(),
+        request_id: sink.request_id,
+        event: WorkerEventKind::Progress {
+            job_id: sink.job_id.clone(),
+            step: step as u32,
+            total_steps: steps as u32,
+        },
+    };
+    let _ = write_frame(&mut *output, &event);
+}
+
+fn load_model(model_path: &str, backend: Backend) -> Result<LoadedModel, String> {
+    let bridge_path =
+        std::env::var_os("DMS_SD_BRIDGE").ok_or("native inference bridge is not configured")?;
+    let library = unsafe { Library::new(bridge_path) }.map_err(|error| error.to_string())?;
+    let create: Create =
+        *unsafe { library.get(b"dms_sd_create\0") }.map_err(|error| error.to_string())?;
+    let generate: Generate =
+        *unsafe { library.get(b"dms_sd_generate\0") }.map_err(|error| error.to_string())?;
+    let destroy: Destroy =
+        *unsafe { library.get(b"dms_sd_destroy\0") }.map_err(|error| error.to_string())?;
+
+    let model_path = CString::new(model_path).map_err(|error| error.to_string())?;
+    let backend_name = CString::new(backend.as_str()).map_err(|error| error.to_string())?;
+    let mut error = vec![0 as c_char; 2048];
+    let context = unsafe {
+        create(
+            model_path.as_ptr(),
+            backend_name.as_ptr(),
+            0,
+            error.as_mut_ptr(),
+            error.len(),
+        )
+    };
+    if context.is_null() {
+        return Err(format!("model load failed: {}", error_text(&error)));
+    }
+
+    Ok(LoadedModel {
+        _library: library,
+        context,
+        generate,
+        destroy,
+        model_path: PathBuf::from(model_path.to_string_lossy().into_owned()),
+        backend,
+    })
+}
+
+fn error_text(buffer: &[c_char]) -> String {
+    unsafe { CStr::from_ptr(buffer.as_ptr()) }
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn emit(
+    output: &Arc<Mutex<io::Stdout>>,
+    request_id: u64,
+    event: WorkerEventKind,
+) -> Result<(), String> {
+    let mut output = output
+        .lock()
+        .map_err(|_| "worker output lock was poisoned".to_owned())?;
+    write_frame(
+        &mut *output,
+        &WorkerEvent {
+            protocol_version: PROTOCOL_VERSION.to_owned(),
+            request_id,
+            event,
+        },
+    )
+    .map_err(|error| error.to_string())
+}
+
+fn handle_generate(
+    generation: GenerationInput,
+    backend: Backend,
+    loaded: &mut Option<LoadedModel>,
+    output: &Arc<Mutex<io::Stdout>>,
+) -> Result<(), String> {
+    let requested_model_path = PathBuf::from(&generation.model_path);
+    if loaded
+        .as_ref()
+        .is_some_and(|model| model.model_path != requested_model_path || model.backend != backend)
+    {
+        *loaded = None;
+    }
+    if loaded.is_none() {
+        *loaded = Some(load_model(&generation.model_path, backend)?);
+    }
+    let model = loaded.as_mut().expect("model is loaded");
+    let prompt = CString::new(generation.prompt).map_err(|error| error.to_string())?;
+    let output_path_c =
+        CString::new(generation.output_path.as_str()).map_err(|error| error.to_string())?;
+    let width = i32::try_from(generation.width).map_err(|error| error.to_string())?;
+    let height = i32::try_from(generation.height).map_err(|error| error.to_string())?;
+    let steps = i32::try_from(generation.steps).map_err(|error| error.to_string())?;
+    let mut error = vec![0 as c_char; 2048];
+    let progress_sink = ProgressSink {
+        output: Arc::clone(output),
+        request_id: generation.request_id,
+        job_id: generation.job_id,
+    };
+    let status = unsafe {
+        (model.generate)(
+            model.context,
+            prompt.as_ptr(),
+            output_path_c.as_ptr(),
+            width,
+            height,
+            steps,
+            generation.seed,
+            Some(write_progress),
+            (&progress_sink as *const ProgressSink).cast_mut().cast(),
+            error.as_mut_ptr(),
+            error.len(),
+        )
+    };
+    if status != 0 {
+        return Err(format!("generation failed: {}", error_text(&error)));
+    }
+    emit(
+        output,
+        generation.request_id,
+        WorkerEventKind::Completed {
+            job_id: progress_sink.job_id,
+            output_path: generation.output_path,
+        },
+    )
+}
+
+fn run() -> Result<(), String> {
+    let backend_name = std::env::args()
+        .skip_while(|argument| argument != "--backend")
+        .nth(1)
+        .ok_or("--backend is required")?;
+    let backend = Backend::parse(&backend_name).map_err(|error| error.to_string())?;
+    let platform_backend = Backend::for_current_platform().map_err(|error| error.to_string())?;
+    if backend != platform_backend {
+        return Err(format!(
+            "backend '{}' is not supported on {}",
+            backend.as_str(),
+            std::env::consts::OS
+        ));
+    }
+
+    let output = Arc::new(Mutex::new(io::stdout()));
+    emit(
+        &output,
+        0,
+        WorkerEventKind::Ready {
+            backend: backend.as_str().to_owned(),
+        },
+    )?;
+    let stdin = io::stdin();
+    let mut input = BufReader::new(stdin.lock());
+    let mut loaded = None;
+    loop {
+        let request: WorkerRequest =
+            read_frame(&mut input).map_err(|error| format!("invalid worker request: {error}"))?;
+        if request.protocol_version != PROTOCOL_VERSION {
+            return Err(format!(
+                "unsupported worker protocol version '{}'",
+                request.protocol_version
+            ));
+        }
+        match request.command {
+            WorkerCommand::Generate {
+                job_id,
+                model_path,
+                output_path,
+                prompt,
+                width,
+                height,
+                steps,
+                seed,
+            } => {
+                if width == 0 || height == 0 || steps == 0 {
+                    emit(
+                        &output,
+                        request.request_id,
+                        WorkerEventKind::Failed {
+                            job_id,
+                            code: "invalid_request".to_owned(),
+                            message: "dimensions and steps must be greater than zero".to_owned(),
+                        },
+                    )?;
+                    continue;
+                }
+                let generation = GenerationInput {
+                    request_id: request.request_id,
+                    job_id: job_id.clone(),
+                    model_path,
+                    output_path,
+                    prompt,
+                    width,
+                    height,
+                    steps,
+                    seed,
+                };
+                if let Err(message) = handle_generate(generation, backend, &mut loaded, &output) {
+                    let _ = emit(
+                        &output,
+                        request.request_id,
+                        WorkerEventKind::Failed {
+                            job_id,
+                            code: "inference_failed".to_owned(),
+                            message,
+                        },
+                    );
+                    loaded = None;
+                }
+            }
+            WorkerCommand::Shutdown => {
+                emit(&output, request.request_id, WorkerEventKind::Stopped)?;
+                return Ok(());
+            }
+        }
+    }
+}
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
+}

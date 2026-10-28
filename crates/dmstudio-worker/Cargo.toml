@@ -1,0 +1,15 @@
+[package]
+name = "dmstudio-worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[[bin]]
+name = "dmstudio-worker-fake"
+path = "tests/support/fake_worker.rs"
+test = false

@@ -103,6 +103,55 @@ ability to navigate.
 stuck, a false claim that the worker is available, missing navigation, or an
 incompatible contract response presented as a successful connection.
 
+## DMS-024 worker protocol, supervisor, and native smoke test
+
+**Test command(s)** (from the repository root):
+```bash
+cmake -S apps/inference-worker/native -B "$PWD/tmp/dms024-build-mac" \
+  -DSDCPP_SOURCE_DIR="$PWD/tmp/dms021-sdcpp" -DSD_METAL=ON \
+  -DSD_WEBP=OFF -DSD_WEBM=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build "$PWD/tmp/dms024-build-mac" --target dmstudio-sdcpp-bridge --parallel
+cargo build -p dmstudio-inference-worker --locked
+cargo test -p dmstudio-worker --tests --locked
+DMS_SD_BRIDGE="$PWD/tmp/dms024-build-mac/bin/libdmstudio-sdcpp-bridge.dylib" \
+  DMS_SD_MODEL="$PWD/tmp/dms021-sd15.safetensors" \
+  cargo test -p dmstudio-inference-worker --test native_smoke -- --ignored --nocapture
+DMS_SD_BRIDGE="$PWD/tmp/dms024-build-mac/bin/libdmstudio-sdcpp-bridge.dylib" \
+  npm run tauri dev
+```
+
+**Setup**: Follow [dev setup](dev-setup.md), build the pinned stable-diffusion.cpp
+checkout as described in the [worker README](../apps/inference-worker/README.md),
+and use the licensed SD 1.5 checkpoint from the DMS-021 spike instructions. All
+native source/build/image artifacts stay under ignored `tmp/`. The macOS test
+uses the Metal backend; the Windows CUDA check must be run on the documented
+Windows device and is not inferred from a macOS build.
+
+**What to observe**: Fake-worker tests exercise framed protocol validation,
+backend mismatch, progress, crash/stderr diagnostics, timeout, cancellation,
+failure recovery, malformed messages, and idle-TTL process termination. The
+native smoke test generates a 512x512 PPM through the supervisor and checks
+that progress arrives and image pixels are non-uniform. In the native app, the
+worker status should report configured only when both the worker executable and
+native bridge are present.
+
+**Pass criteria**: All commands exit 0. The native smoke test reports one
+passing generation test, the PPM has a valid header and 512x512 RGB payload, and
+the image is non-uniform. The desktop opens normally and reports the worker
+configured when both local artifacts are available; without either artifact it
+reports unavailable with recovery guidance.
+
+**Fail indicators**: A protocol frame contains native-runtime logs, an
+unsupported backend silently falls back, missing or malformed worker responses
+are reported as success, cancellation/timeouts leave a worker running, native
+generation fails or produces blank output, or the desktop core exits when the
+worker is unavailable.
+
+**Verification state**: Product protocol/supervisor tests and one native macOS
+Metal generation smoke test passed on 2026-10-27. The owner desktop smoke test
+passed on 2026-10-28; Windows CUDA verification remains pending. Signed artifact
+publishing, first-run download, and verification are deferred to DMS-030.
+
 ## Product check gate
 
 **Test command(s)**:

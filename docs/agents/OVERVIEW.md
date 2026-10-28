@@ -45,7 +45,7 @@ Full ADRs in [`docs/decisions/`](../decisions/). Read the ADR before changing an
 
 | Layer | Tech | Key files |
 |-------|------|-----------|
-| Core / resolver / worker | Rust 1.93.1; standalone resolver crate; C++17 stable-diffusion.cpp through a C ABI inside the worker | `crates/dmstudio-resolver/`, `rust-toolchain.toml`; compiler baselines in ADR-007 |
+| Core / resolver / worker | Rust 1.93.1; standalone resolver and worker-supervisor crates; C++17 stable-diffusion.cpp through a C ABI inside the isolated worker | `crates/dmstudio-resolver/`, `crates/dmstudio-worker/`, `apps/inference-worker/`, `rust-toolchain.toml`; compiler baselines in ADR-007 |
 | Desktop UI | Tauri v2 with React 19, TypeScript, and Vite | `apps/desktop/src-tauri/`, `apps/desktop/src/`; [ADR-005](../decisions/0005-rust-tauri-inference-worker.md) |
 | Worker protocol | Versioned, length-prefixed UTF-8 JSON over stdio | DMS-024 specification and tests |
 | Testing | Rust unit tests; Vitest 5.0.5; TypeScript 6.0.3 | `make check` |
@@ -66,7 +66,8 @@ npm run tauri dev   # native desktop development
 ```
 
 Run these commands from the repository root. Root npm scripts forward to
-`@dmstudio/desktop`; app-specific tooling lives in `apps/desktop/`.
+`@dmstudio/desktop`; desktop tooling lives in `apps/desktop/`, while the
+independent native worker lives in `apps/inference-worker/`.
 Rust unit tests are colocated with implementation; integration tests and fixtures
 live under each crate's `tests/`. UI tests are colocated `*.test.tsx` files in
 `apps/desktop/src/`, with shared setup in `src/test/`. The disposable spike is
@@ -92,14 +93,16 @@ If the project later requires credentials, document the variables in `docs/dev-s
 ├── package-lock.json       # Single product npm lockfile
 ├── .prettierrc.json         # Shared frontend formatting policy
 ├── apps/
-│   └── desktop/
+│   ├── desktop/
 │       ├── src/             # React/TypeScript UI and colocated tests
 │       ├── src-tauri/       # Tauri shell, native adapters, capabilities, icons
 │       ├── package.json     # Desktop dependencies and scripts
 │       ├── index.html       # Vite HTML entry
 │       └── *.config.* / tsconfig.json # Desktop lint/test/build configuration
+│   └── inference-worker/    # Isolated Rust worker and native C ABI bridge
 ├── crates/
-│   └── dmstudio-resolver/   # Independent resolver contract/detection and tests
+│   ├── dmstudio-resolver/   # Independent resolver contract/detection and tests
+│   └── dmstudio-worker/     # Versioned protocol and process supervisor
 ├── spikes/
 │   └── native-worker/      # Disposable DMS-021 harness; separate Cargo lockfile
 ├── docs/                   # All project documentation

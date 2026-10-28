@@ -1,6 +1,6 @@
 # DM Studio — Current Status & Backlog
 
-> Updated: 2026-10-27
+> Updated: 2026-10-28
 > For the full feature history see [`docs/CHANGELOG.md`](../CHANGELOG.md).
 > For per-ticket detail see [`docs/issues.md`](../issues.md).
 > For the full phase breakdown see [`docs/requirements.md`](../requirements.md).
@@ -22,7 +22,7 @@
 
 *Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked.*
 
-**Current test counts**: 11 tests for the disposable DMS-021 spike, six product UI tests, and 14 product Rust tests (two Tauri-core and 12 resolver). DMS-008 implementation, automated tests, the full project gate, and owner native manual smoke test passed; implementation landed in `52e23e6`. DMS-022 implementation and the owner's native desktop smoke test passed; the ticket is complete in `1284943`. DMS-006's resolver prototype and owner manual verification passed; implementation landed in `d5cdaaf`. DMS-007's schema, validator, documentation, automated tests, and owner manual verification passed; implementation landed in `e1ae673`. Rust/Tauri and React/TypeScript/Vite are scaffolded, with formatting, lint, test, type-check, build, and cross-platform CI gates configured.
+**Current test counts**: 11 tests for the disposable DMS-021 spike, six product UI tests, and 27 product Rust tests (three Tauri-core, 12 resolver, and 12 worker protocol/supervisor tests), plus one ignored native smoke test. DMS-008 implementation, automated tests, the full project gate, and owner native manual smoke test passed; implementation landed in `52e23e6`. DMS-022 implementation and the owner's native desktop smoke test passed; the ticket is complete in `1284943`. DMS-006's resolver prototype and owner manual verification passed; implementation landed in `d5cdaaf`. DMS-007's schema, validator, documentation, automated tests, and owner manual verification passed; implementation landed in `e1ae673`. DMS-024's worker protocol/supervisor, native macOS Metal smoke test, and owner app verification passed; Windows CUDA validation remains pending.
 
 The isolated Rust MLX candidate additionally passed 54 upstream library tests
 (4 ignored); these are not product or supervisor tests.
@@ -40,8 +40,16 @@ verified. DMS-009's DMS-007 dependency is now satisfied.
 **DMS-008 complete (2026-10-27; `52e23e6`)**: A versioned Tauri
 health/capability contract, placeholder navigation, and recoverable
 connection-error UI are implemented. The full project gate and owner native
-startup/navigation/disconnect-reconnect smoke test passed. DMS-024 worker
-supervision and actual generation remain out of scope.
+startup/navigation/disconnect-reconnect smoke test passed. Worker supervision,
+native inference, and worker status are handled by DMS-024.
+
+**DMS-024 in progress (2026-10-27)**: Added the bounded v1 JSON framing
+contract, worker supervisor, fake-worker failure/recovery tests, and the
+promoted stable-diffusion.cpp native worker/Metal bridge. Local native image
+generation and progress streaming passed on the macOS baseline. The owner app
+smoke test passed on 2026-10-28; Windows CUDA verification remains pending. Signed artifact
+publishing, first-run downloads, and verification are deferred to DMS-030 by
+owner-approved scope; local build artifacts are not distributable.
 
 **DMS-034 complete (2026-10-27; `ccad399`)**: Desktop source now
 lives under `apps/desktop/`; `crates/dmstudio-resolver/` is unchanged and the

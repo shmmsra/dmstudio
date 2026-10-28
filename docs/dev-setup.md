@@ -13,15 +13,16 @@ desktop shell, and a C++17 stable-diffusion.cpp worker adapter. DMS-022 pins the
 foundation to Rust 1.93.1, Node.js 24.16.0/npm, React 19.3.1, TypeScript 6.0.3,
 Vite 8.3.5, and Vitest 5.0.5. Cargo and npm lockfiles pin resolved dependencies.
 The C++17 compiler and CMake baselines are platform-specific; see
-[`ADR-007`](decisions/0007-native-cpp-toolchain-baseline.md). These are native
-spike/build baselines, not a claim that the product worker has been validated.
+[`ADR-007`](decisions/0007-native-cpp-toolchain-baseline.md). The promoted
+product worker passed local macOS Metal smoke verification; Windows CUDA
+verification remains pending.
 
 The DMS-021 feasibility spike used Rust stable, CMake 3.20+, and a C/C++17
-toolchain; DMS-005 selects Rust and C/C++ for the product core/worker boundary,
-but does not adopt the spike harness or MLX pipeline. The product Rust and
-frontend tool versions are pinned above; the worker's C++ tool versions will be
-selected with its implementation ticket. See [`spikes/native-worker/README.md`](../spikes/native-worker/README.md)
-for pinned-source and platform-specific spike build commands.
+toolchain. DMS-024 promotes the pinned stable-diffusion.cpp C ABI path into the
+product worker; it does not adopt the spike harness or MLX pipeline. Product
+native build commands and local-artifact requirements are in the
+[inference-worker README](../apps/inference-worker/README.md); the spike README
+documents pinned-source setup and platform-specific feasibility commands.
 
 Cargo installs the spike's `ctrlc`, `libloading`, and `image` dependencies during the
 documented build; `image` enables only PNG/PNM decoding for generated-output checks.
@@ -85,8 +86,9 @@ Run installation and developer commands from the repository root. The root npm
 manifest forwards commands to the private `@dmstudio/desktop` workspace in
 `apps/desktop/`; its manifest owns frontend dependencies and tool configuration.
 Use the single root `package-lock.json`; do not create an app-local lockfile.
-The root Cargo workspace includes `apps/desktop/src-tauri/` and
-`crates/dmstudio-resolver/`, sharing root `Cargo.lock` and `target/`.
+The root Cargo workspace includes `apps/desktop/src-tauri/`,
+`apps/inference-worker/`, `crates/dmstudio-resolver/`, and
+`crates/dmstudio-worker/`, sharing root `Cargo.lock` and `target/`.
 
 ```bash
 npm run tauri dev   # launch the native desktop app
@@ -94,14 +96,17 @@ npm run dev        # frontend-only Vite server on 127.0.0.1:1420
 npm test           # desktop UI tests
 npm run build      # frontend build into apps/desktop/dist/
 cargo test -p dmstudio-resolver
+cargo test -p dmstudio-worker
+cargo test -p dmstudio-inference-worker
 ```
 
-The native-worker spike is excluded from the product Cargo workspace and has
-its own lockfile and [build/test commands](../spikes/native-worker/README.md).
-After DMS-034's source move, existing CMake caches still point to the old source
-directory. Reconfigure native spike builds in a fresh ignored directory, such
-as `tmp/dms021-build-mac-layout-v2`, and update the worker artifact environment
-variables. Keep the existing `tmp/dms021-*` evidence; it does not need to move.
+The native-worker spike remains excluded from the product Cargo workspace and
+has its own lockfile and [build/test commands](../spikes/native-worker/README.md).
+The product worker's local native bridge also requires the pinned source checkout
+under ignored `tmp/`; its build is documented in
+[`apps/inference-worker/README.md`](../apps/inference-worker/README.md). Signed
+artifact publishing, first-run downloads, and verification are deferred to
+DMS-030. Keep existing `tmp/dms021-*` evidence; it does not need to move.
 Older ignored root `dist/` output is not the current desktop build output.
 See [ADR-008](decisions/0008-repository-layout-and-naming.md) and the
 [placement rules](agents/CONVENTIONS.md#8-repository-layout-and-naming).

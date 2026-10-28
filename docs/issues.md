@@ -154,16 +154,24 @@ is necessary or adopting it on performance grounds.
 
 ### Phase 2 — Resolver, hardware, and UI foundation
 
-#### DMS-024 · P1 · OPEN · Worker runtime
+#### DMS-024 · P1 · IN PROGRESS (2026-10-27) · Worker runtime
 **Implement the worker supervisor and protocol**
 
 **Acceptance criteria**:
-- [ ] Implement the worker protocol selected in DMS-005 (versioned, framed messages) with contract tests.
-- [ ] Spawn the worker build that matches the detected GPU/backend for the supported matrix (Metal first; FR-20) behind a platform-neutral interface; refuse unsupported combinations with an actionable error.
-- [ ] Keep a model resident between jobs, unload it after a configurable idle TTL, and serialize VRAM-heavy jobs.
-- [ ] Stream progress events and support cancellation.
-- [ ] On crash, OOM, or hang: mark the job failed, capture stderr/diagnostics, restart the worker, and keep the core and UI running (NFR-3). Automatic OOM retry uses only DMS-010's validated offload profiles.
-- [ ] Add automated tests with a fake worker for crash, hang, timeout, and malformed messages.
+- [x] Implement the worker protocol selected in DMS-005 (versioned, framed messages) with contract tests.
+- [x] Spawn the worker build matching the selected backend behind a platform-neutral supervisor; refuse unsupported backends with an actionable error. Native Metal build/smoke passed on macOS; Windows CUDA verification remains pending.
+- [x] Keep a model resident between jobs, unload it after a configurable idle TTL, and serialize jobs per worker.
+- [x] Stream progress events and support cancellation by terminating the isolated worker process.
+- [x] On crash, OOM, or hang: mark the job failed, capture stderr/diagnostics, restart on the next job, and keep the core and UI running (NFR-3). Automatic OOM retry remains disabled until DMS-010 provides validated profiles.
+- [x] Add automated tests with a fake worker for crash, hang, timeout, and malformed messages.
+
+**Implementation note**: Local worker source and native bridge are in
+`apps/inference-worker/`; supervisor and protocol live in
+`crates/dmstudio-worker/`. The versioned wire contract is
+[`architecture/dms-024-worker-protocol.md`](architecture/dms-024-worker-protocol.md).
+Signed artifact publishing, first-run downloads, and verification are deferred
+to DMS-030 by owner-approved scope. Owner native app verification passed on
+2026-10-28; Windows CUDA verification remains pending.
 
 **Dependencies**: DMS-005, DMS-021, and DMS-022.
 

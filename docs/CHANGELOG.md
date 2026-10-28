@@ -5,6 +5,31 @@
 > Update at the end of every session. Newest entries at the top.
 ---
 
+## 2026-10-27 — DMS-024 worker protocol and supervisor (in progress)
+
+**What changed**: Added a versioned, size-bounded, length-prefixed JSON worker
+protocol and a Rust supervisor with strict backend matching, serialized jobs,
+streamed progress, cancellation by process termination, request timeouts,
+stderr diagnostics, crash/failure recovery, and idle-TTL model release. Promoted
+the pinned stable-diffusion.cpp C ABI path into a separate product worker
+executable. The Tauri core now reports worker configuration. Added fake-worker
+contract/failure tests, a gated native smoke test, a wire-protocol specification,
+and local build/manual-test instructions.
+
+**Why**: DMS-024 supplies the isolated worker boundary needed for later fit
+estimation and generation while keeping native inference crashes out of the
+desktop core.
+
+**What was rejected**: A Python runtime, MLX backend, automatic OOM retry without
+validated DMS-010 offload profiles, generation UI, and promotion of disposable
+spike files as production code. Signed artifact publishing, first-run downloads,
+and verification are deferred to DMS-030 by owner-approved scope.
+
+**Verification**: Worker protocol/supervisor tests passed; the local native
+Metal bridge built against the pinned source; a 512x512 SD 1.5 generation
+through the supervisor passed on the current macOS device. Owner desktop
+verification passed on 2026-10-28. Windows CUDA verification remains pending.
+
 ## 2026-10-27 — DMS-008 desktop shell and core IPC
 
 **What changed**: Added a versioned Tauri contract for core health and capability
