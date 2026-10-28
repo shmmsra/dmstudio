@@ -26,6 +26,8 @@ type Generate = unsafe extern "C" fn(
 ) -> i32;
 type Destroy = unsafe extern "C" fn(*mut c_void);
 type ProgressCallback = unsafe extern "C" fn(i32, i32, *mut c_void);
+#[cfg(target_os = "macos")]
+type ProcessMemoryFootprint = unsafe extern "C" fn(*mut u64, *mut u64) -> i32;
 
 struct LoadedModel {
     _library: Library,
@@ -35,6 +37,8 @@ struct LoadedModel {
     model_path: PathBuf,
     backend: Backend,
     offload_to_cpu: bool,
+    #[cfg(target_os = "macos")]
+    process_memory_footprint: ProcessMemoryFootprint,
 }
 
 impl Drop for LoadedModel {
@@ -96,6 +100,10 @@ fn load_model(
         *unsafe { library.get(b"dms_sd_generate\0") }.map_err(|error| error.to_string())?;
     let destroy: Destroy =
         *unsafe { library.get(b"dms_sd_destroy\0") }.map_err(|error| error.to_string())?;
+    #[cfg(target_os = "macos")]
+    let process_memory_footprint: ProcessMemoryFootprint =
+        *unsafe { library.get(b"dms_sd_process_memory_footprint\0") }
+            .map_err(|error| error.to_string())?;
 
     let model_path = CString::new(model_path).map_err(|error| error.to_string())?;
     let backend_name = CString::new(backend.as_str()).map_err(|error| error.to_string())?;
@@ -122,6 +130,8 @@ fn load_model(
         model_path: PathBuf::from(model_path.to_string_lossy().into_owned()),
         backend,
         offload_to_cpu,
+        #[cfg(target_os = "macos")]
+        process_memory_footprint,
     })
 }
 
@@ -199,6 +209,8 @@ fn handle_generate(
             error.len(),
         )
     };
+    #[cfg(target_os = "macos")]
+    log_process_memory_footprint(model);
     if status != 0 {
         let message = error_text(&error);
         return Err(if status == 2 {
@@ -215,6 +227,26 @@ fn handle_generate(
             output_path: generation.output_path,
         },
     )
+}
+
+#[cfg(target_os = "macos")]
+fn log_process_memory_footprint(model: &LoadedModel) {
+    let mut current_bytes = 0;
+    let mut lifetime_peak_bytes = 0;
+    let status =
+        unsafe { (model.process_memory_footprint)(&mut current_bytes, &mut lifetime_peak_bytes) };
+    if status == 0 {
+        eprintln!(
+            "DMS010_PROCESS_MEMORY current_phys_footprint_bytes={current_bytes} lifetime_max_phys_footprint_bytes={lifetime_peak_bytes}"
+        );
+    } else {
+        eprintln!(
+            "DMS010_PROCESS_MEMORY unavailable error_code={}",
+            std::io::Error::last_os_error()
+                .raw_os_error()
+                .unwrap_or_default()
+        );
+    }
 }
 
 fn run() -> Result<(), String> {

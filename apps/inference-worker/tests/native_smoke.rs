@@ -72,6 +72,7 @@ fn generates_an_image_through_the_supervisor_and_native_worker() {
 
 #[test]
 #[ignore = "requires a locally built native bridge and licensed SD 1.5 model"]
+#[cfg(target_os = "macos")]
 fn records_native_memory_profiles_for_standard_and_cpu_offload_runs() {
     let bridge = PathBuf::from(std::env::var_os("DMS_SD_BRIDGE").expect("set DMS_SD_BRIDGE"));
     let model = PathBuf::from(std::env::var_os("DMS_SD_MODEL").expect("set DMS_SD_MODEL"));
@@ -89,12 +90,13 @@ fn records_native_memory_profiles_for_standard_and_cpu_offload_runs() {
     );
 
     for (mode, offload_to_cpu) in [("standard", false), ("cpu-offload", true)] {
+        let stderr_path = artifacts.join(format!("{mode}-worker-stderr.log"));
         let mut child = Command::new(env!("CARGO_BIN_EXE_dmstudio-inference-worker"))
             .args(["--backend", backend.as_str()])
             .env("DMS_SD_BRIDGE", &bridge)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
+            .stderr(std::fs::File::create(&stderr_path).expect("create worker stderr log"))
             .spawn()
             .expect("start the native worker");
         let mut input = BufWriter::new(child.stdin.take().expect("capture worker stdin"));
@@ -166,12 +168,75 @@ fn records_native_memory_profiles_for_standard_and_cpu_offload_runs() {
             read_frame(&mut output).expect("read worker shutdown event");
         assert!(matches!(stopped.event, WorkerEventKind::Stopped));
         assert!(child.wait().expect("wait for worker exit").success());
+        let stderr = std::fs::read_to_string(&stderr_path).expect("read worker stderr log");
+        let footprint_samples: Vec<_> = stderr
+            .lines()
+            .filter_map(parse_process_footprint_sample)
+            .collect();
+        assert_eq!(
+            footprint_samples.len(),
+            5,
+            "worker should report a native footprint sample after each generation; see {}",
+            stderr_path.display()
+        );
+        assert!(
+            footprint_samples
+                .iter()
+                .all(|(current, peak)| *current > 0 && *peak > 0),
+            "worker physical-footprint samples should be nonzero"
+        );
+        assert!(
+            footprint_samples
+                .iter()
+                .all(|(current, peak)| current <= peak),
+            "current worker physical footprint must not exceed its lifetime maximum"
+        );
+        assert!(
+            footprint_samples
+                .windows(2)
+                .all(|pair| pair[0].1 <= pair[1].1),
+            "worker lifetime maximum must not decrease between samples"
+        );
+        let maximum_worker_lifetime_peak_bytes = footprint_samples
+            .iter()
+            .map(|(_, lifetime_peak)| *lifetime_peak)
+            .max()
+            .expect("five worker footprint samples were recorded");
         println!(
-            "DMS010 summary mode={mode} trials={} maximum_observed_incremental_system_bytes={}",
+            "DMS010 summary mode={mode} trials={} maximum_observed_incremental_system_bytes={} worker_lifetime_max_phys_footprint_bytes={maximum_worker_lifetime_peak_bytes}",
             samples.len(),
             samples.iter().copied().max().unwrap_or_default()
         );
     }
+}
+
+fn parse_process_footprint_sample(line: &str) -> Option<(u64, u64)> {
+    let fields = line.strip_prefix("DMS010_PROCESS_MEMORY ")?;
+    let mut current = None;
+    let mut lifetime_peak = None;
+    for field in fields.split_whitespace() {
+        let (key, value) = field.split_once('=')?;
+        match key {
+            "current_phys_footprint_bytes" => current = value.parse().ok(),
+            "lifetime_max_phys_footprint_bytes" => lifetime_peak = value.parse().ok(),
+            _ => {}
+        }
+    }
+    Some((current?, lifetime_peak?))
+}
+
+#[test]
+fn parses_native_process_footprint_samples() {
+    assert_eq!(
+        parse_process_footprint_sample(
+            "DMS010_PROCESS_MEMORY current_phys_footprint_bytes=123 lifetime_max_phys_footprint_bytes=456"
+        ),
+        Some((123, 456))
+    );
+    assert_eq!(
+        parse_process_footprint_sample("DMS010_PROCESS_MEMORY unavailable error_code=1"),
+        None
+    );
 }
 
 fn sample_system_memory(operation: impl FnOnce()) -> (u64, u64, u64) {

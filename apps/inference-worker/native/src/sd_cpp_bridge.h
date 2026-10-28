@@ -2,6 +2,7 @@
 #define DMSTUDIO_SD_CPP_BRIDGE_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef _WIN32
 #define DMS_SD_EXPORT __declspec(dllexport)
@@ -37,6 +38,11 @@ DMS_SD_EXPORT int dms_sd_generate(
     size_t error_capacity);
 DMS_SD_EXPORT void dms_sd_cancel(dms_sd_context* context);
 DMS_SD_EXPORT void dms_sd_destroy(dms_sd_context* context);
+#ifdef __APPLE__
+DMS_SD_EXPORT int dms_sd_process_memory_footprint(
+    uint64_t* current_bytes,
+    uint64_t* lifetime_peak_bytes);
+#endif
 
 #ifdef __cplusplus
 }

@@ -7,6 +7,11 @@
 #include <cctype>
 #include <exception>
 #include <fstream>
+#ifdef __APPLE__
+#include <libproc.h>
+#include <sys/resource.h>
+#include <unistd.h>
+#endif
 
 struct dms_sd_context {
     sd_ctx_t* runtime;
@@ -212,3 +217,24 @@ extern "C" void dms_sd_destroy(dms_sd_context* context) {
         delete context;
     }
 }
+
+#ifdef __APPLE__
+extern "C" int dms_sd_process_memory_footprint(
+    uint64_t* current_bytes,
+    uint64_t* lifetime_peak_bytes) {
+    if (current_bytes == nullptr || lifetime_peak_bytes == nullptr) {
+        return -1;
+    }
+
+    rusage_info_v4 usage{};
+    if (proc_pid_rusage(
+            getpid(),
+            RUSAGE_INFO_V4,
+            reinterpret_cast<rusage_info_t*>(&usage)) != 0) {
+        return -1;
+    }
+    *current_bytes = usage.ri_phys_footprint;
+    *lifetime_peak_bytes = usage.ri_lifetime_max_phys_footprint;
+    return 0;
+}
+#endif

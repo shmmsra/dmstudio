@@ -134,7 +134,10 @@ Windows GPU report is unavailable when `nvidia-smi` or a supported NVIDIA
 device is absent, or when multiple NVIDIA devices make the selected device
 ambiguous; the UI surfaces a warning rather than estimating those values. No
 extra package installation is required beyond the pinned Cargo dependencies
-and the native platform toolchain.
+and the native platform toolchain. The macOS-only DMS-010 exploratory sampler
+uses the platform SDK's `proc_pid_rusage` / `rusage_info_v4` API through the
+native bridge to report worker physical footprint; it adds no Rust dependency
+and does not provide equivalent Windows evidence.
 
 ---
 

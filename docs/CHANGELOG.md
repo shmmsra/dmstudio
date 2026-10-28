@@ -5,6 +5,27 @@
 > Update at the end of every session. Newest entries at the top.
 ---
 
+## 2026-10-28 — DMS-010 worker-attributed macOS memory sampling
+
+**What changed**: Added a macOS-only native bridge query using the SDK-declared
+`proc_pid_rusage(RUSAGE_INFO_V4)` API. The worker reports current physical
+footprint and lifetime high-water values after each generation; the ignored
+native harness records separate per-mode worker stderr logs and checks that
+current usage does not exceed a non-decreasing lifetime maximum. The manual
+runbook, research evidence, and project status now describe the method and
+results.
+
+**Why**: The prior sampler observed only noisy system-wide available-memory
+deltas and could not attribute memory use to the inference worker.
+
+**Evidence and limits**: Five sequential runs on the M3 Max reported worker
+lifetime maxima of 5,182,771,736 bytes in standard mode and 6,687,020,456 bytes
+with CPU parameter offload. These are single-process high-water marks across
+startup/model load and all five trials, not individual-generation peaks or
+GPU-only measurements. Keep the production profile registry empty; no §13 OOM
+claim or Windows measurement is established. The ignored logs remain under
+`tmp/dms010-memory-profile/`.
+
 ## 2026-10-28 — DMS-010 hardware-fit implementation checkpoint
 
 **What changed**: Added platform-neutral hardware snapshots and exact-profile

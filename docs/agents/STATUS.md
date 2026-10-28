@@ -23,10 +23,11 @@
 *Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked.*
 
 **Current test counts**: 11 tests for the disposable DMS-021 spike, eight
-product UI tests, and 59 product Rust tests (seven Tauri-core, 35 resolver, and
-17 worker protocol/supervisor tests), plus two ignored native integration
-tests. The DMS-010 native memory sampler was separately run on the M3 Max and
-passed, but its global memory deltas are exploratory only. DMS-008
+product UI tests, and 60 product Rust tests (seven Tauri-core, 35 resolver, and
+18 worker protocol/supervisor/native-sampler tests), plus two ignored native
+integration tests. The DMS-010 macOS sampler now records the worker's
+`rusage_info_v4` physical-footprint lifetime maximum; measurements remain
+exploratory and do not justify a production profile. DMS-008
 implementation, automated tests, the full project gate, and owner native
 manual smoke test passed; implementation landed in `52e23e6`. DMS-022
 implementation and the owner's native desktop smoke test passed; the ticket is
@@ -67,13 +68,16 @@ cases on 2026-10-28, and the owner accepted the result. Logs remain under
 not a fresh holdout. DMS-010 hardware fit is now in progress.
 
 **DMS-010 in progress (2026-10-28)**: Hardware adapters, exact measured-profile
-fit classification, a minimal Models-panel reference check, and profile-gated
-offload behavior are implemented. The profile registry intentionally remains
-empty. The full `make check` passes (59 Rust tests and eight UI tests), and the
-native M3 Max sampler passed once with a persisted log. Its system-wide memory
-samples do not isolate inference peak memory; profile registration, the §13
-OOM-rate gate, and Windows verification remain pending. The owner confirmed
-the native Models-panel hardware and Unknown state. See
+fit classification, a minimal Models-panel reference check, profile-gated
+offload behavior, and macOS worker physical-footprint sampling are implemented.
+The profile registry intentionally remains empty. The macOS M3 Max sampler
+passed five standard and five offload generations; worker lifetime maximum
+footprints were 5,182,771,736 and 6,687,020,456 bytes respectively. These
+single-worker, five-trial high-water marks are exploratory, not per-run or
+GPU-only requirements. System-wide memory samples are context only. Production
+profile registration, the §13 OOM-rate gate, and Windows verification remain
+pending. The owner confirmed the native Models-panel hardware and Unknown
+state. See
 [`research/dms-010-hardware-fit.md`](../research/dms-010-hardware-fit.md).
 
 **DMS-008 complete (2026-10-27; `52e23e6`)**: A versioned Tauri

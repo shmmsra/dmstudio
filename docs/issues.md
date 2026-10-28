@@ -236,12 +236,16 @@ See the [resolver baseline](research/dms-006-resolver-baseline.md).
 
 **Implementation checkpoint (2026-10-28)**: Added platform-specific hardware
 snapshots, an exact-profile fit classifier, a minimal Models-panel reference
-check, and profile-gated CPU-offload handling. The production profile registry
-remains empty: exploratory M3 Max system-wide memory samples do not isolate
-inference peak memory and are not accepted as fit evidence. No §13 OOM-rate
-claim, validated production offload profile, or Windows native verification is
-made. The owner confirmed the Models-panel Unknown/hardware display on the
-native M3 Max desktop. See the [research record](research/dms-010-hardware-fit.md) and
+check, and profile-gated CPU-offload handling. A macOS-only sampler now records
+`rusage_info_v4` worker physical-footprint lifetime maxima for five sequential
+SD 1.5 generations per mode on the M3 Max: 5,182,771,736 bytes standard and
+6,687,020,456 bytes with CPU parameter offload. These are exploratory process
+high-water marks, not per-generation or GPU-only peaks, and do not establish
+safe requirements. The production profile registry remains empty. No §13
+OOM-rate claim, validated production offload profile, or Windows native
+verification is made. The owner confirmed the Models-panel Unknown/hardware
+display on the native M3 Max desktop. See the
+[research record](research/dms-010-hardware-fit.md) and
 [manual runbook](manual-testing.md#dms-010-hardware-fit-and-offload).
 
 ### Phase 3 — Curated image workflow

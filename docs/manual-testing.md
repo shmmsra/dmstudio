@@ -201,7 +201,7 @@ coverage-guided fuzzing and do not provide sanitizer coverage. Earlier recorded
 
 ## DMS-010 hardware fit and offload
 
-**Test command(s)** (from the repository root, on a native supported device):
+**Test command(s)** (from the repository root, on native macOS):
 ```bash
 set -o pipefail
 mkdir -p tmp/dms010-memory-profile
@@ -213,20 +213,22 @@ DMS_SD_BRIDGE="$PWD/tmp/dms024-build-mac/bin/libdmstudio-sdcpp-bridge.dylib" \
 DMS_SD_BRIDGE="$PWD/tmp/dms024-build-mac/bin/libdmstudio-sdcpp-bridge.dylib" \
   npm run tauri dev
 ```
-On Windows, run only on the documented native CUDA device and substitute its
-locally built bridge/model paths; do not infer Windows results from macOS.
-
 **Setup**: Follow [dev setup](dev-setup.md), build the pinned native bridge as
 in the DMS-024 section above, and provide the licensed SD 1.5 model used for
-the DMS-021 smoke test. The sampler records system-wide available-memory
-deltas for five sequential 512x512/20-step generations per mode; this is
-exploratory until GPU/process-attributable peak measurements and repeated,
-controlled trials are available. Generated images and logs stay under ignored
-`tmp/`.
+the DMS-021 smoke test. The harness runs five sequential 512x512/20-step
+generations in each mode in a dedicated worker process. On macOS, the worker
+reports its current physical footprint and lifetime maximum using
+`proc_pid_rusage(RUSAGE_INFO_V4)` and Apple's SDK-defined `rusage_info_v4`.
+The separately sampled system-wide available-memory deltas are contextual
+only. This exploratory run is not a controlled, repeated hardware-fit study.
+Generated images, per-mode worker stderr logs, and the test log stay under
+ignored `tmp/`.
 
 **What to observe**: Each native mode must generate five valid 512x512 PPMs
-without a worker/protocol failure. The log records platform/backend, total
-system memory, each sample's available-memory delta, and a per-mode maximum.
+without a worker/protocol failure. On macOS, the log must contain five
+`DMS010_PROCESS_MEMORY` samples per mode with current and lifetime-peak
+physical-footprint byte values, plus a per-mode worker lifetime maximum. The
+global available-memory deltas remain separate and explicitly labeled.
 In the desktop Models panel, inspect the SD 1.5 512x512 reference check and
 GPU/system-memory fields. The current unregistered profile set must show
 `Unknown`, no measured peak, and an explanation that no exact measured profile
@@ -236,8 +238,10 @@ working-set limit should be visible. Hardware warnings must remain visible
 when any required reading is missing.
 
 **Pass criteria**: Both native modes complete and produce valid images; the
-app starts, displays the detected hardware without conflating unified memory
-and discrete VRAM, and abstains as `Unknown` for the unmeasured configuration.
+worker emits five valid footprint samples per mode and the lifetime peak is
+monotonic and at least as large as current footprint; the app starts, displays
+the detected hardware without conflating unified memory and discrete VRAM, and
+abstains as `Unknown` for the unmeasured configuration.
 Do not register a production fit profile or claim the §13 OOM threshold from
 these system-wide samples.
 
@@ -245,13 +249,20 @@ these system-wide samples.
 unified memory is labeled VRAM, an unmeasured configuration is marked as a fit
 or `Won't fit`, standard/offload failures are confused with other worker errors,
 an offload token is accepted for a different hardware/recipe/quantization/
-resolution, or either native mode fails to generate.
+resolution, the macOS worker-footprint API fails or is reported without a
+metric label/unit, or either native mode fails to generate. The Windows
+hardware UI still requires native Windows verification; macOS footprint
+measurements make no Windows memory-usage claim.
 
 **Verification state (2026-10-28)**: Automated fit/supervisor tests pass.
-The native sampling harness passed five standard and five offload generations
-on the M3 Max and persisted `tmp/dms010-memory-profile/run.log`. Sampled global
-available-memory deltas varied substantially and are not isolated peak
-measurements; see the [research record](research/dms-010-hardware-fit.md).
+The macOS native sampling harness passed five standard and five offload
+generations on the M3 Max and persisted `tmp/dms010-memory-profile/run.log`.
+The worker lifetime maximum physical footprints were 5,182,771,736 bytes
+(standard) and 6,687,020,456 bytes (CPU parameter offload). Those per-worker
+high-water marks include model loading and all five sequential generations;
+they are not per-generation peaks or GPU-only measurements. Sampled global
+available-memory deltas remain context only. See the
+[research record](research/dms-010-hardware-fit.md).
 The owner confirmed the native Models-panel check on 2026-10-28: fit was
 `Unknown`, no measured peak was shown, Apple M3 Max was labeled unified/shared
 memory, and the working-set/system-memory snapshot and system-wide-use warning
