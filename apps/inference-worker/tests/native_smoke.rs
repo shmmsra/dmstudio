@@ -1,13 +1,20 @@
 use dmstudio_worker::backend::Backend;
+#[cfg(target_os = "macos")]
 use dmstudio_worker::protocol::{
     read_frame, write_frame, WorkerCommand, WorkerEventKind, WorkerRequest, PROTOCOL_VERSION,
 };
 use dmstudio_worker::supervisor::{GenerationRequest, WorkerConfig, WorkerSupervisor};
+#[cfg(target_os = "macos")]
 use std::io::{BufReader, BufWriter};
 use std::path::PathBuf;
+#[cfg(target_os = "macos")]
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::AtomicBool;
+#[cfg(target_os = "macos")]
+use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(target_os = "macos")]
 use std::sync::{mpsc, Arc};
+#[cfg(target_os = "macos")]
 use std::thread;
 use std::time::Duration;
 
@@ -239,6 +246,7 @@ fn parses_native_process_footprint_samples() {
     );
 }
 
+#[cfg(target_os = "macos")]
 fn sample_system_memory(operation: impl FnOnce()) -> (u64, u64, u64) {
     let sampling = Arc::new(AtomicBool::new(true));
     let minimum_available = Arc::new(AtomicU64::new(u64::MAX));

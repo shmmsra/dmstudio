@@ -1,4 +1,6 @@
-use dmstudio_resolver::{GpuMemory, GpuMemoryKind, HardwareSnapshot};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use dmstudio_resolver::GpuMemoryKind;
+use dmstudio_resolver::{GpuMemory, HardwareSnapshot};
 use serde::Serialize;
 use sysinfo::System;
 
