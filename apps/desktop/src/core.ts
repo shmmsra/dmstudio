@@ -22,6 +22,14 @@ export interface FitQuery {
   quantization: string | null;
   width: number;
   height: number;
+  workload: {
+    modelSha256: string;
+    bridgeSha256: string;
+    executionPolicy: string;
+    backend: string;
+    steps: number;
+    prompt: string;
+  } | null;
 }
 
 export interface GpuMemory {
@@ -52,6 +60,7 @@ export interface FitResult {
   peakMemory: {
     gpuBytes: number;
     systemBytes: number;
+    sharedBudgetBytes: number | null;
   } | null;
   evidence: string[];
   limitations: string[];
@@ -61,6 +70,7 @@ export interface HardwareFitResponse {
   apiVersion: string;
   hardware: HardwareReport;
   fit: FitResult;
+  reference: FitQuery;
 }
 
 export class CoreRequestError extends Error {
@@ -148,6 +158,7 @@ function isHardwareSnapshot(value: unknown): value is HardwareSnapshot {
 function isHardwareFitResponse(value: unknown): value is HardwareFitResponse {
   return (
     supportsContractVersion(value) &&
+    isFitQuery(value.reference) &&
     isRecord(value.hardware) &&
     supportsContractVersion(value.hardware) &&
     isHardwareSnapshot(value.hardware.snapshot) &&
@@ -158,16 +169,60 @@ function isHardwareFitResponse(value: unknown): value is HardwareFitResponse {
       value.fit.status === "fits_with_offload" ||
       value.fit.status === "wont_fit" ||
       value.fit.status === "unknown") &&
+    (value.fit.status === "unknown"
+      ? value.fit.peakMemory === null
+      : value.fit.peakMemory !== null) &&
     (value.fit.peakMemory === null ||
       (isRecord(value.fit.peakMemory) &&
         isOptionalByteCount(value.fit.peakMemory.gpuBytes) &&
         isOptionalByteCount(value.fit.peakMemory.systemBytes) &&
         typeof value.fit.peakMemory.gpuBytes === "number" &&
-        typeof value.fit.peakMemory.systemBytes === "number")) &&
+        typeof value.fit.peakMemory.systemBytes === "number" &&
+        isOptionalByteCount(value.fit.peakMemory.sharedBudgetBytes) &&
+        (value.fit.peakMemory.sharedBudgetBytes === null
+          ? value.fit.peakMemory.gpuBytes > 0 &&
+            value.fit.peakMemory.systemBytes > 0
+          : value.fit.peakMemory.sharedBudgetBytes > 0 &&
+            value.fit.peakMemory.gpuBytes === 0 &&
+            value.fit.peakMemory.systemBytes === 0))) &&
     Array.isArray(value.fit.evidence) &&
     value.fit.evidence.every((item) => typeof item === "string") &&
     Array.isArray(value.fit.limitations) &&
     value.fit.limitations.every((item) => typeof item === "string")
+  );
+}
+
+function isFitQuery(value: unknown): value is FitQuery {
+  if (
+    !isRecord(value) ||
+    typeof value.recipeId !== "string" ||
+    !(value.quantization === null || typeof value.quantization === "string") ||
+    typeof value.width !== "number" ||
+    !Number.isSafeInteger(value.width) ||
+    value.width <= 0 ||
+    typeof value.height !== "number" ||
+    !Number.isSafeInteger(value.height) ||
+    value.height <= 0
+  ) {
+    return false;
+  }
+  const identity = value.workload;
+  return (
+    identity === null ||
+    (isRecord(identity) &&
+      typeof identity.modelSha256 === "string" &&
+      /^[a-f0-9]{64}$/.test(identity.modelSha256) &&
+      typeof identity.bridgeSha256 === "string" &&
+      /^[a-f0-9]{64}$/.test(identity.bridgeSha256) &&
+      typeof identity.executionPolicy === "string" &&
+      identity.executionPolicy.length > 0 &&
+      typeof identity.backend === "string" &&
+      identity.backend.length > 0 &&
+      typeof identity.prompt === "string" &&
+      identity.prompt.length > 0 &&
+      typeof identity.steps === "number" &&
+      Number.isSafeInteger(identity.steps) &&
+      identity.steps > 0)
   );
 }
 
@@ -221,6 +276,8 @@ export function getCapabilities(): Promise<CoreCapabilities> {
   return request("get_capabilities", isCoreCapabilities);
 }
 
-export function getHardwareFit(query: FitQuery): Promise<HardwareFitResponse> {
-  return request("get_hardware_fit", isHardwareFitResponse, { query });
+export function getHardwareFit(query?: FitQuery): Promise<HardwareFitResponse> {
+  return request("get_hardware_fit", isHardwareFitResponse, {
+    query: query ?? null,
+  });
 }

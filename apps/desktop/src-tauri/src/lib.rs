@@ -1,6 +1,6 @@
-use dmstudio_resolver::{estimate_fit, FitProfile, FitQuery, FitResult};
+use dmstudio_resolver::{estimate_fit, parse_measured_profiles, FitProfile, FitQuery, FitResult};
 use dmstudio_worker::backend::Backend;
-use dmstudio_worker::supervisor::{WorkerConfig, WorkerSupervisor};
+use dmstudio_worker::supervisor::{file_sha256, WorkerConfig, WorkerSupervisor};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -91,21 +91,84 @@ struct HardwareFitResponse {
     api_version: &'static str,
     hardware: hardware::HardwareReport,
     fit: FitResult,
+    reference: FitQuery,
+}
+
+struct FitRuntime {
+    bridge_library: Option<PathBuf>,
 }
 
 #[tauri::command]
-fn get_hardware_fit(query: FitQuery) -> HardwareFitResponse {
+fn get_hardware_fit(
+    query: Option<FitQuery>,
+    runtime: State<'_, FitRuntime>,
+) -> Result<HardwareFitResponse, String> {
+    let profiles = measured_fit_profiles()?;
+    let reference = query.unwrap_or_else(|| {
+        let profile = &profiles[0];
+        FitQuery {
+            recipe_id: profile.recipe_id.clone(),
+            quantization: profile.quantization.clone(),
+            width: profile.width,
+            height: profile.height,
+            workload: profile.workload.clone(),
+        }
+    });
     let hardware = hardware::detect_hardware();
-    let fit = estimate_fit(&query, &hardware.snapshot, measured_fit_profiles());
-    HardwareFitResponse {
+    let bridge_digest = runtime
+        .bridge_library
+        .as_deref()
+        .map(file_sha256)
+        .transpose()
+        .map_err(|error| format!("Cannot verify the configured reference bridge: {error}"));
+    let bridge_digest = bridge_digest.and_then(|digest| {
+        digest.ok_or_else(|| "No native bridge is configured for the reference check.".to_owned())
+    });
+    let fit = reference_fit(
+        &reference,
+        &hardware.snapshot,
+        &profiles,
+        bridge_digest.as_deref().map_err(String::as_str),
+    );
+    Ok(HardwareFitResponse {
         api_version: API_VERSION,
         hardware,
         fit,
-    }
+        reference,
+    })
 }
 
-fn measured_fit_profiles() -> &'static [FitProfile] {
-    &[]
+fn reference_fit(
+    query: &FitQuery,
+    hardware: &dmstudio_resolver::HardwareSnapshot,
+    profiles: &[FitProfile],
+    bridge_digest: Result<&str, &str>,
+) -> FitResult {
+    let verified = query.workload.as_ref().is_some_and(|identity| {
+        bridge_digest.is_ok_and(|digest| digest == identity.bridge_sha256)
+            && identity.execution_policy == dmstudio_worker::supervisor::EXECUTION_POLICY
+            && Backend::for_current_platform()
+                .is_ok_and(|backend| backend.as_str() == identity.backend)
+    });
+    let mut fit = estimate_fit(query, hardware, if verified { profiles } else { &[] });
+    if !verified {
+        fit.limitations.push(match bridge_digest {
+            Err(error) => error.to_owned(),
+            Ok(_) => "The configured native build or execution policy does not match the reference workload.".to_owned(),
+        });
+    }
+    fit.limitations.push("Reference memory forecast only: no local model has been selected or verified by this panel. It does not rate arbitrary models or settings.".to_owned());
+    fit
+}
+
+fn measured_fit_profiles() -> Result<Vec<FitProfile>, String> {
+    let profiles = parse_measured_profiles(include_str!(
+        "../../../../crates/dmstudio-resolver/profiles/measured-v1.json"
+    ))?;
+    if profiles.is_empty() {
+        return Err("The reference profile registry is empty.".to_owned());
+    }
+    Ok(profiles)
 }
 
 pub fn run() {
@@ -133,6 +196,9 @@ pub fn run() {
                 .map(PathBuf::from)
                 .or_else(|| Some(resource_dir.join(bridge_name)));
             let backend = Backend::for_current_platform().unwrap_or(Backend::Metal);
+            app.manage(FitRuntime {
+                bridge_library: bridge_library.clone(),
+            });
             app.manage(WorkerSupervisor::new(WorkerConfig {
                 executable,
                 arguments: Vec::new(),
@@ -193,16 +259,67 @@ mod tests {
     }
 
     #[test]
-    fn reports_unknown_fit_until_a_measured_profile_is_registered() {
-        let response = super::get_hardware_fit(dmstudio_resolver::FitQuery {
+    fn generic_queries_cannot_claim_the_reference_workload() {
+        let profiles = super::measured_fit_profiles().unwrap();
+        let query = dmstudio_resolver::FitQuery {
             recipe_id: "stable-diffusion-1-5".to_owned(),
             quantization: None,
             width: 512,
             height: 512,
-        });
+            workload: None,
+        };
+        let hardware = super::hardware::detect_hardware();
+        let fit = super::reference_fit(&query, &hardware.snapshot, &profiles, Ok("unverified"));
+        assert_eq!(fit.status, dmstudio_resolver::FitStatus::Unknown);
+        assert!(fit.peak_memory.is_none());
+    }
 
-        assert_eq!(response.api_version, API_VERSION);
-        assert_eq!(response.fit.status, dmstudio_resolver::FitStatus::Unknown);
-        assert!(response.fit.peak_memory.is_none());
+    #[test]
+    fn reference_requires_the_verified_native_build_and_current_capacity() {
+        use dmstudio_resolver::{FitQuery, FitStatus, GpuMemory, GpuMemoryKind, HardwareSnapshot};
+        let profiles = super::measured_fit_profiles().unwrap();
+        let profile = &profiles[0];
+        let query = FitQuery {
+            recipe_id: profile.recipe_id.clone(),
+            quantization: profile.quantization.clone(),
+            width: profile.width,
+            height: profile.height,
+            workload: profile.workload.clone(),
+        };
+        let mut hardware = HardwareSnapshot {
+            hardware_key: Some(profile.hardware_key.clone()),
+            system_total_bytes: profile.system_total_bytes,
+            system_used_bytes: Some(0),
+            system_available_bytes: profile.system_total_bytes,
+            gpu: Some(GpuMemory {
+                vendor: None,
+                model: None,
+                kind: GpuMemoryKind::Unified,
+                total_bytes: None,
+                available_bytes: None,
+                working_set_limit_bytes: profile.system_total_bytes,
+            }),
+        };
+        let digest = &query.workload.as_ref().unwrap().bridge_sha256;
+        let fit = super::reference_fit(&query, &hardware, &profiles, Ok(digest));
+        if cfg!(target_os = "macos") {
+            assert_eq!(fit.status, FitStatus::Fits);
+            assert_eq!(
+                fit.peak_memory.unwrap().shared_budget_bytes,
+                Some(7 * 1024u64.pow(3))
+            );
+        } else {
+            assert_eq!(fit.status, FitStatus::Unknown);
+        }
+        for digest in [Ok("different-build"), Err("cannot read native bridge")] {
+            let fit = super::reference_fit(&query, &hardware, &profiles, digest);
+            assert_eq!(fit.status, FitStatus::Unknown);
+            assert!(fit.peak_memory.is_none());
+        }
+        hardware.system_available_bytes = Some(0);
+        assert_eq!(
+            super::reference_fit(&query, &hardware, &profiles, Ok(digest)).status,
+            FitStatus::Unknown
+        );
     }
 }

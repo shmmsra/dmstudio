@@ -59,6 +59,7 @@ fn request() -> GenerationRequest {
             quantization: Some("f16".to_owned()),
             width: 64,
             height: 64,
+            workload: None,
         },
         offload_retry_profile: None,
     }
@@ -76,6 +77,103 @@ fn streams_progress_and_completes_generation_requests() {
         .unwrap();
     assert_eq!(output, "/outputs/test.ppm");
     assert_eq!(*progress.lock().unwrap(), [(1, 2)]);
+}
+
+#[test]
+fn verifies_actual_checkpoint_bridge_and_settings_before_using_measured_identity() {
+    use dmstudio_worker::supervisor::{file_sha256, EXECUTION_POLICY};
+    let model = test_marker();
+    let bridge = test_marker();
+    let starts = test_marker();
+    std::fs::write(&model, b"model fixture").unwrap();
+    std::fs::write(&bridge, b"abc").unwrap();
+    assert_eq!(
+        file_sha256(&bridge).unwrap(),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    let mut configuration = config("normal", Some(starts.clone()));
+    configuration.bridge_library = Some(bridge.clone());
+    let mut measured = request();
+    measured.model_path = model.to_string_lossy().into_owned();
+    measured.fit_query.workload = Some(dmstudio_resolver::WorkloadIdentity {
+        model_sha256: file_sha256(&model).unwrap(),
+        bridge_sha256: file_sha256(&bridge).unwrap(),
+        execution_policy: EXECUTION_POLICY.to_owned(),
+        backend: configuration.backend.as_str().to_owned(),
+        steps: measured.steps,
+        prompt: measured.prompt.clone(),
+    });
+    let supervisor = WorkerSupervisor::new(configuration);
+    let mut unmeasured = measured.clone();
+    unmeasured.fit_query.workload = None;
+    supervisor
+        .generate(&unmeasured, &AtomicBool::new(false), |_, _| {})
+        .unwrap();
+    assert_eq!(
+        supervisor
+            .generate(&measured, &AtomicBool::new(false), |_, _| {})
+            .unwrap(),
+        measured.output_path
+    );
+    supervisor
+        .generate(&measured, &AtomicBool::new(false), |_, _| {})
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&starts).unwrap().lines().count(), 2,
+        "verified identity must replace an unmeasured resident worker, then reuse the matching worker");
+    for field in [
+        "model", "bridge", "policy", "backend", "steps", "prompt", "width", "height",
+    ] {
+        let mut invalid = measured.clone();
+        let identity = invalid.fit_query.workload.as_mut().unwrap();
+        match field {
+            "model" => identity.model_sha256 = "0".repeat(64),
+            "bridge" => identity.bridge_sha256 = "0".repeat(64),
+            "policy" => identity.execution_policy.push_str("-changed"),
+            "backend" => identity.backend = "wrong".to_owned(),
+            "steps" => invalid.steps += 1,
+            "prompt" => invalid.prompt.push('!'),
+            "width" => invalid.width += 1,
+            "height" => invalid.height += 1,
+            _ => unreachable!(),
+        }
+        std::fs::write(&model, b"changed model fixture").unwrap();
+        let mut changed = measured.clone();
+        changed.fit_query.workload.as_mut().unwrap().model_sha256 = file_sha256(&model).unwrap();
+        supervisor
+            .generate(&changed, &AtomicBool::new(false), |_, _| {})
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&starts).unwrap().lines().count(),
+            3,
+            "changed identity must discard the previous resident model and bridge"
+        );
+        assert!(
+            matches!(
+                supervisor.generate(&invalid, &AtomicBool::new(false), |_, _| {}),
+                Err(WorkerError::Configuration(_))
+            ),
+            "{field} must fail"
+        );
+    }
+    let mut unconfigured = config("normal", None);
+    assert!(
+        matches!(WorkerSupervisor::new(unconfigured.clone()).generate(&measured, &AtomicBool::new(false), |_, _| {}),
+        Err(WorkerError::Configuration(message)) if message.contains("requires a native bridge"))
+    );
+    unconfigured.bridge_library = Some(bridge.clone());
+    std::fs::remove_file(&model).unwrap();
+    assert!(
+        matches!(WorkerSupervisor::new(unconfigured).generate(&measured, &AtomicBool::new(false), |_, _| {}),
+        Err(WorkerError::Configuration(message)) if message.contains("cannot verify model"))
+    );
+    std::fs::write(&model, b"model fixture").unwrap();
+    std::fs::remove_file(&bridge).unwrap();
+    assert!(
+        matches!(supervisor.generate(&measured, &AtomicBool::new(false), |_, _| {}),
+        Err(WorkerError::Configuration(message)) if message.contains("cannot verify bridge"))
+    );
+    std::fs::remove_file(&model).unwrap();
+    std::fs::remove_file(starts).unwrap();
 }
 
 #[test]
@@ -169,6 +267,7 @@ fn validated_offload_profile(
         quantization: Some("f16".to_owned()),
         width: 64,
         height: 64,
+        workload: None,
     };
     let hardware = HardwareSnapshot {
         hardware_key: Some("test-device".to_owned()),
@@ -196,12 +295,16 @@ fn validated_offload_profile(
             standard: MemoryRequirement {
                 gpu_bytes: 8_000,
                 system_bytes: 12_000,
+                shared_budget_bytes: None,
             },
             offload: Some(MemoryRequirement {
                 gpu_bytes: 4_000,
                 system_bytes: 20_000,
+                shared_budget_bytes: None,
             }),
             evidence: vec!["synthetic supervisor test profile".to_owned()],
+            workload: None,
+            system_total_bytes: None,
         }],
     );
     fit.validated_offload_profile()

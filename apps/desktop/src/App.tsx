@@ -17,13 +17,6 @@ const sections = [
 
 type SectionId = (typeof sections)[number]["id"];
 
-const initialFitQuery = {
-  recipeId: "stable-diffusion-1-5",
-  quantization: null,
-  width: 512,
-  height: 512,
-};
-
 function formatMemory(bytes: number | null): string {
   return bytes === null
     ? "Unavailable"
@@ -57,12 +50,7 @@ export default function App() {
   const [isLoading, setIsLoading] = useState(true);
 
   const requestCore = useCallback(
-    () =>
-      Promise.all([
-        getCoreStatus(),
-        getCapabilities(),
-        getHardwareFit(initialFitQuery),
-      ]),
+    () => Promise.all([getCoreStatus(), getCapabilities(), getHardwareFit()]),
     [],
   );
 
@@ -225,16 +213,56 @@ export default function App() {
               <p className="eyebrow">Hardware fit</p>
               <h3 id="hardware-fit-title">Device and memory estimate</h3>
               <p>
-                Reference check: SD 1.5 at 512 × 512; quantization unspecified.
+                Reference check: {hardwareFit.reference.recipeId} at{" "}
+                {hardwareFit.reference.width} × {hardwareFit.reference.height};
+                quantization{" "}
+                {hardwareFit.reference.quantization ?? "bound to checkpoint"}.
               </p>
+              {hardwareFit.reference.workload && (
+                <details>
+                  <summary>Exact reference workload</summary>
+                  <p>
+                    Backend: {hardwareFit.reference.workload.backend}; steps:{" "}
+                    {hardwareFit.reference.workload.steps}; batch: 1.
+                  </p>
+                  <p>Prompt: {hardwareFit.reference.workload.prompt}</p>
+                  <p>
+                    Checkpoint SHA-256:{" "}
+                    <code>{hardwareFit.reference.workload.modelSha256}</code>
+                  </p>
+                  <p>
+                    Native bridge SHA-256:{" "}
+                    <code>{hardwareFit.reference.workload.bridgeSha256}</code>
+                  </p>
+                  <p>
+                    Execution policy:{" "}
+                    <code>
+                      {hardwareFit.reference.workload.executionPolicy}
+                    </code>
+                  </p>
+                </details>
+              )}
               <p>
                 <strong>Fit:</strong> {fitStatusLabel(hardwareFit.fit.status)}
               </p>
               {hardwareFit.fit.peakMemory && (
                 <p>
-                  Measured peak: GPU{" "}
-                  {formatMemory(hardwareFit.fit.peakMemory.gpuBytes)}, system{" "}
-                  {formatMemory(hardwareFit.fit.peakMemory.systemBytes)}
+                  {hardwareFit.fit.peakMemory.sharedBudgetBytes !== null ? (
+                    <>
+                      Conservative shared-memory budget:{" "}
+                      {formatMemory(
+                        hardwareFit.fit.peakMemory.sharedBudgetBytes,
+                      )}{" "}
+                      (includes headroom; not measured GPU allocation).
+                    </>
+                  ) : (
+                    <>
+                      Measured peak: GPU{" "}
+                      {formatMemory(hardwareFit.fit.peakMemory.gpuBytes)},
+                      system{" "}
+                      {formatMemory(hardwareFit.fit.peakMemory.systemBytes)}
+                    </>
+                  )}
                 </p>
               )}
               {hardwareFit.fit.evidence.length > 0 && (

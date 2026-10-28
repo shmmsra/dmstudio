@@ -22,12 +22,13 @@
 
 *Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked.*
 
-**Current test counts**: 11 tests for the disposable DMS-021 spike, eight
-product UI tests, and 60 product Rust tests (seven Tauri-core, 35 resolver, and
-18 worker protocol/supervisor/native-sampler tests), plus two ignored native
+**Current test counts**: 11 tests for the disposable DMS-021 spike, ten
+product UI tests, and 67 product Rust tests (eight Tauri-core, 38 resolver, and
+21 worker protocol/supervisor/native-sampler tests), plus four ignored native
 integration tests. The DMS-010 macOS sampler now records the worker's
 `rusage_info_v4` physical-footprint lifetime maximum; measurements remain
-exploratory and do not justify a production profile. DMS-008
+historical exploratory data. Exact-workload activation now uses separately
+frozen shared-budget data and a new 60-job native evaluation. DMS-008
 implementation, automated tests, the full project gate, and owner native
 manual smoke test passed; implementation landed in `52e23e6`. DMS-022
 implementation and the owner's native desktop smoke test passed; the ticket is
@@ -70,14 +71,31 @@ not a fresh holdout. DMS-010 hardware fit is now in progress.
 **DMS-010 in progress (2026-10-28)**: Hardware adapters, exact measured-profile
 fit classification, a minimal Models-panel reference check, profile-gated
 offload behavior, and macOS worker physical-footprint sampling are implemented.
-The profile registry intentionally remains empty. The macOS M3 Max sampler
+The initial macOS M3 Max sampler
 passed five standard and five offload generations; worker lifetime maximum
 footprints were 5,182,771,736 and 6,687,020,456 bytes respectively. These
 single-worker, five-trial high-water marks are exploratory, not per-run or
 GPU-only requirements. System-wide memory samples are context only. Production
-profile registration, the §13 OOM-rate gate, and Windows verification remain
-pending. The owner confirmed the native Models-panel hardware and Unknown
-state. See
+profile registration and the §13 OOM-rate gate were initially pending; Windows
+verification remains pending. The owner confirmed the initial Models-panel hardware and Unknown
+state. The new repeatability harness completed 36/36 native macOS jobs over
+12 fresh workers in separate calibration/verification series, with zero
+reported OOMs. Every job remains `Unknown`, so §13 is not evaluated. Profile
+activation was blocked at that checkpoint on safe workload identity and a
+defensible unified-memory budget. The owner confirmed that evidence review.
+The approved follow-up binds checkpoint/bridge hashes and exact settings,
+loads validated schema-v1 profile JSON, enforces actual generation identity,
+and shows a conservative 7 GiB shared-memory budget rather than GPU peaks.
+The native bridge must match the reference build; other hosts/settings abstain.
+The frozen candidate passed 60/60 new `Fits` jobs (12 cold, 48 resident), zero
+reported OOMs or other failures, with maximum lifetime footprint 5,143,007,648
+bytes below the unchanged 7 GiB budget. Observed 0/60 is not a statistical
+guarantee; the prior 36 `Unknown` jobs are excluded. No offload entry is enabled.
+The owner supplied passing output for both final native desktop checks:
+the measured bridge showed Fits and the labeled 7 GiB shared budget; the
+missing bridge showed Unknown, an explicit verification error, no budget, and
+generation-unavailable guidance. The scoped macOS baseline is complete;
+native Windows verification remains pending, so the ticket is not globally complete. See
 [`research/dms-010-hardware-fit.md`](../research/dms-010-hardware-fit.md).
 
 **DMS-008 complete (2026-10-27; `52e23e6`)**: A versioned Tauri

@@ -139,6 +139,16 @@ uses the platform SDK's `proc_pid_rusage` / `rusage_info_v4` API through the
 native bridge to report worker physical footprint; it adds no Rust dependency
 and does not provide equivalent Windows evidence.
 
+Workload verification uses the stable Rust `sha2` 0.10 dependency, resolved
+through the product Cargo lockfile; no external hashing tool is required for
+generation. The macOS rated-evaluation test also uses the existing Metal crate
+as a target-specific dev dependency. Reviewed profile data lives in
+`crates/dmstudio-resolver/profiles/measured-v1.json`. The reference requires the
+exact checkpoint and bridge hashes recorded there: rebuilding the native bridge
+can change its digest and correctly return `Unknown` until separately reviewed.
+Keep model and bridge files immutable while generating. Do not copy hardware
+serial numbers or raw provenance reports into committed evidence.
+
 ---
 
 ## 3. Required external tools / CLIs

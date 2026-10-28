@@ -38,10 +38,23 @@ pub struct HardwareSnapshot {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemoryRequirement {
     pub gpu_bytes: u64,
     pub system_bytes: u64,
+    #[serde(default)]
+    pub shared_budget_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkloadIdentity {
+    pub model_sha256: String,
+    pub bridge_sha256: String,
+    pub execution_policy: String,
+    pub backend: String,
+    pub steps: u32,
+    pub prompt: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,10 +64,12 @@ pub struct FitQuery {
     pub quantization: Option<String>,
     pub width: u32,
     pub height: u32,
+    #[serde(default)]
+    pub workload: Option<WorkloadIdentity>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FitProfile {
     pub hardware_key: String,
     pub recipe_id: String,
@@ -64,6 +79,10 @@ pub struct FitProfile {
     pub standard: MemoryRequirement,
     pub offload: Option<MemoryRequirement>,
     pub evidence: Vec<String>,
+    #[serde(default)]
+    pub workload: Option<WorkloadIdentity>,
+    #[serde(default)]
+    pub system_total_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,11 +135,15 @@ pub fn estimate_fit(
                 && profile.quantization == query.quantization
                 && profile.width == query.width
                 && profile.height == query.height
+                && profile.workload == query.workload
+                && profile
+                    .system_total_bytes
+                    .is_none_or(|total| hardware.system_total_bytes == Some(total))
         })
         .collect::<Vec<_>>();
     if matching.len() != 1 {
         return unknown(if matching.is_empty() {
-            "No exact measured profile exists for this hardware, recipe, quantization, and resolution."
+            "No exact measured profile exists for this hardware, capacity, checkpoint, runtime, settings, quantization, and resolution."
         } else {
             "More than one measured profile matches this configuration."
         });
@@ -129,11 +152,10 @@ pub fn estimate_fit(
     let profile = matching[0];
     if profile.width == 0
         || profile.height == 0
-        || profile.standard.gpu_bytes == 0
-        || profile.standard.system_bytes == 0
+        || !valid_requirement(&profile.standard)
         || profile
             .offload
-            .is_some_and(|memory| memory.gpu_bytes == 0 || memory.system_bytes == 0)
+            .is_some_and(|memory| !valid_requirement(&memory))
         || profile.evidence.is_empty()
     {
         return unknown("The matching measured profile is incomplete.");
@@ -181,7 +203,7 @@ pub fn estimate_fit(
                 },
                 None => unknown("Current memory availability is incomplete or uncertain."),
             },
-            None => unknown("No measured offload profile exists for this configuration."),
+            None => unknown("The standard memory budget exceeds current capacity, and no validated offload profile exists for this configuration."),
         },
         None => unknown("Current memory availability is incomplete or uncertain."),
     }
@@ -202,6 +224,14 @@ fn validated_offload_profile(
 fn fits(requirement: &MemoryRequirement, hardware: &HardwareSnapshot) -> Option<bool> {
     let gpu = hardware.gpu.as_ref()?;
     let system_available = hardware.system_available_bytes?;
+    if let Some(shared_budget) = requirement.shared_budget_bytes {
+        return match gpu.kind {
+            GpuMemoryKind::Unified => Some(
+                shared_budget <= system_available && shared_budget <= gpu.working_set_limit_bytes?,
+            ),
+            GpuMemoryKind::DiscreteVram => None,
+        };
+    }
     let system_fits = requirement.system_bytes <= system_available;
     let gpu_available = match gpu.kind {
         GpuMemoryKind::Unified => {
@@ -211,6 +241,74 @@ fn fits(requirement: &MemoryRequirement, hardware: &HardwareSnapshot) -> Option<
         GpuMemoryKind::DiscreteVram => gpu.available_bytes?,
     };
     Some(system_fits && requirement.gpu_bytes <= gpu_available)
+}
+
+fn valid_requirement(memory: &MemoryRequirement) -> bool {
+    match memory.shared_budget_bytes {
+        Some(budget) => budget > 0 && memory.gpu_bytes == 0 && memory.system_bytes == 0,
+        None => memory.gpu_bytes > 0 && memory.system_bytes > 0,
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ProfileRegistry {
+    schema_version: u32,
+    profiles: Vec<FitProfile>,
+}
+
+pub fn parse_measured_profiles(json: &str) -> Result<Vec<FitProfile>, String> {
+    let registry: ProfileRegistry =
+        serde_json::from_str(json).map_err(|error| error.to_string())?;
+    if registry.schema_version != 1 {
+        return Err("unsupported measured-profile schema version".to_owned());
+    }
+    for (index, profile) in registry.profiles.iter().enumerate() {
+        let Some(workload) = &profile.workload else {
+            return Err(format!("profile {index} is missing workload identity"));
+        };
+        let digest_valid = |digest: &str| {
+            digest.len() == 64
+                && digest
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        };
+        if !digest_valid(&workload.model_sha256)
+            || !digest_valid(&workload.bridge_sha256)
+            || workload.execution_policy.trim().is_empty()
+            || workload.backend.trim().is_empty()
+            || workload.steps == 0
+            || workload.prompt.is_empty()
+            || profile.hardware_key.trim().is_empty()
+            || profile.recipe_id.trim().is_empty()
+            || profile.system_total_bytes.is_none_or(|total| total == 0)
+            || profile.width == 0
+            || profile.height == 0
+            || !valid_requirement(&profile.standard)
+            || profile
+                .offload
+                .is_some_and(|memory| !valid_requirement(&memory))
+            || profile.evidence.is_empty()
+            || profile
+                .evidence
+                .iter()
+                .any(|evidence| evidence.trim().is_empty())
+        {
+            return Err(format!("profile {index} is incomplete or invalid"));
+        }
+        if registry.profiles[..index].iter().any(|other| {
+            other.hardware_key == profile.hardware_key
+                && other.workload == profile.workload
+                && other.recipe_id == profile.recipe_id
+                && other.quantization == profile.quantization
+                && other.width == profile.width
+                && other.height == profile.height
+                && other.system_total_bytes == profile.system_total_bytes
+        }) {
+            return Err(format!("profile {index} duplicates an earlier workload"));
+        }
+    }
+    Ok(registry.profiles)
 }
 
 fn unknown(limitation: &str) -> FitResult {

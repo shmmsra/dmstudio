@@ -5,10 +5,10 @@ use dmstudio_worker::protocol::{
 };
 use dmstudio_worker::supervisor::{GenerationRequest, WorkerConfig, WorkerSupervisor};
 #[cfg(target_os = "macos")]
-use std::io::{BufReader, BufWriter};
+use std::io::{BufReader, BufWriter, Write};
 use std::path::PathBuf;
 #[cfg(target_os = "macos")]
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::AtomicBool;
 #[cfg(target_os = "macos")]
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -17,6 +17,494 @@ use std::sync::{mpsc, Arc};
 #[cfg(target_os = "macos")]
 use std::thread;
 use std::time::Duration;
+#[cfg(target_os = "macos")]
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+#[test]
+fn validates_complete_nonuniform_reference_images() {
+    let mut image = b"P6\n512 512\n255\n".to_vec();
+    image.resize(image.len() + 512 * 512 * 3, 0);
+    assert!(!valid_reference_image(&image));
+    *image.last_mut().unwrap() = 1;
+    assert!(valid_reference_image(&image));
+    image.pop();
+    assert!(!valid_reference_image(&image));
+    assert!(!valid_reference_image(b"P6\n512 512\n255\n"));
+}
+
+fn valid_reference_image(image: &[u8]) -> bool {
+    let Some(pixels) = image.strip_prefix(b"P6\n512 512\n255\n") else {
+        return false;
+    };
+    pixels.len() == 512 * 512 * 3 && pixels.chunks_exact(3).any(|pixel| pixel != &pixels[..3])
+}
+
+#[cfg(target_os = "macos")]
+struct MeasuredWorker {
+    child: Child,
+    input: BufWriter<ChildStdin>,
+    events: mpsc::Receiver<Result<dmstudio_worker::protocol::WorkerEvent, String>>,
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for MeasuredWorker {
+    fn drop(&mut self) {
+        if self.child.try_wait().ok().flatten().is_none() {
+            if let Err(error) = self.child.kill() {
+                eprintln!("measurement worker cleanup failed: {error}");
+            }
+        }
+        if let Err(error) = self.child.wait() {
+            eprintln!("measurement worker reap failed: {error}");
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl MeasuredWorker {
+    fn start(bridge: &std::path::Path, stderr: &std::path::Path) -> Result<Self, String> {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_dmstudio-inference-worker"))
+            .args(["--backend", "metal"])
+            .env("DMS_SD_BRIDGE", bridge)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(std::fs::File::create(stderr).map_err(|error| error.to_string())?)
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        let input = BufWriter::new(child.stdin.take().expect("piped stdin"));
+        let mut output = BufReader::new(child.stdout.take().expect("piped stdout"));
+        let (sender, events) = mpsc::channel();
+        thread::spawn(move || loop {
+            let event = read_frame(&mut output).map_err(|error| error.to_string());
+            let failed = event.is_err();
+            if sender.send(event).is_err() || failed {
+                break;
+            }
+        });
+        let worker = Self {
+            child,
+            input,
+            events,
+        };
+        let ready = worker.receive(Instant::now() + Duration::from_secs(10))?;
+        if ready.request_id != 0
+            || ready.protocol_version != PROTOCOL_VERSION
+            || !matches!(ready.event, WorkerEventKind::Ready { backend } if backend == "metal")
+        {
+            return Err("invalid measurement worker handshake".to_owned());
+        }
+        Ok(worker)
+    }
+
+    fn receive(&self, deadline: Instant) -> Result<dmstudio_worker::protocol::WorkerEvent, String> {
+        self.events
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|error| format!("worker timeout or closed event stream: {error}"))?
+    }
+
+    fn generate(&mut self, request: &WorkerRequest) -> Result<(), String> {
+        write_frame(&mut self.input, request).map_err(|error| error.to_string())?;
+        let deadline = Instant::now() + Duration::from_secs(180);
+        loop {
+            let event = self.receive(deadline)?;
+            if event.request_id != request.request_id || event.protocol_version != PROTOCOL_VERSION
+            {
+                return Err("invalid generation response identity/version".to_owned());
+            }
+            let WorkerCommand::Generate {
+                job_id,
+                output_path,
+                ..
+            } = &request.command
+            else {
+                return Err("measurement request must be a generation".to_owned());
+            };
+            match event.event {
+                WorkerEventKind::Progress { job_id: actual, .. } if actual == *job_id => {}
+                WorkerEventKind::Completed {
+                    job_id: actual,
+                    output_path: actual_output,
+                } if actual == *job_id && actual_output == *output_path => return Ok(()),
+                WorkerEventKind::Failed {
+                    job_id: actual,
+                    code,
+                    message,
+                } if actual == *job_id => {
+                    return Err(format!("{code}: {message}"));
+                }
+                _ => return Err("unexpected generation event".to_owned()),
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn command_text(program: &str, arguments: &[&std::ffi::OsStr]) -> String {
+    let output = Command::new(program)
+        .args(arguments)
+        .output()
+        .expect("run provenance command");
+    assert!(
+        output.status.success(),
+        "{program} failed: {:?}",
+        output.stderr
+    );
+    String::from_utf8(output.stdout).expect("provenance command prints UTF-8")
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires a native Metal bridge and licensed SD 1.5 model; runs 36 generations"]
+fn records_repeatable_cold_and_resident_memory_evidence() {
+    let bridge = PathBuf::from(std::env::var_os("DMS_SD_BRIDGE").expect("set DMS_SD_BRIDGE"))
+        .canonicalize()
+        .expect("resolve native bridge");
+    let model = PathBuf::from(std::env::var_os("DMS_SD_MODEL").expect("set DMS_SD_MODEL"))
+        .canonicalize()
+        .expect("resolve SD 1.5 model");
+    let run_id = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let artifacts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../tmp/dms010-repeatability/{run_id}-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&artifacts).expect("create evidence directory");
+    let worker_path = std::path::Path::new(env!("CARGO_BIN_EXE_dmstudio-inference-worker"));
+    let provenance = format!(
+        "source_commit={}os={}hardware={}model={}\nmodel_sha256={}bridge={}\nbridge_sha256={}worker_sha256={}backend=metal\nrecipe=stable-diffusion-1-5\nquantization=unspecified\nwidth=512\nheight=512\nsteps=20\nbatch=1\nprompt=a red paper kite in a blue sky\nruntime_commit=e41fbcf455e0fbb45e08bd535b00d6cba865e921\nmeasurement=process lifetime physical footprint; NOT per-job or GPU-only peak\nfit_class=unknown; no production profile registered\n",
+        command_text("git", &["rev-parse".as_ref(), "HEAD".as_ref()]),
+        command_text("sw_vers", &[]),
+        command_text("system_profiler", &["SPHardwareDataType".as_ref(), "SPDisplaysDataType".as_ref()]),
+        model.display(),
+        command_text("shasum", &["-a".as_ref(), "256".as_ref(), model.as_os_str()]),
+        bridge.display(),
+        command_text("shasum", &["-a".as_ref(), "256".as_ref(), bridge.as_os_str()]),
+        command_text("shasum", &["-a".as_ref(), "256".as_ref(), worker_path.as_os_str()]),
+    );
+    std::fs::write(artifacts.join("provenance.txt"), provenance).expect("write provenance");
+    std::fs::write(
+        artifacts.join("source.patch"),
+        command_text("git", &["diff".as_ref(), "HEAD".as_ref()]),
+    )
+    .expect("persist exact uncommitted measurement changes");
+    let mut records =
+        std::fs::File::create(artifacts.join("jobs.csv")).expect("create job records");
+    writeln!(records, "series,mode,worker,job,phase,seed,fit_class,outcome,elapsed_ms,available_system_before_bytes,current_phys_footprint_bytes,lifetime_max_phys_footprint_bytes").unwrap();
+    records.sync_all().unwrap();
+    println!("DMS010 evidence={}", artifacts.display());
+    let mut failures = Vec::new();
+    for (series_index, series) in ["calibration", "verification"].into_iter().enumerate() {
+        for (mode, offload) in [("standard", false), ("cpu-offload", true)] {
+            for worker_index in 0..3 {
+                let stderr = artifacts.join(format!("{series}-{mode}-{worker_index}.stderr.log"));
+                let mut worker = match MeasuredWorker::start(&bridge, &stderr) {
+                    Ok(worker) => worker,
+                    Err(error) => {
+                        failures.push(format!("{series}/{mode}/{worker_index} startup: {error}"));
+                        continue;
+                    }
+                };
+                let mut previous_peak = 0;
+                for job_index in 0..3 {
+                    let phase = if job_index == 0 { "cold" } else { "resident" };
+                    let seed = 42 + (series_index * 100 + worker_index * 3 + job_index) as i64;
+                    let output =
+                        artifacts.join(format!("{series}-{mode}-{worker_index}-{job_index}.ppm"));
+                    let mut system = sysinfo::System::new();
+                    system.refresh_memory();
+                    let started = Instant::now();
+                    let request = WorkerRequest {
+                        protocol_version: PROTOCOL_VERSION.to_owned(),
+                        request_id: job_index as u64 + 1,
+                        command: WorkerCommand::Generate {
+                            job_id: format!("{series}-{mode}-{worker_index}-{job_index}"),
+                            model_path: model.to_string_lossy().into_owned(),
+                            output_path: output.to_string_lossy().into_owned(),
+                            prompt: "a red paper kite in a blue sky".to_owned(),
+                            width: 512,
+                            height: 512,
+                            steps: 20,
+                            seed,
+                            offload_to_cpu: offload,
+                        },
+                    };
+                    // Persist the attempt before sending so interruptions cannot erase its denominator.
+                    writeln!(records, "{series},{mode},{worker_index},{job_index},{phase},{seed},unknown,attempted,0,{},,", system.available_memory()).unwrap();
+                    records.sync_all().unwrap();
+                    let result = worker.generate(&request).and_then(|()| {
+                        let image = std::fs::read(&output).map_err(|error| error.to_string())?;
+                        if !valid_reference_image(&image) {
+                            return Err("invalid or uniform reference image".to_owned());
+                        }
+                        Ok(())
+                    });
+                    let log = std::fs::read_to_string(&stderr).expect("read native worker log");
+                    let samples: Vec<_> = log
+                        .lines()
+                        .filter_map(parse_process_footprint_sample)
+                        .collect();
+                    let footprint = samples.last().copied();
+                    let footprint_valid =
+                        valid_footprint_series(&samples, job_index + 1, previous_peak);
+                    let outcome = match &result {
+                        Err(error) if error.starts_with("out_of_memory:") => "out_of_memory",
+                        Err(_) => "failed",
+                        Ok(()) if !footprint_valid => "invalid_measurement",
+                        Ok(()) => "completed",
+                    };
+                    let (current, peak) = footprint
+                        .map(|(current, peak)| (current.to_string(), peak.to_string()))
+                        .unwrap_or_default();
+                    writeln!(records, "{series},{mode},{worker_index},{job_index},{phase},{seed},unknown,{outcome},{},{},{current},{peak}", started.elapsed().as_millis(), system.available_memory()).unwrap();
+                    records.sync_all().unwrap();
+                    println!("DMS010 {series} {mode} worker={worker_index} phase={phase} outcome={outcome} lifetime_peak_bytes={peak}");
+                    if outcome != "completed" {
+                        failures.push(format!("{series}/{mode}/{worker_index}/{job_index}: {result:?}; footprint_valid={footprint_valid}"));
+                        break;
+                    }
+                    previous_peak = footprint.expect("validated footprint").1;
+                }
+            }
+        }
+    }
+    std::fs::write(artifacts.join("failures.txt"), failures.join("\n")).expect("persist failures");
+    assert!(
+        failures.is_empty(),
+        "native evidence has failures: {failures:?}; see {}",
+        artifacts.display()
+    );
+}
+
+fn valid_footprint_series(samples: &[(u64, u64)], expected: usize, previous_peak: u64) -> bool {
+    samples.len() == expected
+        && !samples.is_empty()
+        && samples
+            .iter()
+            .all(|(current, peak)| *current > 0 && current <= peak)
+        && samples.windows(2).all(|pair| pair[0].1 <= pair[1].1)
+        && samples
+            .last()
+            .is_some_and(|(_, peak)| *peak >= previous_peak)
+}
+
+#[test]
+fn rejects_incomplete_or_inconsistent_footprint_series() {
+    assert!(valid_footprint_series(&[(10, 20), (12, 21)], 2, 20));
+    assert!(!valid_footprint_series(&[], 0, 0));
+    assert!(!valid_footprint_series(&[(10, 20)], 2, 0));
+    assert!(!valid_footprint_series(&[(0, 20)], 1, 0));
+    assert!(!valid_footprint_series(&[(21, 20)], 1, 0));
+    assert!(!valid_footprint_series(&[(10, 20), (10, 19)], 2, 0));
+    assert!(!valid_footprint_series(&[(10, 20)], 1, 21));
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "native Metal exact-workload evaluation; 60 generations after profile freeze"]
+fn evaluates_frozen_fit_profile_on_sixty_native_jobs() {
+    use dmstudio_resolver::{
+        estimate_fit, parse_measured_profiles, FitQuery, FitStatus, GpuMemory, GpuMemoryKind,
+        HardwareSnapshot,
+    };
+    use dmstudio_worker::supervisor::{file_sha256, EXECUTION_POLICY};
+    let frozen = include_str!("../../../crates/dmstudio-resolver/profiles/measured-v1.json");
+    let profiles = parse_measured_profiles(frozen).expect("validate frozen profile registry");
+    assert_eq!(profiles.len(), 1, "evaluate profiles separately");
+    let profile = &profiles[0];
+    let identity = profile.workload.as_ref().unwrap();
+    assert_eq!(identity.execution_policy, EXECUTION_POLICY);
+    assert_eq!(identity.backend, "metal");
+    let bridge = PathBuf::from(std::env::var_os("DMS_SD_BRIDGE").expect("set DMS_SD_BRIDGE"))
+        .canonicalize()
+        .unwrap();
+    let model = PathBuf::from(std::env::var_os("DMS_SD_MODEL").expect("set DMS_SD_MODEL"))
+        .canonicalize()
+        .unwrap();
+    assert_eq!(
+        file_sha256(&bridge).unwrap(),
+        identity.bridge_sha256,
+        "bridge must match measured build"
+    );
+    assert_eq!(
+        file_sha256(&model).unwrap(),
+        identity.model_sha256,
+        "checkpoint must match measured workload"
+    );
+    let device = metal::Device::system_default().expect("native Metal device");
+    assert!(
+        device.has_unified_memory(),
+        "shared-budget profile requires unified memory"
+    );
+    let query = FitQuery {
+        recipe_id: profile.recipe_id.clone(),
+        quantization: profile.quantization.clone(),
+        width: profile.width,
+        height: profile.height,
+        workload: Some(identity.clone()),
+    };
+    let run_id = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let artifacts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../tmp/dms010-rated-evaluation/{run_id}-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&artifacts).unwrap();
+    std::fs::write(artifacts.join("frozen-profile.json"), frozen).unwrap();
+    std::fs::write(
+        artifacts.join("source.patch"),
+        command_text("git", &["diff".as_ref(), "HEAD".as_ref()]),
+    )
+    .unwrap();
+    std::fs::write(artifacts.join("provenance.txt"), format!(
+        "commit={}os={}hardware={}worker={}model_sha256={}\nbridge_sha256={}\nfit_class=fits\nprofile_frozen_before_first_job=true\n",
+        command_text("git", &["rev-parse".as_ref(), "HEAD".as_ref()]),
+        command_text("sw_vers", &[]),
+        command_text("system_profiler", &["SPHardwareDataType".as_ref(), "SPDisplaysDataType".as_ref()]),
+        file_sha256(std::path::Path::new(env!("CARGO_BIN_EXE_dmstudio-inference-worker"))).unwrap(),
+        identity.model_sha256, identity.bridge_sha256)).unwrap();
+    let mut records = std::fs::File::create(artifacts.join("jobs.jsonl")).unwrap();
+    let mut failures = Vec::new();
+    let mut attempts = 0u32;
+    let mut completed = 0u32;
+    let mut ooms = 0u32;
+    let mut maximum_peak = 0u64;
+    println!("DMS010 rated_evidence={}", artifacts.display());
+    for worker_index in 0..12 {
+        let stderr = artifacts.join(format!("worker-{worker_index}.stderr.log"));
+        let mut worker = match MeasuredWorker::start(&bridge, &stderr) {
+            Ok(worker) => worker,
+            Err(error) => {
+                failures.push(format!("worker {worker_index} startup: {error}"));
+                continue;
+            }
+        };
+        let mut previous_peak = 0;
+        for job_index in 0..5 {
+            let mut system = sysinfo::System::new();
+            system.refresh_memory();
+            let hardware = HardwareSnapshot {
+                hardware_key: Some(format!(
+                    "macos:apple:{}",
+                    device.name().trim().to_ascii_lowercase()
+                )),
+                system_total_bytes: Some(system.total_memory()),
+                system_used_bytes: Some(system.used_memory()),
+                system_available_bytes: Some(system.available_memory()),
+                gpu: Some(GpuMemory {
+                    vendor: Some("Apple".to_owned()),
+                    model: Some(device.name().to_owned()),
+                    kind: GpuMemoryKind::Unified,
+                    total_bytes: None,
+                    available_bytes: None,
+                    working_set_limit_bytes: Some(device.recommended_max_working_set_size()),
+                }),
+            };
+            let fit = estimate_fit(&query, &hardware, &profiles);
+            if fit.status != FitStatus::Fits {
+                failures.push(format!(
+                    "worker {worker_index} job {job_index} not rated Fits: {:?}",
+                    fit.limitations
+                ));
+                break;
+            }
+            let seed = 1000 + worker_index * 5 + job_index;
+            let output = artifacts.join(format!("image-{worker_index}-{job_index}.ppm"));
+            let job_id = format!("rated-{worker_index}-{job_index}");
+            let phase = if job_index == 0 { "cold" } else { "resident" };
+            let attempt = serde_json::json!({"jobId": job_id, "phase":phase, "fitClass":"fits",
+                "event":"attempted", "seed":seed, "hardware":hardware, "query":query});
+            writeln!(records, "{attempt}").unwrap();
+            records.sync_all().unwrap();
+            attempts += 1;
+            let started = Instant::now();
+            let result = worker
+                .generate(&WorkerRequest {
+                    protocol_version: PROTOCOL_VERSION.to_owned(),
+                    request_id: job_index as u64 + 1,
+                    command: WorkerCommand::Generate {
+                        job_id: job_id.clone(),
+                        model_path: model.to_string_lossy().into_owned(),
+                        output_path: output.to_string_lossy().into_owned(),
+                        prompt: identity.prompt.clone(),
+                        width: query.width,
+                        height: query.height,
+                        steps: identity.steps,
+                        seed: seed.into(),
+                        offload_to_cpu: false,
+                    },
+                })
+                .and_then(|()| {
+                    let image = std::fs::read(&output).map_err(|error| error.to_string())?;
+                    if valid_reference_image(&image) {
+                        Ok(())
+                    } else {
+                        Err("invalid generated image".to_owned())
+                    }
+                });
+            let log = std::fs::read_to_string(&stderr).unwrap();
+            let samples: Vec<_> = log
+                .lines()
+                .filter_map(parse_process_footprint_sample)
+                .collect();
+            let valid = valid_footprint_series(&samples, job_index as usize + 1, previous_peak);
+            let outcome = match &result {
+                Err(error) if error.starts_with("out_of_memory:") => {
+                    ooms += 1;
+                    "out_of_memory"
+                }
+                Err(_) => "failed",
+                Ok(()) if !valid => "invalid_measurement",
+                Ok(()) => {
+                    completed += 1;
+                    "completed"
+                }
+            };
+            let terminal = serde_json::json!({"jobId":job_id, "phase":phase, "fitClass":"fits",
+                "event":outcome,"elapsedMs":started.elapsed().as_millis(),
+                "footprint":samples.last(), "error":result.as_ref().err()});
+            writeln!(records, "{terminal}").unwrap();
+            records.sync_all().unwrap();
+            println!("DMS010 rated worker={worker_index} job={job_index} phase={phase} outcome={outcome}");
+            if outcome != "completed" {
+                failures.push(format!("{job_id}: {result:?}, valid_footprint={valid}"));
+                break;
+            }
+            previous_peak = samples.last().unwrap().1;
+            maximum_peak = maximum_peak.max(previous_peak);
+        }
+    }
+    let unchanged = file_sha256(&model).unwrap() == identity.model_sha256
+        && file_sha256(&bridge).unwrap() == identity.bridge_sha256;
+    let summary = serde_json::json!({"attempts":attempts,"completed":completed,"ooms":ooms,
+        "otherFailures":failures,"maximumLifetimeFootprintBytes":maximum_peak,"inputsUnchanged":unchanged,
+        "observedGatePassed":attempts == 60 && completed == 60 && ooms * 100 < attempts * 2,
+        "scope":"exact workload, hardware and available-memory snapshots; observed rate, not statistical guarantee"});
+    std::fs::write(
+        artifacts.join("summary.json"),
+        serde_json::to_string_pretty(&summary).unwrap(),
+    )
+    .unwrap();
+    println!("DMS010 rated_summary={summary}");
+    assert!(unchanged, "inputs changed during evaluation");
+    assert_eq!(attempts, 60, "all sixty planned jobs must be attempted");
+    assert!(
+        failures.is_empty(),
+        "non-OOM failures also fail this native evaluation: {failures:?}"
+    );
+    assert_eq!(completed, 60);
+    assert!(
+        ooms * 100 < attempts * 2,
+        "observed OOM rate must be strictly below 2%"
+    );
+    assert!(
+        maximum_peak <= profile.standard.shared_budget_bytes.unwrap(),
+        "frozen budget exceeded"
+    );
+}
 
 #[test]
 #[ignore = "requires a locally built native bridge and licensed SD 1.5 model"]
@@ -26,6 +514,14 @@ fn generates_an_image_through_the_supervisor_and_native_worker() {
     let artifacts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp/dms024-native-smoke");
     std::fs::create_dir_all(&artifacts).expect("create repository-local test artifacts");
     let output = artifacts.join(format!("image-{}.ppm", std::process::id()));
+    let workload = dmstudio_resolver::WorkloadIdentity {
+        model_sha256: dmstudio_worker::supervisor::file_sha256(&model).unwrap(),
+        bridge_sha256: dmstudio_worker::supervisor::file_sha256(&bridge).unwrap(),
+        execution_policy: dmstudio_worker::supervisor::EXECUTION_POLICY.to_owned(),
+        backend: Backend::for_current_platform().unwrap().as_str().to_owned(),
+        steps: 20,
+        prompt: "a red paper kite in a blue sky".to_owned(),
+    };
     let supervisor = WorkerSupervisor::new(WorkerConfig {
         executable: PathBuf::from(env!("CARGO_BIN_EXE_dmstudio-inference-worker")),
         arguments: Vec::new(),
@@ -54,6 +550,7 @@ fn generates_an_image_through_the_supervisor_and_native_worker() {
                     quantization: None,
                     width: 512,
                     height: 512,
+                    workload: Some(workload),
                 },
                 offload_retry_profile: None,
             },

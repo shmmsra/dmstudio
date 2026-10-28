@@ -4,6 +4,7 @@ use crate::protocol::{
     PROTOCOL_VERSION,
 };
 use dmstudio_resolver::{FitQuery, ValidatedOffloadProfile};
+use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::fmt;
@@ -15,6 +16,22 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
+
+pub const EXECUTION_POLICY: &str = "sdcpp-worker-v1-batch1-defaults-batched-cfg-off-auto-fit";
+
+pub fn file_sha256(path: &std::path::Path) -> io::Result<String> {
+    let mut file = std::fs::File::open(path)?;
+    let mut digest = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let count = io::Read::read(&mut file, &mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        digest.update(&buffer[..count]);
+    }
+    Ok(format!("{:x}", digest.finalize()))
+}
 
 const STDERR_LIMIT_BYTES: usize = 32 * 1024;
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -95,6 +112,7 @@ struct Process {
     events: Receiver<io::Result<WorkerEvent>>,
     stderr: Arc<Mutex<VecDeque<u8>>>,
     next_request_id: u64,
+    workload: Option<dmstudio_resolver::WorkloadIdentity>,
 }
 
 impl Drop for Process {
@@ -155,6 +173,34 @@ impl WorkerSupervisor {
         if cancelled.load(Ordering::Relaxed) {
             return Err(WorkerError::Cancelled);
         }
+        if let Some(workload) = &request.fit_query.workload {
+            let bridge = self.inner.config.bridge_library.as_ref().ok_or_else(|| {
+                WorkerError::Configuration("workload identity requires a native bridge".to_owned())
+            })?;
+            if workload.backend != self.inner.config.backend.as_str()
+                || workload.execution_policy != EXECUTION_POLICY
+                || workload.steps != request.steps
+                || workload.prompt != request.prompt
+                || request.fit_query.width != request.width
+                || request.fit_query.height != request.height
+            {
+                return Err(WorkerError::Configuration(
+                    "measured workload settings do not match the generation request".to_owned(),
+                ));
+            }
+            let model_digest =
+                file_sha256(std::path::Path::new(&request.model_path)).map_err(|error| {
+                    WorkerError::Configuration(format!("cannot verify model identity: {error}"))
+                })?;
+            let bridge_digest = file_sha256(bridge).map_err(|error| {
+                WorkerError::Configuration(format!("cannot verify bridge identity: {error}"))
+            })?;
+            if model_digest != workload.model_sha256 || bridge_digest != workload.bridge_sha256 {
+                return Err(WorkerError::Configuration(
+                    "model or bridge digest does not match the measured workload".to_owned(),
+                ));
+            }
+        }
         if request
             .offload_retry_profile
             .as_ref()
@@ -204,14 +250,20 @@ impl WorkerSupervisor {
             .map_err(|_| WorkerError::Configuration("worker state lock was poisoned".into()))?;
 
         if state
-            .last_active
-            .is_some_and(|last_active| last_active.elapsed() >= self.inner.config.idle_ttl)
+            .process
+            .as_ref()
+            .is_some_and(|process| process.workload != request.fit_query.workload)
+            || state
+                .last_active
+                .is_some_and(|last_active| last_active.elapsed() >= self.inner.config.idle_ttl)
         {
             state.process = None;
         }
 
         if state.process.is_none() {
-            state.process = Some(spawn_process(&self.inner.config)?);
+            let mut process = spawn_process(&self.inner.config)?;
+            process.workload = request.fit_query.workload.clone();
+            state.process = Some(process);
         }
 
         let process = state.process.as_mut().expect("process was started");
@@ -398,6 +450,7 @@ fn spawn_process(config: &WorkerConfig) -> Result<Process, WorkerError> {
         events,
         stderr,
         next_request_id: 1,
+        workload: None,
     };
     match process.events.recv_timeout(config.startup_timeout) {
         Ok(Ok(event)) => {

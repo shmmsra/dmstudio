@@ -77,3 +77,44 @@ measured offload data, the result is `Unknown`.
 - Native measurements and the §13 OOM target must be recorded separately for
   each claimed hardware configuration before fit classifications or offload
   retry are enabled.
+
+## Initial activation review (2026-10-28)
+
+The cold/resident repeatability study completed 36 jobs on native macOS, but
+all remain `Unknown` and do not satisfy the rated-job gate. The current query
+cannot bind measurements to a checkpoint digest, runtime/backend revision, or
+complete generation settings. Before registering a production profile, refine
+that identity and the unified-memory budgeting policy; a process physical
+footprint is not independently measured GPU allocation. Do not interpret one
+checkpoint's results as evidence for all files matching its recipe. No
+production profile or offload advantage is approved by this study.
+
+## Exact-workload activation policy (owner-approved follow-up)
+
+Keep the classifier and hardware discovery generic. Store reviewed measurements
+as schema-versioned JSON data, not branches for a particular Mac. Bind
+profiles to checkpoint/bridge SHA-256, backend, versioned execution policy,
+prompt, steps, resolution, quantization, GPU identity, and system RAM capacity.
+An unbound or changed query abstains. The supervisor verifies actual files and
+settings before using measured identity and replaces a resident worker when
+that identity changes.
+
+Use an explicit shared-pool budget for unified memory rather than inventing
+separate GPU/system peaks from physical footprint. The approved initial rule
+is calibration maximum times 1.25 plus 1 GiB, rounded up to whole GiB: 7 GiB
+for this reference. Compare the entire budget with both current available
+system memory and Metal's working-set limit. This deliberately conservative
+comparison is not a measurement of GPU allocations.
+
+Freeze the candidate before a separate 60-job standard-mode evaluation.
+Retain every attempted rated job and its outcome, including failures; do not
+recycle the 36 earlier `Unknown` jobs. Report the observed OOM rate, not a
+statistical guarantee or a model-family claim. Keep CPU offload disabled for
+this profile because its measured process footprint was higher.
+
+The Models panel requests the backend's exact reference metadata and labels
+its budget and limitations. A native bridge mismatch or unavailable memory
+returns `Unknown`. It forecasts the named reference only; local import and
+generation readiness are not implied. A rebuilt bridge with a different
+digest needs new evidence, even on the same hardware. Native Windows
+verification remains a separate handoff.

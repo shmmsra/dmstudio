@@ -8,7 +8,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import App from "./App";
-import { getCapabilities, getCoreStatus } from "./core";
+import { getCapabilities, getCoreStatus, getHardwareFit } from "./core";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -34,6 +34,20 @@ const capabilities = {
 
 const hardwareFit = {
   apiVersion: "1.0",
+  reference: {
+    recipeId: "stable-diffusion-1-5",
+    quantization: null,
+    width: 512,
+    height: 512,
+    workload: {
+      modelSha256: "a".repeat(64),
+      bridgeSha256: "b".repeat(64),
+      executionPolicy: "test-policy",
+      backend: "metal",
+      steps: 20,
+      prompt: "a red paper kite in a blue sky",
+    },
+  },
   hardware: {
     apiVersion: "1.0",
     snapshot: {
@@ -99,12 +113,7 @@ describe("application shell", () => {
       expect(invokeMock).toHaveBeenCalledWith("get_core_status");
       expect(invokeMock).toHaveBeenCalledWith("get_capabilities");
       expect(invokeMock).toHaveBeenCalledWith("get_hardware_fit", {
-        query: {
-          recipeId: "stable-diffusion-1-5",
-          quantization: null,
-          width: 512,
-          height: 512,
-        },
+        query: null,
       });
     });
 
@@ -157,6 +166,7 @@ describe("application shell", () => {
             peakMemory: {
               gpuBytes: 1024 ** 3,
               systemBytes: 2 * 1024 ** 3,
+              sharedBudgetBytes: null,
             },
             evidence: ["Native M3 Max run series, five samples"],
             limitations: [],
@@ -186,6 +196,75 @@ describe("application shell", () => {
     expect(
       await screen.findByRole("heading", { name: "Settings" }),
     ).toBeInTheDocument();
+  });
+
+  it("labels the conservative shared budget separately from GPU measurements and exposes exact identity", async () => {
+    invokeMock.mockImplementation(async (command) =>
+      command === "get_hardware_fit"
+        ? {
+            ...hardwareFit,
+            fit: {
+              status: "fits",
+              peakMemory: {
+                gpuBytes: 0,
+                systemBytes: 0,
+                sharedBudgetBytes: 7 * 1024 ** 3,
+              },
+              evidence: [],
+              limitations: [
+                "Reference memory forecast only: no local model has been selected or verified by this panel.",
+              ],
+            },
+          }
+        : command === "get_core_status"
+          ? coreStatus
+          : capabilities,
+    );
+    render(<App />);
+    expect(
+      await screen.findByText(/Conservative shared-memory budget: 7.0 GiB/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Measured peak: GPU/)).not.toBeInTheDocument();
+    expect(screen.getByText(/not measured GPU allocation/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/no local model has been selected/),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Exact reference workload"));
+    expect(screen.getByText("a".repeat(64))).toBeInTheDocument();
+    expect(
+      screen.getByText(/a red paper kite in a blue sky/),
+    ).toBeInTheDocument();
+  });
+
+  it("rejects malformed workload identities and ambiguous shared-memory IPC budgets", async () => {
+    for (const response of [
+      {
+        ...hardwareFit,
+        fit: { ...hardwareFit.fit, status: "fits", peakMemory: null },
+      },
+      {
+        ...hardwareFit,
+        reference: {
+          ...hardwareFit.reference,
+          workload: {
+            ...hardwareFit.reference.workload,
+            modelSha256: "invalid",
+          },
+        },
+      },
+      {
+        ...hardwareFit,
+        fit: {
+          ...hardwareFit.fit,
+          peakMemory: { gpuBytes: 1, systemBytes: 1, sharedBudgetBytes: 7 },
+        },
+      },
+    ]) {
+      invokeMock.mockResolvedValueOnce(response);
+      await expect(getHardwareFit()).rejects.toMatchObject({
+        code: "CONTRACT_VERSION_UNSUPPORTED",
+      });
+    }
   });
 
   it("shows a recoverable error and retries when the core cannot be reached", async () => {

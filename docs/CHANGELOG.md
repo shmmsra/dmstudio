@@ -5,6 +5,70 @@
 > Update at the end of every session. Newest entries at the top.
 ---
 
+## 2026-10-28 — DMS-010 exact-workload shared-memory fit
+
+**What changed**: Added strict schema-v1 measured-profile JSON, checkpoint and
+bridge SHA-256 identities, backend/execution-policy/prompt/step binding, and
+exact system-capacity matching. The supervisor verifies actual files/settings
+and replaces resident workers when measured identity changes. The UI gets the
+reference from the core, displays full workload identity and a conservative
+shared-memory budget, and abstains when its native build cannot be verified.
+Added a separate 60-job rated native evaluation with frozen candidate,
+live pre-job classifications, durable attempts/outcomes, footprint/image
+checks, and provenance.
+
+**Why**: Recipe-wide measurements could incorrectly rate unrelated files;
+process physical footprint must not be presented as isolated GPU allocation.
+The 7 GiB budget is calibration maximum × 1.25 + 1 GiB rounded up, explicitly
+policy headroom. It is checked against one shared pool and the Metal limit.
+Hardware-specific evidence stays in data rather than device-specific branches.
+
+**Rejected/limits**: No recipe-family, arbitrary Mac, Windows, or statistical
+failure-rate guarantee; no fallback profile when CPU offload used more total
+footprint. The reference panel does not claim a local model is imported or
+generation-ready. Files must remain immutable during verification/execution.
+Real OOM exhaustion has not been deliberately forced.
+
+**Evidence**: Frozen candidate passed 60/60 new standard-mode `Fits` jobs over
+12 fresh workers (12 cold, 48 resident), zero reported OOMs or other failures.
+Maximum worker lifetime footprint was 5,143,007,648 bytes, below the unchanged
+7 GiB budget. Every persisted attempt has a completed result. The prior 36
+`Unknown` jobs do not enter this denominator. Evidence remains under ignored
+`tmp/dms010-rated-evaluation/1793205357-77277/`.
+
+**Owner verification**: Both final macOS desktop checks passed: measured
+bridge showed Fits, exact workload, and the labeled 7 GiB shared budget;
+missing bridge showed Unknown, a verification error, no budget, and
+unavailable-worker guidance. The scoped macOS baseline is complete.
+
+**Next**: Separate native Windows verification. DMS-010 remains open until
+the remaining matrix is verified.
+
+## 2026-10-28 — DMS-010 fresh-worker repeatability evidence
+
+**What changed**: Added a bounded native macOS evidence harness with separate
+calibration and verification series, three fresh workers per mode/series, and
+one cold plus two resident jobs per worker. It preserves model/bridge/worker
+hashes, source revision/patch, settings, per-worker logs, and a durable
+attempt/outcome CSV ledger. Added regression checks for complete nonuniform
+images and consistent lifetime-footprint samples.
+
+**Why**: One worker's cumulative maximum over five jobs did not demonstrate
+repeatability across model loads or preserve a usable job denominator.
+
+**Evidence**: All 36 attempted generations completed over 12 workers, with
+zero reported OOMs or other failures. Standard lifetime peaks ranged from
+4,791,570,608 to 5,263,413,832 bytes; CPU parameter offload ranged from
+6,678,566,312 to 6,689,887,704 bytes. No independent resident peak or GPU-only
+measurement is inferred. Native macOS bridge/desktop builds and the full
+project gate pass (62 Rust tests, eight UI tests).
+
+**Rejected / next**: All jobs remain `Unknown`; they cannot pass §13. Do not
+enable profiles until evidence can be bound to exact checkpoint/runtime/
+workload identity and mapped to a defensible unified-memory/GPU budget.
+Then freeze candidate requirements and evaluate separately. Owner evidence
+review passed; native Windows verification remains pending. DMS-010 stays open.
+
 ## 2026-10-28 — DMS-010 worker-attributed macOS memory sampling
 
 **What changed**: Added a macOS-only native bridge query using the SDK-declared

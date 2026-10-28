@@ -241,12 +241,40 @@ check, and profile-gated CPU-offload handling. A macOS-only sampler now records
 SD 1.5 generations per mode on the M3 Max: 5,182,771,736 bytes standard and
 6,687,020,456 bytes with CPU parameter offload. These are exploratory process
 high-water marks, not per-generation or GPU-only peaks, and do not establish
-safe requirements. The production profile registry remains empty. No §13
+safe requirements. At that initial checkpoint the profile registry remained empty. No §13
 OOM-rate claim, validated production offload profile, or Windows native
 verification is made. The owner confirmed the Models-panel Unknown/hardware
 display on the native M3 Max desktop. See the
 [research record](research/dms-010-hardware-fit.md) and
 [manual runbook](manual-testing.md#dms-010-hardware-fit-and-offload).
+
+**Repeatability checkpoint (2026-10-28)**: Completed 36/36 native macOS jobs
+in separate calibration and verification series over 12 fresh workers, with
+zero reported OOMs or other failures. Jobs are labeled `Unknown`; they do not
+count toward §13. Persisted provenance and attempt/outcome records are under
+`tmp/dms010-repeatability/1793202057-68844/`. Owner evidence review passed. Profile
+activation was blocked on binding evidence to the exact checkpoint,
+runtime/backend, and workload settings and defining an appropriate
+unified-memory/GPU requirement.
+
+**Exact-workload follow-up**: Generic code now matches checkpoint/native-build
+SHA-256, backend/policy, prompt, steps, dimensions, quantization, GPU identity,
+and total RAM against validated schema-v1 JSON data. Actual generation hashes
+files and rejects setting/identity mismatches; changing measured identity
+restarts the resident worker. The frozen standard budget is 7 GiB, calibration
+maximum × 1.25 + 1 GiB rounded up; this is policy headroom, not measured GPU
+allocation. CPU offload remains unregistered because it used more process
+footprint on this Mac. The UI discloses an exact-reference forecast, not an
+imported model's readiness; other devices/workloads/builds remain `Unknown`.
+The separate frozen-candidate evaluation passed 60/60 attempted `Fits` jobs
+(12 cold, 48 resident), zero reported OOMs/other failures, with maximum
+5,143,007,648-byte footprint below the unchanged 7 GiB budget. This is an
+observed rate, not a population guarantee; previous `Unknown` jobs are excluded.
+The owner supplied passing final macOS desktop output: measured bridge
+reported Fits with the 7 GiB shared budget and exact workload; missing bridge
+reported Unknown with a verification error, no budget, and unavailable-worker
+guidance. The scoped macOS baseline is complete. Windows native evidence
+remains pending; no global completion claim.
 
 ### Phase 3 — Curated image workflow
 

@@ -9,6 +9,7 @@ fn query() -> FitQuery {
         quantization: Some("f16".to_owned()),
         width: 512,
         height: 512,
+        workload: None,
     }
 }
 
@@ -45,13 +46,163 @@ fn profile() -> FitProfile {
         standard: MemoryRequirement {
             gpu_bytes: 8_000,
             system_bytes: 12_000,
+            shared_budget_bytes: None,
         },
         offload: Some(MemoryRequirement {
             gpu_bytes: 4_000,
             system_bytes: 20_000,
+            shared_budget_bytes: None,
         }),
         evidence: vec!["native run series".to_owned()],
+        workload: None,
+        system_total_bytes: None,
     }
+}
+
+#[test]
+fn loads_versioned_profiles_and_matches_only_the_exact_workload_and_capacity() {
+    let json = include_str!("../profiles/measured-v1.json");
+    let profiles = dmstudio_resolver::parse_measured_profiles(json).unwrap();
+    let profile = &profiles[0];
+    let mut query = FitQuery {
+        recipe_id: profile.recipe_id.clone(),
+        quantization: profile.quantization.clone(),
+        width: profile.width,
+        height: profile.height,
+        workload: profile.workload.clone(),
+    };
+    let mut host = hardware(
+        GpuMemoryKind::Unified,
+        &profile.hardware_key,
+        None,
+        Some(40 * 1024u64.pow(3)),
+        Some(24 * 1024u64.pow(3)),
+    );
+    host.system_total_bytes = profile.system_total_bytes;
+    let result = estimate_fit(&query, &host, &profiles);
+    assert_eq!(result.status, FitStatus::Fits);
+    assert_eq!(
+        result.peak_memory.unwrap().shared_budget_bytes,
+        Some(7 * 1024u64.pow(3))
+    );
+    assert!(result.validated_offload_profile().is_none());
+    for field in ["model", "bridge", "policy", "backend", "steps", "prompt"] {
+        let mut changed = query.clone();
+        let identity = changed.workload.as_mut().unwrap();
+        match field {
+            "model" => identity.model_sha256 = "0".repeat(64),
+            "bridge" => identity.bridge_sha256 = "0".repeat(64),
+            "policy" => identity.execution_policy.push_str("-different"),
+            "backend" => identity.backend = "cuda".to_owned(),
+            "steps" => identity.steps += 1,
+            "prompt" => identity.prompt.push_str(" changed"),
+            _ => unreachable!(),
+        }
+        assert_eq!(
+            estimate_fit(&changed, &host, &profiles).status,
+            FitStatus::Unknown,
+            "{field}"
+        );
+    }
+    query.workload = None;
+    assert_eq!(
+        estimate_fit(&query, &host, &profiles).status,
+        FitStatus::Unknown
+    );
+    host.system_total_bytes = Some(16 * 1024u64.pow(3));
+    query.workload = profile.workload.clone();
+    assert_eq!(
+        estimate_fit(&query, &host, &profiles).status,
+        FitStatus::Unknown
+    );
+}
+
+#[test]
+fn validates_profile_schema_identity_budgets_and_duplicate_entries() {
+    let json = include_str!("../profiles/measured-v1.json");
+    let original: serde_json::Value = serde_json::from_str(json).unwrap();
+    for path in [
+        "schema",
+        "identity",
+        "budget",
+        "digest",
+        "evidence",
+        "duplicate",
+        "unknown-field",
+        "mixed-budget",
+        "zero-steps",
+        "missing-capacity",
+        "blank-evidence",
+    ] {
+        let mut value = original.clone();
+        match path {
+            "schema" => value["schemaVersion"] = 2.into(),
+            "identity" => value["profiles"][0]["workload"] = serde_json::Value::Null,
+            "budget" => value["profiles"][0]["standard"]["sharedBudgetBytes"] = 0.into(),
+            "digest" => value["profiles"][0]["workload"]["modelSha256"] = "invalid".into(),
+            "evidence" => value["profiles"][0]["evidence"] = serde_json::json!([]),
+            "unknown-field" => value["profiles"][0]["unknown"] = true.into(),
+            "mixed-budget" => value["profiles"][0]["standard"]["gpuBytes"] = 1.into(),
+            "zero-steps" => value["profiles"][0]["workload"]["steps"] = 0.into(),
+            "missing-capacity" => {
+                value["profiles"][0]["systemTotalBytes"] = serde_json::Value::Null
+            }
+            "blank-evidence" => value["profiles"][0]["evidence"] = serde_json::json!([" "]),
+            "duplicate" => {
+                let duplicate = value["profiles"][0].clone();
+                value["profiles"].as_array_mut().unwrap().push(duplicate);
+            }
+            _ => unreachable!(),
+        }
+        assert!(
+            dmstudio_resolver::parse_measured_profiles(&value.to_string()).is_err(),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn shared_budget_checks_one_pool_and_abstains_without_a_validated_offload() {
+    let profiles =
+        dmstudio_resolver::parse_measured_profiles(include_str!("../profiles/measured-v1.json"))
+            .unwrap();
+    let profile = &profiles[0];
+    let query = FitQuery {
+        recipe_id: profile.recipe_id.clone(),
+        quantization: profile.quantization.clone(),
+        width: profile.width,
+        height: profile.height,
+        workload: profile.workload.clone(),
+    };
+    let budget = profile.standard.shared_budget_bytes.unwrap();
+    let mut host = hardware(
+        GpuMemoryKind::Unified,
+        &profile.hardware_key,
+        None,
+        Some(budget),
+        Some(budget),
+    );
+    host.system_total_bytes = profile.system_total_bytes;
+    assert_eq!(
+        estimate_fit(&query, &host, &profiles).status,
+        FitStatus::Fits
+    );
+    host.system_available_bytes = Some(budget - 1);
+    assert_eq!(
+        estimate_fit(&query, &host, &profiles).status,
+        FitStatus::Unknown
+    );
+    host.system_available_bytes = Some(budget);
+    host.gpu.as_mut().unwrap().working_set_limit_bytes = Some(budget - 1);
+    assert_eq!(
+        estimate_fit(&query, &host, &profiles).status,
+        FitStatus::Unknown
+    );
+    host.gpu.as_mut().unwrap().working_set_limit_bytes = None;
+    assert_eq!(
+        estimate_fit(&query, &host, &profiles).status,
+        FitStatus::Unknown
+    );
 }
 
 #[test]

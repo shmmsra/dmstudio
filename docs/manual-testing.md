@@ -230,9 +230,11 @@ without a worker/protocol failure. On macOS, the log must contain five
 physical-footprint byte values, plus a per-mode worker lifetime maximum. The
 global available-memory deltas remain separate and explicitly labeled.
 In the desktop Models panel, inspect the SD 1.5 512x512 reference check and
-GPU/system-memory fields. The current unregistered profile set must show
-`Unknown`, no measured peak, and an explanation that no exact measured profile
-exists. On Apple Silicon, GPU memory must be described as unified/shared and
+GPU/system-memory fields. This initial sampling run is exploratory; use the
+exact-workload activation check below for current reference expectations.
+Unmatched hardware/workloads must still show `Unknown`, no memory requirement,
+and the no-exact-profile explanation.
+On Apple Silicon, GPU memory must be described as unified/shared and
 must not be labeled VRAM; current system-wide availability and the Metal
 working-set limit should be visible. Hardware warnings must remain visible
 when any required reading is missing.
@@ -241,7 +243,7 @@ when any required reading is missing.
 worker emits five valid footprint samples per mode and the lifetime peak is
 monotonic and at least as large as current footprint; the app starts, displays
 the detected hardware without conflating unified memory and discrete VRAM, and
-abstains as `Unknown` for the unmeasured configuration.
+abstains as `Unknown` for unmeasured configurations.
 Do not register a production fit profile or claim the §13 OOM threshold from
 these system-wide samples.
 
@@ -268,6 +270,150 @@ The owner confirmed the native Models-panel check on 2026-10-28: fit was
 memory, and the working-set/system-memory snapshot and system-wide-use warning
 were visible. Controlled attributable measurements, the §13 OOM target, and
 Windows native verification remain pending.
+
+### DMS-010 cold-worker and resident repeatability
+
+**Test command(s)** (native macOS, from the repository root):
+```bash
+set -o pipefail
+DMS_SD_BRIDGE="$PWD/tmp/dms024-build-mac/bin/libdmstudio-sdcpp-bridge.dylib" \
+  DMS_SD_MODEL="$PWD/tmp/dms021-sd15.safetensors" \
+  cargo test -p dmstudio-inference-worker --test native_smoke \
+    records_repeatable_cold_and_resident_memory_evidence --locked \
+    -- --ignored --nocapture 2>&1 | tee tmp/dms010-repeatability-run.log
+```
+
+**Setup**: Use the rebuilt Metal bridge and licensed SD 1.5 model above.
+Budget approximately 12 minutes for 36 generations on the baseline Mac.
+Avoid running other generation workloads concurrently. Each run creates a
+separate timestamp/PID evidence directory under ignored
+`tmp/dms010-repeatability/`; existing evidence is preserved.
+
+**What to observe**: The `DMS010 evidence=...` line identifies the new directory.
+Inspect `provenance.txt`, `source.patch`, `jobs.csv`, `failures.txt`, worker stderr
+logs, and PPM images. There are two series (`calibration`, `verification`), two
+modes, three fresh workers per series/mode, and three jobs per worker. The
+first is labeled `cold`; the other two are `resident`. Current footprint and
+cumulative lifetime maximum use bytes; resident rows do not claim independent
+per-generation peaks. Jobs are labeled `unknown`, not a production fit class.
+
+**Pass criteria**: The ignored test passes; all 36 attempts have matching
+`completed` rows and valid nonuniform images; `failures.txt` is empty.
+Each series/mode has nine attempts and nine terminal results (three cold and
+six resident). Do not count both attempt and result rows as separate jobs.
+Within each worker, lifetime maximum never decreases or falls below current
+footprint. The model/bridge/worker hashes and exact settings are recorded.
+Review the retained agent-run evidence at
+`tmp/dms010-repeatability/1793202057-68844/` if confirming the existing run
+instead of rerunning it.
+
+**Fail indicators**: A startup error, timeout, protocol mismatch, OOM, missing
+or malformed memory sample, uniform/truncated image, unmatched attempt row,
+or failed test. Preserve failures and unmatched attempts; do not remove them
+from denominators. A passing repeatability test does not pass §13: there are
+no eligible jobs in this repeatability study. Use the separate frozen-profile
+evaluation below, not these `Unknown` jobs, for §13.
+
+**Verification state (2026-10-28)**: The agent's native run completed 36/36
+jobs across 12 workers with zero reported OOMs or other failures. The owner
+confirmed this evidence review passed. At that checkpoint no UI behavior
+changed and `Unknown` was the expected result. The subsequent exact-workload
+check below supersedes that UI expectation. Native Windows verification remains
+pending.
+
+### DMS-010 frozen exact-workload evaluation and desktop check
+
+**Test command(s)** (native macOS, repository root):
+```bash
+set -o pipefail
+DMS_SD_BRIDGE="$PWD/tmp/dms024-build-mac/bin/libdmstudio-sdcpp-bridge.dylib" \
+  DMS_SD_MODEL="$PWD/tmp/dms021-sd15.safetensors" \
+  cargo test -p dmstudio-inference-worker --test native_smoke \
+    evaluates_frozen_fit_profile_on_sixty_native_jobs --locked \
+    -- --ignored --nocapture 2>&1 | tee tmp/dms010-rated-evaluation-run.log
+DMS_SD_BRIDGE="$PWD/tmp/dms024-build-mac/bin/libdmstudio-sdcpp-bridge.dylib" \
+  npm run tauri dev
+```
+
+After inspecting and closing that app, check an unavailable native bridge:
+```bash
+DMS_SD_BRIDGE="$PWD/tmp/dms010-absent.dylib" npm run tauri dev
+```
+
+**Setup**: The candidate profile must be frozen before evaluation. Use the
+licensed checkpoint and native bridge with exactly the SHA-256 digests in
+`crates/dmstudio-resolver/profiles/measured-v1.json`. Do not modify these files
+while running. The initial baseline is the disclosed M3 Max/48 GiB host, not
+every Mac. Allow approximately 20 minutes for 12 fresh workers × five
+generations (one cold, four resident). Seeds 1000–1059, 512x512, 20 steps,
+batch one, standard mode, and the exact reference prompt are fixed before
+evaluation. No OOM is deliberately forced.
+
+**What to observe**: `DMS010 rated_evidence=...` names a new ignored directory
+with frozen candidate JSON, source patch, provenance, all images, per-worker
+stderr logs, `jobs.jsonl`, and `summary.json`. Every attempted record contains
+the pre-job `fits` decision, exact query, seed, and live hardware snapshot.
+Every attempt has exactly one terminal result. Worker startup failures and
+unrated planned jobs fail the evaluation; they are not silently included as
+successful rated jobs. Raw provenance may contain identifying device details
+and must not be committed or shared.
+
+On the matching native build/host, Models shows the reference recipe and
+resolution, **Fit: Fits** when current capacity is sufficient, and
+**Conservative shared-memory budget: 7.0 GiB**, explicitly not measured GPU
+allocation. Expand **Exact reference workload** to inspect checkpoint/bridge
+digests, Metal, 20 steps, batch one, execution policy, and the exact prompt.
+The panel explicitly says no local model is selected/verified here; this is
+not generation readiness or a family-wide fit guarantee. The hardware fields
+remain unified/shared, not VRAM, and show current system availability and
+Metal's working-set limit.
+
+With the missing bridge, **Fit: Unknown** and an explicit verification reason
+must appear; the shared budget must not be displayed as a validated fit.
+Other hardware, capacities, checkpoint/build identities, or settings abstain.
+Low available memory also produces `Unknown` because no offload fallback is
+validated for this profile. Do not force low-memory/OOM conditions for this UI
+check.
+
+**Pass criteria**: All 60 planned attempts have pre-job `fits` and completed,
+valid nonuniform images; there are 12 cold and 48 resident jobs, zero missing
+outcomes, and no other failures. `summary.json` reports `attempts: 60`,
+`completed: 60`, `ooms: 0`, `inputsUnchanged: true`,
+`observedGatePassed: true`, and a maximum lifetime footprint below the frozen
+7 GiB budget. Current and lifetime footprint series are valid and monotonic.
+This is an observed 0/60 OOM rate, not a population-confidence guarantee.
+Desktop states and identity/limitations match the descriptions above.
+
+**Fail indicators**: A digest mismatch is ignored; the default UI claims an
+arbitrary imported SD 1.5 file fits; a shared budget is mislabeled GPU peak;
+missing/changed bridge still rates Fits; partial ledger jobs are counted as
+successes; a timeout, invalid image/sample, OOM, worker error, or non-Fits
+planned job occurs. Preserve the entire failed run. Do not tune the budget on
+evaluation results and reuse that same run as a new evaluation.
+
+**Windows handoff**: On the native Windows device, run `make check`, the
+DMS-024 native CUDA supervisor smoke, `nvidia-smi` reporting, and Models-panel
+inspection using that device's bridge. Expect discrete VRAM distinct from
+system RAM and `Unknown` until a separately measured CUDA profile is frozen
+and evaluated. macOS footprint measurements and the 60-job denominator do not
+transfer. Real OOM recovery remains unit-tested with a fake worker, not a claim
+that hardware exhaustion was safely forced on either native device.
+
+**Verification state (2026-10-28)**: The agent's separate rated run passed
+60/60 attempts (12 cold, 48 resident), zero reported OOMs/other failures.
+Maximum worker lifetime footprint was 5,143,007,648 bytes, below the unchanged
+7 GiB budget; all model/bridge digests and attempt/outcome pairs were verified.
+To review existing evidence rather than rerun the 25-minute evaluation, inspect
+`tmp/dms010-rated-evaluation/1793205357-77277/summary.json`,
+`jobs.jsonl`, `frozen-profile.json`, stderr logs, and images, together with
+`tmp/dms010-rated-evaluation-run.log`. The full project gate and native bridge/
+Tauri debug builds passed. The owner supplied passing output for both final
+macOS desktop checks: measured bridge showed Fits, exact workload, the labeled
+7 GiB shared budget, and reference-only limitations; missing bridge showed
+Unknown, an explicit verification error, no budget, and generation-unavailable
+guidance. Unified-memory labeling and hardware readings remained visible in
+both cases. The scoped macOS baseline is complete; native Windows verification
+remains pending.
 
 ## Product check gate
 

@@ -664,6 +664,8 @@ dependencies = [
  "dmstudio-resolver",
  "dmstudio-worker",
  "libloading 0.8.9",
+ "metal",
+ "serde_json",
  "sysinfo",
 ]
 
@@ -684,6 +686,7 @@ dependencies = [
  "dmstudio-resolver",
  "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

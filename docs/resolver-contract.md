@@ -137,11 +137,14 @@ with evidence and reasons. Missing runtime or recipe evidence produces
 
 ### `estimate_fit`
 
-Input is an exact query (recipe, quantization, width, and height), a
+Input is an exact query (recipe, quantization, width, height, and workload), a
 hardware-memory snapshot, and measured profiles keyed to the exact hardware.
-Profiles are not extrapolated across devices, quantizations, or resolutions.
+Workload binds checkpoint SHA-256, native bridge SHA-256, backend, execution
+policy, exact prompt, and step count. Registered profiles additionally match
+total system-memory capacity. Profiles are not extrapolated across devices,
+checkpoints, runtime builds, settings, quantizations, or resolutions.
 The output is `fits`, `fits_with_offload`, `wont_fit`, or `unknown`, with the
-measured peak-memory estimate, evidence, and limitations. A missing profile or
+memory requirement, evidence, and limitations. A missing profile or
 required memory reading returns `unknown`. Unified memory is represented as a
 shared pool and is constrained by both currently available system memory and
 the GPU working-set limit; discrete VRAM remains separate from system RAM.
@@ -153,8 +156,42 @@ mode does not fit and no exact measured offload profile exists, return
 exact measured offload profile fits the current snapshot and carries evidence.
 When standard mode is known not to fit, the token directs the supervisor to
 start in offload mode; otherwise it permits one explicit-OOM retry. The desktop
-core's registered profile set remains empty until DMS-010's native measurements
-have been reviewed.
+core loads `crates/dmstudio-resolver/profiles/measured-v1.json` through the
+schema-v1 validator. Invalid identities, ambiguous budgets, empty evidence,
+unknown schema/fields, and duplicate keys are errors, never silently skipped.
+
+`peakMemory` is retained as the response field for compatibility, but a
+`sharedBudgetBytes` value means a **conservative shared-pool budget**, not a
+measured GPU peak. In that case `gpuBytes` and `systemBytes` are zero sentinels,
+not independent allocations; the UI must display only the shared budget.
+The mutually exclusive discrete representation uses positive GPU/system
+requirements and `sharedBudgetBytes: null`. A shared budget is checked once
+against system availability and independently against Metal's recommended
+working-set limit; these capacities are not added together.
+
+The initial standard-mode budget is calibration maximum physical footprint
+plus 25% and 1 GiB, rounded up to whole GiB. Headroom is a disclosed policy,
+not an attribution of process footprint to Metal allocations. No measured
+offload advantage exists on this unified-memory baseline, so no production
+offload token is issued. Missing workload identity safely abstains.
+
+The supervisor hashes actual checkpoint and bridge files before accepting a
+workload-bound generation and verifies backend, execution policy, prompt,
+steps, and dimensions. A changed identity discards the resident worker before
+loading the new workload. Files must remain immutable during verification and
+execution; this is not protection against concurrent adversarial file mutation.
+The execution-policy version must change when Rust request/default semantics
+change; native build/default changes invalidate the bridge digest.
+
+`get_hardware_fit` accepts an optional query. An omitted/null query selects the
+registry reference and returns it as `reference`; the frontend does not
+hardcode a device, workload, or threshold. The desktop checks its configured
+bridge digest/policy/backend before rating that reference. It does **not**
+inspect or claim to have imported a local model. The panel explicitly presents
+a hypothetical exact-checkpoint memory forecast, not generation readiness.
+Missing or mismatched native builds produce `Unknown` with visible reasons.
+Other hosts and workloads remain `Unknown`. `Unknown` jobs never count toward
+the §13 rated-job denominator.
 
 ## Prototype boundary and current limitations
 
