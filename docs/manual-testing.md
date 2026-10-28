@@ -412,8 +412,71 @@ macOS desktop checks: measured bridge showed Fits, exact workload, the labeled
 7 GiB shared budget, and reference-only limitations; missing bridge showed
 Unknown, an explicit verification error, no budget, and generation-unavailable
 guidance. Unified-memory labeling and hardware readings remained visible in
-both cases. The scoped macOS baseline is complete; native Windows verification
-remains pending.
+both cases. The scoped macOS baseline is complete. Native Windows agent
+validation passed as recorded below; Windows owner review remains pending.
+
+### DMS-010 native Windows handoff
+
+**Test command(s)** (PowerShell, repository root):
+```powershell
+make check
+& $env:ComSpec /d /c 'call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" >nul && cmake --build tmp\dms024-build-windows-cuda --target dmstudio-sdcpp-bridge --parallel 4'
+if ($LASTEXITCODE -ne 0) { throw "CUDA bridge build failed" }
+$env:DMS_SD_BRIDGE = (Resolve-Path tmp\dms024-build-windows-cuda\bin\dmstudio-sdcpp-bridge.dll).Path
+$env:DMS_SD_MODEL = (Resolve-Path tmp\dms021-sd15.safetensors).Path
+nvidia-smi --query-gpu=name,memory.total,memory.used,memory.free,driver_version --format=csv
+cargo test -p dmstudio-inference-worker --test native_smoke generates_an_image_through_the_supervisor_and_native_worker --locked -- --ignored --nocapture
+npm run tauri build -- --debug --no-bundle
+& .\target\debug\dmstudio.exe
+```
+
+After inspecting and closing that app, check an absent bridge:
+```powershell
+$env:DMS_SD_BRIDGE = Join-Path (Get-Location) 'tmp\dms010-absent.dll'
+if (Test-Path $env:DMS_SD_BRIDGE) { throw "Negative-control bridge must not exist" }
+& .\target\debug\dmstudio.exe
+```
+
+**Setup**: Use the native Windows RTX A1000 device, existing pinned runtime
+checkout, licensed SD 1.5 checkpoint, and previously configured CUDA build under
+`tmp\dms024-build-windows-cuda`. Adjust the Visual Studio installation path
+for another installed edition. Keep all logs/images under ignored `tmp\`.
+Do not run the macOS-only measurement or 60-job evaluation on Windows and do
+not force an OOM.
+
+**What to observe**: Models identifies NVIDIA RTX A1000 Laptop GPU and
+**Discrete VRAM**, available GPU memory separately from system-used/available/
+total RAM, and an unavailable Metal working-set limit. Fit is **Unknown** with
+no measured peak/shared budget: the exact reference is Metal, not a validated
+CUDA profile. With the bridge absent, also expect an explicit bridge
+verification error and generation-unavailable recovery guidance. Navigate
+Models/Generate/Settings and confirm the content changes.
+
+**Pass criteria**: All checks/builds and the enabled native smoke exit 0.
+The smoke validates progress and a complete nonuniform 512x512 PPM. Both native
+app states show the correct memory distinction and safe abstention; missing
+bridge guidance is actionable. A passing unrated smoke does not establish a
+Windows §13 denominator or CUDA fit/offload profile.
+
+**Fail indicators**: A Windows configuration inherits the Mac's Fits/7 GiB
+budget, discrete VRAM is labeled unified memory, absent readings become numeric
+estimates, bridge verification failures are hidden, native generation fails,
+or navigation does not update after rendering.
+
+**Verification state (2026-10-28)**: Agent validation passed the full gate
+(67 Rust tests, ten UI tests; one native test ignored by default on Windows),
+CUDA rebuild, native desktop build, enabled supervisor smoke, and real native
+WebView text/IPC assertions for both bridge states plus navigation. The smoke
+took 177.30 seconds including identity verification, not isolated inference
+timing. Evidence, hardware JSON, and screenshots are retained under
+`tmp/dms010-windows-validation/20261028-224749/`; generated image:
+`tmp/dms024-native-smoke/image-34600.ppm`. Installed Node was 24.18.0 rather
+than pinned 24.16.0; the pin is unchanged. Windows owner review remains pending.
+The evidence directory also contains a copy of the PPM and a PNG preview.
+This tests cumulative HEAD `1e9313e`, not every historical commit separately.
+It includes foundation fit/offload fake-worker regressions, but only one
+standard-mode native CUDA generation; native CUDA CPU-offload trials were
+not run. The later sampler, 36-job study, and 60-job evaluation are macOS-only.
 
 ## Product check gate
 

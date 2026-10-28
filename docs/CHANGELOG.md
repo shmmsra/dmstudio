@@ -5,6 +5,30 @@
 > Update at the end of every session. Newest entries at the top.
 ---
 
+## 2026-10-28 — DMS-010 native Windows validation
+
+**What changed**: Recorded passing native Windows `make check` (67 Rust tests,
+ten UI tests), CUDA bridge rebuild, native debug/no-bundle desktop build, and
+the separately enabled SD 1.5 supervisor smoke. Actual WebView text and native
+IPC checks passed for configured and missing bridges; navigation passed.
+Added Windows PowerShell validation commands to the runbook. No product code
+or measured-profile data changed.
+
+**Why**: The macOS evidence cannot validate Windows hardware reporting or
+CUDA execution. The RTX A1000 correctly reports 4 GiB discrete VRAM separately
+from system RAM and abstains as `Unknown` without displaying a memory budget.
+The missing bridge produces an explicit verification error and generation
+recovery guidance.
+
+**Evidence/limits**: Logs, hardware JSON, and screenshots are retained under
+`tmp/dms010-windows-validation/20261028-224749/`; generated image:
+`tmp/dms024-native-smoke/image-34600.ppm`. Smoke-test wall time was 177.30
+seconds including identity checks, not an inference benchmark. Node 24.18.0
+differs from pinned 24.16.0; the pin remains unchanged. No CUDA memory profile,
+offload benefit, Windows rated-job denominator, or real OOM recovery is claimed.
+
+**Next**: Owner review of Windows evidence; DMS-010 remains in progress.
+
 ## 2026-10-28 — DMS-010 exact-workload shared-memory fit
 
 **What changed**: Added strict schema-v1 measured-profile JSON, checkpoint and

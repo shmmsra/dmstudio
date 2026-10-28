@@ -273,8 +273,23 @@ observed rate, not a population guarantee; previous `Unknown` jobs are excluded.
 The owner supplied passing final macOS desktop output: measured bridge
 reported Fits with the 7 GiB shared budget and exact workload; missing bridge
 reported Unknown with a verification error, no budget, and unavailable-worker
-guidance. The scoped macOS baseline is complete. Windows native evidence
-remains pending; no global completion claim.
+guidance. The scoped macOS baseline is complete.
+
+**Windows validation (2026-10-28)**: Agent-run native validation passed on the
+RTX A1000 Laptop GPU: full `make check` (67 product Rust tests, ten UI tests;
+one native test ignored by default on Windows), rebuilt CUDA bridge, native
+debug/no-bundle desktop build, and the separately enabled SD 1.5 512x512,
+20-step supervisor smoke with progress and a complete nonuniform image.
+The smoke test took 177.30 seconds including identity verification; this is
+not an inference benchmark. Actual native Models-panel text and IPC responses
+confirmed 4 GiB discrete VRAM, separate system RAM, `Unknown`, and no memory
+requirement. The missing-bridge control showed the verification error and
+generation-unavailable guidance without a budget; navigation also passed.
+Evidence and screenshots remain under
+`tmp/dms010-windows-validation/20261028-224749/`. Node was 24.18.0 rather than
+pinned 24.16.0; the pin is unchanged. No CUDA fit/offload profile or Windows
+§13 denominator is claimed. Owner review remains pending; no global completion
+claim.
 
 ### Phase 3 — Curated image workflow
 

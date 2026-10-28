@@ -94,8 +94,14 @@ guarantee; the prior 36 `Unknown` jobs are excluded. No offload entry is enabled
 The owner supplied passing output for both final native desktop checks:
 the measured bridge showed Fits and the labeled 7 GiB shared budget; the
 missing bridge showed Unknown, an explicit verification error, no budget, and
-generation-unavailable guidance. The scoped macOS baseline is complete;
-native Windows verification remains pending, so the ticket is not globally complete. See
+generation-unavailable guidance. The scoped macOS baseline is complete.
+Native Windows agent validation also passed: `make check` (67 Rust and ten
+UI tests), rebuilt CUDA bridge/native desktop, SD 1.5 supervisor generation,
+and actual Models-panel/IPC checks with configured and missing bridges.
+The RTX A1000 reports 4 GiB discrete VRAM separately from system RAM and
+correctly remains `Unknown`, with no budget or CUDA profile. Evidence is under
+`tmp/dms010-windows-validation/20261028-224749/`. Windows owner review remains
+pending; the ticket is not globally complete. See
 [`research/dms-010-hardware-fit.md`](../research/dms-010-hardware-fit.md).
 
 **DMS-008 complete (2026-10-27; `52e23e6`)**: A versioned Tauri

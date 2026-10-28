@@ -1,6 +1,6 @@
 # DMS-010 Hardware-Fit Evidence
 
-**Status:** Scoped macOS baseline complete; owner desktop review passed; Windows pending
+**Status:** Scoped macOS baseline complete; Windows agent validation passed, owner review pending
 
 **Date:** 2026-10-28
 
@@ -236,13 +236,70 @@ budget, and generation-unavailable guidance. Both retained unified-memory
 labels and current hardware readings. The scoped macOS baseline is complete;
 Windows native verification remains pending separately.
 
+## Native Windows handoff validation (2026-10-28)
+
+Agent validation ran directly on Windows with NVIDIA RTX A1000 Laptop GPU,
+4,294,967,296 bytes discrete VRAM, driver 610.60, and
+68,374,552,576 bytes OS-reported system RAM. `nvidia-smi` reported 3,965 MiB
+free before the native test; this snapshot is not a measured inference peak.
+Rust was pinned 1.93.1; installed Node was 24.18.0 rather than pinned 24.16.0.
+No pins, lockfiles, product code, or profile data were changed.
+
+- Full `make check` passed: 67 product Rust tests and ten UI tests, plus all
+  formatting, lint, type, and build checks. The Windows build has one ignored
+  native test; the three macOS-only measurement/evaluation tests do not run.
+- Rebuilt the current CUDA bridge with the existing MSVC/CMake configuration
+  and built the native Tauri debug/no-bundle desktop successfully.
+- Separately enabled the native supervisor smoke: SD 1.5, 512x512, 20 steps,
+  exact reference prompt, seed 42. Checkpoint hash matched the macOS reference;
+  actual CUDA bridge SHA-256 was
+  `07d897e76d1886147529f8d743431c6e6880e7b584cdcb9dd104c8a1e4aa63bb`.
+  The test passed with progress and a complete nonuniform image at
+  `tmp/dms024-native-smoke/image-34600.ppm`. Test wall time was 177.30 seconds,
+  including identity checks; this is not isolated generation timing.
+- Inspected the real native WebView's rendered text and called the actual
+  `get_hardware_fit` IPC handler through local-only WebView debugging.
+  Configured bridge: core available, NVIDIA model, discrete VRAM, separate
+  system-used/available/total RAM, `Unknown`, no peak/budget, and no hardware
+  warnings. The displayed Metal reference explicitly does not match the
+  configured CUDA build; no Mac budget is reused.
+- Missing-bridge control: `Unknown`, explicit file-verification error, no
+  peak/budget, and generation-unavailable recovery guidance. Models/Generate/
+  Settings navigation passed after waiting for React rendering. Test app and
+  its local debug endpoint were stopped afterward.
+
+Evidence: `tmp/dms010-windows-validation/20261028-224749/` contains full gate,
+smoke/build logs, before/after GPU snapshots, hashes, native hardware JSON,
+rendered text, and screenshots. The generated `image-34600.ppm` is also copied
+there with a lossless `image-34600.png` preview; the original remains in
+`tmp/dms024-native-smoke/`. Raw local evidence must be reviewed before
+sharing. Windows owner review is still pending. No CUDA profile is registered;
+the smoke remains unrated and contributes nothing to the Windows §13
+denominator. No real OOM or low-memory exhaustion was forced.
+
+### Commit coverage and unrun native checks
+
+This Windows run tested cumulative HEAD `1e9313e`, not separate checkouts of
+each historical commit. The foundation fit/offload and fake-worker recovery
+regressions from `5aa75ba` are retained in the passing current suite.
+`158be8e` made the standard/offload memory sampler macOS-only; its footprint
+parser is tested on Windows, but its five-standard/five-offload native trial
+was not run here. The subsequent platform-import fixes (`3b2eeb2`, `2b2e8a7`)
+are included in the Windows build; this does not verify their Linux behavior.
+The exact-workload regression tests from `1e9313e` passed, but its native
+36-job repeatability and 60-job Metal evaluation are macOS-only and were not
+rerun on Windows. The Windows native generation evidence is one standard-mode
+supervisor smoke, not a native CUDA CPU-offload/repeatability study.
+
 ## Remaining limitations
 
 The earlier exploratory runs alone do not authorize a profile. They measure macOS
 worker process footprint, not isolated GPU memory or individual resident
 generation peaks, and were collected on only one device. The native OOM
 classifier and recovery path have not been exercised with a real OOM.
-No Windows native DMS-010 evidence exists. Real native OOM exhaustion has not
+Windows native reporting, abstention, and CUDA smoke evidence is recorded
+above, but no measured CUDA fit/offload profile or rated Windows evaluation
+exists. Real native OOM exhaustion has not
 been forced; retry/recovery is covered with isolated fake-worker tests.
 Future profile registration still requires reviewed evidence for the exact
 hardware/workload; §13 denominators remain separate per hardware and fit class.
