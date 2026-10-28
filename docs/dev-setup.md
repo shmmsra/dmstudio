@@ -116,6 +116,17 @@ and do not provide sanitizer coverage. No extra LLVM, nightly, `rust-src`, or
 `cargo-fuzz` installation is needed. See the DMS-009 section in
 [`manual-testing.md`](manual-testing.md) for the commands and limitations.
 
+The DMS-010 Windows measurement integration tests use the stable, locked
+`windows-sys` 0.61 bindings as a Windows-only dev dependency for PDH and
+process-memory APIs. Cargo resolves it normally; no new runtime DLL or
+separate SDK installation is introduced. Ordinary tests do not require a
+GPU. The two ignored native telemetry/study checks require Windows WDDM's
+`GPU Process Memory` performance-counter set. The 36-generation study also
+requires the existing native CUDA bridge, NVIDIA reporting, and licensed
+checkpoint; see the [Windows measurement runbook](manual-testing.md#dms-010-windows-cuda-memory-study).
+Unavailable/invalid counters fail the native study rather than becoming
+zero-valued measured requirements.
+
 The native-worker spike remains excluded from the product Cargo workspace and
 has its own lockfile and [build/test commands](../spikes/native-worker/README.md).
 The product worker's local native bridge also requires the pinned source checkout

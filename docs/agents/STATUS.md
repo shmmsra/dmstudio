@@ -23,9 +23,12 @@
 *Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked.*
 
 **Current test counts**: 11 tests for the disposable DMS-021 spike, ten
-product UI tests, and 67 product Rust tests (eight Tauri-core, 38 resolver, and
+product UI tests, and 67 product Rust tests on macOS (eight Tauri-core, 38 resolver, and
 21 worker protocol/supervisor/native-sampler tests), plus four ignored native
-integration tests. The DMS-010 macOS sampler now records the worker's
+integration tests on macOS. Windows additionally has three passing
+measurement-harness regressions (70 product Rust tests total on Windows)
+and three ignored native checks (supervisor smoke, WDDM counter check, and
+36-job CUDA study). The DMS-010 macOS sampler now records the worker's
 `rusage_info_v4` physical-footprint lifetime maximum; measurements remain
 historical exploratory data. Exact-workload activation now uses separately
 frozen shared-budget data and a new 60-job native evaluation. DMS-008
@@ -76,8 +79,8 @@ passed five standard and five offload generations; worker lifetime maximum
 footprints were 5,182,771,736 and 6,687,020,456 bytes respectively. These
 single-worker, five-trial high-water marks are exploratory, not per-run or
 GPU-only requirements. System-wide memory samples are context only. Production
-profile registration and the §13 OOM-rate gate were initially pending; Windows
-verification remains pending. The owner confirmed the initial Models-panel hardware and Unknown
+profile registration and the §13 OOM-rate gate were initially pending, as was
+Windows verification at that checkpoint. The owner confirmed the initial Models-panel hardware and Unknown
 state. The new repeatability harness completed 36/36 native macOS jobs over
 12 fresh workers in separate calibration/verification series, with zero
 reported OOMs. Every job remains `Unknown`, so §13 is not evaluated. Profile
@@ -103,6 +106,24 @@ correctly remains `Unknown`, with no budget or CUDA profile. Evidence is under
 `tmp/dms010-windows-validation/20261028-224749/`. Windows owner review remains
 pending; the ticket is not globally complete. See
 [`research/dms-010-hardware-fit.md`](../research/dms-010-hardware-fit.md).
+
+**DMS-010 Windows scope expansion (2026-10-28)**: The owner chose native CUDA
+standard/CPU-offload measurements instead of closing against only the Mac
+baseline. A Windows-only, ignored native harness completed 36/36 `Unknown`
+jobs over 12 fresh workers (12 cold, 24 resident), zero reported OOMs/other
+failures, valid images, PID-attributed WDDM traces, and unchanged input hashes.
+Standard auto-fit already places parameters on CPU RAM; explicit CPU offload
+showed identical GPU maxima, not an additional recovery tier. WDDM maxima
+were 2,615,193,600 bytes dedicated, 2,933,915,648 shared, and 5,549,109,248
+committed; these do not separate CUDA device demand from mapped host memory
+or paging. **CUDA profile activation and its proposed separate rated
+evaluation are blocked on that attribution**, not passed. Production profile
+data, Mac behavior, and retry gating are unchanged; Windows remains Unknown
+with zero eligible rated jobs. Evidence:
+`tmp/dms010-windows-study/1793210052-25604/`. The final Windows full gate
+passed 70 product Rust tests and ten UI tests. The research record now maps
+acceptance evidence and explicitly lists validated/unvalidated combinations.
+Owner evidence review is still pending; DMS-010 is not closed.
 
 **DMS-008 complete (2026-10-27; `52e23e6`)**: A versioned Tauri
 health/capability contract, placeholder navigation, and recoverable

@@ -1,6 +1,6 @@
 # DMS-010 Hardware-Fit Evidence
 
-**Status:** Scoped macOS baseline complete; Windows agent validation passed, owner review pending
+**Status:** Scoped macOS baseline complete; Windows CUDA study passed; profile activation blocked on memory attribution, owner review pending
 
 **Date:** 2026-10-28
 
@@ -143,8 +143,8 @@ The next activation step must bind profiles and supervisor retry tokens to a
 validated workload identity and define a defensible unified-memory budget
 from the available metrics. Then freeze candidate requirements before a
 separate rated-job evaluation. Do not tune a profile on verification results
-and reuse those same jobs as its evaluation. Native Windows hardware/offload
-verification remains outstanding; Windows CI is a compilation/test result,
+and reuse those same jobs as its evaluation. At this checkpoint, native Windows hardware/offload
+verification remained outstanding; Windows CI is a compilation/test result,
 not native GPU-memory evidence.
 
 ## Exact-workload follow-up
@@ -234,7 +234,7 @@ bridge showed Fits, the exact workload, and the labeled 7 GiB shared budget.
 The absent bridge showed Unknown, the explicit file-verification error, no
 budget, and generation-unavailable guidance. Both retained unified-memory
 labels and current hardware readings. The scoped macOS baseline is complete;
-Windows native verification remains pending separately.
+Windows native verification was pending at that checkpoint and is recorded below.
 
 ## Native Windows handoff validation (2026-10-28)
 
@@ -291,15 +291,139 @@ The exact-workload regression tests from `1e9313e` passed, but its native
 rerun on Windows. The Windows native generation evidence is one standard-mode
 supervisor smoke, not a native CUDA CPU-offload/repeatability study.
 
+## Native Windows CUDA calibration and verification (2026-10-28)
+
+The owner requested expanding DMS-010 beyond the Windows smoke to measure
+CUDA standard and explicit CPU-parameter-offload execution. The Windows-only
+`windows_fit` integration harness uses the existing worker/protocol and native
+bridge without changing production execution or the Mac profile. Its native
+GPU-counter check and 36-generation study are ignored by default; ordinary
+Windows CI tests PID filtering, invalid measurements, and complete/nonuniform
+image validation without requiring GPU counters.
+
+### Measurement method and scope
+
+The study targets the same RTX A1000 Laptop GPU, 4 GiB VRAM, driver 610.60,
+WDDM, and 68,374,552,576-byte OS-reported RAM identity as the Windows handoff.
+Checkpoint and CUDA bridge hashes are unchanged from that handoff. The
+workload remains SD 1.5, 512x512, 20 steps, batch one, the exact reference
+prompt, and the pinned execution policy.
+
+For each calibration/verification series and execution mode, three fresh
+workers run one cold plus two resident jobs. Calibration seeds are 2000-2008;
+verification seeds are 2100-2108. Each mode uses the same seeds within its
+series. Series and modes are sequential, not randomized. This is a memory
+repeatability study, not a performance benchmark or a rated fit evaluation.
+
+NVIDIA reports per-process GPU memory as `N/A` under this device's WDDM
+driver, so `nvidia-smi` is retained as hardware/provenance context, not a
+worker memory measurement. The harness instead queries Windows PDH
+`GPU Process Memory` counters, matching the worker's exact PID prefix and
+summing its adapter instances: dedicated usage, shared usage, and total
+committed. Samples target 20 ms intervals; traces include actual timestamps.
+These are sampled WDDM accounting values, not CUDA allocator high-water
+marks. Missing PID instances before CUDA initialization are explicitly
+recorded as absent, and cannot satisfy measurement validation.
+
+`GetProcessMemoryInfo` records worker working set/private commit and the
+OS-reported lifetime peak working set/commit. Lifetime peaks include loading
+and earlier jobs; resident rows do not claim independent per-job RAM peaks.
+The GPU and RAM numbers are not disjoint allocation pools and must not be
+added as though they were. Pinned/mapped host buffers can affect both sets
+of accounting.
+
+### Recorded study
+
+The final-harness study completed **36/36 `Unknown` jobs** over 12 workers, with
+zero reported OOMs or other failures, progress, and complete nonuniform PPMs.
+Every attempt has exactly one terminal record. Input digests were unchanged.
+Evidence: `tmp/dms010-windows-study/1793210052-25604/`; console:
+`tmp/dms010-windows-study/final-run.log`. Test-reported duration was 572.15 seconds,
+including setup/provenance, not isolated inference timing.
+
+| Series | Mode | Completed jobs (cold/resident) | Max sampled dedicated bytes | Max sampled shared bytes | Max sampled GPU commit bytes | Lifetime peak working-set bytes | Lifetime peak private-commit bytes |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Calibration | Standard auto-fit | 9 (3/6) | 2,615,193,600 | 2,933,915,648 | 5,549,109,248 | 4,189,401,088 | 6,463,074,304 |
+| Calibration | Explicit CPU offload | 9 (3/6) | 2,615,193,600 | 2,933,915,648 | 5,549,109,248 | 4,219,183,104 | 6,462,779,392 |
+| Verification | Standard auto-fit | 9 (3/6) | 2,615,193,600 | 2,933,915,648 | 5,549,109,248 | 4,219,273,216 | 6,460,870,656 |
+| Verification | Explicit CPU offload | 9 (3/6) | 2,615,193,600 | 2,933,915,648 | 5,549,109,248 | 4,218,892,288 | 6,461,493,248 |
+
+Largest actual sample gap was 59 ms. Maxima across columns can occur at
+different times; their sum is not a measured simultaneous peak.
+
+An earlier harness run also completed 36/36 `Unknown` jobs, with zero
+reported OOMs/other failures, under
+`tmp/dms010-windows-study/1793209390-19188/` (552.08 seconds). The sampler was
+then hardened to take a final completion-boundary sample and keep the live
+counter test out of headless CI; the complete study was rerun on the final
+harness. The table above describes only that final 36-job run; the earlier
+run is not pooled into any denominator. Native counter checks and the final
+`make check` passed (70 product Rust tests and ten UI tests on Windows).
+The final gate log is `tmp/dms010-windows-study/make-check-final.log`.
+A concurrent gate attempt failed to replace the running worker executable
+on Windows; it was rerun successfully after the study workers stopped.
+
+### Profile activation decision
+
+**No CUDA candidate is frozen or registered.** Standard mode enables the
+pinned runtime's auto-fit policy; it is not an all-GPU/no-offload control.
+Its logs explicitly select `diffusion=cpu,te=cpu,vae=cpu` and report
+2,784.45 MB of parameters in RAM on `CUDA_Host`, staging component weights
+to CUDA for computation. Explicit CPU offload uses the same parameter
+placement and has identical observed GPU maxima. It establishes no
+additional memory-saving fallback over standard auto-fit on this workload.
+
+The approximately 2.44 GiB dedicated maximum alone is not a defensible
+VRAM requirement: WDDM also reports approximately 2.73 GiB shared and
+5.17 GiB total committed, above physical VRAM. Shared/committed accounting
+does not identify which usage is intended pinned/mapped host storage versus
+device allocation residency/spillover. This is **not proof of OOM or that
+the workload cannot run**; all images succeeded. Conversely, success and
+dedicated residency alone do not prove an allocation requirement below
+4 GiB. Treating total commit as entirely VRAM would also conflate host and
+device storage.
+
+Before a Windows profile can be activated, obtain attribution that separates
+CUDA device allocation demand from pinned/mapped host memory and WDDM
+paging, and bind or constrain the auto-fit's actual placement sufficiently
+to make the budget reproducible. Freeze independently justified GPU/RAM
+requirements from calibration, then run a separate eligible-job evaluation.
+Do not tune on verification or recycle these jobs as that evaluation.
+
+Under the approved conditional-profile plan, the proposed 60-job evaluation
+is **blocked, not passed or silently skipped**: no defensible frozen
+candidate exists. Windows `Fits` and `Fits with offload` denominators are
+both zero. No production registry, reference-selection, native bridge, or
+OOM-retry behavior was changed. The Mac's separate 0/60 result is unchanged.
+
+### Disclosed fit matrix and acceptance evidence
+
+| Configuration | Evidence and current fit claim |
+|---|---|
+| Exact M3 Max/48 GiB Metal reference in `measured-v1.json` | Standard `Fits` when the frozen 7 GiB shared budget meets current system/Metal limits; separate 0/60 observed OOMs. Owner desktop checks passed. |
+| Same Mac reference below the shared budget or missing a required reading | `Unknown`, not a validated offload fallback; boundary/uncertainty regressions cover this. |
+| Mac explicit CPU offload | Measured higher worker footprint; no profile or `Fits with offload` claim. |
+| RTX A1000/4 GiB CUDA exact study workload, standard auto-fit | Native smoke and 36-job study evidence; `Unknown`, no GPU/RAM budget or rated denominator. Standard auto-fit already places parameters on CPU RAM. |
+| Same Windows workload, explicit CPU offload | Native study passed; no additional observed GPU saving and no validated retry profile. |
+| Other checkpoints, prompts/settings, resolutions, quantizations, bridge builds, or hardware capacities | No extrapolation: unmatched queries remain `Unknown`. SDXL, FLUX, other GPUs/Macs, and Linux have no DMS-010 fit claim. |
+
+Hardware reporting and unified/discrete separation are implemented and
+native-checked on both baselines. All four fit-state/classifier branches and
+profile-gated supervisor retry are regression-tested; synthetic offload
+fixtures are not production profiles. The expanded Windows measurement/
+profile and rated-job acceptance work remains incomplete for the reasons
+above. Windows owner review remains pending. Do not mark the expanded ticket
+done merely because the unrated calibration/verification generated images.
+
 ## Remaining limitations
 
 The earlier exploratory runs alone do not authorize a profile. They measure macOS
 worker process footprint, not isolated GPU memory or individual resident
 generation peaks, and were collected on only one device. The native OOM
 classifier and recovery path have not been exercised with a real OOM.
-Windows native reporting, abstention, and CUDA smoke evidence is recorded
-above, but no measured CUDA fit/offload profile or rated Windows evaluation
-exists. Real native OOM exhaustion has not
+Windows native reporting, abstention, CUDA smoke, and standard/CPU-offload
+study evidence are recorded above, but no validated CUDA fit/offload profile
+or rated Windows evaluation exists. Real native OOM exhaustion has not
 been forced; retry/recovery is covered with isolated fake-worker tests.
 Future profile registration still requires reviewed evidence for the exact
 hardware/workload; §13 denominators remain separate per hardware and fit class.

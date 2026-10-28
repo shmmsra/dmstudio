@@ -225,11 +225,11 @@ See the [resolver baseline](research/dms-006-resolver-baseline.md).
 **Measure conservative memory-fit estimates for supported image recipes**
 
 **Acceptance criteria**:
-- [ ] Detect the GPU model/vendor, available VRAM or unified memory, and system RAM (FR-17) behind a platform-neutral interface; clearly distinguish unavailable or uncertain hardware data.
-- [ ] Model Apple Silicon unified memory (including the GPU working-set limit and memory used by other apps) separately from discrete VRAM; never present one as the other.
+- [x] Detect the GPU model/vendor, available VRAM or unified memory, and system RAM (FR-17) behind a platform-neutral interface; clearly distinguish unavailable or uncertain hardware data.
+- [x] Model Apple Silicon unified memory (including the GPU working-set limit and memory used by other apps) separately from discrete VRAM; never present one as the other.
 - [ ] Measure peak memory by supported recipe, quantization, and resolution on a disclosed initial test matrix.
-- [ ] Show Fits / Fits with offload / Won’t fit / Unknown, with the estimate and its evidence/limits available to the user.
-- [ ] Add validated offload profiles only where measured and expose them to DMS-024's OOM retry; do not imply that every low-memory configuration (e.g., 16 GB Macs, 4–8 GB GPUs) can run every supported recipe.
+- [x] Show Fits / Fits with offload / Won’t fit / Unknown, with the estimate and its evidence/limits available to the user.
+- [x] Add validated offload profiles only where measured and expose them to DMS-024's OOM retry; do not imply that every low-memory configuration (e.g., 16 GB Macs, 4–8 GB GPUs) can run every supported recipe.
 - [ ] Exercise the §13 OOM target for jobs labeled Fits/Fits with offload, and document results and unsupported combinations.
 
 **Dependencies**: DMS-024 and at least one supported recipe from DMS-007. This can progress alongside DMS-009.
@@ -290,6 +290,26 @@ Evidence and screenshots remain under
 pinned 24.16.0; the pin is unchanged. No CUDA fit/offload profile or Windows
 §13 denominator is claimed. Owner review remains pending; no global completion
 claim.
+
+**Expanded Windows measurement scope (2026-10-28)**: The owner requested CUDA
+standard/CPU-offload measurements rather than scoped Mac-only closure.
+The native study completed 36/36 `Unknown` jobs (12 cold, 24 resident across
+12 workers), zero reported OOMs/other failures, and valid images and
+PID-attributed memory traces. Evidence:
+`tmp/dms010-windows-study/1793210052-25604/`. Standard mode's runtime auto-fit
+already selects CPU parameter placement; explicit offload had identical GPU
+maxima, so no additional offload advantage is established.
+WDDM sampled maxima were 2,615,193,600 bytes dedicated, 2,933,915,648 shared,
+and 5,549,109,248 committed. They cannot be treated as isolated CUDA device
+allocation peaks or summed with RAM as independent pools. Host/device/paging
+attribution is insufficient to freeze a defensible CUDA fit budget.
+No CUDA profile or rated evaluation was enabled; both Windows fit-class
+denominators remain zero. The open measurement/OOM criteria reflect this
+expanded Windows scope, not failure of the separately completed Mac 0/60 gate.
+Completed checkboxes describe implemented reporting, four-state handling,
+and safe offload gating, not a production offload profile or owner acceptance.
+The research record contains the explicit validated/unvalidated matrix and
+activation prerequisites. Owner review remains pending; DMS-010 stays open.
 
 ### Phase 3 — Curated image workflow
 

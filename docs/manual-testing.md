@@ -268,8 +268,9 @@ available-memory deltas remain context only. See the
 The owner confirmed the native Models-panel check on 2026-10-28: fit was
 `Unknown`, no measured peak was shown, Apple M3 Max was labeled unified/shared
 memory, and the working-set/system-memory snapshot and system-wide-use warning
-were visible. Controlled attributable measurements, the §13 OOM target, and
-Windows native verification remain pending.
+were visible. At that initial checkpoint, controlled attributable
+measurements, the §13 OOM target, and Windows native verification remained
+pending; the later sections record the follow-up results and current blockers.
 
 ### DMS-010 cold-worker and resident repeatability
 
@@ -318,8 +319,8 @@ evaluation below, not these `Unknown` jobs, for §13.
 jobs across 12 workers with zero reported OOMs or other failures. The owner
 confirmed this evidence review passed. At that checkpoint no UI behavior
 changed and `Unknown` was the expected result. The subsequent exact-workload
-check below supersedes that UI expectation. Native Windows verification remains
-pending.
+check below supersedes that UI expectation. Native Windows verification was
+pending at this checkpoint; the separate Windows sections record later work.
 
 ### DMS-010 frozen exact-workload evaluation and desktop check
 
@@ -476,7 +477,94 @@ The evidence directory also contains a copy of the PPM and a PNG preview.
 This tests cumulative HEAD `1e9313e`, not every historical commit separately.
 It includes foundation fit/offload fake-worker regressions, but only one
 standard-mode native CUDA generation; native CUDA CPU-offload trials were
-not run. The later sampler, 36-job study, and 60-job evaluation are macOS-only.
+not run in that handoff. The original sampler, 36-job study, and 60-job
+evaluation are macOS-only. The separate Windows study below adds native CUDA
+CPU-offload and memory evidence; it does not rerun or replace the Mac studies.
+
+### DMS-010 Windows CUDA memory study
+
+**Test command(s)** (PowerShell, repository root):
+```powershell
+make check
+if ($LASTEXITCODE -ne 0) { throw "Product gate failed" }
+cargo test -p dmstudio-inference-worker --test windows_fit reads_native_counters_without_attributing_other_processes_to_this_pid --locked -- --ignored --nocapture
+if ($LASTEXITCODE -ne 0) { throw "Native WDDM counter check failed" }
+$env:DMS_SD_BRIDGE = (Resolve-Path tmp\dms024-build-windows-cuda\bin\dmstudio-sdcpp-bridge.dll).Path
+$env:DMS_SD_MODEL = (Resolve-Path tmp\dms021-sd15.safetensors).Path
+New-Item -ItemType Directory -Force tmp\dms010-windows-study | Out-Null
+cargo test -p dmstudio-inference-worker --test windows_fit records_windows_cuda_calibration_and_verification --locked -- --ignored --nocapture > tmp\dms010-windows-study\run.log 2>&1
+$studyExitCode = $LASTEXITCODE
+Get-Content tmp\dms010-windows-study\run.log -Tail 8
+if ($studyExitCode -ne 0) { throw "Native CUDA memory study failed" }
+```
+
+**Setup**: Use only the native Windows device, existing pinned bridge, and
+licensed checkpoint. Avoid concurrent inference. Do not stop unrelated
+applications or force an OOM. `windows-sys` is a Windows-only test dependency;
+no separate telemetry utility is installed. Windows PDH's
+`GPU Process Memory` counter set must exist. NVIDIA per-process usage can be
+`N/A` under WDDM; that output is not usable attribution. Each study creates
+a timestamp/PID evidence directory under ignored `tmp\dms010-windows-study`.
+Use a unique console-log filename to retain earlier logs when rerunning.
+Allow approximately ten minutes on the observed baseline, not a timing
+guarantee.
+
+**What to observe**: `DMS010 windows_evidence=...` names the directory with
+`provenance.json`, source patch/harness snapshots, `jobs.jsonl`, `summary.json`,
+36 PPM images, 12 worker stderr logs, and per-job memory traces. Each
+calibration/verification and standard/CPU-offload combination has three
+fresh workers, each with one cold and two resident jobs. Every job is
+`Unknown`. GPU traces match the worker PID and record dedicated/shared/total
+committed bytes at a target 20 ms interval with actual elapsed timestamps.
+Missing PID counters before CUDA initializes are explicitly absent, not
+validated zero usage. Worker RAM uses working set/private commit plus their
+OS-reported lifetime peaks; resident rows do not claim independent RAM peaks.
+The final sampler also takes a completion-boundary sample.
+
+**Pass criteria**: Ordinary `make check`, the separately enabled counter
+check, and the 36-job study pass. `summary.json` reports `planned: 36`,
+`attempts: 36`, `completed: 36`, `failures: []`, `inputsUnchanged: true`,
+`passed: true`, and `ratedDenominator: 0`. Count exactly 36 distinct job IDs,
+each with an attempted and completed event; all generated images are complete
+nonuniform 512x512 PPMs. Each job has valid worker RAM and at least two
+PID-attributed GPU samples. Review both mode logs: standard auto-fit may
+already choose CPU parameters, so standard must not be described as a
+no-offload control.
+
+For review of the existing run without repeating generation:
+```powershell
+$evidence = 'tmp\dms010-windows-study\1793210052-25604'
+Get-Content "$evidence\summary.json"
+$jobs = Get-Content "$evidence\jobs.jsonl" | ForEach-Object { $_ | ConvertFrom-Json }
+$jobs | Group-Object jobId | Group-Object Count | Select-Object Name,Count
+$jobs | Where-Object { $_.event -eq 'completed' } | Group-Object series,mode | Select-Object Name,Count
+(Get-ChildItem "$evidence\*.ppm").Count
+Select-String -Path "$evidence\calibration-standard-0.stderr.log" -Pattern 'auto-fit:|total params memory size'
+Select-String -Path "$evidence\calibration-cpu-offload-0.stderr.log" -Pattern 'total params memory size'
+```
+Expect 36 job IDs with two records each, nine completed jobs per series/mode,
+and 36 images. Inspect representative images and traces as well as counts.
+
+**Fail indicators**: Missing/invalid counters, other processes' instances
+counted as worker usage, no GPU samples after CUDA initialization, a failed
+startup/generation, missing progress or outcome, invalid image, changed input
+hash, or any study failure. Also reject an interpretation that calls sampled
+dedicated residency a CUDA allocation peak, treats GPU commit as entirely
+VRAM, sums overlapping GPU/host accounting, or counts `Unknown` trials in
+the fit/OOM denominator. Preserve failed or incomplete runs.
+
+**Verification state (2026-10-28)**: The final native study passed 36/36
+jobs with zero reported OOMs/other failures and unchanged inputs. Evidence:
+`tmp/dms010-windows-study/1793210052-25604/`. The pre-hardening run also
+passed 36/36 and remains separately recorded, not pooled. Final `make check`
+passed 70 product Rust tests and ten UI tests; the native counter check passed.
+Standard and explicit-offload
+GPU maxima were identical; standard's logs already selected CPU parameters.
+WDDM shared/committed accounting does not establish a separate, non-spill
+VRAM requirement. No defensible CUDA candidate was frozen, so the proposed
+separate 60-job rated evaluation is blocked. Windows remains `Unknown`,
+no extra retry profile is enabled, and owner evidence review is pending.
+See the research record's matrix, detailed maxima, and activation prerequisites.
 
 ## Product check gate
 

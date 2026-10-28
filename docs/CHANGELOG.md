@@ -5,6 +5,34 @@
 > Update at the end of every session. Newest entries at the top.
 ---
 
+## 2026-10-28 — DMS-010 Windows CUDA memory study
+
+**What changed**: Added a Windows-only native calibration/verification
+integration harness and PID-attributed WDDM/process-memory sampler, using a
+Windows-only `windows-sys` dev dependency. Added deterministic PID/value,
+measurement-completeness, and image regressions; native counter and 36-job
+checks remain ignored by default. Documented exact commands, the disclosed
+fit matrix, acceptance evidence, and remaining activation prerequisites.
+Reconciled completed reporting/state/gating criteria without closing DMS-010.
+
+**Evidence**: The native study completed 36/36 `Unknown` jobs over 12 workers
+(12 cold, 24 resident), zero reported OOMs/other failures, unchanged inputs,
+valid images, and per-job traces. Evidence:
+`tmp/dms010-windows-study/1793210052-25604/`. The earlier pre-hardening study
+also passed 36/36 and remains separate evidence. Final `make check` passed
+70 product Rust tests and ten UI tests. Standard auto-fit already placed
+parameters in CPU RAM; explicit CPU offload showed identical GPU maxima.
+
+**Rejected/limits**: No CUDA profile was invented from dedicated residency
+alone or from WDDM commit that includes ambiguous host/shared accounting.
+No new offload advantage, Windows rated denominator, or general fit claim.
+Production execution, native bridge, profile data, and the Mac 0/60 result
+are unchanged. Sampled GPU maxima are not allocator peaks.
+
+**Next**: Separate device demand, pinned/mapped host memory, and WDDM paging;
+freeze defensible budgets before a separate rated evaluation. This is a
+blocker, not a passing Windows fit gate. Owner review remains pending.
+
 ## 2026-10-28 — DMS-010 native Windows validation
 
 **What changed**: Recorded passing native Windows `make check` (67 Rust tests,
