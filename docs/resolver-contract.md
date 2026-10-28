@@ -1,6 +1,6 @@
 # DM Studio Resolver Contract
 
-**Status:** DMS-006 draft, API version `1.0`
+**Status:** DMS-006 contract with DMS-009 parser/detection implementation, API version `1.0`
 
 This document defines the language-neutral boundary between a resolver client
 and an implementation. The resolver is a data-only library: it reads supplied
@@ -28,16 +28,16 @@ returned as provenance, but must never increase architecture confidence.
 | `component_role` | `diffusion-model`, `text-encoder`, `vae`, `lora`, `unknown` |
 | `format` | `safetensors`, `gguf`; implementations may report other formats as unsupported |
 | `precision` | A known storage dtype such as `float16`, `bfloat16`, `float32`, or `mixed`; `null` when it cannot be derived |
-| `quantization` | A format-specific quantization label such as `Q4_K_M` or `Q8_0`; `null` when unknown. Do not infer quantization from a filename. |
+| `quantization` | A format-specific tensor quantization label such as `Q4_K` or `Q8_0`; `null` when unknown or when tensors use mixed types. Do not infer quantization from a filename or claim a model-level mixed quantization preset from tensor types alone. |
 | `confidence` | `high`, `medium`, `low`; explain supporting evidence and conflicts |
 | outcome | `detected`, `ambiguous`, or `unsupported` |
 
 `evidence` is a list of records with a stable `rule_id`, the observed tensor or
-metadata key, its observed value/shape, and a short interpretation. An
+metadata key, its observed dtype/value/shape, and a short interpretation. An
 ambiguous result carries candidate architectures and evidence. An unsupported
-result carries an error `code` and `reason`. Pickle-based `.ckpt` and `.pt`
-files must be rejected without deserialization; their extension is a safety
-gate, not positive architecture evidence.
+result carries an error `code` and `reason`. Files ending in `.ckpt`, `.pt`, or
+`.bin` are rejected before parsing; none are deserialized. These suffixes are
+denylist safety gates, not positive architecture evidence.
 
 ## Operations
 
@@ -81,8 +81,9 @@ Example response:
     "confidence": "high",
     "evidence": [
       {
-        "rule_id": "sdxl.cross-attention.v1",
+        "rule_id": "sdxl-cross-attention-key-v1",
         "tensor_name": "model.diffusion_model.block.attn2.to_k.weight",
+        "observed_dtype": "F16",
         "observed_shape": [320, 2048],
         "interpretation": "Cross-attention width supports the SDXL candidate."
       }
@@ -92,11 +93,31 @@ Example response:
 }
 ```
 
-The Rust prototype's `detect_safetensors_header` parses a length-prefixed
-SafeTensors header, while `detect_tensor_signatures` accepts normalized
-metadata. The prototype implements SafeTensors detection only. GGUF is part of
-the taxonomy but returns `unsupported_format` until a parser and corpus are
-validated.
+The Rust resolver's `detect_safetensors_header` and `detect_gguf_header` parse
+only caller-supplied headers; neither reads files, fetches data, nor loads tensor
+payloads. SafeTensors parsing accepts the 8-byte little-endian JSON header
+length, requires valid tensor metadata and ordered offsets, limits headers to
+16 MiB, tensor entries to 100,000, tensor names to 4 KiB, and rank to eight.
+GGUF parsing supports versions 2 and 3, bounds the metadata/tensor counts and
+input header to the same limits, and rejects malformed or truncated fields.
+`detect_tensor_signatures` accepts already-normalized metadata for callers that
+provide their own safe parser.
+
+Detection evaluates each parsed recipe rule against a single tensor: every
+predicate in that rule must match that tensor. A recipe's `minimum_matches`
+applies to distinct matched rules, and automatic classification additionally
+requires evidence from at least two distinct tensors. If there is some
+incomplete match, detection abstains as `ambiguous`; competing architecture
+matches are also ambiguous. A filename never contributes positive evidence.
+Component role is reported only when recognized tensor-name conventions agree;
+otherwise it remains `unknown`. GGUF reports quantization only when all tensors
+have one recognized, uniform GGML type. Mixed tensor types do not prove a
+model-level quantization preset and remain `null`.
+
+The resolver returns `unsupported_checkpoint_format` for `.ckpt`, `.pt`, and
+`.bin` suffixes before parsing,
+including in the normalized-signature API. `.bin` is denied as a whole because
+its content format cannot be safely established from the extension alone.
 
 ### `plan_dependencies`
 
@@ -126,13 +147,15 @@ hardware-fit logic; unknown estimates must remain unknown.
 ## Prototype boundary and current limitations
 
 The standalone `dmstudio-resolver` crate tests the versioned detection response
-without Tauri. Its initial detector recognizes a small set of SafeTensors
-tensor-name/shape rules for the DMS-001 candidates. Two independent matching
-tensors are required for an automatic result; a single matching tensor or
-conflicting signatures abstains as ambiguous. The prototype does not implement
-recipe interpretation, GGUF, component downloads, runtime compatibility, or
-hardware-fit calculations. Those operations are specified here but remain
-unimplemented until their dependent tickets.
+without Tauri. It uses DMS-007 recipe rules for the current SD 1.5, SDXL, and
+FLUX.1 candidates, parses SafeTensors and GGUF headers without weight payloads,
+and includes dedicated cargo-fuzz targets for both parsers. Current fixture
+metrics and their limitations are recorded in the
+[DMS-006/DMS-009 resolver baseline](research/dms-006-resolver-baseline.md).
+Those hand-selected fixtures are not a held-out corpus and do not establish the
+vision's D1/D2 gates or general file coverage. Component downloads, runtime
+compatibility, and hardware-fit calculations remain outside this contract's
+implemented detection operations.
 
 This contract and the fixture baseline are provisional for DMS-006. No
 arbitrary-file or broad model-coverage claim follows.

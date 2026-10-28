@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod header;
 mod recipe;
 
+use header::{parse_gguf_header, parse_safetensors_header};
 pub use recipe::{
     parse_recipe, AllowedCategory, CategoricalParameter, Deprecation, DetectionPredicate,
     DetectionRule, DetectionSpec, GenerationDefaults, GenerationProfile, GenerationStatus,
@@ -12,9 +14,8 @@ pub use recipe::{
 };
 
 pub const RESOLVER_API_VERSION: &str = "1.0";
-const MAX_HEADER_BYTES: usize = 16 * 1024 * 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Architecture {
     #[serde(rename = "stable-diffusion-1.5")]
     StableDiffusion15,
@@ -34,7 +35,7 @@ impl Architecture {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ComponentRole {
     DiffusionModel,
@@ -85,6 +86,7 @@ impl Confidence {
 pub struct Evidence {
     pub rule_id: String,
     pub tensor_name: String,
+    pub observed_dtype: String,
     pub observed_shape: Vec<u64>,
     pub interpretation: String,
 }
@@ -145,106 +147,61 @@ impl ResolverResponse {
     }
 }
 
-#[derive(Debug, Default)]
-struct CandidateEvidence {
-    evidence: Vec<Evidence>,
+pub fn detect_safetensors_header(
+    file_name: &str,
+    header: &[u8],
+    recipes: &[Recipe],
+) -> DetectionOutcome {
+    if is_unsupported_checkpoint_name(file_name) {
+        return unsupported(
+            "unsupported_checkpoint_format",
+            ".ckpt, .pt, and .bin checkpoints are unsupported and are never deserialized.",
+        );
+    }
+    let tensors = match parse_safetensors_header(header) {
+        Ok(tensors) => tensors,
+        Err(error) => return unsupported(error.code, error.reason),
+    };
+    detect_tensor_signatures(file_name, FileFormat::SafeTensors, &tensors, recipes)
 }
 
-#[derive(Debug, Deserialize)]
-struct TensorInfo {
-    dtype: String,
-    shape: Vec<u64>,
-}
-
-pub fn detect_safetensors_header(file_name: &str, header: &[u8]) -> DetectionOutcome {
-    if is_pickle_checkpoint_name(file_name) {
+pub fn detect_gguf_header(file_name: &str, header: &[u8], recipes: &[Recipe]) -> DetectionOutcome {
+    if is_unsupported_checkpoint_name(file_name) {
         return unsupported(
-            "pickle_checkpoint",
-            "pickle-based .ckpt/.pt checkpoints are unsupported; they are never deserialized.",
+            "unsupported_checkpoint_format",
+            ".ckpt, .pt, and .bin checkpoints are unsupported and are never deserialized.",
         );
     }
-
-    let Some(header_len_bytes) = header.get(..8) else {
-        return unsupported(
-            "invalid_header",
-            "SafeTensors header is shorter than its length prefix.",
-        );
+    let tensors = match parse_gguf_header(header) {
+        Ok(tensors) => tensors,
+        Err(error) => return unsupported(error.code, error.reason),
     };
-    let header_len = u64::from_le_bytes(header_len_bytes.try_into().expect("length is checked"));
-    let Ok(header_len) = usize::try_from(header_len) else {
-        return unsupported(
-            "header_too_large",
-            "SafeTensors header length is not representable.",
-        );
-    };
-    if header_len > MAX_HEADER_BYTES {
-        return unsupported(
-            "header_too_large",
-            "SafeTensors header exceeds the 16 MiB limit.",
-        );
-    }
-    let Some(json_bytes) = header.get(8..8usize.saturating_add(header_len)) else {
-        return unsupported(
-            "truncated_header",
-            "SafeTensors header bytes are truncated.",
-        );
-    };
-    let Ok(root) = serde_json::from_slice::<BTreeMap<String, serde_json::Value>>(json_bytes) else {
-        return unsupported(
-            "invalid_header",
-            "SafeTensors header is not a valid JSON object.",
-        );
-    };
-
-    let mut tensors = Vec::new();
-    for (name, value) in root {
-        if name == "__metadata__" {
-            continue;
-        }
-        let Ok(info) = serde_json::from_value::<TensorInfo>(value) else {
-            return unsupported(
-                "invalid_tensor_metadata",
-                "SafeTensors header contains a malformed tensor entry.",
-            );
-        };
-        tensors.push(TensorSignature {
-            name,
-            dtype: info.dtype,
-            shape: info.shape,
-        });
-    }
-
-    detect_tensor_signatures(file_name, FileFormat::SafeTensors, &tensors)
+    detect_tensor_signatures(file_name, FileFormat::Gguf, &tensors, recipes)
 }
 
 pub fn detect_tensor_signatures(
     file_name: &str,
     format: FileFormat,
     tensors: &[TensorSignature],
+    recipes: &[Recipe],
 ) -> DetectionOutcome {
-    if is_pickle_checkpoint_name(file_name) {
+    if is_unsupported_checkpoint_name(file_name) {
         return unsupported(
-            "pickle_checkpoint",
-            "pickle-based .ckpt/.pt checkpoints are unsupported; they are never deserialized.",
-        );
-    }
-    if format != FileFormat::SafeTensors {
-        return unsupported(
-            "unsupported_format",
-            "The prototype currently detects SafeTensors headers only; GGUF detection is specified but not implemented.",
+            "unsupported_checkpoint_format",
+            ".ckpt, .pt, and .bin checkpoints are unsupported and are never deserialized.",
         );
     }
     if tensors.is_empty() {
         return unsupported(
             "no_tensors",
-            "SafeTensors header contains no usable tensor entries.",
+            "Model header contains no usable tensor entries.",
         );
     }
 
-    detect_from_tensors(tensors)
+    detect_from_recipes(format, tensors, recipes)
 }
 
-fn is_pickle_checkpoint_name(file_name: &str) -> bool {
+fn is_unsupported_checkpoint_name(file_name: &str) -> bool {
     matches!(
         file_name
             .rsplit('.')
@@ -252,142 +209,218 @@ fn is_pickle_checkpoint_name(file_name: &str) -> bool {
             .unwrap_or_default()
             .to_ascii_lowercase()
             .as_str(),
-        "ckpt" | "pt"
+        "bin" | "ckpt" | "pt"
     )
 }
 
-fn detect_from_tensors(tensors: &[TensorSignature]) -> DetectionOutcome {
-    let mut candidates = BTreeMap::<&'static str, CandidateEvidence>::new();
-    for tensor in tensors {
-        let name = &tensor.name;
-        if matches!(
-            name.as_str(),
-            "img_in.weight"
-                | "double_blocks.0.img_attn.qkv.weight"
-                | "single_blocks.0.linear1.weight"
-        ) {
-            candidates
-                .entry("flux.1")
-                .or_default()
-                .evidence
-                .push(Evidence {
-                    rule_id: "flux1.tensor-name.v1".to_owned(),
-                    tensor_name: name.clone(),
-                    observed_shape: tensor.shape.clone(),
-                    interpretation: "Distinctive FLUX.1 transformer tensor name.".to_owned(),
-                });
-        }
+struct RecipeMatch<'a> {
+    recipe: &'a Recipe,
+    matched_rules: usize,
+    matched_tensors: usize,
+    evidence: Vec<Evidence>,
+}
 
-        if name.ends_with(".attn2.to_k.weight") || name.ends_with(".attn2.to_v.weight") {
-            let architecture = match tensor.shape.get(1) {
-                Some(768) => Some(("stable-diffusion-1.5", "sd15.cross-attention.v1")),
-                Some(2048) => Some(("stable-diffusion-xl", "sdxl.cross-attention.v1")),
-                _ => None,
-            };
-            if let Some((architecture, rule_id)) = architecture {
-                candidates
-                    .entry(architecture)
-                    .or_default()
-                    .evidence
-                    .push(Evidence {
-                        rule_id: rule_id.to_owned(),
-                        tensor_name: name.clone(),
-                        observed_shape: tensor.shape.clone(),
-                        interpretation: format!(
-                        "Cross-attention key/value width identifies the {architecture} candidate."
+fn detect_from_recipes(
+    format: FileFormat,
+    tensors: &[TensorSignature],
+    recipes: &[Recipe],
+) -> DetectionOutcome {
+    let mut matches = Vec::new();
+    for recipe in recipes {
+        if recipe.detection.minimum_matches == 0
+            || recipe.detection.minimum_matches > recipe.detection.rules.len()
+            || recipe
+                .detection
+                .rules
+                .iter()
+                .any(|rule| rule.all.is_empty())
+        {
+            return unsupported(
+                "invalid_recipe",
+                "Recipe detection rules are incomplete or have an invalid minimum match count.",
+            );
+        }
+        let evidence = recipe
+            .detection
+            .rules
+            .iter()
+            .filter_map(|rule| {
+                let tensor = tensors.iter().find(|tensor| {
+                    rule.all
+                        .iter()
+                        .all(|predicate| predicate_matches(predicate, tensor))
+                })?;
+                Some(Evidence {
+                    rule_id: rule.id.clone(),
+                    tensor_name: tensor.name.clone(),
+                    observed_dtype: tensor.dtype.clone(),
+                    observed_shape: tensor.shape.clone(),
+                    interpretation: format!(
+                        "Matched recipe '{}' detection rule '{}'.",
+                        recipe.id, rule.id
                     ),
-                    });
-            }
+                })
+            })
+            .collect::<Vec<_>>();
+        if !evidence.is_empty() {
+            let matched_tensors = evidence
+                .iter()
+                .map(|record| record.tensor_name.as_str())
+                .collect::<BTreeSet<_>>()
+                .len();
+            matches.push(RecipeMatch {
+                recipe,
+                matched_rules: evidence.len(),
+                matched_tensors,
+                evidence,
+            });
         }
     }
 
-    let candidates = candidates.into_iter().collect::<Vec<_>>();
-    let Some((architecture_name, candidate)) = candidates.first() else {
-        return unsupported(
-            "unknown_architecture",
-            "No supported architecture signature was present in the SafeTensors header.",
-        );
-    };
+    let mut candidates = BTreeMap::<&str, Architecture>::new();
+    for candidate in &matches {
+        candidates
+            .entry(candidate.recipe.architecture.as_str())
+            .or_insert_with(|| candidate.recipe.architecture.clone());
+    }
+    let all_evidence = matches
+        .iter()
+        .flat_map(|candidate| candidate.evidence.iter().cloned())
+        .collect::<Vec<_>>();
 
-    if candidates.len() > 1 || candidate.evidence.len() < 2 {
-        let evidence = candidates
-            .iter()
-            .flat_map(|(_, candidate)| candidate.evidence.clone())
-            .collect::<Vec<_>>();
+    if candidates.len() > 1 {
         return DetectionOutcome::Ambiguous(Ambiguity {
-            reason: if candidates.len() > 1 {
-                "Conflicting architecture signatures were found.".to_owned()
-            } else {
-                "Only one architecture-signature tensor was found; abstaining.".to_owned()
-            },
-            candidates: candidates
-                .iter()
-                .filter_map(|(name, _)| architecture_from_name(name))
-                .collect(),
-            evidence,
+            reason: "Conflicting recipe architecture signatures were found.".to_owned(),
+            candidates: candidates.into_values().collect(),
+            evidence: all_evidence,
         });
     }
-
-    let Some(architecture) = architecture_from_name(architecture_name) else {
+    let Some((architecture_name, architecture)) = candidates.into_iter().next() else {
         return unsupported(
             "unknown_architecture",
-            "Signature maps to no supported architecture.",
+            "No configured recipe detection rule matched the model header.",
         );
     };
-    let component_role = if candidate
-        .evidence
+
+    let matching_recipes = matches
         .iter()
-        .any(|evidence| component_role(&evidence.tensor_name) == ComponentRole::DiffusionModel)
-    {
-        ComponentRole::DiffusionModel
-    } else {
-        tensors
-            .iter()
-            .map(|tensor| component_role(&tensor.name))
-            .find(|role| *role != ComponentRole::Unknown)
-            .unwrap_or(ComponentRole::Unknown)
+        .filter(|candidate| candidate.recipe.architecture.as_str() == architecture_name)
+        .collect::<Vec<_>>();
+    let Some(best_match) = matching_recipes
+        .iter()
+        .filter(|candidate| {
+            candidate.matched_rules >= candidate.recipe.detection.minimum_matches
+                && candidate.matched_tensors >= 2
+        })
+        .max_by_key(|candidate| (candidate.matched_rules, candidate.matched_tensors))
+    else {
+        return DetectionOutcome::Ambiguous(Ambiguity {
+            reason: "Recipe evidence was incomplete or did not include two independent tensors."
+                .to_owned(),
+            candidates: vec![architecture],
+            evidence: all_evidence,
+        });
     };
+    let mut evidence = best_match.evidence.clone();
+    let (component_role, role_evidence) = component_role(tensors);
+    evidence.extend(role_evidence);
     let dtypes = tensors
         .iter()
         .map(|tensor| tensor.dtype.as_str())
         .collect::<BTreeSet<_>>();
     let precision = precision_for_dtypes(&dtypes);
+    let quantization = quantization_for_dtypes(&dtypes, &format);
+    if let Some(quantization) = &quantization {
+        if let Some(tensor) = tensors.iter().find(|tensor| tensor.dtype == *quantization) {
+            evidence.push(Evidence {
+                rule_id: "gguf.tensor-type.v1".to_owned(),
+                tensor_name: tensor.name.clone(),
+                observed_dtype: tensor.dtype.clone(),
+                observed_shape: tensor.shape.clone(),
+                interpretation: format!(
+                    "GGUF tensor metadata declares the uniform quantization type {quantization}."
+                ),
+            });
+        }
+    }
+    let confidence = Confidence::High;
 
     DetectionOutcome::Detected(Detection {
-        architecture,
+        architecture: best_match.recipe.architecture.clone(),
         component_role,
-        format: FileFormat::SafeTensors,
+        format,
         precision,
-        quantization: None,
-        confidence: Confidence::High,
-        evidence: candidate.evidence.clone(),
-        warnings: vec![
-            "Prototype signatures are synthetic-fixture validated; real checkpoint coverage is not established.".to_owned(),
-        ],
+        quantization,
+        confidence,
+        evidence,
+        warnings: Vec::new(),
     })
 }
 
-fn architecture_from_name(name: &str) -> Option<Architecture> {
-    match name {
-        "stable-diffusion-1.5" => Some(Architecture::StableDiffusion15),
-        "stable-diffusion-xl" => Some(Architecture::StableDiffusionXl),
-        "flux.1" => Some(Architecture::Flux1),
-        _ => None,
+fn predicate_matches(predicate: &DetectionPredicate, tensor: &TensorSignature) -> bool {
+    match predicate {
+        DetectionPredicate::TensorNameExact { value } => tensor.name == *value,
+        DetectionPredicate::TensorNamePrefix { value } => tensor.name.starts_with(value),
+        DetectionPredicate::TensorNameSuffix { value } => tensor.name.ends_with(value),
+        DetectionPredicate::ShapeDimensionEquals { axis, value } => {
+            tensor.shape.get(*axis) == Some(value)
+        }
     }
 }
 
-fn component_role(name: &str) -> ComponentRole {
+fn component_role(tensors: &[TensorSignature]) -> (ComponentRole, Vec<Evidence>) {
+    let role_signals = tensors
+        .iter()
+        .filter_map(|tensor| component_role_for_name(&tensor.name).map(|role| (role, tensor)))
+        .collect::<Vec<_>>();
+    let roles = role_signals
+        .iter()
+        .map(|(role, _)| role.clone())
+        .collect::<BTreeSet<_>>();
+    let evidence = role_signals
+        .iter()
+        .map(|(role, tensor)| Evidence {
+            rule_id: "component-role-name.v1".to_owned(),
+            tensor_name: tensor.name.clone(),
+            observed_dtype: tensor.dtype.clone(),
+            observed_shape: tensor.shape.clone(),
+            interpretation: format!(
+                "Recognized tensor-name convention suggests the {} component role.",
+                role.as_str()
+            ),
+        })
+        .collect();
+    if roles.len() == 1 {
+        (
+            roles.into_iter().next().unwrap_or(ComponentRole::Unknown),
+            evidence,
+        )
+    } else {
+        (ComponentRole::Unknown, evidence)
+    }
+}
+
+fn component_role_for_name(name: &str) -> Option<ComponentRole> {
     if name.starts_with("lora_") || name.contains(".lora_") {
-        ComponentRole::Lora
+        Some(ComponentRole::Lora)
     } else if name.starts_with("conditioner.embedders.")
         || name.starts_with("text_encoder.")
         || name.starts_with("text_encoders.")
     {
-        ComponentRole::TextEncoder
+        Some(ComponentRole::TextEncoder)
     } else if name.starts_with("first_stage_model.") || name.starts_with("vae.") {
-        ComponentRole::Vae
+        Some(ComponentRole::Vae)
+    } else if name.starts_with("model.diffusion_model.")
+        || name.starts_with("diffusion_model.")
+        || name.starts_with("unet.")
+        || name.starts_with("down_blocks.")
+        || name.starts_with("double_blocks.")
+        || name.starts_with("single_blocks.")
+        || name == "img_in.weight"
+    {
+        Some(ComponentRole::DiffusionModel)
     } else {
-        ComponentRole::DiffusionModel
+        None
     }
 }
 
@@ -405,6 +438,22 @@ fn precision_for_dtypes(dtypes: &BTreeSet<&str>) -> Option<String> {
         values.into_iter().next().map(str::to_owned)
     } else {
         Some("mixed".to_owned())
+    }
+}
+
+fn quantization_for_dtypes(dtypes: &BTreeSet<&str>, format: &FileFormat) -> Option<String> {
+    if *format != FileFormat::Gguf || dtypes.len() != 1 {
+        return None;
+    }
+    let dtype = dtypes.iter().next()?;
+    if dtype.starts_with("Q")
+        || dtype.starts_with("IQ")
+        || dtype.starts_with("TQ")
+        || matches!(*dtype, "MXFP4" | "NVFP4")
+    {
+        Some((*dtype).to_owned())
+    } else {
+        None
     }
 }
 

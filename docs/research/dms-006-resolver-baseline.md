@@ -72,7 +72,7 @@ an unsupported model; report source-access failure separately. Re-probe
 source-specific signed URLs and access behavior when implementing catalog
 ingestion. The prototype does not contact sources or download files.
 
-## Baseline measurement
+## DMS-006 baseline measurement
 
 `cargo test -p dmstudio-resolver --test detection` evaluates the current corpus:
 
@@ -93,10 +93,42 @@ on real catalogs or general model files are unknown. The real sample covers
 only one SDXL-derived checkpoint. These measurements do not meet the vision's
 D1/D2 corpus exit gates and do not support an “any file” claim.
 
+## DMS-009 implementation checkpoint (2026-10-28)
+
+The resolver now parses bounded SafeTensors and GGUF headers without reading
+weight payloads and applies the DMS-007 recipe detection predicates. Two
+independent matching tensors are required for an automatic architecture
+classification. Incomplete and conflicting recipe matches abstain. Checkpoint `.ckpt`, `.pt`, and `.bin` suffixes are rejected before parsing. Parser fuzz
+targets exist for both formats.
+
+The regression suite reports the current SafeTensors fixture metrics:
+
+| Metric | Result | Denominator |
+|---|---:|---|
+| Precision | 100% (4/4) | Correct supported classifications / all non-abstained supported classifications |
+| Recall | 100% (4/4) | Correct supported classifications / fixtures labeled supported |
+| Abstention | 63.6% (7/11) | Ambiguous or unsupported outcomes / all labeled fixtures |
+| Confident false positives | 0 | All current fixtures |
+
+These are reproducible metrics for the present, hand-selected regression
+fixtures, not held-out D1/D2 results. The only model-derived fixture remains one
+SDXL-derived checkpoint excerpt; the other supported examples are synthetic.
+The targets in vision §9 therefore remain unverified and DMS-009 remains open
+until the permitted, provenance-noted corpus is expanded and held out.
+
+The owner ran the documented manual verification on 2026-10-28: all 14
+detection tests passed, and both seeded 60-second parser fuzz runs completed
+without crashes or sanitizer findings. This confirms the current regression
+and parser checks only; it does not satisfy the held-out corpus gate.
+
+GGUF tests exercise v3 metadata, tensor headers, quantized GGML type reporting,
+and malformed/truncated count, version, and metadata cases. This is synthetic
+parser coverage only; there are no model-derived GGUF fixtures yet.
+
 ## Limitations and next evidence
 
-- The prototype parses SafeTensors header JSON only; GGUF is specified but not
-  implemented or measured.
+- The DMS-006 prototype parsed SafeTensors only. DMS-009 adds GGUF parsing, but
+  no model-derived GGUF detection evidence has been gathered.
 - The fixture set has no real SD 1.5 or FLUX.1 model-derived metadata and is not
   independent of the rules.
 - File roles beyond the detected diffusion-model patterns, merged/finetuned

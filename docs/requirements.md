@@ -43,7 +43,7 @@
 - [x] Specify and validate the versioned, data-only recipe contract (DMS-007; e1ae673; owner manual verification passed)
 - [x] Build the basic desktop shell and IPC contract (DMS-008; implementation, automated checks, and owner manual verification passed; `52e23e6`)
 - [x] Implement the worker supervisor, protocol, and backend selection (DMS-024; `4395bda`; native macOS Metal and Windows CUDA smoke tests and owner desktop verification passed; signed artifact distribution deferred to DMS-030)
-- [ ] Implement content-based detection with confidence/evidence, safe abstention, and hardened parsers (DMS-009)
+- [ ] Implement content-based detection with confidence/evidence, safe abstention, and hardened parsers (DMS-009; implementation, automated checks, and owner manual verification passed; held-out D1/D2 corpus gate pending)
 - [ ] Measure conservative fit estimates and offload tiers for the initial support matrix (DMS-010)
 
 ### Phase 3 — Curated image workflow

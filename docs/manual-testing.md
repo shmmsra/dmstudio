@@ -160,6 +160,47 @@ and `tmp/dms024-native-smoke/`. Windows used Node 24.18.0 rather than pinned
 24.16.0; this does not change the pin. Signed artifact
 publishing, first-run download, and verification are deferred to DMS-030.
 
+## DMS-009 SafeTensors and GGUF detection
+
+**Test command(s)** (from the repository root):
+```bash
+cargo test -p dmstudio-resolver --test detection --locked -- --nocapture
+mkdir -p tmp/dms009-fuzz/safetensors-corpus \
+  tmp/dms009-fuzz/gguf-corpus tmp/dms009-fuzz/artifacts
+cp crates/dmstudio-resolver/tests/fixtures/*.header.json \
+  tmp/dms009-fuzz/safetensors-corpus/
+cp crates/dmstudio-resolver/tests/fixtures/*.header.json \
+  tmp/dms009-fuzz/gguf-corpus/
+cd crates/dmstudio-resolver/fuzz
+cargo +nightly fuzz run safetensors_header \
+  ../../../tmp/dms009-fuzz/safetensors-corpus -- \
+  -max_total_time=60 \
+  -artifact_prefix=../../../tmp/dms009-fuzz/artifacts/
+cargo +nightly fuzz run gguf_header \
+  ../../../tmp/dms009-fuzz/gguf-corpus -- \
+  -max_total_time=60 \
+  -artifact_prefix=../../../tmp/dms009-fuzz/artifacts/
+```
+
+**Setup**: Install the pinned project toolchain and the optional nightly Rust
+toolchain with `rust-src`, then install `cargo-fuzz` as described in
+[`dev-setup.md`](dev-setup.md). The fixture copies seed temporary corpora; all
+generated corpus and crash artifacts stay in ignored `tmp/`.
+
+**What to observe**: Regression tests report current fixture precision `1.000`,
+recall `1.000`, and abstention `0.636`; the output explicitly labels these
+hand-selected fixture metrics as not held out. The two libFuzzer runs each
+complete for 60 seconds with no crash or sanitizer report.
+
+**Pass criteria**: All detection/parser tests pass, both fuzz commands exit 0,
+and no fuzz artifact reports a crash. These results validate parser behavior
+against the current fixtures only; they do not establish the D1/D2 held-out
+corpus gates or broad checkpoint coverage.
+
+**Fail indicators**: A parser panic, sanitizer finding, confident match from a
+filename alone, a malformed header reported as detected, or an unexpected
+architecture/evidence result in the fixture tests.
+
 ## Product check gate
 
 **Test command(s)**:
@@ -253,30 +294,11 @@ invalid recipe cases fail validation. No recipe content is executed or fetched.
 **Fail indicators**: A fixture is rejected, unsafe or unknown data is accepted,
 an unverified default is exposed as usable, or either command fails.
 
-## DMS-006 standalone resolver prototype
+## DMS-006 resolver baseline
 
-**Test command(s)**:
-```bash
-cargo test -p dmstudio-resolver
-cargo clippy -p dmstudio-resolver --all-targets -- -D warnings
-```
-
-**Setup**: Install the pinned Rust toolchain from `rust-toolchain.toml`. No
-model weights, source credentials, or desktop runtime are required.
-
-**What to observe**: All resolver tests pass for synthetic SD 1.5, SDXL, and
-FLUX.1 headers, the real SDXL-derived header excerpt, renamed files,
-partial/conflicting signatures, malformed metadata, unsupported pickle
-extensions, response versioning, and the unimplemented GGUF outcome.
-
-**Pass criteria**: Both commands exit 0; recognized fixture headers serialize
-as API `1.0` detections with evidence; partial and conflicting metadata return
-`ambiguous`; malformed, pickle-based, and GGUF inputs return `unsupported`.
-No model payload is read or deserialized.
-
-**Fail indicators**: A fixture is confidently misclassified, abstention/error
-cases appear as detections, pickle input is parsed, API version/evidence fields
-are absent, or either command fails.
+The original SafeTensors-only baseline is superseded by the current
+[DMS-009 detection and parser test plan](#dms-009-safetensors-and-gguf-detection).
+No DMS-006-only commands remain necessary.
 
 ## DMS-021 native worker feasibility spike
 

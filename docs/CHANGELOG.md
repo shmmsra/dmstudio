@@ -5,6 +5,27 @@
 > Update at the end of every session. Newest entries at the top.
 ---
 
+## 2026-10-28 — DMS-009 bounded model detection
+
+**What changed**: Added bounded SafeTensors and GGUF header parsers, recipe-rule
+architecture matching, conservative ambiguity handling, component-role and
+GGUF tensor-type reporting, explicit pickle-suffix rejection, parser fuzz
+targets, and parser/detection regression metrics.
+
+**Why**: DMS-009 extends the DMS-006 prototype to safely classify supported
+headers using DMS-007 declarative recipes without reading model weights.
+
+**What was rejected**: Filename-based classification, pickle deserialization,
+model-level quantization claims from mixed GGUF tensor types, and claims that
+the current fixture set meets the held-out D1/D2 gates.
+
+**Verification**: All 35 product Rust tests and `make check` pass. Seeded
+60-second fuzz runs of each parser completed without findings. The current
+fixture set reports precision 4/4, recall 4/4, abstention 7/11, and no confident
+false positives. The owner confirmed the detection tests and both fuzz runs
+passed on 2026-10-28. These hand-selected results are not held-out evidence;
+DMS-009 remains open pending corpus expansion and held-out evaluation.
+
 ## 2026-10-28 — DMS-024 Windows validation and ticket completion
 
 **What changed**: Marked DMS-024 complete and synchronized the ticket,

@@ -18,6 +18,7 @@ the canonical SDXL base checkpoint.
 
 The corpus includes synthetic canonical SD 1.5, SDXL, and FLUX.1 signatures,
 one real SDXL-derived signature, a partial signature, contradictory signatures,
-and malformed JSON. Tests exercise renamed inputs and `.ckpt`/`.pt` rejection
-without deserialization. Add provenance and license/permission details for any
-future third-party checkpoint-derived fixture before including it.
+and malformed JSON. Tests exercise renamed inputs and `.ckpt`, `.pt`, and `.bin`
+rejection without deserialization. GGUF parser tests use synthetic in-memory
+headers and add no model-derived fixture. Add provenance and license/permission
+details for any future third-party checkpoint-derived fixture before including it.

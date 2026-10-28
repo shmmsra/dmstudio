@@ -101,6 +101,17 @@ cargo test -p dmstudio-worker
 cargo test -p dmstudio-inference-worker
 ```
 
+The resolver's optional parser fuzz targets use nightly Rust and cargo-fuzz:
+
+```bash
+rustup toolchain install nightly --component rust-src
+cargo install cargo-fuzz --locked
+```
+
+See the DMS-009 section in [`manual-testing.md`](manual-testing.md) for seeded
+SafeTensors and GGUF fuzz commands. Keep generated corpora and crash artifacts
+under ignored `tmp/`.
+
 The native-worker spike remains excluded from the product Cargo workspace and
 has its own lockfile and [build/test commands](../spikes/native-worker/README.md).
 The product worker's local native bridge also requires the pinned source checkout
@@ -121,6 +132,7 @@ See [ADR-008](decisions/0008-repository-layout-and-naming.md) and the
 | `git` | Version control | Pre-installed on macOS/Linux |
 | `make` | Build entry point | `brew install make` / `apt install make` |
 | `rustc` / `cargo` | Selected Rust app core and worker | Install with [rustup](https://rustup.rs/); `rust-toolchain.toml` pins 1.93.1 plus `rustfmt` and `clippy` |
+| Nightly Rust / `cargo-fuzz` | Optional fuzzing of untrusted resolver headers | `rustup toolchain install nightly --component rust-src`; `cargo install cargo-fuzz --locked` |
 | Node.js / npm | Tauri React/TypeScript frontend | Install Node.js 24.16.0 from [Node.js](https://nodejs.org/); `.nvmrc` pins the version |
 | React / TypeScript / Vite / Vitest | UI, type-checking, bundling, and frontend tests | `npm ci` installs exact versions from `package-lock.json` |
 | ESLint / Prettier | Frontend linting and formatting | Installed by `npm ci` |

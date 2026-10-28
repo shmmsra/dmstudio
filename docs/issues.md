@@ -191,13 +191,22 @@ general model support or a performance benchmark.
 **Implement content-based detection with safe abstention**
 
 **Acceptance criteria**:
-- [ ] Read safetensors headers and GGUF metadata without loading model weights where supported.
-- [ ] Treat model files as untrusted input: bound header sizes and allocations, reject malformed input safely, and fuzz the safetensors and GGUF header parsers.
-- [ ] Never deserialize pickle-based formats (`.ckpt`, `.pt`, pickle `.bin`); report them as unsupported.
-- [ ] Identify supported architecture, component role, and quantization using recipe rules and record evidence/confidence.
-- [ ] Return unknown or ambiguous for unsupported, conflicting, incomplete, or low-confidence matches; never silently select a recipe from a filename alone.
-- [ ] Meet the D1/D2 corpus gates from vision §9, reporting precision, recall, and abstention separately; no confident false positives in regression fixtures.
-- [ ] Run the corpus as a regression test for recipe changes.
+- [x] Read SafeTensors headers and GGUF metadata without loading model weights.
+- [x] Treat model files as untrusted input: bound header sizes and allocations, reject malformed input safely, and fuzz both header parsers.
+- [x] Never deserialize checkpoint suffixes (`.ckpt`, `.pt`, `.bin`); reject them before parsing.
+- [x] Identify the supported architecture from recipe rules and report recognized component roles, GGUF quantization types, evidence, and confidence; unknown role/quantization remains unknown.
+- [x] Return unknown or ambiguous for unsupported, conflicting, incomplete, or insufficient-evidence matches; never silently select a recipe from a filename alone.
+- [ ] Meet the D1/D2 held-out corpus gates from vision §9, reporting precision, recall, and abstention separately; no confident false positives in regression fixtures.
+- [x] Run the existing versioned fixture corpus as a regression test for recipe changes.
+
+**Implementation note (2026-10-28)**: SafeTensors/GGUF parsers, recipe-rule
+matching, fixture regression metrics, and fuzz targets are implemented. The
+current hand-selected fixtures report precision 4/4, recall 4/4, abstention
+7/11, and no confident false positives; these are not held-out D1/D2 results.
+The owner ran the detection tests and both seeded 60-second fuzz runs on
+2026-10-28; all 14 detection tests passed and the fuzzers completed without
+findings. The held-out corpus exit gate remains outstanding, so the ticket
+stays OPEN. See the [resolver baseline](research/dms-006-resolver-baseline.md).
 
 **Dependencies**: DMS-007.
 
