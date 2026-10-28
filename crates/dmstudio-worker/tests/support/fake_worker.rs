@@ -63,6 +63,7 @@ fn main() {
             WorkerCommand::Generate {
                 job_id,
                 output_path,
+                offload_to_cpu,
                 ..
             } => {
                 if mode == "hang" {
@@ -81,7 +82,20 @@ fn main() {
                         request_id: request.request_id,
                         event: WorkerEventKind::Failed {
                             job_id,
-                            code: "out-of-memory".to_owned(),
+                            code: "inference_failed".to_owned(),
+                            message: "simulated allocation failure".to_owned(),
+                        },
+                    };
+                    let _ = write_frame(&mut stdout, &failed);
+                    continue;
+                }
+                if mode == "oom-once" && !offload_to_cpu {
+                    let failed = WorkerEvent {
+                        protocol_version: PROTOCOL_VERSION.to_owned(),
+                        request_id: request.request_id,
+                        event: WorkerEventKind::Failed {
+                            job_id,
+                            code: "out_of_memory".to_owned(),
                             message: "simulated allocation failure".to_owned(),
                         },
                     };

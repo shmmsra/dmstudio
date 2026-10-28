@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 type Create =
-    unsafe extern "C" fn(*const c_char, *const c_char, i32, *mut c_char, usize) -> *mut c_void;
+    unsafe extern "C" fn(*const c_char, *const c_char, i32, i32, *mut c_char, usize) -> *mut c_void;
 type Generate = unsafe extern "C" fn(
     *mut c_void,
     *const c_char,
@@ -34,6 +34,7 @@ struct LoadedModel {
     destroy: Destroy,
     model_path: PathBuf,
     backend: Backend,
+    offload_to_cpu: bool,
 }
 
 impl Drop for LoadedModel {
@@ -58,6 +59,7 @@ struct GenerationInput {
     height: u32,
     steps: u32,
     seed: i64,
+    offload_to_cpu: bool,
 }
 
 unsafe extern "C" fn write_progress(step: i32, steps: i32, user_data: *mut c_void) {
@@ -80,7 +82,11 @@ unsafe extern "C" fn write_progress(step: i32, steps: i32, user_data: *mut c_voi
     let _ = write_frame(&mut *output, &event);
 }
 
-fn load_model(model_path: &str, backend: Backend) -> Result<LoadedModel, String> {
+fn load_model(
+    model_path: &str,
+    backend: Backend,
+    offload_to_cpu: bool,
+) -> Result<LoadedModel, String> {
     let bridge_path =
         std::env::var_os("DMS_SD_BRIDGE").ok_or("native inference bridge is not configured")?;
     let library = unsafe { Library::new(bridge_path) }.map_err(|error| error.to_string())?;
@@ -98,13 +104,14 @@ fn load_model(model_path: &str, backend: Backend) -> Result<LoadedModel, String>
         create(
             model_path.as_ptr(),
             backend_name.as_ptr(),
+            i32::from(offload_to_cpu),
             0,
             error.as_mut_ptr(),
             error.len(),
         )
     };
     if context.is_null() {
-        return Err(format!("model load failed: {}", error_text(&error)));
+        return Err(error_text(&error));
     }
 
     Ok(LoadedModel {
@@ -114,6 +121,7 @@ fn load_model(model_path: &str, backend: Backend) -> Result<LoadedModel, String>
         destroy,
         model_path: PathBuf::from(model_path.to_string_lossy().into_owned()),
         backend,
+        offload_to_cpu,
     })
 }
 
@@ -149,14 +157,19 @@ fn handle_generate(
     output: &Arc<Mutex<io::Stdout>>,
 ) -> Result<(), String> {
     let requested_model_path = PathBuf::from(&generation.model_path);
-    if loaded
-        .as_ref()
-        .is_some_and(|model| model.model_path != requested_model_path || model.backend != backend)
-    {
+    if loaded.as_ref().is_some_and(|model| {
+        model.model_path != requested_model_path
+            || model.backend != backend
+            || model.offload_to_cpu != generation.offload_to_cpu
+    }) {
         *loaded = None;
     }
     if loaded.is_none() {
-        *loaded = Some(load_model(&generation.model_path, backend)?);
+        *loaded = Some(load_model(
+            &generation.model_path,
+            backend,
+            generation.offload_to_cpu,
+        )?);
     }
     let model = loaded.as_mut().expect("model is loaded");
     let prompt = CString::new(generation.prompt).map_err(|error| error.to_string())?;
@@ -187,7 +200,12 @@ fn handle_generate(
         )
     };
     if status != 0 {
-        return Err(format!("generation failed: {}", error_text(&error)));
+        let message = error_text(&error);
+        return Err(if status == 2 {
+            format!("out_of_memory:{message}")
+        } else {
+            format!("generation failed: {message}")
+        });
     }
     emit(
         output,
@@ -244,6 +262,7 @@ fn run() -> Result<(), String> {
                 height,
                 steps,
                 seed,
+                offload_to_cpu,
             } => {
                 if width == 0 || height == 0 || steps == 0 {
                     emit(
@@ -267,15 +286,21 @@ fn run() -> Result<(), String> {
                     height,
                     steps,
                     seed,
+                    offload_to_cpu,
                 };
                 if let Err(message) = handle_generate(generation, backend, &mut loaded, &output) {
+                    let (code, message) = message
+                        .strip_prefix("out_of_memory:")
+                        .map_or(("inference_failed", message.as_str()), |message| {
+                            ("out_of_memory", message)
+                        });
                     let _ = emit(
                         &output,
                         request.request_id,
                         WorkerEventKind::Failed {
                             job_id,
-                            code: "inference_failed".to_owned(),
-                            message,
+                            code: code.to_owned(),
+                            message: message.to_owned(),
                         },
                     );
                     loaded = None;

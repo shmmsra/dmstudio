@@ -68,6 +68,7 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0007](0007-native-cpp-toolchain-baseline.md) | Native C++ toolchain baselines | Accepted |
 | [0008](0008-repository-layout-and-naming.md) | Purpose-based repository layout and naming | Accepted |
 | [0009](0009-versioned-data-only-recipe-format.md) | Versioned data-only recipe format | Accepted |
+| [0010](0010-measured-hardware-fit-and-offload.md) | Exact measured hardware-fit profiles and gated offload retry | Accepted |
 
 *Add new rows as ADRs accumulate.*
 

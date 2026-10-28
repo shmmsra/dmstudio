@@ -137,12 +137,24 @@ with evidence and reasons. Missing runtime or recipe evidence produces
 
 ### `estimate_fit`
 
-Input is an estimate produced by a caller or a later calibrated model, device
-memory budget, and any explicitly assessed offload option. Output is `fits`,
-`fits_with_offload`, `wont_fit`, or `unknown`, with the input estimate,
-budget, assumptions, and reasons. The resolver contract does not claim that a
-file header alone can predict peak inference memory. DMS-010 owns measured
-hardware-fit logic; unknown estimates must remain unknown.
+Input is an exact query (recipe, quantization, width, and height), a
+hardware-memory snapshot, and measured profiles keyed to the exact hardware.
+Profiles are not extrapolated across devices, quantizations, or resolutions.
+The output is `fits`, `fits_with_offload`, `wont_fit`, or `unknown`, with the
+measured peak-memory estimate, evidence, and limitations. A missing profile or
+required memory reading returns `unknown`. Unified memory is represented as a
+shared pool and is constrained by both currently available system memory and
+the GPU working-set limit; discrete VRAM remains separate from system RAM.
+
+The resolver never predicts peak memory from a model file header. If standard
+mode does not fit and no exact measured offload profile exists, return
+`unknown`; if both measured modes fail against current capacity, return
+`wont_fit`. A fit result can create an internal offload token only when the
+exact measured offload profile fits the current snapshot and carries evidence.
+When standard mode is known not to fit, the token directs the supervisor to
+start in offload mode; otherwise it permits one explicit-OOM retry. The desktop
+core's registered profile set remains empty until DMS-010's native measurements
+have been reviewed.
 
 ## Prototype boundary and current limitations
 
@@ -163,4 +175,6 @@ compatibility, and hardware-fit calculations remain outside this contract's
 implemented detection operations.
 
 This contract and the fixture baseline are provisional for DMS-006. No
-arbitrary-file or broad model-coverage claim follows.
+arbitrary-file or broad model-coverage claim follows. Hardware detection and
+fit calculations are implemented as a separate pure fit operation; they do not
+change the filesystem/network/runtime boundary of model-header detection.

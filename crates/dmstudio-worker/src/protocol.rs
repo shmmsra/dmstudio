@@ -17,6 +17,8 @@ pub enum WorkerCommand {
         height: u32,
         steps: u32,
         seed: i64,
+        #[serde(default)]
+        offload_to_cpu: bool,
     },
     Shutdown,
 }

@@ -1,3 +1,7 @@
+use dmstudio_resolver::{
+    estimate_fit, FitProfile, FitQuery, GpuMemory, GpuMemoryKind, HardwareSnapshot,
+    MemoryRequirement,
+};
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::supervisor::{GenerationRequest, WorkerConfig, WorkerError, WorkerSupervisor};
 use std::ffi::OsString;
@@ -33,7 +37,7 @@ fn config(mode: &str, marker: Option<PathBuf>) -> WorkerConfig {
         environment,
         bridge_library: None,
         backend: Backend::for_current_platform().unwrap_or(Backend::Metal),
-        startup_timeout: Duration::from_secs(2),
+        startup_timeout: Duration::from_secs(10),
         request_timeout: Duration::from_millis(250),
         idle_ttl: Duration::from_secs(30),
     }
@@ -49,6 +53,14 @@ fn request() -> GenerationRequest {
         height: 64,
         steps: 2,
         seed: 42,
+        hardware_key: Some("test-device".to_owned()),
+        fit_query: FitQuery {
+            recipe_id: "sd15".to_owned(),
+            quantization: Some("f16".to_owned()),
+            width: 64,
+            height: 64,
+        },
+        offload_retry_profile: None,
     }
 }
 
@@ -90,7 +102,7 @@ fn restarts_after_worker_job_failures() {
     let supervisor = WorkerSupervisor::new(config("failed-once", Some(marker.clone())));
     assert!(matches!(
         supervisor.generate(&request(), &AtomicBool::new(false), |_, _| {}),
-        Err(WorkerError::JobFailed { code, .. }) if code == "out-of-memory"
+        Err(WorkerError::JobFailed { code, .. }) if code == "inference_failed"
     ));
     assert_eq!(
         supervisor
@@ -98,6 +110,114 @@ fn restarts_after_worker_job_failures() {
             .unwrap(),
         "/outputs/test.ppm"
     );
+    std::fs::remove_file(marker).unwrap();
+}
+
+#[test]
+fn retries_explicit_out_of_memory_once_with_cpu_offload_when_profile_allows_it() {
+    let marker = test_marker();
+    let supervisor = WorkerSupervisor::new(config("oom-once", Some(marker.clone())));
+    let mut request = request();
+    request.offload_retry_profile = Some(validated_offload_profile(10_000));
+
+    assert_eq!(
+        supervisor
+            .generate(&request, &AtomicBool::new(false), |_, _| {})
+            .unwrap(),
+        "/outputs/test.ppm"
+    );
+    assert_eq!(std::fs::read_to_string(&marker).unwrap().lines().count(), 2);
+    std::fs::remove_file(marker).unwrap();
+}
+
+#[test]
+fn starts_with_offload_when_only_the_measured_offload_profile_fits() {
+    let marker = test_marker();
+    let supervisor = WorkerSupervisor::new(config("oom-once", Some(marker.clone())));
+    let mut request = request();
+    request.offload_retry_profile = Some(validated_offload_profile(5_000));
+
+    assert_eq!(
+        supervisor
+            .generate(&request, &AtomicBool::new(false), |_, _| {})
+            .unwrap(),
+        "/outputs/test.ppm"
+    );
+    assert_eq!(std::fs::read_to_string(&marker).unwrap().lines().count(), 1);
+    std::fs::remove_file(marker).unwrap();
+}
+
+#[test]
+fn rejects_a_validated_offload_profile_for_another_generation_configuration() {
+    let supervisor = WorkerSupervisor::new(config("normal", None));
+    let mut request = request();
+    request.hardware_key = Some("different-device".to_owned());
+    request.offload_retry_profile = Some(validated_offload_profile(10_000));
+
+    assert!(matches!(
+        supervisor.generate(&request, &AtomicBool::new(false), |_, _| {}),
+        Err(WorkerError::Configuration(message))
+            if message == "validated offload profile does not match the generation request"
+    ));
+}
+
+fn validated_offload_profile(
+    available_gpu_bytes: u64,
+) -> dmstudio_resolver::ValidatedOffloadProfile {
+    let query = FitQuery {
+        recipe_id: "sd15".to_owned(),
+        quantization: Some("f16".to_owned()),
+        width: 64,
+        height: 64,
+    };
+    let hardware = HardwareSnapshot {
+        hardware_key: Some("test-device".to_owned()),
+        system_total_bytes: Some(64_000),
+        system_used_bytes: Some(40_000),
+        system_available_bytes: Some(24_000),
+        gpu: Some(GpuMemory {
+            vendor: Some("test-vendor".to_owned()),
+            model: Some("test-gpu".to_owned()),
+            kind: GpuMemoryKind::DiscreteVram,
+            total_bytes: Some(32_000),
+            available_bytes: Some(available_gpu_bytes),
+            working_set_limit_bytes: None,
+        }),
+    };
+    let fit = estimate_fit(
+        &query,
+        &hardware,
+        &[FitProfile {
+            hardware_key: "test-device".to_owned(),
+            recipe_id: "sd15".to_owned(),
+            quantization: Some("f16".to_owned()),
+            width: 64,
+            height: 64,
+            standard: MemoryRequirement {
+                gpu_bytes: 8_000,
+                system_bytes: 12_000,
+            },
+            offload: Some(MemoryRequirement {
+                gpu_bytes: 4_000,
+                system_bytes: 20_000,
+            }),
+            evidence: vec!["synthetic supervisor test profile".to_owned()],
+        }],
+    );
+    fit.validated_offload_profile()
+        .expect("fit has measured offload")
+}
+
+#[test]
+fn does_not_retry_out_of_memory_without_a_validated_offload_profile() {
+    let marker = test_marker();
+    let supervisor = WorkerSupervisor::new(config("oom-once", Some(marker.clone())));
+
+    assert!(matches!(
+        supervisor.generate(&request(), &AtomicBool::new(false), |_, _| {}),
+        Err(WorkerError::JobFailed { code, .. }) if code == "out_of_memory"
+    ));
+    assert_eq!(std::fs::read_to_string(&marker).unwrap().lines().count(), 1);
     std::fs::remove_file(marker).unwrap();
 }
 

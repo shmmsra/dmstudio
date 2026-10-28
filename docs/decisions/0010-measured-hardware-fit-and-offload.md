@@ -1,0 +1,79 @@
+# ADR-010: Exact Measured Hardware-Fit Profiles and Gated Offload Retry
+
+**Date**: 2026-10-28
+**Status**: Accepted
+**Decider**: Shivam Mishra + Copilot (2026-10-28)
+
+## Context
+
+DMS-010 requires conservative fit guidance without conflating Apple Silicon
+unified memory with discrete VRAM. The app must disclose uncertain hardware
+readings, avoid implying that unmeasured model variants fit, and retry an OOM
+only when an offload profile has evidence. DMS-024 already isolates native
+inference in a worker process, but its protocol had no offload setting or
+profile-gated OOM retry.
+
+## Decision
+
+Represent hardware snapshots and fit estimates as platform-neutral Rust data.
+Collect system memory through `sysinfo`, Apple GPU identity and recommended
+working-set limit through Metal, and NVIDIA discrete VRAM through the
+read-only `nvidia-smi` query interface. Match a measured profile only on exact
+hardware identity, recipe, quantization, and resolution. Return `Unknown`
+whenever that identity, profile, or required current-memory value is missing.
+Allow the worker supervisor to retry once with CPU parameter offload only on
+an explicit native out-of-memory result and a typed token produced by an exact
+measured offload fit. If the standard profile does not fit the current snapshot
+but its exact offload profile does, begin with offload instead of intentionally
+trying the known-insufficient standard mode. A `Won't fit` result requires
+measured standard and offload modes that both exceed current capacity; without
+measured offload data, the result is `Unknown`.
+
+## Rationale
+
+- Exact profile matching avoids making statistical memory predictions from
+  model file size or transferring results across unsupported hardware.
+- Unified memory is one system pool; fit checks account for current available
+  system memory and the Metal working-set limit without reporting it as VRAM.
+- A discrete GPU reports VRAM independently from system RAM.
+- `sysinfo` provides current system-memory availability; the Metal API reports
+  the device's recommended working-set ceiling. Current system availability
+  accounts for other processes, but the app cannot attribute that use to
+  individual applications.
+- An additive optional `offload_to_cpu` field preserves compatibility with
+  existing v1 worker requests. Explicit OOM classification and a single retry
+  limit prevent arbitrary failures from being hidden by fallback behavior.
+- A retry token is available only when the exact measured offload profile fits
+  the current snapshot and includes evidence. If standard mode is already known
+  not to fit, the worker starts in offload mode rather than spending time on a
+  predictably failing attempt.
+- The internal token is bound to the hardware identity and exact recipe,
+  quantization, and resolution query. The supervisor rejects a token attached
+  to a different generation configuration.
+
+## Alternatives rejected
+
+- **Infer memory from checkpoint file size or architecture labels**: rejected
+  because it cannot account for runtime buffers, quantization, resolution, or
+  current device pressure.
+- **Reuse one model's profile for another GPU or resolution**: rejected because
+  the ticket requires measured evidence and exposes no safe extrapolation rule.
+- **Retry every worker crash or inference failure**: rejected because it can
+  hide protocol/runtime failures and repeat non-memory errors.
+- **Call unified memory "VRAM"**: rejected because it misrepresents the shared
+  Apple Silicon memory pool.
+
+## Consequences
+
+- Fit results remain `Unknown` until a reviewed native measurement profile is
+  registered. A passing unit test of the fit classifier is not hardware
+  evidence.
+- The Windows adapter currently queries NVIDIA devices with `nvidia-smi`;
+  missing tools or unsupported GPUs are reported as unavailable rather than
+  guessed. Multiple detected NVIDIA devices are treated as ambiguous rather
+  than silently selecting one.
+- Apple system-memory availability is global; other-app usage is reflected in
+  available memory but cannot be attributed per application.
+- Native measurements and the §13 OOM target must be recorded separately for
+  each claimed hardware configuration before fit classifications or offload
+  retry are enabled.

@@ -1,9 +1,12 @@
+use dmstudio_resolver::{estimate_fit, FitProfile, FitQuery, FitResult};
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::supervisor::{WorkerConfig, WorkerSupervisor};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::time::Duration;
 use tauri::{Manager, State};
+
+mod hardware;
 
 const API_VERSION: &str = "1.0";
 
@@ -68,7 +71,7 @@ fn core_status(worker_available: bool) -> CoreStatus {
 fn core_capabilities() -> CoreCapabilities {
     CoreCapabilities {
         api_version: API_VERSION,
-        capabilities: vec!["core.health", "core.capabilities"],
+        capabilities: vec!["core.health", "core.capabilities", "hardware.fit"],
     }
 }
 
@@ -80,6 +83,29 @@ fn get_core_status(worker: State<'_, WorkerSupervisor>) -> CoreStatus {
 #[tauri::command]
 fn get_capabilities() -> CoreCapabilities {
     core_capabilities()
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HardwareFitResponse {
+    api_version: &'static str,
+    hardware: hardware::HardwareReport,
+    fit: FitResult,
+}
+
+#[tauri::command]
+fn get_hardware_fit(query: FitQuery) -> HardwareFitResponse {
+    let hardware = hardware::detect_hardware();
+    let fit = estimate_fit(&query, &hardware.snapshot, measured_fit_profiles());
+    HardwareFitResponse {
+        api_version: API_VERSION,
+        hardware,
+        fit,
+    }
+}
+
+fn measured_fit_profiles() -> &'static [FitProfile] {
+    &[]
 }
 
 pub fn run() {
@@ -119,7 +145,11 @@ pub fn run() {
             }));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_core_status, get_capabilities])
+        .invoke_handler(tauri::generate_handler![
+            get_core_status,
+            get_capabilities,
+            get_hardware_fit
+        ])
         .run(tauri::generate_context!())
         .expect("error while running DM Studio");
 }
@@ -152,13 +182,27 @@ mod tests {
     }
 
     #[test]
-    fn advertises_only_the_implemented_core_capabilities() {
+    fn advertises_implemented_core_and_hardware_capabilities() {
         let capabilities = core_capabilities();
 
         assert_eq!(capabilities.api_version, API_VERSION);
         assert_eq!(
             capabilities.capabilities,
-            ["core.health", "core.capabilities"]
+            ["core.health", "core.capabilities", "hardware.fit"]
         );
+    }
+
+    #[test]
+    fn reports_unknown_fit_until_a_measured_profile_is_registered() {
+        let response = super::get_hardware_fit(dmstudio_resolver::FitQuery {
+            recipe_id: "stable-diffusion-1-5".to_owned(),
+            quantization: None,
+            width: 512,
+            height: 512,
+        });
+
+        assert_eq!(response.api_version, API_VERSION);
+        assert_eq!(response.fit.status, dmstudio_resolver::FitStatus::Unknown);
+        assert!(response.fit.peak_memory.is_none());
     }
 }

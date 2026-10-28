@@ -199,6 +199,65 @@ tests replace the former nightly `cargo-fuzz` requirement. They are not
 coverage-guided fuzzing and do not provide sanitizer coverage. Earlier recorded
 60-second fuzz results remain historical evidence, not current Windows results.
 
+## DMS-010 hardware fit and offload
+
+**Test command(s)** (from the repository root, on a native supported device):
+```bash
+set -o pipefail
+mkdir -p tmp/dms010-memory-profile
+DMS_SD_BRIDGE="$PWD/tmp/dms024-build-mac/bin/libdmstudio-sdcpp-bridge.dylib" \
+  DMS_SD_MODEL="$PWD/tmp/dms021-sd15.safetensors" \
+  cargo test -p dmstudio-inference-worker --test native_smoke \
+    records_native_memory_profiles_for_standard_and_cpu_offload_runs \
+    -- --ignored --nocapture 2>&1 | tee tmp/dms010-memory-profile/run.log
+DMS_SD_BRIDGE="$PWD/tmp/dms024-build-mac/bin/libdmstudio-sdcpp-bridge.dylib" \
+  npm run tauri dev
+```
+On Windows, run only on the documented native CUDA device and substitute its
+locally built bridge/model paths; do not infer Windows results from macOS.
+
+**Setup**: Follow [dev setup](dev-setup.md), build the pinned native bridge as
+in the DMS-024 section above, and provide the licensed SD 1.5 model used for
+the DMS-021 smoke test. The sampler records system-wide available-memory
+deltas for five sequential 512x512/20-step generations per mode; this is
+exploratory until GPU/process-attributable peak measurements and repeated,
+controlled trials are available. Generated images and logs stay under ignored
+`tmp/`.
+
+**What to observe**: Each native mode must generate five valid 512x512 PPMs
+without a worker/protocol failure. The log records platform/backend, total
+system memory, each sample's available-memory delta, and a per-mode maximum.
+In the desktop Models panel, inspect the SD 1.5 512x512 reference check and
+GPU/system-memory fields. The current unregistered profile set must show
+`Unknown`, no measured peak, and an explanation that no exact measured profile
+exists. On Apple Silicon, GPU memory must be described as unified/shared and
+must not be labeled VRAM; current system-wide availability and the Metal
+working-set limit should be visible. Hardware warnings must remain visible
+when any required reading is missing.
+
+**Pass criteria**: Both native modes complete and produce valid images; the
+app starts, displays the detected hardware without conflating unified memory
+and discrete VRAM, and abstains as `Unknown` for the unmeasured configuration.
+Do not register a production fit profile or claim the §13 OOM threshold from
+these system-wide samples.
+
+**Fail indicators**: A missing hardware reading is shown as a numeric estimate,
+unified memory is labeled VRAM, an unmeasured configuration is marked as a fit
+or `Won't fit`, standard/offload failures are confused with other worker errors,
+an offload token is accepted for a different hardware/recipe/quantization/
+resolution, or either native mode fails to generate.
+
+**Verification state (2026-10-28)**: Automated fit/supervisor tests pass.
+The native sampling harness passed five standard and five offload generations
+on the M3 Max and persisted `tmp/dms010-memory-profile/run.log`. Sampled global
+available-memory deltas varied substantially and are not isolated peak
+measurements; see the [research record](research/dms-010-hardware-fit.md).
+The owner confirmed the native Models-panel check on 2026-10-28: fit was
+`Unknown`, no measured peak was shown, Apple M3 Max was labeled unified/shared
+memory, and the working-set/system-memory snapshot and system-wide-use warning
+were visible. Controlled attributable measurements, the §13 OOM target, and
+Windows native verification remain pending.
+
 ## Product check gate
 
 **Test command(s)**:

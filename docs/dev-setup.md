@@ -127,6 +127,15 @@ Older ignored root `dist/` output is not the current desktop build output.
 See [ADR-008](decisions/0008-repository-layout-and-naming.md) and the
 [placement rules](agents/CONVENTIONS.md#8-repository-layout-and-naming).
 
+DMS-010 hardware reporting uses the Rust `sysinfo` dependency for current system
+memory, Apple's Metal API for the unified-memory GPU identity and working-set
+limit, and `nvidia-smi` for NVIDIA discrete-VRAM details on Windows. The
+Windows GPU report is unavailable when `nvidia-smi` or a supported NVIDIA
+device is absent, or when multiple NVIDIA devices make the selected device
+ambiguous; the UI surfaces a warning rather than estimating those values. No
+extra package installation is required beyond the pinned Cargo dependencies
+and the native platform toolchain.
+
 ---
 
 ## 3. Required external tools / CLIs

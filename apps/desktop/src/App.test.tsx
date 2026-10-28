@@ -29,7 +29,37 @@ const coreStatus = {
 
 const capabilities = {
   apiVersion: "1.0",
-  capabilities: ["core.health", "core.capabilities"],
+  capabilities: ["core.health", "core.capabilities", "hardware.fit"],
+};
+
+const hardwareFit = {
+  apiVersion: "1.0",
+  hardware: {
+    apiVersion: "1.0",
+    snapshot: {
+      hardwareKey: "macos:apple:apple m3 max",
+      systemTotalBytes: 48 * 1024 ** 3,
+      systemUsedBytes: 24 * 1024 ** 3,
+      systemAvailableBytes: 24 * 1024 ** 3,
+      gpu: {
+        vendor: "Apple",
+        model: "Apple M3 Max",
+        kind: "unified",
+        totalBytes: null,
+        availableBytes: null,
+        workingSetLimitBytes: 36 * 1024 ** 3,
+      },
+    },
+    warnings: [],
+  },
+  fit: {
+    status: "unknown",
+    peakMemory: null,
+    evidence: [],
+    limitations: [
+      "No exact measured profile exists for this hardware, recipe, quantization, and resolution.",
+    ],
+  },
 };
 
 describe("application shell", () => {
@@ -44,6 +74,10 @@ describe("application shell", () => {
 
       if (command === "get_capabilities") {
         return capabilities;
+      }
+
+      if (command === "get_hardware_fit") {
+        return hardwareFit;
       }
 
       throw new Error(`Unexpected command: ${command}`);
@@ -64,6 +98,14 @@ describe("application shell", () => {
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("get_core_status");
       expect(invokeMock).toHaveBeenCalledWith("get_capabilities");
+      expect(invokeMock).toHaveBeenCalledWith("get_hardware_fit", {
+        query: {
+          recipeId: "stable-diffusion-1-5",
+          quantization: null,
+          width: 512,
+          height: 512,
+        },
+      });
     });
 
     expect(
@@ -78,6 +120,64 @@ describe("application shell", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows hardware details while keeping unmeasured recipe fit unknown", async () => {
+    render(<App />);
+
+    expect(
+      await screen.findByRole("heading", {
+        name: "Device and memory estimate",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Unknown")).toBeInTheDocument();
+    expect(
+      screen.getByText("Unified memory (shared with system)"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /no exact measured profile exists for this hardware, recipe, quantization, and resolution/i,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows measured evidence and memory estimates when available", async () => {
+    invokeMock.mockImplementation(async (command) => {
+      if (command === "get_core_status") {
+        return coreStatus;
+      }
+
+      if (command === "get_capabilities") {
+        return capabilities;
+      }
+
+      if (command === "get_hardware_fit") {
+        return {
+          ...hardwareFit,
+          fit: {
+            status: "fits",
+            peakMemory: {
+              gpuBytes: 1024 ** 3,
+              systemBytes: 2 * 1024 ** 3,
+            },
+            evidence: ["Native M3 Max run series, five samples"],
+            limitations: [],
+          },
+        };
+      }
+
+      throw new Error(`Unexpected command: ${command}`);
+    });
+
+    render(<App />);
+
+    expect(await screen.findByText("Evidence")).toBeInTheDocument();
+    expect(
+      screen.getByText("Native M3 Max run series, five samples"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Measured peak: GPU 1.0 GiB, system 2.0 GiB/),
+    ).toBeInTheDocument();
+  });
+
   it("supports navigation among the planned app areas", async () => {
     render(<App />);
 
@@ -89,11 +189,7 @@ describe("application shell", () => {
   });
 
   it("shows a recoverable error and retries when the core cannot be reached", async () => {
-    invokeMock
-      .mockRejectedValueOnce(new Error("core disconnected"))
-      .mockResolvedValueOnce(capabilities)
-      .mockResolvedValueOnce(coreStatus)
-      .mockResolvedValueOnce(capabilities);
+    invokeMock.mockRejectedValueOnce(new Error("core disconnected"));
 
     render(<App />);
 
@@ -104,7 +200,7 @@ describe("application shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry connection" }));
 
     await waitFor(() => {
-      expect(invokeMock).toHaveBeenCalledTimes(4);
+      expect(invokeMock).toHaveBeenCalledTimes(6);
     });
     expect(
       await screen.findByText(

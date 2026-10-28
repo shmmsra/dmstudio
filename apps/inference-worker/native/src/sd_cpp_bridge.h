@@ -19,6 +19,7 @@ typedef void (*dms_sd_progress_callback)(int step, int steps, void* user_data);
 DMS_SD_EXPORT dms_sd_context* dms_sd_create(
     const char* model_path,
     const char* backend,
+    int offload_to_cpu,
     int threads,
     char* error,
     size_t error_capacity);

@@ -221,7 +221,7 @@ See the [resolver baseline](research/dms-006-resolver-baseline.md).
 
 **Dependencies**: DMS-007.
 
-#### DMS-010 · P1 · OPEN · Hardware fit
+#### DMS-010 · P1 · IN PROGRESS (2026-10-28) · Hardware fit
 **Measure conservative memory-fit estimates for supported image recipes**
 
 **Acceptance criteria**:
@@ -233,6 +233,16 @@ See the [resolver baseline](research/dms-006-resolver-baseline.md).
 - [ ] Exercise the §13 OOM target for jobs labeled Fits/Fits with offload, and document results and unsupported combinations.
 
 **Dependencies**: DMS-024 and at least one supported recipe from DMS-007. This can progress alongside DMS-009.
+
+**Implementation checkpoint (2026-10-28)**: Added platform-specific hardware
+snapshots, an exact-profile fit classifier, a minimal Models-panel reference
+check, and profile-gated CPU-offload handling. The production profile registry
+remains empty: exploratory M3 Max system-wide memory samples do not isolate
+inference peak memory and are not accepted as fit evidence. No §13 OOM-rate
+claim, validated production offload profile, or Windows native verification is
+made. The owner confirmed the Models-panel Unknown/hardware display on the
+native M3 Max desktop. See the [research record](research/dms-010-hardware-fit.md) and
+[manual runbook](manual-testing.md#dms-010-hardware-fit-and-offload).
 
 ### Phase 3 — Curated image workflow
 

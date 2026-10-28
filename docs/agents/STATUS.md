@@ -22,7 +22,20 @@
 
 *Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked.*
 
-**Current test counts**: 11 tests for the disposable DMS-021 spike, six product UI tests, and 41 product Rust tests (three Tauri-core, 26 resolver, and 12 worker protocol/supervisor tests), plus one ignored native smoke test. DMS-008 implementation, automated tests, the full project gate, and owner native manual smoke test passed; implementation landed in `52e23e6`. DMS-022 implementation and the owner's native desktop smoke test passed; the ticket is complete in `1284943`. DMS-006's resolver prototype and owner manual verification passed; implementation landed in `d5cdaaf`. DMS-007's schema, validator, documentation, automated tests, and owner manual verification passed; implementation landed in `e1ae673`. DMS-024 is complete (`4395bda`): native macOS Metal and Windows CUDA smoke tests and owner desktop verification passed.
+**Current test counts**: 11 tests for the disposable DMS-021 spike, eight
+product UI tests, and 59 product Rust tests (seven Tauri-core, 35 resolver, and
+17 worker protocol/supervisor tests), plus two ignored native integration
+tests. The DMS-010 native memory sampler was separately run on the M3 Max and
+passed, but its global memory deltas are exploratory only. DMS-008
+implementation, automated tests, the full project gate, and owner native
+manual smoke test passed; implementation landed in `52e23e6`. DMS-022
+implementation and the owner's native desktop smoke test passed; the ticket is
+complete in `1284943`. DMS-006's resolver prototype and owner manual
+verification passed; implementation landed in `d5cdaaf`. DMS-007's schema,
+validator, documentation, automated tests, and owner manual verification
+passed; implementation landed in `e1ae673`. DMS-024 is complete (`4395bda`):
+native macOS Metal and Windows CUDA smoke tests and owner desktop verification
+passed.
 
 The isolated Rust MLX candidate additionally passed 54 upstream library tests
 (4 ignored); these are not product or supervisor tests.
@@ -51,7 +64,17 @@ tests and six UI tests. The owner supplied passing Windows runbook output;
 the macOS rerun passed all 20 targeted tests and 8,192 deterministic parser
 cases on 2026-10-28, and the owner accepted the result. Logs remain under
 `tmp/dms009-macos-revalidation/`. This reproduces the existing evaluation,
-not a fresh holdout. DMS-010 hardware fit is the next Phase 2 ticket.
+not a fresh holdout. DMS-010 hardware fit is now in progress.
+
+**DMS-010 in progress (2026-10-28)**: Hardware adapters, exact measured-profile
+fit classification, a minimal Models-panel reference check, and profile-gated
+offload behavior are implemented. The profile registry intentionally remains
+empty. The full `make check` passes (59 Rust tests and eight UI tests), and the
+native M3 Max sampler passed once with a persisted log. Its system-wide memory
+samples do not isolate inference peak memory; profile registration, the §13
+OOM-rate gate, and Windows verification remain pending. The owner confirmed
+the native Models-panel hardware and Unknown state. See
+[`research/dms-010-hardware-fit.md`](../research/dms-010-hardware-fit.md).
 
 **DMS-008 complete (2026-10-27; `52e23e6`)**: A versioned Tauri
 health/capability contract, placeholder navigation, and recoverable

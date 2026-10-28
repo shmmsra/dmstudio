@@ -3,6 +3,7 @@ use crate::protocol::{
     read_frame, write_frame, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerRequest,
     PROTOCOL_VERSION,
 };
+use dmstudio_resolver::{FitQuery, ValidatedOffloadProfile};
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::fmt;
@@ -40,6 +41,9 @@ pub struct GenerationRequest {
     pub height: u32,
     pub steps: u32,
     pub seed: i64,
+    pub hardware_key: Option<String>,
+    pub fit_query: FitQuery,
+    pub offload_retry_profile: Option<ValidatedOffloadProfile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,6 +155,47 @@ impl WorkerSupervisor {
         if cancelled.load(Ordering::Relaxed) {
             return Err(WorkerError::Cancelled);
         }
+        if request
+            .offload_retry_profile
+            .as_ref()
+            .is_some_and(|profile| {
+                !profile.matches(request.hardware_key.as_deref(), &request.fit_query)
+                    || request.fit_query.width != request.width
+                    || request.fit_query.height != request.height
+            })
+        {
+            return Err(WorkerError::Configuration(
+                "validated offload profile does not match the generation request".to_owned(),
+            ));
+        }
+        let start_with_offload = request
+            .offload_retry_profile
+            .as_ref()
+            .is_some_and(ValidatedOffloadProfile::start_with_offload);
+        let result =
+            self.generate_attempt(request, start_with_offload, cancelled, &mut on_progress);
+        match result {
+            Err(WorkerError::JobFailed { ref code, .. })
+                if code == "out_of_memory"
+                    && request.offload_retry_profile.is_some()
+                    && !start_with_offload =>
+            {
+                self.generate_attempt(request, true, cancelled, &mut on_progress)
+            }
+            result => result,
+        }
+    }
+
+    fn generate_attempt(
+        &self,
+        request: &GenerationRequest,
+        offload_to_cpu: bool,
+        cancelled: &AtomicBool,
+        on_progress: &mut impl FnMut(u32, u32),
+    ) -> Result<String, WorkerError> {
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(WorkerError::Cancelled);
+        }
         validate_generation(request)?;
         let mut state = self
             .inner
@@ -184,6 +229,7 @@ impl WorkerSupervisor {
                 height: request.height,
                 steps: request.steps,
                 seed: request.seed,
+                offload_to_cpu,
             },
         };
         if let Err(error) = write_frame(&mut process.stdin, &protocol_request) {

@@ -1,9 +1,14 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod fit;
 mod header;
 mod recipe;
 
+pub use fit::{
+    estimate_fit, FitProfile, FitQuery, FitResult, FitStatus, GpuMemory, GpuMemoryKind,
+    HardwareSnapshot, MemoryRequirement, ValidatedOffloadProfile,
+};
 use header::{parse_gguf_header, parse_safetensors_header};
 pub use recipe::{
     parse_recipe, AllowedCategory, CategoricalParameter, Deprecation, DetectionPredicate,

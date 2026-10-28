@@ -18,6 +18,7 @@ fn round_trips_versioned_worker_messages() {
             height: 512,
             steps: 20,
             seed: 42,
+            offload_to_cpu: false,
         },
     };
     let mut bytes = Vec::new();
@@ -54,4 +55,32 @@ fn rejects_truncated_frames_and_invalid_json() {
     assert!(read_frame::<_, WorkerRequest>(&mut Cursor::new([2, 0, 0])).is_err());
     let invalid = [1, 0, 0, 0, b'{'];
     assert!(read_frame::<_, WorkerRequest>(&mut Cursor::new(invalid)).is_err());
+}
+
+#[test]
+fn accepts_older_generation_requests_without_the_optional_offload_field() {
+    let json = br#"{
+        "protocol_version":"1.0",
+        "request_id":1,
+        "command":{
+            "type":"generate",
+            "job_id":"job-1",
+            "model_path":"/models/sd15.safetensors",
+            "output_path":"/output/image.ppm",
+            "prompt":"a red kite",
+            "width":512,
+            "height":512,
+            "steps":20,
+            "seed":42
+        }
+    }"#;
+    let request: WorkerRequest = serde_json::from_slice(json).unwrap();
+
+    assert!(matches!(
+        request.command,
+        WorkerCommand::Generate {
+            offload_to_cpu: false,
+            ..
+        }
+    ));
 }

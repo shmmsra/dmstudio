@@ -27,7 +27,8 @@ Example request:
     "width": 512,
     "height": 512,
     "steps": 20,
-    "seed": 42
+    "seed": 42,
+    "offload_to_cpu": false
   }
 }
 ```
@@ -37,21 +38,34 @@ Events for a generation use that request ID and include:
 - `progress`: `job_id`, completed `step`, and `total_steps`.
 - `completed`: `job_id` and `output_path`.
 - `failed`: `job_id`, stable error `code`, and human-readable `message`.
+  The worker reports `out_of_memory` only when the native runtime explicitly
+  reports a recognized allocation failure; other inference failures use their
+  own code. `offload_to_cpu` is an additive optional generation field and
+  defaults to `false` for older v1 requests.
 
 The worker also accepts a `shutdown` command. Cancellation is a supervisor
 operation rather than a worker command: it terminates the isolated worker
 process, freeing the resident model before the next job starts. A request
 timeout, worker exit, malformed event, backend mismatch, or inference failure
-likewise tears down the worker; failures are surfaced to the caller and are not
-automatically retried. Jobs are serialized per worker. The worker keeps one model resident and
+likewise tears down the worker. When the exact standard profile fits, the
+supervisor may retry a generation once with CPU parameter offload after an
+explicit `out_of_memory` failure and only when that exact offload profile also
+fits. If standard mode is measured not to fit but offload mode does, it starts
+with offload rather than attempting the known-insufficient mode. Both paths use
+a fresh worker and model context with `params_backend: "*=cpu"`; arbitrary
+failures are not retried. Jobs are serialized per worker. The worker keeps one model resident and
 reuses it for subsequent jobs using that model; a different model replaces it.
 After the configured idle TTL, the supervisor terminates the worker process to
 release model memory.
 
 Backend selection is explicit and has no fallback: Metal on macOS and CUDA on
 Windows. Other platforms and unknown backend names are rejected. Hardware
-detection, fit estimates, and OOM offload profiles remain in DMS-010; there is
-no automatic OOM retry.
+detection, fit estimates, and measured OOM offload profiles are specified by
+DMS-010. The production profile registry remains empty until its native
+measurements are reviewed; unmeasured configurations do not enable offload.
+The internal token binds the hardware identity and exact recipe,
+quantization, and resolution query; the supervisor rejects a token that does
+not match the generation request.
 
 The worker executable dynamically loads the locally built bridge for development.
 The supervisor accepts only a configured executable and bridge path; a

@@ -1,0 +1,84 @@
+# DMS-010 Hardware-Fit Evidence
+
+**Status:** Exploratory only; no production profile accepted
+
+**Date:** 2026-10-28
+
+## Scope and implementation checkpoint
+
+DMS-010 introduces platform-neutral memory snapshots, exact-match fit
+classification, visible hardware reporting, and measured-profile-gated
+CPU-offload behavior. The desktop core's measured-profile registry is
+intentionally empty. The fit classifier is not a substitute for native
+measurements, and no fit or OOM-rate claim is made for any production
+configuration.
+
+The current reference UI check is SD 1.5 at 512x512 with quantization
+unspecified. Because the registered profile set is empty, the expected result
+is `Unknown`. Hardware reporting can identify Apple Silicon as unified memory
+and display the Metal working-set limit; it does not call unified memory VRAM.
+Windows NVIDIA reporting uses `nvidia-smi`; unavailable data is surfaced as a
+warning.
+
+## Exploratory native run
+
+- **Host:** macOS 26.6.2, Apple M3 Max, 48 GB unified memory, Metal.
+- **Runtime/recipe:** pinned stable-diffusion.cpp bridge; SD 1.5, 512x512,
+  20 steps, batch one. Five sequential samples each in standard and CPU
+  parameter-offload modes; seeds varied by sample.
+- **Sampler:** sampled system-wide available memory every 20 ms while each
+  generation ran. The recorded delta is the difference between available
+  memory at start and its minimum during generation. It is not process RSS or
+  GPU allocation, and can include unrelated system activity, allocator/cache
+  behavior, and changes in other applications.
+- **Artifacts:** generated PPMs and rerun logs belong under ignored
+  `tmp/dms010-memory-profile/`.
+
+Exploratory per-run system-wide deltas:
+
+| Mode | Sample deltas (bytes) | Maximum observed delta |
+|---|---|---:|
+| Standard | 7,999,619,072; 0; 0; 0; 164,675,584 | 7,999,619,072 |
+| CPU parameter offload | 2,123,464,704; 366,444,544; 1,230,372,864; 1,355,939,840; 1,339,375,616 | 2,123,464,704 |
+
+The large first standard-mode delta followed by near-zero samples, and the
+variable offload deltas, show that the sampler is not measuring a stable,
+isolated inference peak. The native log reports 2,784.45 MB of standard model
+parameters in GPU memory, a 127.68 MB UNet compute buffer, and a 1,664.06 MB
+VAE compute buffer; in offload mode it reports 2,784.45 MB of model parameters
+in RAM while retaining GPU compute buffers. Offload teardown reports 2,719.24
+MB of parameter-backend buffers in RAM. These separate runtime values do not
+establish total peak requirements or a safe threshold.
+
+## Decision and limitations
+
+Do not convert the observations above into a fit profile. They do not measure
+isolated GPU memory, do not adequately separate first-load/caching effects,
+and were collected on only one device. The native OOM classifier and recovery
+path have not been exercised with a real OOM. No Windows native DMS-010 test or
+per-configuration §13 OOM denominator/numerator exists.
+
+The implementation therefore abstains for the current unmeasured reference
+configuration. Future profile registration requires reviewed, repeatable,
+attributable peak measurements for the exact hardware, recipe, quantization,
+resolution, and execution mode. A §13 claim additionally requires attempted
+generation counts and OOM outcomes separated by fit class and hardware.
+
+## Owner desktop check
+
+On 2026-10-28, the owner confirmed the Models-panel reference check displayed
+`Unknown`, no measured peak, and the no-exact-profile explanation. The panel
+identified Apple M3 Max, labeled memory as unified/shared, and displayed the
+Metal working-set limit and system-wide memory values. The reported snapshot
+was 37.4 GiB working-set limit, 21.9 GiB system memory in use, 26.1 GiB
+available, and 48.0 GiB total, with the per-app attribution warning. This is a
+transient UI snapshot, not fit or peak-memory evidence.
+
+## Rerun
+
+The native sampling rerun passed on 2026-10-28 and its output is retained at
+`tmp/dms010-memory-profile/run.log`. Follow
+[DMS-010 hardware fit and offload](../manual-testing.md#dms-010-hardware-fit-and-offload)
+for the native sampling and desktop UI commands. Create the ignored output
+directory before piping to `tee`. The persisted results remain exploratory and
+are not accepted as a profile.

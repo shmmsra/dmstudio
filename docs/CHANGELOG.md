@@ -5,6 +5,38 @@
 > Update at the end of every session. Newest entries at the top.
 ---
 
+## 2026-10-28 — DMS-010 hardware-fit implementation checkpoint
+
+**What changed**: Added platform-neutral hardware snapshots and exact-profile
+fit classification, a minimal Models-panel hardware/fit reference check, and
+an optional CPU-offload worker request. The supervisor starts in offload mode
+when only the exact measured offload profile fits, or retries once after an
+explicit OOM when both the standard fit and an exact offload fallback are
+measured to fit.
+
+**Why**: DMS-010 needs fit guidance that abstains outside measured hardware,
+recipe, quantization, and resolution combinations while making unified memory
+and discrete VRAM distinct.
+
+**What was rejected**: Registering a production profile from global system
+availability deltas, extrapolating across configurations, or claiming the §13
+OOM target without per-configuration job evidence.
+
+**Verification**: Targeted resolver and worker suites pass, including exact
+profile matching, incomplete-memory abstention, offload selection, and retry
+gating. Native exploratory generation produced outputs in standard and
+offload modes on the M3 Max baseline, but the available measurements are
+system-wide and noisy, not attributable peak-memory evidence. The native
+sampler passed once and its log is retained in ignored
+`tmp/dms010-memory-profile/run.log`. Full `make check` passed with 59 Rust tests
+and eight UI tests. The owner confirmed the native Models-panel Unknown state,
+Apple M3 Max unified-memory label, working-set limit, and system-memory
+snapshot; measurement/OOM evidence remains pending.
+
+**Next**: Improve measurement attribution, review native results, collect
+per-configuration OOM evidence, and verify the desktop panel manually before
+considering ticket closure.
+
 ## 2026-10-28 — DMS-009 macOS revalidation and completion
 
 **What changed**: Recorded native macOS revalidation of `a5ab8dd` and marked
