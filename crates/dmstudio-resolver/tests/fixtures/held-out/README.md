@@ -84,4 +84,6 @@ The ten artifact headers were held out for this evaluation only. Now that their
 answers are visible, subsequent test runs are reproducibility/regression checks.
 Future tuning requires a new frozen evaluation set before making a fresh
 held-out claim. The owner supplied passing Windows verification output on
-2026-10-28; native macOS revalidation of this revision remains pending.
+2026-10-28. Native macOS revalidation of `a5ab8dd` passed that day with the same
+corpus results, all 20 targeted tests, and full `make check`. This rerun is a
+reproducibility check, not a fresh held-out evaluation.

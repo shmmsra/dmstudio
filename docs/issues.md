@@ -187,7 +187,7 @@ general model support or a performance benchmark.
 
 **Dependencies**: DMS-005, DMS-021, and DMS-022.
 
-#### DMS-009 · P1 · OPEN · Model detection
+#### DMS-009 · P1 · DONE (2026-10-28; a5ab8dd) · Model detection
 **Implement content-based detection with safe abstention**
 
 **Acceptance criteria**:
@@ -210,10 +210,13 @@ Also corrected native GGUF dimension order and replaced the nightly-only harness
 with stable-only parser-hardening tests under explicit owner approval.
 
 The owner supplied passing Windows output for the documented resolver commands
-and full `make check` on 2026-10-28. The ticket stays **OPEN pending native macOS
-revalidation** of this revision. These corpus percentages are not statistically
-established catalog-wide accuracy. Historical macOS detection/fuzz results
-predate these changes and do not substitute for current confirmation.
+and full `make check` on 2026-10-28. Native macOS revalidation of `a5ab8dd`
+also passed on 2026-10-28: all 20 targeted tests, 8,192 deterministic parser
+cases, and the full project gate (41 product Rust tests and six UI tests).
+The owner accepted the result and directed recording completion. Logs remain in
+`tmp/dms009-macos-revalidation/`. These corpus percentages are not statistically
+established catalog-wide accuracy; the macOS rerun reproduces the existing
+evaluation, not a fresh held-out experiment.
 See the [resolver baseline](research/dms-006-resolver-baseline.md).
 
 **Dependencies**: DMS-007.
@@ -470,6 +473,7 @@ See the [resolver baseline](research/dms-006-resolver-baseline.md).
 
 | Date | Ticket | Title | Commit |
 |------|--------|-------|--------|
+| 2026-10-28 | DMS-009 · DONE | Bounded SafeTensors/GGUF detection, recipe matching, stable parser hardening, and bounded artifact-corpus gates; owner Windows verification and native macOS revalidation passed. No catalog-wide accuracy claim. | a5ab8dd |
 | 2026-10-28 | DMS-024 · DONE | Implemented the isolated worker protocol/supervisor and native bridge; macOS Metal and Windows CUDA smoke tests and owner desktop verification passed. Signed artifact distribution remains DMS-030. | 4395bda |
 | 2026-10-27 | DMS-008 · DONE | Added versioned Tauri health/capability IPC, typed frontend validation, recoverable connection errors, and Models/Generate/Settings navigation. Automated tests, full `make check`, and owner native startup/navigation/disconnect-reconnect smoke test passed; worker supervision remains DMS-024. | 52e23e6 |
 | 2026-10-27 | DMS-007 · DONE | Defined strict YAML recipe schema v1 with resolver/runtime compatibility, immutable revisions, data-only allowlists, validation rules, and experimental fixtures for the initial architecture candidates; owner manual verification passed. Unknown support settings remain unspecified. | e1ae673 |

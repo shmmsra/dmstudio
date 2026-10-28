@@ -37,7 +37,7 @@ Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the
 documentation, and initial experimental fixtures are implemented and owner
 verified. DMS-009's DMS-007 dependency is now satisfied.
 
-**DMS-009 validation checkpoint (2026-10-28)**: Added 23 complete model-derived
+**DMS-009 complete (2026-10-28; `a5ab8dd`)**: Added 23 complete model-derived
 metadata headers with pinned provenance/licenses. The first 13-artifact
 evaluation exposed an FP8 FLUX namespace gap; its entire set became development
 data after the recipe fix. A fresh ten-artifact evaluation then passed D1 3/3,
@@ -46,10 +46,12 @@ false positives. The samples are small, source/model-correlated, and not
 population-accuracy estimates. GGUF dimension order is now normalized correctly.
 Stable-only randomized/mutation parser tests replace the nightly-only harness
 under explicit owner approval; no coverage-guidance/sanitizer equivalence is
-claimed. The ticket remains **OPEN pending native macOS revalidation**.
-Native Windows `make check` passed with all 41 product Rust tests and six UI
-tests. The owner supplied passing Windows runbook output on 2026-10-28.
-Historical detection/fuzz results predate these changes.
+claimed. Native Windows and macOS `make check` passed with all 41 product Rust
+tests and six UI tests. The owner supplied passing Windows runbook output;
+the macOS rerun passed all 20 targeted tests and 8,192 deterministic parser
+cases on 2026-10-28, and the owner accepted the result. Logs remain under
+`tmp/dms009-macos-revalidation/`. This reproduces the existing evaluation,
+not a fresh holdout. DMS-010 hardware fit is the next Phase 2 ticket.
 
 **DMS-008 complete (2026-10-27; `52e23e6`)**: A versioned Tauri
 health/capability contract, placeholder navigation, and recoverable
@@ -111,6 +113,7 @@ The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.
 
 | Date | Ticket | Summary | Commit |
 |------|--------|---------|--------|
+| 2026-10-28 | DMS-009 | Bounded model detection, stable parser hardening, and artifact-corpus gates; owner Windows verification and native macOS revalidation passed | a5ab8dd |
 | 2026-10-28 | DMS-024 | Isolated worker protocol/supervisor; native macOS Metal and Windows CUDA smoke tests and owner desktop verification passed | 4395bda |
 | 2026-10-27 | DMS-034 | Purpose-based repository layout, root workspace commands, and lasting naming rules (ADR-008) | ccad399 |
 | 2026-10-27 | DMS-021 | Native worker feasibility and Rust MLX trial; Linux deferred, MLX experimental | f2b1a85 |

@@ -1,7 +1,7 @@
 # DMS-006 Resolver Baseline
 
 **Date:** 2026-10-27
-**Status:** DMS-009 bounded artifact evaluation and owner Windows verification pass; native macOS revalidation pending
+**Status:** DMS-009 complete; bounded artifact evaluation, owner Windows verification, and native macOS revalidation passed
 **Scope:** SafeTensors and GGUF metadata for SD 1.5, SDXL, and FLUX.1 candidates.
 Earlier sections retain the historical DMS-006/DMS-009 checkpoint results;
 the current evidence and limitations are recorded below.
@@ -172,7 +172,13 @@ them statistically independent. All sources are Hugging Face, and model-derived
 GGUF cases are FLUX only. The now-visible evaluation files are regression
 fixtures for future work, not a perpetual fresh holdout. The owner supplied
 passing Windows resolver and `make check` output on 2026-10-28. Native macOS
-revalidation remains pending; no ticket closure is claimed yet.
+revalidation of `a5ab8dd` passed that day: 15 detection tests, two corpus tests,
+three parser-hardening tests (including 8,192 deterministic cases), and full
+`make check` with 41 product Rust tests and six UI tests. D1 3/3, D2 4/4,
+negative abstention 3/3, and zero confident false positives were reproduced.
+Logs remain in `tmp/dms009-macos-revalidation/`. The owner accepted this result
+and directed recording ticket completion. The rerun is a reproducibility check,
+not a new held-out evaluation.
 
 A separate native-layout regression also exposed GGUF dimension ordering:
 GGUF stores the contiguous dimension first, while recipe shapes use

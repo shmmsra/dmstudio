@@ -5,6 +5,22 @@
 > Update at the end of every session. Newest entries at the top.
 ---
 
+## 2026-10-28 — DMS-009 macOS revalidation and completion
+
+**What changed**: Recorded native macOS revalidation of `a5ab8dd` and marked
+DMS-009 complete in the tracker, requirements, status, and corpus evidence.
+The owner accepted the result and directed recording completion.
+
+**Verification**: All 20 targeted detection/corpus/parser-hardening tests passed,
+including 8,192 deterministic randomized/mutation cases. The existing evaluation
+reproduced D1 3/3, D2 4/4, negative abstention 3/3, and zero confident false
+positives. Full `make check` passed with 41 product Rust tests and six UI tests.
+Logs remain in `tmp/dms009-macos-revalidation/`.
+
+**Scope unchanged**: This reproduces the small correlated artifact evaluation;
+it is not a fresh holdout, population-accuracy estimate, or sanitizer claim.
+Native inference and other platforms were not revalidated for this ticket.
+
 ## 2026-10-28 — DMS-009 stable-only hardening and artifact evaluation
 
 **What changed**: Replaced the nightly-only parser fuzz harness with stable-Rust
