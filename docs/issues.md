@@ -192,21 +192,29 @@ general model support or a performance benchmark.
 
 **Acceptance criteria**:
 - [x] Read SafeTensors headers and GGUF metadata without loading model weights.
-- [x] Treat model files as untrusted input: bound header sizes and allocations, reject malformed input safely, and fuzz both header parsers.
+- [x] Treat model files as untrusted input: bound header sizes and allocations, reject malformed input safely, and exercise both parsers with stable-Rust deterministic randomized/mutation, truncation, and resource-limit tests. Owner approved this replacement for nightly-only fuzzing on 2026-10-28; no sanitizer/coverage-guidance equivalence is claimed.
 - [x] Never deserialize checkpoint suffixes (`.ckpt`, `.pt`, `.bin`); reject them before parsing.
 - [x] Identify the supported architecture from recipe rules and report recognized component roles, GGUF quantization types, evidence, and confidence; unknown role/quantization remains unknown.
 - [x] Return unknown or ambiguous for unsupported, conflicting, incomplete, or insufficient-evidence matches; never silently select a recipe from a filename alone.
-- [ ] Meet the D1/D2 held-out corpus gates from vision §9, reporting precision, recall, and abstention separately; no confident false positives in regression fixtures.
+- [x] Meet the numerical D1/D2 held-out artifact-corpus gates from vision §9, reporting precision, recall, and abstention separately; no confident false positives in regression fixtures. Round-two D1 3/3, D2 4/4, negative abstention 3/3; small correlated samples, not population accuracy.
 - [x] Run the existing versioned fixture corpus as a regression test for recipe changes.
 
-**Implementation note (2026-10-28)**: SafeTensors/GGUF parsers, recipe-rule
-matching, fixture regression metrics, and fuzz targets are implemented. The
-current hand-selected fixtures report precision 4/4, recall 4/4, abstention
-7/11, and no confident false positives; these are not held-out D1/D2 results.
-The owner ran the detection tests and both seeded 60-second fuzz runs on
-2026-10-28; all 14 detection tests passed and the fuzzers completed without
-findings. The held-out corpus exit gate remains outstanding, so the ticket
-stays OPEN. See the [resolver baseline](research/dms-006-resolver-baseline.md).
+**Validation checkpoint (2026-10-28)**: Added 23 complete model-derived metadata
+headers with pinned provenance and licenses. The first evaluation exposed an
+FP8 FLUX namespace gap; all 13 first-round artifacts became development data
+after the recipe fix. A new ten-artifact post-fix evaluation passed D1 3/3,
+D2 4/4, supported precision/recall 7/7, and negative abstention 3/3, with zero
+confident false positives. Exact duplicate headers do not inflate gate
+denominators; source/model correlations and narrow GGUF coverage are disclosed.
+Also corrected native GGUF dimension order and replaced the nightly-only harness
+with stable-only parser-hardening tests under explicit owner approval.
+
+The owner supplied passing Windows output for the documented resolver commands
+and full `make check` on 2026-10-28. The ticket stays **OPEN pending native macOS
+revalidation** of this revision. These corpus percentages are not statistically
+established catalog-wide accuracy. Historical macOS detection/fuzz results
+predate these changes and do not substitute for current confirmation.
+See the [resolver baseline](research/dms-006-resolver-baseline.md).
 
 **Dependencies**: DMS-007.
 

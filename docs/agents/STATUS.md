@@ -22,7 +22,7 @@
 
 *Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked.*
 
-**Current test counts**: 11 tests for the disposable DMS-021 spike, six product UI tests, and 35 product Rust tests (three Tauri-core, 20 resolver, and 12 worker protocol/supervisor tests), plus one ignored native smoke test. DMS-008 implementation, automated tests, the full project gate, and owner native manual smoke test passed; implementation landed in `52e23e6`. DMS-022 implementation and the owner's native desktop smoke test passed; the ticket is complete in `1284943`. DMS-006's resolver prototype and owner manual verification passed; implementation landed in `d5cdaaf`. DMS-007's schema, validator, documentation, automated tests, and owner manual verification passed; implementation landed in `e1ae673`. DMS-024 is complete (`4395bda`): native macOS Metal and Windows CUDA smoke tests and owner desktop verification passed.
+**Current test counts**: 11 tests for the disposable DMS-021 spike, six product UI tests, and 41 product Rust tests (three Tauri-core, 26 resolver, and 12 worker protocol/supervisor tests), plus one ignored native smoke test. DMS-008 implementation, automated tests, the full project gate, and owner native manual smoke test passed; implementation landed in `52e23e6`. DMS-022 implementation and the owner's native desktop smoke test passed; the ticket is complete in `1284943`. DMS-006's resolver prototype and owner manual verification passed; implementation landed in `d5cdaaf`. DMS-007's schema, validator, documentation, automated tests, and owner manual verification passed; implementation landed in `e1ae673`. DMS-024 is complete (`4395bda`): native macOS Metal and Windows CUDA smoke tests and owner desktop verification passed.
 
 The isolated Rust MLX candidate additionally passed 54 upstream library tests
 (4 ignored); these are not product or supervisor tests.
@@ -37,15 +37,19 @@ Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the
 documentation, and initial experimental fixtures are implemented and owner
 verified. DMS-009's DMS-007 dependency is now satisfied.
 
-**DMS-009 implementation checkpoint (2026-10-28)**: Bounded SafeTensors and
-GGUF parsers now evaluate DMS-007 recipe rules, reject `.ckpt`, `.pt`, and
-`.bin` inputs before parsing, and have dedicated fuzz targets. All 35 product
-Rust tests and `make check` pass; both parsers also completed seeded 60-second
-fuzz runs without findings. The current hand-selected fixtures report 4/4
-precision, 4/4 recall, and 7/11 abstention; this is not held-out D1/D2 evidence.
-The owner confirmed the detection tests and both seeded 60-second fuzz runs
-passed on 2026-10-28. The ticket remains open pending permitted corpus
-expansion and held-out gates.
+**DMS-009 validation checkpoint (2026-10-28)**: Added 23 complete model-derived
+metadata headers with pinned provenance/licenses. The first 13-artifact
+evaluation exposed an FP8 FLUX namespace gap; its entire set became development
+data after the recipe fix. A fresh ten-artifact evaluation then passed D1 3/3,
+D2 4/4, supported precision/recall 7/7, negative abstention 3/3, and zero confident
+false positives. The samples are small, source/model-correlated, and not
+population-accuracy estimates. GGUF dimension order is now normalized correctly.
+Stable-only randomized/mutation parser tests replace the nightly-only harness
+under explicit owner approval; no coverage-guidance/sanitizer equivalence is
+claimed. The ticket remains **OPEN pending native macOS revalidation**.
+Native Windows `make check` passed with all 41 product Rust tests and six UI
+tests. The owner supplied passing Windows runbook output on 2026-10-28.
+Historical detection/fuzz results predate these changes.
 
 **DMS-008 complete (2026-10-27; `52e23e6`)**: A versioned Tauri
 health/capability contract, placeholder navigation, and recoverable

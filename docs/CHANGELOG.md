@@ -5,6 +5,38 @@
 > Update at the end of every session. Newest entries at the top.
 ---
 
+## 2026-10-28 — DMS-009 stable-only hardening and artifact evaluation
+
+**What changed**: Replaced the nightly-only parser fuzz harness with stable-Rust
+deterministic randomized/mutation, truncation, and resource-limit tests under
+explicit owner approval. Recorded stable-only dependency/toolchain policy.
+Added 23 complete model-derived metadata headers and an offline provenance/
+evaluation harness. Corrected GGUF dimension order and added exact, shape-checked
+FLUX bundle namespace rules after the initial evaluation exposed an FP8 miss.
+
+**Why**: Synthetic successes did not establish the ticket's artifact-corpus
+gates, and nightly validation conflicted with the owner's stable-only policy.
+
+**What was rejected**: Counting duplicate headers as independent successes,
+relabeling tuned-on data as held out, downloading model weights for metadata
+tests, claiming sanitizer equivalence, or claiming population accuracy from
+small correlated samples.
+
+**Evidence**: The initial evaluation passed D1 3/3 but D2 only 3/4 unique
+supported headers. All 13 initial artifacts became development data after the
+fix. Ten new, preselected artifact headers then passed D1 3/3, D2 4/4, supported
+precision/recall 7/7, and negative abstention 3/3, with zero confident false
+positives. These results are bounded to the disclosed corpus and source scope.
+Native Windows `make check` passed: 41 product Rust tests, six UI tests,
+formatting, linting, type checking, and build checks. All 23 fixture checksums
+and both frozen-selection checksums were verified.
+
+**Owner verification**: The owner supplied passing Windows resolver and full
+`make check` output on 2026-10-28 and approved committing this checkpoint.
+
+**Next**: Native macOS revalidation of this revision is required before closing
+DMS-009. Other-platform verification of these changes is not claimed.
+
 ## 2026-10-28 — DMS-009 bounded model detection
 
 **What changed**: Added bounded SafeTensors and GGUF header parsers, recipe-rule

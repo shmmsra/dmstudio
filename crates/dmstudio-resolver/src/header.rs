@@ -180,6 +180,8 @@ pub(super) fn parse_gguf_header(header: &[u8]) -> Result<Vec<TensorSignature>, H
         for _ in 0..dimension_count {
             shape.push(cursor.read_u64()?);
         }
+        // GGUF stores the contiguous dimension first; recipes use outermost-first shapes.
+        shape.reverse();
         let tensor_type = cursor.read_u32()?;
         cursor.read_u64()?;
         tensors.push(TensorSignature {

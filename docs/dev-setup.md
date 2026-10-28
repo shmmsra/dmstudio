@@ -82,6 +82,8 @@ make check
 The repository's `rust-toolchain.toml` selects Rust 1.93.1 and its `rustfmt` and
 `clippy` components. Use Node.js 24.16.0 as pinned in `.nvmrc`; `package-lock.json`
 and `Cargo.lock` keep dependency resolution reproducible.
+Use stable dependency and toolchain releases only, including test tooling;
+nightly Rust is not required or permitted by the project workflow.
 
 Run installation and developer commands from the repository root. The root npm
 manifest forwards commands to the private `@dmstudio/desktop` workspace in
@@ -101,16 +103,18 @@ cargo test -p dmstudio-worker
 cargo test -p dmstudio-inference-worker
 ```
 
-The resolver's optional parser fuzz targets use nightly Rust and cargo-fuzz:
+The resolver's parser-hardening and offline corpus checks use the pinned stable
+Rust toolchain and existing dependencies:
 
 ```bash
-rustup toolchain install nightly --component rust-src
-cargo install cargo-fuzz --locked
+cargo test -p dmstudio-resolver --test parser_hardening --test held_out --locked -- --nocapture
 ```
 
-See the DMS-009 section in [`manual-testing.md`](manual-testing.md) for seeded
-SafeTensors and GGUF fuzz commands. Keep generated corpora and crash artifacts
-under ignored `tmp/`.
+The owner approved replacing the nightly-only fuzz harness with deterministic
+randomized/mutation tests on 2026-10-28. These tests are not coverage-guided fuzzing
+and do not provide sanitizer coverage. No extra LLVM, nightly, `rust-src`, or
+`cargo-fuzz` installation is needed. See the DMS-009 section in
+[`manual-testing.md`](manual-testing.md) for the commands and limitations.
 
 The native-worker spike remains excluded from the product Cargo workspace and
 has its own lockfile and [build/test commands](../spikes/native-worker/README.md).
@@ -132,7 +136,6 @@ See [ADR-008](decisions/0008-repository-layout-and-naming.md) and the
 | `git` | Version control | Pre-installed on macOS/Linux |
 | `make` | Build entry point | `brew install make` / `apt install make` |
 | `rustc` / `cargo` | Selected Rust app core and worker | Install with [rustup](https://rustup.rs/); `rust-toolchain.toml` pins 1.93.1 plus `rustfmt` and `clippy` |
-| Nightly Rust / `cargo-fuzz` | Optional fuzzing of untrusted resolver headers | `rustup toolchain install nightly --component rust-src`; `cargo install cargo-fuzz --locked` |
 | Node.js / npm | Tauri React/TypeScript frontend | Install Node.js 24.16.0 from [Node.js](https://nodejs.org/); `.nvmrc` pins the version |
 | React / TypeScript / Vite / Vitest | UI, type-checking, bundling, and frontend tests | `npm ci` installs exact versions from `package-lock.json` |
 | ESLint / Prettier | Frontend linting and formatting | Installed by `npm ci` |

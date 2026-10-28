@@ -149,11 +149,16 @@ hardware-fit logic; unknown estimates must remain unknown.
 The standalone `dmstudio-resolver` crate tests the versioned detection response
 without Tauri. It uses DMS-007 recipe rules for the current SD 1.5, SDXL, and
 FLUX.1 candidates, parses SafeTensors and GGUF headers without weight payloads,
-and includes dedicated cargo-fuzz targets for both parsers. Current fixture
-metrics and their limitations are recorded in the
+and includes stable-Rust deterministic randomized/mutation tests for both parsers
+(not sanitizer-backed or coverage-guided fuzzing). GGUF's contiguous-first
+dimensions are normalized to the outermost-first order used by recipe shapes.
+Current fixture metrics and their limitations are recorded in the
 [DMS-006/DMS-009 resolver baseline](research/dms-006-resolver-baseline.md).
-Those hand-selected fixtures are not a held-out corpus and do not establish the
-vision's D1/D2 gates or general file coverage. Component downloads, runtime
+The original hand-selected fixtures are regression tests, not held-out evidence.
+A separate ten-artifact post-fix evaluation passes the numerical D1/D2 gates on
+its small, correlated corpus; it does not establish population accuracy or
+general file coverage. All evaluated artifacts are now regression data for
+future changes. Component downloads, runtime
 compatibility, and hardware-fit calculations remain outside this contract's
 implemented detection operations.
 

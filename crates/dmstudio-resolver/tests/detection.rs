@@ -42,7 +42,7 @@ fn gguf_header(tensors: &[(&str, &[u64], u32)]) -> Vec<u8> {
         bytes.extend_from_slice(&(name.len() as u64).to_le_bytes());
         bytes.extend_from_slice(name.as_bytes());
         bytes.extend_from_slice(&(dimensions.len() as u32).to_le_bytes());
-        for dimension in *dimensions {
+        for dimension in dimensions.iter().rev() {
             bytes.extend_from_slice(&dimension.to_le_bytes());
         }
         bytes.extend_from_slice(&tensor_type.to_le_bytes());
@@ -69,7 +69,7 @@ fn gguf_metadata_header(
         bytes.extend_from_slice(&(name.len() as u64).to_le_bytes());
         bytes.extend_from_slice(name.as_bytes());
         bytes.extend_from_slice(&(dimensions.len() as u32).to_le_bytes());
-        for dimension in *dimensions {
+        for dimension in dimensions.iter().rev() {
             bytes.extend_from_slice(&dimension.to_le_bytes());
         }
         bytes.extend_from_slice(&tensor_type.to_le_bytes());
@@ -430,6 +430,49 @@ fn rejects_duplicate_tensor_names_and_malformed_safetensors_metadata() {
             DetectionOutcome::Unsupported(_)
         ));
     }
+}
+
+#[test]
+fn recognizes_exact_flux_bundle_namespace_without_accepting_near_collisions() {
+    let recipes = recipes();
+    let original: serde_json::Value =
+        serde_json::from_slice(&fixture("flux1.header.json")).unwrap();
+    let mut wrapped = serde_json::Map::new();
+    for (name, tensor) in original.as_object().unwrap() {
+        wrapped.insert(format!("model.diffusion_model.{name}"), tensor.clone());
+    }
+    let json = serde_json::to_vec(&wrapped).unwrap();
+    let DetectionOutcome::Detected(result) =
+        detect_safetensors_header("renamed.data", &safetensors_header(&json), &recipes)
+    else {
+        panic!("prefixed FLUX bundle should match");
+    };
+    assert_eq!(result.architecture.as_str(), "flux.1");
+
+    for namespace in ["unrecognized.", "not_model.diffusion_model."] {
+        let renamed = wrapped
+            .iter()
+            .map(|(name, tensor)| {
+                (
+                    name.replace("model.diffusion_model.", namespace),
+                    tensor.clone(),
+                )
+            })
+            .collect::<serde_json::Map<_, _>>();
+        let json = serde_json::to_vec(&renamed).unwrap();
+        assert!(matches!(
+            detect_safetensors_header("flux1.safetensors", &safetensors_header(&json), &recipes),
+            DetectionOutcome::Unsupported(_)
+        ));
+    }
+    for tensor in wrapped.values_mut() {
+        tensor["shape"] = serde_json::json!([1, 1]);
+    }
+    let json = serde_json::to_vec(&wrapped).unwrap();
+    assert!(matches!(
+        detect_safetensors_header("flux1.safetensors", &safetensors_header(&json), &recipes),
+        DetectionOutcome::Unsupported(_)
+    ));
 }
 
 #[test]

@@ -1,4 +1,9 @@
-# DMS-006 header-only fixture corpus
+# DMS-006/DMS-009 header-only fixture corpora
+
+The original small regression fixtures below remain unchanged.
+[`held-out/README.md`](held-out/README.md) documents the additional 23 complete
+model-derived tensor headers, their provenance, development/evaluation splits,
+initial failure, and bounded post-fix D1/D2 results.
 
 Most files here are small, synthetic SafeTensors header records authored for
 resolver tests. They contain tensor names, dimensions, and dtypes only; they are

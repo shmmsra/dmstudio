@@ -1,8 +1,10 @@
 # DMS-006 Resolver Baseline
 
 **Date:** 2026-10-27
-**Status:** Prototype; synthetic fixture coverage plus one real SDXL-derived header excerpt
-**Scope:** SafeTensors metadata for SD 1.5, SDXL, and FLUX.1 candidates only
+**Status:** DMS-009 bounded artifact evaluation and owner Windows verification pass; native macOS revalidation pending
+**Scope:** SafeTensors and GGUF metadata for SD 1.5, SDXL, and FLUX.1 candidates.
+Earlier sections retain the historical DMS-006/DMS-009 checkpoint results;
+the current evidence and limitations are recorded below.
 
 ## Fingerprinting decision
 
@@ -125,12 +127,66 @@ GGUF tests exercise v3 metadata, tensor headers, quantized GGML type reporting,
 and malformed/truncated count, version, and metadata cases. This is synthetic
 parser coverage only; there are no model-derived GGUF fixtures yet.
 
-## Limitations and next evidence
+## DMS-009 stable-only validation and held-out artifact evaluation
+
+On 2026-10-28 the owner required stable dependency/toolchain releases only and
+explicitly approved replacing nightly-only fuzzing with stable-Rust
+randomized/mutation parser tests. The replacement uses the existing dependencies,
+8,192 deterministic cases (seed `0x444d533030390001`), raw/wrapped/mutated inputs,
+every truncation of valid seeds, and structured length/count/rank/name bounds.
+This is not coverage-guided fuzzing and provides no sanitizer coverage. Earlier
+fuzz results above are historical; Windows nightly fuzzing did not complete.
+
+Collection added 23 complete model-derived tensor headers, with pinned source
+files/revisions, expected labels, model-card/configuration evidence, licenses,
+and SHA-256 records. It requested only metadata ranges and retained no weights.
+Details and the frozen selections are in the
+[corpus README](../../crates/dmstudio-resolver/tests/fixtures/held-out/README.md).
+
+The first 13-artifact evaluation passed D1 3/3 but failed D2 at **3/4 unique
+supported headers**: an FP8 FLUX bundle prefixed tensor names with
+`model.diffusion_model.`. Two SDXL variant artifacts had identical normalized
+headers to the canonical sample and were excluded from gate denominators.
+The fix adds exact prefixed names and shape checks to FLUX recipe revision 2;
+it does not weaken exact-name predicate semantics or use filenames as evidence.
+All first-round artifacts were then demoted to development/regression data.
+
+After that fix, ten new artifact headers and their labels were frozen before
+evaluation. Their observed native Windows/stable Rust 1.93.1 results were:
+
+| Gate/metric | Result | Scope |
+|---|---:|---|
+| D1 correct canonical classifications | 3/3 (100%) | SD 1.5 full checkpoint, SDXL F32 diffusers UNet, FLUX.1 dev |
+| D2 correct supported variants | 4/4 (100%) | Realistic Vision, Segmind-Vega, FLUX dev FP8 and GGUF Q5_0 |
+| Negative controls abstaining | 3/3 | SD 2.1, standalone text encoder, standalone LoRA |
+| Supported precision / recall | 7/7 / 7/7 | Seven supported artifacts |
+| Abstention | 3/10 (30%) | All ten evaluation artifacts; supported abstentions 0/7 |
+| Automatic-classification coverage | 7/10 (70%) | All ten evaluation artifacts |
+| Confident false positives | 0 | Evaluation and development cases |
+
+This passes the numerical D1/D2 gates **for this small, correlated artifact
+corpus only**. It is not evidence that population accuracy is at least 98% or
+95%. Canonical SD 1.5/SDXL files share base models with first-round files;
+FLUX quantizations share base models. Exact-header deduplication does not make
+them statistically independent. All sources are Hugging Face, and model-derived
+GGUF cases are FLUX only. The now-visible evaluation files are regression
+fixtures for future work, not a perpetual fresh holdout. The owner supplied
+passing Windows resolver and `make check` output on 2026-10-28. Native macOS
+revalidation remains pending; no ticket closure is claimed yet.
+
+A separate native-layout regression also exposed GGUF dimension ordering:
+GGUF stores the contiguous dimension first, while recipe shapes use
+outermost-first order. The parser now reverses GGUF dimensions before matching;
+synthetic GGUF encoders were corrected to emit native order. This fix preceded
+the corpus evaluations and changes no public API or SafeTensors behavior.
+
+## Current limitations and next evidence
 
 - The DMS-006 prototype parsed SafeTensors only. DMS-009 adds GGUF parsing, but
-  no model-derived GGUF detection evidence has been gathered.
-- The fixture set has no real SD 1.5 or FLUX.1 model-derived metadata and is not
-  independent of the rules.
+  model-derived GGUF evidence is limited to two FLUX quantizations.
+- The new artifact corpus includes real SD 1.5, SDXL, and FLUX.1 metadata but is
+  small, source-limited, and correlated. Expand it before broadening coverage
+  claims; do not silently reuse observed failures as held-out successes.
 - File roles beyond the detected diffusion-model patterns, merged/finetuned
   checkpoints, quantized SafeTensors, unusual naming, and real near-collisions
   need permitted fixtures and measured tests.
@@ -139,5 +195,5 @@ parser coverage only; there are no model-derived GGUF fixtures yet.
 - The contract's dependency planning, compatibility, and fit operations are
   defined but not implemented here.
 
-Expand and hold out real, licensed fixtures before reporting general metrics or
-moving the prototype rules into a stable resolver release.
+No general catalog coverage, generation compatibility, or stable recipe
+readiness follows from these bounded detection results.

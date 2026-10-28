@@ -1,6 +1,6 @@
 schema_version: 1
 id: flux-1
-revision: 1
+revision: 2
 display_name: FLUX.1
 status: experimental
 architecture: flux.1
@@ -12,8 +12,9 @@ runtime_compatibility:
   versions: []
 sources: []
 provenance:
-  basis: DMS-006 prototype signatures; synthetic-fixture validated only
-  references: []
+  basis: DMS-006 signatures plus the exact model.diffusion_model namespace observed in the DMS-009 FP8 regression bundle; no generation validation
+  references:
+    - https://huggingface.co/Comfy-Org/flux1-schnell/blob/d31e04067066d92c55ece2b01748dcc337725d7a/flux1-schnell-fp8.safetensors
 license_hint: null
 deprecation: null
 detection:
@@ -31,6 +32,36 @@ detection:
       all:
         - kind: tensor_name_exact
           value: single_blocks.0.linear1.weight
+    - id: flux-prefixed-img-in-v1
+      all:
+        - kind: tensor_name_exact
+          value: model.diffusion_model.img_in.weight
+        - kind: shape_dimension_equals
+          axis: 0
+          value: 3072
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 64
+    - id: flux-prefixed-double-block-qkv-v1
+      all:
+        - kind: tensor_name_exact
+          value: model.diffusion_model.double_blocks.0.img_attn.qkv.weight
+        - kind: shape_dimension_equals
+          axis: 0
+          value: 9216
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 3072
+    - id: flux-prefixed-single-block-linear-v1
+      all:
+        - kind: tensor_name_exact
+          value: model.diffusion_model.single_blocks.0.linear1.weight
+        - kind: shape_dimension_equals
+          axis: 0
+          value: 21504
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 3072
 parameters:
   numeric: {}
   categorical: {}

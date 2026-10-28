@@ -164,42 +164,40 @@ publishing, first-run download, and verification are deferred to DMS-030.
 
 **Test command(s)** (from the repository root):
 ```bash
-cargo test -p dmstudio-resolver --test detection --locked -- --nocapture
-mkdir -p tmp/dms009-fuzz/safetensors-corpus \
-  tmp/dms009-fuzz/gguf-corpus tmp/dms009-fuzz/artifacts
-cp crates/dmstudio-resolver/tests/fixtures/*.header.json \
-  tmp/dms009-fuzz/safetensors-corpus/
-cp crates/dmstudio-resolver/tests/fixtures/*.header.json \
-  tmp/dms009-fuzz/gguf-corpus/
-cd crates/dmstudio-resolver/fuzz
-cargo +nightly fuzz run safetensors_header \
-  ../../../tmp/dms009-fuzz/safetensors-corpus -- \
-  -max_total_time=60 \
-  -artifact_prefix=../../../tmp/dms009-fuzz/artifacts/
-cargo +nightly fuzz run gguf_header \
-  ../../../tmp/dms009-fuzz/gguf-corpus -- \
-  -max_total_time=60 \
-  -artifact_prefix=../../../tmp/dms009-fuzz/artifacts/
+cargo test -p dmstudio-resolver --test detection --test parser_hardening --test held_out --locked -- --nocapture
+make check
 ```
 
-**Setup**: Install the pinned project toolchain and the optional nightly Rust
-toolchain with `rust-src`, then install `cargo-fuzz` as described in
-[`dev-setup.md`](dev-setup.md). The fixture copies seed temporary corpora; all
-generated corpus and crash artifacts stay in ignored `tmp/`.
+**Setup**: Use stable Rust 1.93.1 and the existing product dependencies as described
+in [`dev-setup.md`](dev-setup.md). The checked-in metadata corpus is evaluated
+offline; no model downloads, GPU, credentials, nightly Rust, or extra native
+compiler setup are required.
 
 **What to observe**: Regression tests report current fixture precision `1.000`,
 recall `1.000`, and abstention `0.636`; the output explicitly labels these
-hand-selected fixture metrics as not held out. The two libFuzzer runs each
-complete for 60 seconds with no crash or sanitizer report.
+hand-selected fixture metrics as not held out. The separate corpus evaluator
+reports D1 `correct=3/3`, D2 `correct=4/4`, held-out abstention `3/10`, and zero
+false positives, with per-architecture/format/source results. Stable parser
+hardening reports 8,192 deterministic cases with seed `0x444d533030390001`,
+using raw, wrapped, and mutated inputs, plus exhaustive seed truncations and
+structured resource-limit checks.
 
-**Pass criteria**: All detection/parser tests pass, both fuzz commands exit 0,
-and no fuzz artifact reports a crash. These results validate parser behavior
-against the current fixtures only; they do not establish the D1/D2 held-out
-corpus gates or broad checkpoint coverage.
+**Pass criteria**: All commands exit 0; D1 correct classifications are at least
+98% and D2 at least 95% of their supported cases, with zero confident false
+positives and all negative controls abstaining. Mutation tests must not panic.
+These are bounded corpus results, not estimates of catalog-wide accuracy.
+Once evaluation samples influence a fix, they become regression/development
+data and must not be presented as fresh held-out evidence.
 
-**Fail indicators**: A parser panic, sanitizer finding, confident match from a
+**Fail indicators**: A parser panic, confident match from a
 filename alone, a malformed header reported as detected, or an unexpected
-architecture/evidence result in the fixture tests.
+architecture/evidence result in the fixture tests; a missed accuracy threshold,
+confident false positive, or negative control that fails to abstain.
+
+**Tooling change (owner-approved 2026-10-28)**: Stable-only randomized/mutation
+tests replace the former nightly `cargo-fuzz` requirement. They are not
+coverage-guided fuzzing and do not provide sanitizer coverage. Earlier recorded
+60-second fuzz results remain historical evidence, not current Windows results.
 
 ## Product check gate
 
