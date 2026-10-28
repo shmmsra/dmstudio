@@ -1,4 +1,4 @@
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(test, target_os = "macos", target_os = "windows"))]
 use dmstudio_resolver::GpuMemoryKind;
 use dmstudio_resolver::{GpuMemory, HardwareSnapshot};
 use serde::Serialize;
