@@ -22,9 +22,9 @@
 
 *Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked.*
 
-**Current test counts**: 11 tests for the disposable DMS-021 spike, ten
-product UI tests, and 80 product Rust tests on macOS (eight Tauri-core, 13
-local-data, 38 resolver, and 21 worker protocol/supervisor/native-sampler tests),
+**Current test counts**: 11 tests for the disposable DMS-021 spike, twelve
+product UI tests, and 91 product Rust tests on macOS (ten Tauri-core, 16
+local-data, 44 resolver, and 21 worker protocol/supervisor/native-sampler tests),
 plus five ignored native integration tests on macOS. The last pre-DMS-025
 Windows gate passed 76 product Rust tests, including nine Windows-only
 measurement-harness regressions, with six ignored native checks (supervisor smoke, WDDM counter check,
@@ -181,8 +181,19 @@ SHA-256 verification, atomic content-addressed publication, concurrent
 deduplication, and source/license/checksum registry provenance through schema
 version 2. The full project gate passed with 80 product Rust tests and ten UI
 tests; the owner supplied passing native macOS backend-test and Clippy output.
-No download UI, recipe planning, or catalog discovery is included. Next is
-**DMS-012** (recipe dependency planning).
+No recipe planning or catalog discovery was included.
+
+**DMS-012 in progress (2026-10-29)**: Added strict recipe schema v2 component
+requirements, deterministic dependency planning with cache/uncertainty handling,
+schema-v3 recipe/component provenance links, a versioned Tauri plan and
+explicit-confirmation download contract, and the Models-panel review empty
+state. Resolver, local-server download, desktop-core, and UI tests cover
+complete, partial, ambiguous, cached, stale-plan, unconfirmed, gated, and
+unavailable cases. The owner passed the native desktop empty-state smoke test.
+The initial candidate recipes still have no established dependencies or
+download sources, so an end-to-end real model download was not exercised; no
+model support claim is made. DMS-013 remains responsible for model import and
+discovery.
 
 **DMS-008 complete (2026-10-27; `52e23e6`)**: A versioned Tauri
 health/capability contract, placeholder navigation, and recoverable

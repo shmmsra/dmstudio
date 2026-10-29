@@ -1,10 +1,10 @@
 use crate::Architecture;
 use semver::Version;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
 
-const RECIPE_SCHEMA_VERSION: u32 = 1;
+const RECIPE_SCHEMA_VERSION: u32 = 2;
 const VALID_RESOLVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -19,6 +19,7 @@ pub struct Recipe {
     pub resolver_compatibility: VersionRange,
     pub runtime_compatibility: RuntimeCompatibility,
     pub sources: Vec<SourceReference>,
+    pub dependencies: Vec<ComponentRequirement>,
     pub provenance: Provenance,
     pub license_hint: Option<String>,
     pub deprecation: Option<Deprecation>,
@@ -57,14 +58,43 @@ pub enum Runtime {
     StableDiffusionCpp,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SourceReference {
     HuggingFace {
         repo_id: String,
         file: String,
+        #[serde(default)]
+        revision: Option<String>,
         sha256: Option<String>,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentRequirement {
+    pub id: String,
+    pub role: DependencyRole,
+    pub source: Option<SourceReference>,
+    pub size_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DependencyRole {
+    DiffusionModel,
+    TextEncoder,
+    Vae,
+}
+
+impl DependencyRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::DiffusionModel => "diffusion-model",
+            Self::TextEncoder => "text-encoder",
+            Self::Vae => "vae",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -273,6 +303,7 @@ fn validate(recipe: &Recipe) -> Result<(), RecipeError> {
         return invalid("runtime compatibility versions must be unique");
     }
     validate_sources(&recipe.sources)?;
+    validate_dependencies(&recipe.dependencies)?;
     if recipe.provenance.basis.trim().is_empty()
         || recipe
             .provenance
@@ -356,6 +387,7 @@ fn validate_sources(sources: &[SourceReference]) -> Result<(), RecipeError> {
             SourceReference::HuggingFace {
                 repo_id,
                 file,
+                revision,
                 sha256,
             } => {
                 let mut repo_parts = repo_id.split('/');
@@ -392,7 +424,32 @@ fn validate_sources(sources: &[SourceReference]) -> Result<(), RecipeError> {
                 }) {
                     return invalid("source SHA-256 digest must contain 64 hexadecimal characters");
                 }
+                if revision.as_deref().is_some_and(|revision| {
+                    revision.len() != 40 || !revision.bytes().all(|byte| byte.is_ascii_hexdigit())
+                }) {
+                    return invalid(
+                        "Hugging Face source revision must be a 40-character commit hash",
+                    );
+                }
             }
+        }
+    }
+    Ok(())
+}
+
+fn validate_dependencies(dependencies: &[ComponentRequirement]) -> Result<(), RecipeError> {
+    if !is_unique(dependencies.iter().map(|dependency| dependency.id.as_str())) {
+        return invalid("component requirement ids must be unique");
+    }
+    for dependency in dependencies {
+        if !is_slug(&dependency.id) {
+            return invalid("component requirement id is invalid");
+        }
+        if dependency.size_bytes == Some(0) {
+            return invalid("component requirement size must be positive when known");
+        }
+        if let Some(source) = &dependency.source {
+            validate_sources(std::slice::from_ref(source))?;
         }
     }
     Ok(())

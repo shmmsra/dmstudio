@@ -1,5 +1,12 @@
-use dmstudio_data::{AppDataPaths, CatalogProvider, OsCredentialStore, Registry, UserSettings};
-use dmstudio_resolver::{estimate_fit, parse_measured_profiles, FitProfile, FitQuery, FitResult};
+use dmstudio_data::{
+    AppDataPaths, CatalogProvider, ComponentStore, DownloadSpec, OsCredentialStore,
+    RegisteredComponent, Registry, StoredComponent, UserSettings,
+};
+use dmstudio_resolver::{
+    estimate_fit, parse_measured_profiles, parse_recipe, plan_dependencies, DependencyPlan,
+    DependencyPlanStatus, DependencyStatus, DetectionOutcome, FitProfile, FitQuery, FitResult,
+    LocalCompatibility, LocalComponent, SourceReference,
+};
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::supervisor::{file_sha256, WorkerConfig, WorkerSupervisor};
 use serde::Serialize;
@@ -80,12 +87,15 @@ fn core_capabilities() -> CoreCapabilities {
             "settings.write",
             "catalog.credentials",
             "data.recovery",
+            "model.dependencies.plan",
+            "model.dependencies.download",
         ],
     }
 }
 
 struct StorageState {
     registry: Registry,
+    component_store: ComponentStore,
     credentials: OsCredentialStore,
     recovery_backup: Option<String>,
 }
@@ -95,6 +105,20 @@ struct StorageState {
 struct DataRecoveryStatus {
     recovered: bool,
     backup_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DependencyPlanResponse {
+    api_version: &'static str,
+    plan: DependencyPlan,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DependencyDownloadResponse {
+    api_version: &'static str,
+    downloaded: Vec<StoredComponent>,
 }
 
 #[tauri::command]
@@ -150,6 +174,236 @@ fn get_data_recovery_status(storage: State<'_, StorageState>) -> DataRecoverySta
         recovered: storage.recovery_backup.is_some(),
         backup_path: storage.recovery_backup.clone(),
     }
+}
+
+#[tauri::command]
+fn get_dependency_plan(
+    recipe_yaml: String,
+    detection: DetectionOutcome,
+    storage: State<'_, StorageState>,
+) -> Result<DependencyPlanResponse, String> {
+    let recipe = parse_recipe(&recipe_yaml).map_err(|error| error.to_string())?;
+    let records = storage
+        .registry
+        .list_components()
+        .map_err(|error| error.to_string())?;
+    let local_components = local_components(records)?;
+    Ok(DependencyPlanResponse {
+        api_version: API_VERSION,
+        plan: plan_dependencies(&recipe, &detection, &local_components),
+    })
+}
+
+#[tauri::command]
+async fn confirm_dependency_download(
+    recipe_yaml: String,
+    detection: DetectionOutcome,
+    approved_plan: DependencyPlan,
+    confirmed: bool,
+    storage: State<'_, StorageState>,
+) -> Result<DependencyDownloadResponse, String> {
+    if !confirmed {
+        return Err("Explicit confirmation is required before downloading components.".to_owned());
+    }
+
+    let recipe = parse_recipe(&recipe_yaml).map_err(|error| error.to_string())?;
+    let records = storage
+        .registry
+        .list_components()
+        .map_err(|error| error.to_string())?;
+    let local_inventory = local_components(records)?;
+    let current_plan = plan_dependencies(&recipe, &detection, &local_inventory);
+    validate_dependency_approval(&current_plan, &approved_plan, confirmed)?;
+
+    let registry = storage.registry.clone();
+    let component_store = storage.component_store.clone();
+    let detection_for_download = detection.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let latest_components = registry
+            .list_components()
+            .map_err(|error| error.to_string())?;
+        let latest_plan = plan_dependencies(
+            &recipe,
+            &detection_for_download,
+            &local_components(latest_components)?,
+        );
+        validate_dependency_approval(&latest_plan, &approved_plan, true)?;
+        let downloaded = download_planned_components(
+            &recipe_yaml,
+            &recipe,
+            &latest_plan,
+            &registry,
+            &component_store,
+        )?;
+        Ok(DependencyDownloadResponse {
+            api_version: API_VERSION,
+            downloaded,
+        })
+    })
+    .await
+    .map_err(|error| format!("Dependency download task failed: {error}"))?
+}
+
+fn validate_dependency_approval(
+    current: &DependencyPlan,
+    approved: &DependencyPlan,
+    confirmed: bool,
+) -> Result<(), String> {
+    if !confirmed {
+        return Err("Explicit confirmation is required before downloading components.".to_owned());
+    }
+    if current != approved {
+        return Err(
+            "The dependency plan changed; review the current plan before confirming downloads."
+                .to_owned(),
+        );
+    }
+    if current.status == DependencyPlanStatus::NeedsResolution {
+        return Err(format!(
+            "Cannot download unresolved dependencies: {}",
+            current.unresolved.join("; ")
+        ));
+    }
+    Ok(())
+}
+
+fn local_components(records: Vec<RegisteredComponent>) -> Result<Vec<LocalComponent>, String> {
+    let mut components = Vec::new();
+    for record in records {
+        let Some(role) = record.role.as_deref() else {
+            continue;
+        };
+        let role = match role {
+            "diffusion-model" => dmstudio_resolver::DependencyRole::DiffusionModel,
+            "text-encoder" => dmstudio_resolver::DependencyRole::TextEncoder,
+            "vae" => dmstudio_resolver::DependencyRole::Vae,
+            _ => return Err(format!("Unsupported local component role: {role}")),
+        };
+        let compatibility = match record.compatibility_status.as_deref() {
+            Some("verified") => LocalCompatibility::Verified,
+            Some("uncertain") | None => LocalCompatibility::Uncertain,
+            Some(status) => {
+                return Err(format!(
+                    "Unsupported local component compatibility status: {status}"
+                ));
+            }
+        };
+        components.push(LocalComponent {
+            sha256: record.sha256.clone(),
+            role,
+            size_bytes: record.size_bytes,
+            source: source_from_registered_component(&record),
+            compatibility,
+        });
+    }
+    Ok(components)
+}
+
+fn source_from_registered_component(record: &RegisteredComponent) -> Option<SourceReference> {
+    let source_uri = record.source_uri.as_deref()?;
+    let source = source_uri.strip_prefix("https://huggingface.co/")?;
+    let (repo_id, remainder) = source.split_once("/resolve/")?;
+    let (uri_revision, file) = remainder.split_once('/')?;
+    let revision = record
+        .source_revision
+        .as_deref()
+        .filter(|revision| revision == &uri_revision)
+        .filter(|revision| {
+            revision.len() == 40 && revision.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+        .map(str::to_owned);
+    Some(SourceReference::HuggingFace {
+        repo_id: repo_id.to_owned(),
+        file: file.to_owned(),
+        revision,
+        sha256: None,
+    })
+}
+
+fn download_planned_components(
+    recipe_yaml: &str,
+    recipe: &dmstudio_resolver::Recipe,
+    plan: &DependencyPlan,
+    registry: &Registry,
+    component_store: &ComponentStore,
+) -> Result<Vec<StoredComponent>, String> {
+    let recipe_revision = registry
+        .register_recipe_revision(&recipe.id, recipe.revision, recipe_yaml, "local-recipe")
+        .map_err(|error| error.to_string())?;
+    let mut downloaded = Vec::new();
+    for planned in &plan.components {
+        if planned.status != DependencyStatus::Downloadable {
+            continue;
+        }
+        let requirement = recipe
+            .dependencies
+            .iter()
+            .find(|requirement| requirement.id == planned.requirement_id)
+            .ok_or_else(|| {
+                format!(
+                    "The approved dependency {} is no longer present in the recipe.",
+                    planned.requirement_id
+                )
+            })?;
+        let Some(SourceReference::HuggingFace {
+            repo_id,
+            file,
+            revision,
+            sha256,
+        }) = requirement.source.as_ref()
+        else {
+            return Err(format!(
+                "Dependency {} has no supported download source.",
+                requirement.id
+            ));
+        };
+        let source_revision = revision.as_deref().unwrap_or("main");
+        let spec = DownloadSpec {
+            source_uri: hugging_face_resolve_url(repo_id, source_revision, file),
+            source_type: "huggingface".to_owned(),
+            revision: Some(source_revision.to_owned()),
+            license: recipe.license_hint.clone(),
+            expected_sha256: sha256.clone(),
+            format: file.rsplit('.').next().map(str::to_ascii_lowercase),
+        };
+        let stored = component_store
+            .download(&spec, |_| {})
+            .map_err(|error| error.to_string())?;
+        let compatibility = if sha256.is_some() || revision.is_some() {
+            "verified"
+        } else {
+            "uncertain"
+        };
+        component_store
+            .associate_recipe_component(
+                &recipe_revision,
+                &stored,
+                requirement.role.as_str(),
+                compatibility,
+            )
+            .map_err(|error| error.to_string())?;
+        downloaded.push(stored);
+    }
+    Ok(downloaded)
+}
+
+fn hugging_face_resolve_url(repo_id: &str, revision: &str, file: &str) -> String {
+    let encoded_file = file
+        .split('/')
+        .map(|part| {
+            part.bytes()
+                .map(|byte| {
+                    if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+                        char::from(byte).to_string()
+                    } else {
+                        format!("%{byte:02X}")
+                    }
+                })
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("/");
+    format!("https://huggingface.co/{repo_id}/resolve/{revision}/{encoded_file}")
 }
 
 #[tauri::command]
@@ -258,6 +512,7 @@ pub fn run() {
                 .recovery_backup()
                 .map(|path| path.to_string_lossy().into_owned());
             app.manage(StorageState {
+                component_store: ComponentStore::open(&paths, registry.clone())?,
                 registry,
                 credentials: OsCredentialStore::default(),
                 recovery_backup,
@@ -308,7 +563,9 @@ pub fn run() {
             set_user_settings,
             store_catalog_credential,
             remove_catalog_credential,
-            get_data_recovery_status
+            get_data_recovery_status,
+            get_dependency_plan,
+            confirm_dependency_download
         ])
         .run(tauri::generate_context!())
         .expect("error while running DM Studio");
@@ -316,7 +573,11 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{core_capabilities, core_status, ServiceState, API_VERSION};
+    use super::{
+        core_capabilities, core_status, hugging_face_resolve_url, validate_dependency_approval,
+        ServiceState, API_VERSION,
+    };
+    use dmstudio_resolver::{Architecture, DependencyPlan, DependencyPlanStatus};
 
     #[test]
     fn reports_core_health_and_unavailable_worker_with_recovery_guidance() {
@@ -355,8 +616,47 @@ mod tests {
                 "settings.read",
                 "settings.write",
                 "catalog.credentials",
-                "data.recovery"
+                "data.recovery",
+                "model.dependencies.plan",
+                "model.dependencies.download"
             ]
+        );
+    }
+
+    #[test]
+    fn dependency_download_requires_confirmation_and_the_unchanged_reviewed_plan() {
+        let plan = DependencyPlan {
+            recipe_id: "sd15".to_owned(),
+            recipe_revision: 1,
+            architecture: Architecture::StableDiffusion15,
+            status: DependencyPlanStatus::ReadyToDownload,
+            components: Vec::new(),
+            unresolved: Vec::new(),
+        };
+        assert!(validate_dependency_approval(&plan, &plan, true).is_ok());
+        assert!(validate_dependency_approval(&plan, &plan, false)
+            .unwrap_err()
+            .contains("Explicit confirmation"));
+
+        let mut stale = plan.clone();
+        stale.recipe_revision = 2;
+        assert!(validate_dependency_approval(&plan, &stale, true)
+            .unwrap_err()
+            .contains("plan changed"));
+
+        let mut unresolved = plan.clone();
+        unresolved.status = DependencyPlanStatus::NeedsResolution;
+        unresolved.unresolved = vec!["source missing".to_owned()];
+        assert!(validate_dependency_approval(&unresolved, &unresolved, true)
+            .unwrap_err()
+            .contains("source missing"));
+    }
+
+    #[test]
+    fn encodes_hugging_face_file_paths_without_changing_path_segments() {
+        assert_eq!(
+            hugging_face_resolve_url("owner/model", "revision", "sub dir/model#.safetensors"),
+            "https://huggingface.co/owner/model/resolve/revision/sub%20dir/model%23.safetensors"
         );
     }
 

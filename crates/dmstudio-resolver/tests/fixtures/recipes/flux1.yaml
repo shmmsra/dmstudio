@@ -1,4 +1,4 @@
-schema_version: 1
+schema_version: 2
 id: flux-1
 revision: 2
 display_name: FLUX.1
@@ -11,6 +11,7 @@ runtime_compatibility:
   runtime: stable-diffusion-cpp
   versions: []
 sources: []
+dependencies: []
 provenance:
   basis: DMS-006 signatures plus the exact model.diffusion_model namespace observed in the DMS-009 FP8 regression bundle; no generation validation
   references:

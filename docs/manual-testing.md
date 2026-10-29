@@ -86,15 +86,15 @@ uses a disposable dummy secret and a dedicated test service/account; it does not
 read or overwrite DM Studio catalog credentials. Close DM Studio before
 inspecting the SQLite file.
 
-**What to observe**: All current regular `dmstudio-data` tests pass (13 after
-DMS-011). The ignored native credential-store test stores, reads, and removes
+**What to observe**: All current regular `dmstudio-data` tests pass (16 after
+DMS-012). The ignored native credential-store test stores, reads, and removes
 its dummy secret. The desktop starts and creates the registry under the
-app-data directory. SQLite prints schema version `2` and integrity result
+app-data directory. SQLite prints schema version `3` and integrity result
 `ok`. The cache directory is separate at
 `~/Library/Caches/com.dmstudio.app`.
 
 **Pass criteria**: Both Rust test commands pass, the app opens normally, the
-registry reports version `2` and `ok`, and the test credential is removed after
+registry reports version `3` and `ok`, and the test credential is removed after
 the native test. No catalog token is entered or printed during the check.
 
 **Fail indicators**: The app cannot initialize its data directories, the
@@ -139,6 +139,47 @@ missing, or either command fails.
 
 **Recorded result (2026-10-29, owner native macOS)**: The owner supplied
 passing output for all 13 regular tests and the data-crate Clippy command.
+
+## DMS-012 recipe dependency planning
+
+**Test command(s)**:
+```bash
+cargo test -p dmstudio-resolver --test recipe --test dependencies --locked
+cargo test -p dmstudio-data --lib --locked
+cargo test -p dmstudio --lib --locked
+npm test
+npm run typecheck
+npm run tauri dev
+```
+
+**Setup**: Use the native macOS baseline. No credentials or external model
+downloads are required for automated tests; download behavior uses loopback
+HTTP servers and repository-local `tmp/`. The shipped candidate recipe fixtures
+currently have no established component sources.
+
+**What to observe**: Resolver tests cover deterministic ordering, cached
+reuse, partial plans, architecture mismatch, ambiguity, and uncertain
+compatibility. Data tests cover immutable recipe revisions, component
+associations, checksum validation, and explicit gated/unavailable source errors.
+Desktop-core tests reject unconfirmed or stale plans. In the native app, the
+Models panel shows “Review model dependencies” and explains that import and
+detection are part of DMS-013.
+
+**Pass criteria**: All listed commands pass; the panel does not initiate a
+download on startup or navigation; and the desktop opens and closes normally.
+When a detected model and source-backed recipe are available, the plan must be
+reviewed unchanged and explicitly confirmed before the backend downloads it.
+
+**Fail indicators**: A same-role component is silently treated as compatible,
+an ambiguous or unresolved plan is downloadable, a stale/unconfirmed plan
+starts a download, gated/unavailable errors are hidden, or the desktop fails to
+open/close cleanly. The current source-empty fixtures do not permit a real
+model-download smoke test; successful native model fetching remains unverified.
+
+**Recorded result (2026-10-29, native macOS)**: The owner confirmed the
+Models-panel empty state is visible, the stale model-import placeholder is
+gone, and the app opens/closes cleanly. No real model download was exercised
+because no candidate recipe declares an established source.
 
 ## DMS-008 desktop shell and core IPC
 

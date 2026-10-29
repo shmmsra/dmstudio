@@ -183,8 +183,6 @@ export default function App() {
           <p className="eyebrow">{activeLabel}</p>
           <h2 id="section-title">{activeLabel}</h2>
           <p className="welcome-copy">
-            {activeSection === "models" &&
-              "Model discovery and local imports will be available in a later milestone."}
             {activeSection === "generation" &&
               "Image generation will be available when the inference worker is ready."}
             {activeSection === "settings" &&
@@ -205,6 +203,19 @@ export default function App() {
               </span>
             )}
           </div>
+          {activeSection === "models" && (
+            <section
+              aria-labelledby="dependency-planning-title"
+              className="dependency-planning"
+            >
+              <p className="eyebrow">Model setup</p>
+              <h3 id="dependency-planning-title">Review model dependencies</h3>
+              <p>
+                Required components will be shown here for review before any
+                download. Model import and detection are part of DMS-013.
+              </p>
+            </section>
+          )}
           {activeSection === "models" && hardwareFit && (
             <section
               aria-labelledby="hardware-fit-title"

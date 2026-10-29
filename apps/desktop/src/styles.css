@@ -179,6 +179,22 @@ nav button[aria-current="page"] {
   border-top: 1px solid #374151;
 }
 
+.dependency-planning {
+  margin-top: 2rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid #374151;
+}
+
+.dependency-planning h3 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.dependency-planning p:not(.eyebrow) {
+  color: #d1d5db;
+  line-height: 1.5;
+}
+
 .hardware-fit h3 {
   margin: 0;
   font-size: 1.2rem;

@@ -5,6 +5,29 @@
 > Update at the end of every session. Newest entries at the top.
 ---
 
+## 2026-10-29 — DMS-012 dependency planning (in progress)
+
+**What changed**: Added strict recipe schema v2 component requirements and a
+deterministic resolver plan that reuses only evidence-backed local components.
+The data registry now records recipe/component associations in schema v3. New
+versioned Tauri commands expose plans and require an unchanged reviewed plan
+plus explicit confirmation before downloads; gated and unavailable HTTP
+sources receive actionable errors. Added a Models-panel review empty state and
+the schema decision in ADR-013.
+
+**Why**: DMS-011 supplied verified storage, but recipes did not express which
+model components were required. DMS-012 now provides the typed contract and
+review gate without guessing component compatibility or source metadata.
+
+**Verification**: Focused resolver, data, desktop-core, and frontend tests and
+type checking passed. The owner passed the native Models-panel empty-state
+smoke test; the real model download path remains unverified.
+
+**Limits/next**: DMS-012 remains open until manual verification. Existing
+candidate recipes have empty dependency lists, so no real model download is
+advertised. DMS-013 owns model import/discovery and credentialed gated-source
+support.
+
 ## 2026-10-29 — DMS-011 verified downloads and component store
 
 **What changed**: Added a reusable `dmstudio-data` component-store API that

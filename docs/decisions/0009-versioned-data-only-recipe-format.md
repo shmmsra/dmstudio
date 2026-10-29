@@ -1,7 +1,7 @@
 # ADR-009: Versioned Data-Only Recipe Format
 
 **Date**: 2026-10-27
-**Status**: Accepted
+**Status**: Superseded by ADR-013
 **Decider**: Shivam Mishra + Copilot (DMS-007)
 
 ## Context
@@ -54,6 +54,8 @@ declared status.
 - Recipe schema changes that alter accepted data require an explicit schema
   major-version decision; consumers must update rather than silently ignore
   unknown fields.
+- DMS-012 supersedes the version-1 dependency representation with schema
+  version 2; see [ADR-013](0013-recipe-component-requirements.md).
 - Candidate recipes remain experimental until measured source/runtime settings
   and required validations exist. Unknown values stay unknown.
 - DMS-009 can implement detection from the declarative predicates. DMS-012 and

@@ -1,6 +1,7 @@
 use keyring::Entry;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs;
@@ -13,7 +14,7 @@ mod download;
 
 pub use download::{ComponentStore, DownloadProgress, DownloadSpec, StoredComponent};
 
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 const CREDENTIAL_SERVICE: &str = "com.dmstudio.catalog";
 const SETTINGS_KEY: &str = "user_preferences";
 
@@ -195,12 +196,163 @@ impl Registry {
         Ok(())
     }
 
+    pub fn list_components(&self) -> Result<Vec<RegisteredComponent>, DataError> {
+        let connection = self.connection()?;
+        let mut statement = connection.prepare(
+            "SELECT c.sha256, c.format, c.size_bytes, c.relative_path, c.status, rc.role, \
+                    CASE WHEN rc.role IS NULL THEN NULL \
+                         WHEN MAX(CASE WHEN rc.compatibility_status = 'verified' THEN 1 ELSE 0 END) > 0 \
+                         THEN 'verified' ELSE 'uncertain' END, \
+                    (SELECT s.source_uri FROM sources s WHERE s.component_id = c.id \
+                     ORDER BY s.id LIMIT 1), \
+                    (SELECT s.revision FROM sources s WHERE s.component_id = c.id \
+                     ORDER BY s.id LIMIT 1), \
+                    (SELECT s.license FROM sources s WHERE s.component_id = c.id \
+                     ORDER BY s.id LIMIT 1) \
+             FROM components c \
+             LEFT JOIN recipe_components rc ON rc.component_id = c.id \
+             GROUP BY c.id, rc.role \
+             ORDER BY c.sha256, rc.role",
+        )?;
+        let rows = statement.query_map([], |row| {
+            let size_bytes = row
+                .get::<_, Option<i64>>(2)?
+                .map(u64::try_from)
+                .transpose()
+                .map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        2,
+                        rusqlite::types::Type::Integer,
+                        Box::new(error),
+                    )
+                })?;
+            Ok(RegisteredComponent {
+                sha256: row.get(0)?,
+                format: row.get(1)?,
+                size_bytes,
+                relative_path: row.get(3)?,
+                status: row.get(4)?,
+                role: row.get(5)?,
+                compatibility_status: row.get(6)?,
+                source_uri: row.get(7)?,
+                source_revision: row.get(8)?,
+                source_license: row.get(9)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(DataError::from)
+    }
+
+    pub fn register_recipe_revision(
+        &self,
+        recipe_id: &str,
+        revision: u64,
+        contents: &str,
+        source: &str,
+    ) -> Result<String, DataError> {
+        if recipe_id.trim().is_empty() || source.trim().is_empty() || revision == 0 {
+            return Err(DataError::new(
+                "Recipe provenance requires a non-empty id/source and positive revision.",
+            ));
+        }
+        let content_sha256 = format!("{:x}", Sha256::digest(contents.as_bytes()));
+        let id = format!(
+            "{:x}",
+            Sha256::digest(format!("{recipe_id}\n{revision}\n{content_sha256}").as_bytes())
+        );
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let existing = transaction
+            .query_row(
+                "SELECT content_sha256 FROM recipe_revisions \
+                 WHERE recipe_id = ?1 AND revision = ?2",
+                (recipe_id, revision.to_string()),
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        if existing
+            .as_deref()
+            .is_some_and(|existing| existing != content_sha256)
+        {
+            return Err(DataError::new(
+                "Recipe revisions are immutable; the stored content differs.",
+            ));
+        }
+        transaction.execute(
+            "INSERT OR IGNORE INTO recipe_revisions \
+             (id, recipe_id, revision, content_sha256, source) VALUES (?1, ?2, ?3, ?4, ?5)",
+            (&id, recipe_id, revision.to_string(), content_sha256, source),
+        )?;
+        let stored_id: String = transaction.query_row(
+            "SELECT id FROM recipe_revisions WHERE recipe_id = ?1 AND revision = ?2",
+            (recipe_id, revision.to_string()),
+            |row| row.get(0),
+        )?;
+        if stored_id != id {
+            return Err(DataError::new(
+                "Recipe revisions are immutable; the stored revision identity differs.",
+            ));
+        }
+        transaction.commit()?;
+        Ok(stored_id)
+    }
+
+    pub fn associate_recipe_component(
+        &self,
+        recipe_revision_id: &str,
+        component_sha256: &str,
+        role: &str,
+        compatibility_status: &str,
+    ) -> Result<(), DataError> {
+        if !matches!(role, "diffusion-model" | "text-encoder" | "vae")
+            || !matches!(compatibility_status, "verified" | "uncertain")
+        {
+            return Err(DataError::new(
+                "Recipe component role or compatibility status is unsupported.",
+            ));
+        }
+        let connection = self.connection()?;
+        connection.execute(
+            "INSERT INTO recipe_components \
+             (recipe_revision_id, component_id, role, compatibility_status) \
+             SELECT ?1, id, ?3, ?4 FROM components WHERE sha256 = ?2 \
+             ON CONFLICT(recipe_revision_id, component_id, role) DO UPDATE SET \
+             compatibility_status = excluded.compatibility_status",
+            (
+                recipe_revision_id,
+                component_sha256,
+                role,
+                compatibility_status,
+            ),
+        )?;
+        if connection.changes() == 0 {
+            return Err(DataError::new(
+                "Cannot associate a recipe with an unknown component or recipe revision.",
+            ));
+        }
+        Ok(())
+    }
+
     fn connection(&self) -> Result<Connection, DataError> {
         let connection = Connection::open(self.path.as_path())?;
         connection.busy_timeout(Duration::from_secs(5))?;
         connection.execute_batch("PRAGMA foreign_keys = ON;")?;
         Ok(connection)
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisteredComponent {
+    pub sha256: String,
+    pub format: Option<String>,
+    pub size_bytes: Option<u64>,
+    pub relative_path: Option<String>,
+    pub status: String,
+    pub role: Option<String>,
+    pub compatibility_status: Option<String>,
+    pub source_uri: Option<String>,
+    pub source_revision: Option<String>,
+    pub source_license: Option<String>,
 }
 
 fn open_and_migrate(path: &Path) -> Result<(), DataError> {
@@ -291,6 +443,22 @@ fn open_and_migrate(path: &Path) -> Result<(), DataError> {
             "ALTER TABLE sources ADD COLUMN component_id TEXT REFERENCES components(id);
             CREATE INDEX sources_component_id ON sources(component_id);
             PRAGMA user_version = 2;",
+        )?;
+        transaction.commit()?;
+    }
+
+    if version < 3 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute_batch(
+            "CREATE TABLE recipe_components (
+                recipe_revision_id TEXT NOT NULL REFERENCES recipe_revisions(id) ON DELETE CASCADE,
+                component_id TEXT NOT NULL REFERENCES components(id) ON DELETE CASCADE,
+                role TEXT NOT NULL CHECK (role IN ('diffusion-model', 'text-encoder', 'vae')),
+                compatibility_status TEXT NOT NULL CHECK (compatibility_status IN ('verified', 'uncertain')),
+                PRIMARY KEY (recipe_revision_id, component_id, role)
+            );
+            CREATE INDEX recipe_components_component_id ON recipe_components(component_id);
+            PRAGMA user_version = 3;",
         )?;
         transaction.commit()?;
     }
@@ -506,12 +674,59 @@ mod tests {
             "model_components",
             "sources",
             "recipe_revisions",
+            "recipe_components",
             "detection_evidence",
             "settings",
         ] {
             assert!(tables.iter().any(|table| table == expected));
         }
         assert_eq!(registry.schema_version().unwrap(), SCHEMA_VERSION);
+        drop(connection);
+        drop(registry);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn recipe_revisions_are_immutable_and_idempotent() {
+        let directory = temp_dir();
+        let registry = Registry::open(directory.join("registry.sqlite3")).unwrap();
+        let revision = registry
+            .register_recipe_revision("sd15", 1, "recipe content", "builtin")
+            .unwrap();
+        let same_revision = registry
+            .register_recipe_revision("sd15", 1, "recipe content", "builtin")
+            .unwrap();
+        assert_eq!(revision, same_revision);
+        assert!(registry
+            .register_recipe_revision("sd15", 1, "changed content", "builtin")
+            .is_err());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn migrates_schema_v2_registries_with_recipe_component_links() {
+        let directory = temp_dir();
+        let database_path = directory.join("registry.sqlite3");
+        let registry = Registry::open(&database_path).unwrap();
+        drop(registry);
+        let connection = Connection::open(&database_path).unwrap();
+        connection
+            .execute_batch("DROP TABLE recipe_components; PRAGMA user_version = 2;")
+            .unwrap();
+        drop(connection);
+
+        let registry = Registry::open(&database_path).unwrap();
+        assert_eq!(registry.schema_version().unwrap(), 3);
+        let connection = Connection::open(&database_path).unwrap();
+        let table_exists: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master \
+                 WHERE type = 'table' AND name = 'recipe_components')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(table_exists);
         drop(connection);
         drop(registry);
         fs::remove_dir_all(directory).unwrap();

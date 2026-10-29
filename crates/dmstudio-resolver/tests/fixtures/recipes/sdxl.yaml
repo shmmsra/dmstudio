@@ -1,4 +1,4 @@
-schema_version: 1
+schema_version: 2
 id: stable-diffusion-xl
 revision: 1
 display_name: Stable Diffusion XL
@@ -11,6 +11,7 @@ runtime_compatibility:
   runtime: stable-diffusion-cpp
   versions: []
 sources: []
+dependencies: []
 provenance:
   basis: DMS-006 prototype signatures; synthetic-fixture validated only
   references: []

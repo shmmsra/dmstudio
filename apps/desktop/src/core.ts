@@ -73,6 +73,67 @@ export interface HardwareFitResponse {
   reference: FitQuery;
 }
 
+export type DependencyRole = "diffusion-model" | "text-encoder" | "vae";
+export type DependencyStatus =
+  "cached" | "downloadable" | "uncertain" | "ambiguous" | "unresolved";
+
+export interface DependencyPlan {
+  recipeId: string;
+  recipeRevision: number;
+  architecture: string;
+  status: "complete" | "ready_to_download" | "needs_resolution";
+  components: {
+    requirementId: string;
+    role: DependencyRole;
+    status: DependencyStatus;
+    source: {
+      kind: "hugging_face";
+      repo_id: string;
+      file: string;
+      revision: string | null;
+      sha256: string | null;
+    } | null;
+    sizeBytes: number | null;
+    localSha256: string | null;
+    explanation: string;
+  }[];
+  unresolved: string[];
+}
+
+export interface DependencyPlanResponse {
+  apiVersion: string;
+  plan: DependencyPlan;
+}
+
+export interface DependencyDownloadResponse {
+  apiVersion: string;
+  downloaded: {
+    sha256: string;
+    sizeBytes: number;
+    path: string;
+  }[];
+}
+
+export type DetectionOutcome =
+  | {
+      status: "detected";
+      details: {
+        architecture: string;
+        component_role: string;
+        format: string;
+        precision: string | null;
+        quantization: string | null;
+        confidence: string;
+        evidence: unknown[];
+        warnings: string[];
+      };
+    }
+  | {
+      status: "ambiguous";
+      details: { reason: string; candidates: string[]; evidence: unknown[] };
+    }
+  | { status: "unsupported"; details: { code: string; reason: string } };
+
 export class CoreRequestError extends Error {
   constructor(
     readonly code: "CORE_UNAVAILABLE" | "CONTRACT_VERSION_UNSUPPORTED",
@@ -82,6 +143,13 @@ export class CoreRequestError extends Error {
   ) {
     super(message);
     this.name = "CoreRequestError";
+  }
+}
+
+export class DependencyRequestError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DependencyRequestError";
   }
 }
 
@@ -192,6 +260,107 @@ function isHardwareFitResponse(value: unknown): value is HardwareFitResponse {
   );
 }
 
+function isDependencyPlan(value: unknown): value is DependencyPlan {
+  if (
+    !isRecord(value) ||
+    typeof value.recipeId !== "string" ||
+    typeof value.recipeRevision !== "number" ||
+    !Number.isSafeInteger(value.recipeRevision) ||
+    value.recipeRevision <= 0 ||
+    typeof value.architecture !== "string" ||
+    !["complete", "ready_to_download", "needs_resolution"].includes(
+      String(value.status),
+    ) ||
+    !Array.isArray(value.components) ||
+    !Array.isArray(value.unresolved) ||
+    !value.unresolved.every((item) => typeof item === "string")
+  ) {
+    return false;
+  }
+  return value.components.every(
+    (component) =>
+      isRecord(component) &&
+      typeof component.requirementId === "string" &&
+      ["diffusion-model", "text-encoder", "vae"].includes(
+        String(component.role),
+      ) &&
+      [
+        "cached",
+        "downloadable",
+        "uncertain",
+        "ambiguous",
+        "unresolved",
+      ].includes(String(component.status)) &&
+      (component.source === null ||
+        (isRecord(component.source) &&
+          component.source.kind === "hugging_face" &&
+          typeof component.source.repo_id === "string" &&
+          typeof component.source.file === "string" &&
+          (component.source.revision === null ||
+            typeof component.source.revision === "string") &&
+          (component.source.sha256 === null ||
+            typeof component.source.sha256 === "string"))) &&
+      isOptionalByteCount(component.sizeBytes) &&
+      (component.localSha256 === null ||
+        typeof component.localSha256 === "string") &&
+      typeof component.explanation === "string",
+  );
+}
+
+function isDependencyPlanResponse(
+  value: unknown,
+): value is DependencyPlanResponse {
+  return (
+    supportsContractVersion(value) &&
+    isRecord(value.plan) &&
+    isDependencyPlan(value.plan)
+  );
+}
+
+function isDependencyDownloadResponse(
+  value: unknown,
+): value is DependencyDownloadResponse {
+  return (
+    supportsContractVersion(value) &&
+    Array.isArray(value.downloaded) &&
+    value.downloaded.every(
+      (component) =>
+        isRecord(component) &&
+        typeof component.sha256 === "string" &&
+        /^[a-f0-9]{64}$/.test(component.sha256) &&
+        typeof component.sizeBytes === "number" &&
+        Number.isSafeInteger(component.sizeBytes) &&
+        component.sizeBytes >= 0 &&
+        typeof component.path === "string",
+    )
+  );
+}
+
+async function requestDependency<T>(
+  command: string,
+  arguments_: Record<string, unknown>,
+  isResponse: (value: unknown) => value is T,
+): Promise<T> {
+  let response: unknown;
+  try {
+    response = await invoke<unknown>(command, arguments_);
+  } catch (error: unknown) {
+    const message =
+      typeof error === "string"
+        ? error
+        : error instanceof Error
+          ? error.message
+          : "The dependency request failed.";
+    throw new DependencyRequestError(message);
+  }
+  if (!isResponse(response)) {
+    throw new DependencyRequestError(
+      "The desktop core returned an invalid dependency response.",
+    );
+  }
+  return response;
+}
+
 function isFitQuery(value: unknown): value is FitQuery {
   if (
     !isRecord(value) ||
@@ -280,4 +449,27 @@ export function getHardwareFit(query?: FitQuery): Promise<HardwareFitResponse> {
   return request("get_hardware_fit", isHardwareFitResponse, {
     query: query ?? null,
   });
+}
+
+export function getDependencyPlan(
+  recipeYaml: string,
+  detection: DetectionOutcome,
+): Promise<DependencyPlanResponse> {
+  return requestDependency(
+    "get_dependency_plan",
+    { recipeYaml, detection },
+    isDependencyPlanResponse,
+  );
+}
+
+export function confirmDependencyDownload(
+  recipeYaml: string,
+  detection: DetectionOutcome,
+  approvedPlan: DependencyPlan,
+): Promise<DependencyDownloadResponse> {
+  return requestDependency(
+    "confirm_dependency_download",
+    { recipeYaml, detection, approvedPlan, confirmed: true },
+    isDependencyDownloadResponse,
+  );
 }

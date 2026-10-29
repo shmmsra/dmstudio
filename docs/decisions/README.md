@@ -67,10 +67,11 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0006](0006-react-vite-frontend-foundation.md) | React, Vite, and Vitest frontend foundation | Accepted |
 | [0007](0007-native-cpp-toolchain-baseline.md) | Native C++ toolchain baselines | Accepted |
 | [0008](0008-repository-layout-and-naming.md) | Purpose-based repository layout and naming | Accepted |
-| [0009](0009-versioned-data-only-recipe-format.md) | Versioned data-only recipe format | Accepted |
+| [0009](0009-versioned-data-only-recipe-format.md) | Versioned data-only recipe format | Superseded by ADR-013 |
 | [0010](0010-measured-hardware-fit-and-offload.md) | Exact measured hardware-fit profiles and gated offload retry | Accepted |
 | [0011](0011-local-data-storage.md) | Local registry, settings, and credential storage | Accepted |
 | [0012](0012-download-and-component-store.md) | Verified downloads and content-addressed component store | Accepted |
+| [0013](0013-recipe-component-requirements.md) | Recipe component requirements and dependency planning | Accepted |
 
 *Add new rows as ADRs accumulate.*
 

@@ -1,21 +1,26 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod dependency;
 pub mod fit;
 mod header;
 mod recipe;
 
+pub use dependency::{
+    plan_dependencies, DependencyPlan, DependencyPlanStatus, DependencyStatus, LocalCompatibility,
+    LocalComponent, PlannedComponent,
+};
 pub use fit::{
     estimate_fit, parse_measured_profiles, FitProfile, FitQuery, FitResult, FitStatus, GpuMemory,
     GpuMemoryKind, HardwareSnapshot, MemoryRequirement, ValidatedOffloadProfile, WorkloadIdentity,
 };
 use header::{parse_gguf_header, parse_safetensors_header};
 pub use recipe::{
-    parse_recipe, AllowedCategory, CategoricalParameter, Deprecation, DetectionPredicate,
-    DetectionRule, DetectionSpec, GenerationDefaults, GenerationProfile, GenerationStatus,
-    NumericParameter, NumericRange, ParameterConstraints, Provenance, Recipe, RecipeError,
-    RecipeStatus, Runtime, RuntimeCompatibility, RuntimeFlag, SourceReference, ValidationEvidence,
-    VersionRange,
+    parse_recipe, AllowedCategory, CategoricalParameter, ComponentRequirement, DependencyRole,
+    Deprecation, DetectionPredicate, DetectionRule, DetectionSpec, GenerationDefaults,
+    GenerationProfile, GenerationStatus, NumericParameter, NumericRange, ParameterConstraints,
+    Provenance, Recipe, RecipeError, RecipeStatus, Runtime, RuntimeCompatibility, RuntimeFlag,
+    SourceReference, ValidationEvidence, VersionRange,
 };
 
 pub const RESOLVER_API_VERSION: &str = "1.0";

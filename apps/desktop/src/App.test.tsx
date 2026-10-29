@@ -8,7 +8,13 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import App from "./App";
-import { getCapabilities, getCoreStatus, getHardwareFit } from "./core";
+import {
+  confirmDependencyDownload,
+  getCapabilities,
+  getCoreStatus,
+  getDependencyPlan,
+  getHardwareFit,
+} from "./core";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -37,6 +43,8 @@ const capabilities = {
     "settings.write",
     "catalog.credentials",
     "data.recovery",
+    "model.dependencies.plan",
+    "model.dependencies.download",
   ],
 };
 
@@ -112,6 +120,24 @@ describe("application shell", () => {
     expect(
       screen.getByRole("heading", { name: "DM Studio" }),
     ).toBeInTheDocument();
+  });
+
+  it("explains that dependency downloads require review and detected models", async () => {
+    render(<App />);
+
+    expect(
+      await screen.findByRole("heading", {
+        name: "Review model dependencies",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/before any download.*DMS-013/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        "Model discovery and local imports will be available in a later milestone.",
+      ),
+    ).not.toBeInTheDocument();
   });
 
   it("requests versioned core health and capabilities", async () => {
@@ -314,5 +340,72 @@ describe("application shell", () => {
 
     expect(invokeMock).toHaveBeenNthCalledWith(1, "get_core_status");
     expect(invokeMock).toHaveBeenNthCalledWith(2, "get_capabilities");
+  });
+
+  it("uses the versioned dependency plan and explicit download confirmation contracts", async () => {
+    const detection = {
+      status: "detected" as const,
+      details: {
+        architecture: "stable-diffusion-1.5",
+        component_role: "diffusion-model",
+        format: "safetensors",
+        precision: "float16",
+        quantization: null,
+        confidence: "high",
+        evidence: [],
+        warnings: [],
+      },
+    };
+    const plan = {
+      recipeId: "stable-diffusion-1-5",
+      recipeRevision: 1,
+      architecture: "stable-diffusion-1.5",
+      status: "ready_to_download" as const,
+      components: [
+        {
+          requirementId: "base-model",
+          role: "diffusion-model" as const,
+          status: "downloadable" as const,
+          source: {
+            kind: "hugging_face" as const,
+            repo_id: "owner/model",
+            file: "model.safetensors",
+            revision: "0123456789abcdef0123456789abcdef01234567",
+            sha256: null,
+          },
+          sizeBytes: 100,
+          localSha256: null,
+          explanation: "A declared source can be fetched after confirmation.",
+        },
+      ],
+      unresolved: [],
+    };
+    invokeMock.mockImplementation(async (command) => {
+      if (command === "get_dependency_plan") {
+        return { apiVersion: "1.0", plan };
+      }
+      if (command === "confirm_dependency_download") {
+        return { apiVersion: "1.0", downloaded: [] };
+      }
+      throw new Error(`Unexpected command: ${command}`);
+    });
+
+    const result = await getDependencyPlan("recipe yaml", detection);
+    await confirmDependencyDownload("recipe yaml", detection, result.plan);
+
+    expect(invokeMock).toHaveBeenNthCalledWith(1, "get_dependency_plan", {
+      recipeYaml: "recipe yaml",
+      detection,
+    });
+    expect(invokeMock).toHaveBeenNthCalledWith(
+      2,
+      "confirm_dependency_download",
+      {
+        recipeYaml: "recipe yaml",
+        detection,
+        approvedPlan: plan,
+        confirmed: true,
+      },
+    );
   });
 });

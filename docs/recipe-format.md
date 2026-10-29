@@ -1,19 +1,20 @@
-# DM Studio Recipe Format v1
+# DM Studio Recipe Format v2
 
-**Status:** DMS-007 contract; schema major version `1`
+**Status:** DMS-012 contract; schema major version `2`
 
 A recipe is declarative data describing one architecture candidate: its
-compatibility, source references, detection evidence, parameter constraints,
-and optional generation defaults. Recipes do not contain weights, executable
-code, arbitrary URLs, shell commands, or plugin hooks. The Rust resolver's
-`parse_recipe` function is the reference validator; unknown fields and values
-outside the enums below are rejected.
+compatibility, required component sources, detection evidence, parameter
+constraints, and optional generation defaults. Recipes do not contain weights,
+executable code, arbitrary URLs, shell commands, or plugin hooks. The Rust
+resolver's `parse_recipe` function is the reference validator; unknown fields
+and values outside the enums below are rejected.
 
 ## Versioning and lifecycle
 
 - `schema_version` is the integer major version. An incompatible schema change
-  requires a new major version. Version 1 accepts only fields defined here;
-  unknown fields are not ignored.
+  requires a new major version. Version 2 accepts only fields defined here;
+  unknown fields are not ignored. The resolver does not silently migrate
+  version-1 recipes.
 - `id` is a stable lowercase slug. A published `(id, revision)` is immutable.
   Correcting a recipe creates a strictly higher positive `revision`; it does
   not replace a published revision.
@@ -37,7 +38,8 @@ outside the enums below are rejected.
 | Field | Contract |
 |---|---|
 | `architecture` | `stable-diffusion-1.5`, `stable-diffusion-xl`, or `flux.1` |
-| `sources` | Only Hugging Face references with a two-part `repo_id`, relative `file` path, and optional 64-hex SHA-256. No free-form URL or local path. An empty list means no source is currently established. |
+| `sources` | General provenance references, limited to Hugging Face references with a two-part `repo_id`, relative `file` path, and optional 40-hex commit revision and 64-hex SHA-256. No free-form URL or local path. |
+| `dependencies` | Required bundle components, each with a unique slug `id`, role (`diffusion-model`, `text-encoder`, or `vae`), optional Hugging Face `source`, and optional positive `size_bytes`. `source: null` or an empty list is unresolved, not permission to infer a source. |
 | `detection.rules` | A rule has a unique slug ID and non-empty `all` list. Predicates are exact/prefix/suffix tensor-name matches or a tensor dimension equality. Regexes, scripts, and arbitrary expressions are not part of v1. `minimum_matches` must be positive and no greater than the rule count. |
 | `parameters.numeric` | Keys are `steps`, `cfg_scale`, `width`, `height`, and `flow_shift`; each has finite ordered bounds. Schema limits are 1–150 steps, 0–100 CFG/flow shift, and 64–8192 for each dimension. |
 | `parameters.categorical` | Keys are `sampler` and `scheduler`. Samplers: `euler`, `euler_a`, `heun`, `dpmpp2m`. Schedulers: `normal`, `karras`, `exponential`, `sgm_uniform`. Lists must be non-empty and cannot mix values from the two categories. |
@@ -51,7 +53,10 @@ Unknown runtime versions, sources, parameters, and generation settings must
 remain explicitly unknown or absent; they must not be presented as usable
 values. The limits above bound what a recipe can declare and do not claim that a
 particular architecture, model, or runtime supports every value in those
-limits.
+limits. A dependency plan is deterministic for the supplied recipe, detection
+result, and local component inventory. Same-role files without matching
+checksum or pinned-source evidence are uncertain and are never silently reused.
+The user must separately confirm a reviewed plan before downloads start.
 
 ## Trust boundary
 
@@ -67,9 +72,10 @@ are intentionally deferred to DMS-029.
 The resolver test fixtures at
 [`crates/dmstudio-resolver/tests/fixtures/recipes/`](../crates/dmstudio-resolver/tests/fixtures/recipes/)
 cover SD 1.5, SDXL, and FLUX.1. They are experimental and only encode the
-prototype detection rules already exercised by DMS-006's fixtures. Runtime
-versions, sources, generation parameters, and output validation remain unknown.
-They establish no real-checkpoint coverage or runtime-support claim.
+prototype detection rules already exercised by DMS-006's fixtures. Their
+dependency lists are empty; runtime versions, sources, generation parameters,
+and output validation remain unknown. They establish no real-checkpoint
+coverage or runtime-support claim.
 
 ## Validation
 
@@ -77,8 +83,10 @@ Run the schema and fixture tests from the repository root:
 
 ```bash
 cargo test -p dmstudio-resolver --test recipe --locked
+cargo test -p dmstudio-resolver --test dependencies --locked
 ```
 
 The tests cover all three candidate fixtures, strict field/value allowlists,
 duplicate runtime flags, compatibility ranges, parameter bounds, stable-status
-requirements, and Hugging Face source-path validation.
+requirements, Hugging Face source-path validation, deterministic planning,
+cache reuse, uncertainty, and ambiguity.

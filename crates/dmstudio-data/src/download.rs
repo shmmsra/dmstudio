@@ -42,7 +42,8 @@ pub struct DownloadProgress {
     pub total_bytes: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 /// A verified component in the content-addressed store.
 pub struct StoredComponent {
     /// SHA-256 of the stored bytes.
@@ -384,6 +385,17 @@ impl ComponentStore {
             }
         }
         if !response.status().is_success() {
+            if matches!(
+                response.status(),
+                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+            ) {
+                return Err(DataError::new(
+                    "Download source requires authorization or is gated; configure source credentials and retry.",
+                ));
+            }
+            if response.status() == StatusCode::NOT_FOUND {
+                return Err(DataError::new("Download source is unavailable (HTTP 404)."));
+            }
             return Err(DataError::new(format!(
                 "Download source returned HTTP {}.",
                 response.status()
@@ -471,6 +483,21 @@ impl ComponentStore {
             size_bytes,
             path: component_path,
         })
+    }
+
+    pub fn associate_recipe_component(
+        &self,
+        recipe_revision_id: &str,
+        component: &StoredComponent,
+        role: &str,
+        compatibility_status: &str,
+    ) -> Result<(), DataError> {
+        self.registry.associate_recipe_component(
+            recipe_revision_id,
+            &component.sha256,
+            role,
+            compatibility_status,
+        )
     }
 
     fn object_path(&self, sha256: &str) -> PathBuf {
@@ -809,7 +836,7 @@ mod tests {
 
         assert_eq!(first, second);
         assert_eq!(first.sha256, checksum);
-        assert_eq!(fs::read(first.path).unwrap(), body);
+        assert_eq!(fs::read(&first.path).unwrap(), body);
         assert!(progress.iter().any(|update| {
             update.received_bytes == body.len() as u64
                 && update.total_bytes == Some(body.len() as u64)
@@ -846,6 +873,20 @@ mod tests {
                 "test-license".to_owned(),
                 checksum
             )
+        );
+        let registry = Registry::open(directory.join("data/registry.sqlite3")).unwrap();
+        let recipe_revision = registry
+            .register_recipe_revision("sd15", 1, "recipe content", "builtin")
+            .unwrap();
+        component_store
+            .associate_recipe_component(&recipe_revision, &first, "diffusion-model", "verified")
+            .unwrap();
+        let registered = registry.list_components().unwrap();
+        assert_eq!(registered.len(), 1);
+        assert_eq!(registered[0].role.as_deref(), Some("diffusion-model"));
+        assert_eq!(
+            registered[0].compatibility_status.as_deref(),
+            Some("verified")
         );
         fs::remove_dir_all(directory).unwrap();
     }
@@ -1001,7 +1042,32 @@ mod tests {
             .download(&spec(url, None), |_| {})
             .unwrap_err()
             .to_string()
-            .contains("HTTP 404"));
+            .contains("unavailable (HTTP 404)"));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn reports_gated_sources_without_leaking_or_suppressing_the_http_failure() {
+        let directory = temp_dir();
+        let component_store = store(&directory);
+        for (status, expected) in [
+            ("401 Unauthorized", "requires authorization or is gated"),
+            ("403 Forbidden", "requires authorization or is gated"),
+        ] {
+            let url = serve_once(move |mut stream| {
+                let _ = read_request(&mut stream);
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+            });
+            let error = component_store
+                .download(&spec(url, None), |_| {})
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(expected), "{error}");
+        }
         fs::remove_dir_all(directory).unwrap();
     }
 

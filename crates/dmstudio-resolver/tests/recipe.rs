@@ -23,7 +23,7 @@ fn parses_experimental_recipes_for_the_initial_candidate_architectures() {
 fn rejects_unknown_schema_versions_and_mutable_or_invalid_revisions() {
     let template = include_str!("fixtures/recipes/sdxl.yaml");
     for invalid in [
-        template.replace("schema_version: 1", "schema_version: 2"),
+        template.replace("schema_version: 2", "schema_version: 3"),
         template.replace("revision: 1", "revision: 0"),
     ] {
         assert!(parse_recipe(&invalid).is_err());
@@ -60,13 +60,32 @@ fn rejects_unlisted_sources_detection_rules_and_runtime_flags() {
 #[test]
 fn accepts_only_declared_hugging_face_source_references() {
     let template = include_str!("fixtures/recipes/sdxl.yaml");
-    let source = "sources:\n  - kind: hugging_face\n    repo_id: owner/model\n    file: subdir/model.safetensors\n    sha256: null";
+    let source = "sources:\n  - kind: hugging_face\n    repo_id: owner/model\n    file: subdir/model.safetensors\n    revision: null\n    sha256: null";
     assert!(parse_recipe(&template.replace("sources: []", source)).is_ok());
     assert!(parse_recipe(&template.replace(
         "sources: []",
         &source.replace("subdir/model.safetensors", "../model.safetensors")
     ))
     .is_err());
+}
+
+#[test]
+fn validates_component_requirement_ids_and_source_pins() {
+    let template = include_str!("fixtures/recipes/sdxl.yaml");
+    let requirement = "dependencies:\n  - id: main-model\n    role: diffusion-model\n    source:\n      kind: hugging_face\n      repo_id: owner/model\n      file: model.safetensors\n      revision: 0123456789abcdef0123456789abcdef01234567\n      sha256: null\n    size_bytes: 4096";
+    assert!(parse_recipe(&template.replace("dependencies: []", requirement)).is_ok());
+
+    for invalid in [
+        requirement.replace("id: main-model", "id: invalid_id"),
+        requirement.replace("size_bytes: 4096", "size_bytes: 0"),
+        requirement.replace(
+            "revision: 0123456789abcdef0123456789abcdef01234567",
+            "revision: floating-branch",
+        ),
+        format!("{requirement}\n  - id: main-model\n    role: vae\n    source: null\n    size_bytes: null"),
+    ] {
+        assert!(parse_recipe(&template.replace("dependencies: []", &invalid)).is_err());
+    }
 }
 
 #[test]

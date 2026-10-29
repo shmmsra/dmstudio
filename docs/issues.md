@@ -249,8 +249,14 @@ details in the [DMS-010 research record](research/dms-010-hardware-fit.md).
 
 ### Phase 3 — Curated image workflow
 
-#### DMS-012 · P1 · OPEN · Dependency resolution
+#### DMS-012 · P1 · IN PROGRESS · Dependency resolution
 **Plan and fetch required model components from recipes**
+
+Resolver schema v2, deterministic planning, registry provenance, and explicit
+confirmation IPC are implemented. The owner passed the native Models-panel
+empty-state smoke test. Real download confirmation/fetch remains unverified
+because the candidate fixtures intentionally declare no download sources and
+model import is DMS-013.
 
 **Acceptance criteria**:
 - [ ] Given a detected model and local store, produce a deterministic dependency plan with required/missing components, sources, sizes where known, and unresolved items.
