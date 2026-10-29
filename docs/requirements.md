@@ -50,7 +50,7 @@
 
 - [x] Implement the model registry, app data layout, and OS credential storage (DMS-025; full project gate and owner native macOS credential-store, desktop, and SQLite verification passed 2026-10-29)
 - [x] Implement resumable, integrity-aware downloads and deduplicated component storage (DMS-011; full project gate and owner native macOS verification passed 2026-10-29)
-- [ ] Resolve and fetch required components from recipes (DMS-012; implementation underway; native desktop/manual verification pending)
+- [x] Resolve and fetch required components from recipes (DMS-012; bundled pinned SD 1.5 recipe; owner native verification passed)
 - [ ] Support local model import and Hugging Face discovery through the shared resolver path (DMS-013)
 - [ ] Build the text-to-image screen and job queue (DMS-026)
 - [ ] Save outputs with reproducibility metadata and support re-runs (DMS-027)

@@ -12,9 +12,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod download;
 
-pub use download::{ComponentStore, DownloadProgress, DownloadSpec, StoredComponent};
+pub use download::{
+    ComponentStore, DownloadPhase, DownloadProgress, DownloadSpec, StoredComponent,
+};
 
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 const CREDENTIAL_SERVICE: &str = "com.dmstudio.catalog";
 const SETTINGS_KEY: &str = "user_preferences";
 
@@ -303,8 +305,10 @@ impl Registry {
         role: &str,
         compatibility_status: &str,
     ) -> Result<(), DataError> {
-        if !matches!(role, "diffusion-model" | "text-encoder" | "vae")
-            || !matches!(compatibility_status, "verified" | "uncertain")
+        if !matches!(
+            role,
+            "checkpoint" | "diffusion-model" | "text-encoder" | "vae"
+        ) || !matches!(compatibility_status, "verified" | "uncertain")
         {
             return Err(DataError::new(
                 "Recipe component role or compatibility status is unsupported.",
@@ -453,12 +457,36 @@ fn open_and_migrate(path: &Path) -> Result<(), DataError> {
             "CREATE TABLE recipe_components (
                 recipe_revision_id TEXT NOT NULL REFERENCES recipe_revisions(id) ON DELETE CASCADE,
                 component_id TEXT NOT NULL REFERENCES components(id) ON DELETE CASCADE,
-                role TEXT NOT NULL CHECK (role IN ('diffusion-model', 'text-encoder', 'vae')),
+                role TEXT NOT NULL CHECK (role IN ('checkpoint', 'diffusion-model', 'text-encoder', 'vae')),
                 compatibility_status TEXT NOT NULL CHECK (compatibility_status IN ('verified', 'uncertain')),
                 PRIMARY KEY (recipe_revision_id, component_id, role)
             );
             CREATE INDEX recipe_components_component_id ON recipe_components(component_id);
-            PRAGMA user_version = 3;",
+            PRAGMA user_version = 4;",
+        )?;
+        transaction.commit()?;
+    }
+
+    // Schema v3 databases created before checkpoint roles need their role
+    // constraint rebuilt; newer migrations create the v4 table directly.
+    if version == 3 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute_batch(
+            "CREATE TEMP TABLE recipe_components_v3 AS SELECT * FROM recipe_components;
+            DROP TABLE recipe_components;
+            CREATE TABLE recipe_components (
+                recipe_revision_id TEXT NOT NULL REFERENCES recipe_revisions(id) ON DELETE CASCADE,
+                component_id TEXT NOT NULL REFERENCES components(id) ON DELETE CASCADE,
+                role TEXT NOT NULL CHECK (role IN ('checkpoint', 'diffusion-model', 'text-encoder', 'vae')),
+                compatibility_status TEXT NOT NULL CHECK (compatibility_status IN ('verified', 'uncertain')),
+                PRIMARY KEY (recipe_revision_id, component_id, role)
+            );
+            INSERT INTO recipe_components
+                SELECT recipe_revision_id, component_id, role, compatibility_status
+                FROM temp.recipe_components_v3;
+            DROP TABLE temp.recipe_components_v3;
+            CREATE INDEX recipe_components_component_id ON recipe_components(component_id);
+            PRAGMA user_version = 4;",
         )?;
         transaction.commit()?;
     }
@@ -716,7 +744,7 @@ mod tests {
         drop(connection);
 
         let registry = Registry::open(&database_path).unwrap();
-        assert_eq!(registry.schema_version().unwrap(), 3);
+        assert_eq!(registry.schema_version().unwrap(), SCHEMA_VERSION);
         let connection = Connection::open(&database_path).unwrap();
         let table_exists: bool = connection
             .query_row(
@@ -729,6 +757,54 @@ mod tests {
         assert!(table_exists);
         drop(connection);
         drop(registry);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn migrates_schema_v3_recipe_component_links_to_allow_checkpoints() {
+        let directory = temp_dir();
+        let database_path = directory.join("registry.sqlite3");
+        let registry = Registry::open(&database_path).unwrap();
+        drop(registry);
+        let connection = Connection::open(&database_path).unwrap();
+        connection
+            .execute_batch(
+                "DROP TABLE recipe_components;
+                CREATE TABLE recipe_components (
+                    recipe_revision_id TEXT NOT NULL REFERENCES recipe_revisions(id) ON DELETE CASCADE,
+                    component_id TEXT NOT NULL REFERENCES components(id) ON DELETE CASCADE,
+                    role TEXT NOT NULL CHECK (role IN ('diffusion-model', 'text-encoder', 'vae')),
+                    compatibility_status TEXT NOT NULL CHECK (compatibility_status IN ('verified', 'uncertain')),
+                    PRIMARY KEY (recipe_revision_id, component_id, role)
+                );
+                INSERT INTO recipe_revisions (id, recipe_id, revision, content_sha256, source)
+                    VALUES ('rev', 'sd15', '1', 'digest', 'builtin');
+                INSERT INTO components (id, sha256, status) VALUES ('component', 'sha', 'available');
+                INSERT INTO recipe_components VALUES ('rev', 'component', 'vae', 'verified');
+                PRAGMA user_version = 3;",
+            )
+            .unwrap();
+        drop(connection);
+
+        let registry = Registry::open(&database_path).unwrap();
+        assert_eq!(registry.schema_version().unwrap(), SCHEMA_VERSION);
+        drop(registry);
+        let connection = Connection::open(&database_path).unwrap();
+        let preserved: String = connection
+            .query_row(
+                "SELECT role FROM recipe_components WHERE component_id = 'component'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(preserved, "vae");
+        connection
+            .execute(
+                "INSERT INTO recipe_components VALUES ('rev', 'component', 'checkpoint', 'verified')",
+                [],
+            )
+            .unwrap();
+        drop(connection);
         fs::remove_dir_all(directory).unwrap();
     }
 

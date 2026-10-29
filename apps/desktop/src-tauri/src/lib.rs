@@ -1,22 +1,32 @@
 use dmstudio_data::{
-    AppDataPaths, CatalogProvider, ComponentStore, DownloadSpec, OsCredentialStore,
+    AppDataPaths, CatalogProvider, ComponentStore, DownloadPhase, DownloadSpec, OsCredentialStore,
     RegisteredComponent, Registry, StoredComponent, UserSettings,
 };
 use dmstudio_resolver::{
-    estimate_fit, parse_measured_profiles, parse_recipe, plan_dependencies, DependencyPlan,
-    DependencyPlanStatus, DependencyStatus, DetectionOutcome, FitProfile, FitQuery, FitResult,
-    LocalCompatibility, LocalComponent, SourceReference,
+    estimate_fit, parse_measured_profiles, parse_recipe, plan_catalog_dependencies,
+    plan_dependencies, Architecture, DependencyPlan, DependencyPlanStatus, DependencyStatus,
+    DetectionOutcome, FitProfile, FitQuery, FitResult, LocalCompatibility, LocalComponent, Recipe,
+    RecipeStatus, SourceReference,
 };
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::supervisor::{file_sha256, WorkerConfig, WorkerSupervisor};
 use serde::Serialize;
 use std::path::PathBuf;
-use std::time::Duration;
-use tauri::{Manager, State};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 mod hardware;
 
 const API_VERSION: &str = "1.0";
+const DEPENDENCY_PROGRESS_EVENT: &str = "dependency-download-progress";
+const PROGRESS_EVENT_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Recipes compiled into the app. Remote recipe updates stay gated until
+/// DMS-029 implements index signing and rollback.
+const BUNDLED_RECIPES: &[&str] = &[include_str!(
+    "../../../../recipes/stable-diffusion-1-5.yaml"
+)];
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -87,6 +97,7 @@ fn core_capabilities() -> CoreCapabilities {
             "settings.write",
             "catalog.credentials",
             "data.recovery",
+            "model.catalog.list",
             "model.dependencies.plan",
             "model.dependencies.download",
         ],
@@ -119,6 +130,87 @@ struct DependencyPlanResponse {
 struct DependencyDownloadResponse {
     api_version: &'static str,
     downloaded: Vec<StoredComponent>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CatalogRecipe {
+    id: String,
+    revision: u64,
+    display_name: String,
+    status: RecipeStatus,
+    architecture: Architecture,
+    license_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CatalogRecipesResponse {
+    api_version: &'static str,
+    recipes: Vec<CatalogRecipe>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DependencyDownloadProgress {
+    requirement_id: String,
+    phase: DownloadPhase,
+    received_bytes: u64,
+    total_bytes: Option<u64>,
+}
+
+#[derive(Default)]
+struct DownloadGate(AtomicBool);
+
+struct DownloadPermit<'a>(&'a AtomicBool);
+
+impl DownloadGate {
+    fn acquire(&self) -> Result<DownloadPermit<'_>, String> {
+        self.0
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map(|_| DownloadPermit(&self.0))
+            .map_err(|_| "Another dependency download is already in progress.".to_owned())
+    }
+}
+
+impl Drop for DownloadPermit<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+struct BundledRecipe {
+    yaml: &'static str,
+    recipe: Recipe,
+}
+
+fn bundled_recipes() -> Result<Vec<BundledRecipe>, String> {
+    BUNDLED_RECIPES
+        .iter()
+        .map(|yaml| {
+            parse_recipe(yaml)
+                .map(|recipe| BundledRecipe { yaml, recipe })
+                .map_err(|error| format!("Bundled recipe is invalid: {error}"))
+        })
+        .collect()
+}
+
+fn bundled_recipe(recipe_id: &str) -> Result<BundledRecipe, String> {
+    bundled_recipes()?
+        .into_iter()
+        .find(|bundled| bundled.recipe.id == recipe_id)
+        .ok_or_else(|| format!("Unknown catalog recipe: {recipe_id}"))
+}
+
+fn plan_for(
+    recipe: &Recipe,
+    detection: Option<&DetectionOutcome>,
+    local_inventory: &[LocalComponent],
+) -> DependencyPlan {
+    match detection {
+        Some(detection) => plan_dependencies(recipe, detection, local_inventory),
+        None => plan_catalog_dependencies(recipe, local_inventory),
+    }
 }
 
 #[tauri::command]
@@ -177,27 +269,46 @@ fn get_data_recovery_status(storage: State<'_, StorageState>) -> DataRecoverySta
 }
 
 #[tauri::command]
+fn list_catalog_recipes() -> Result<CatalogRecipesResponse, String> {
+    Ok(CatalogRecipesResponse {
+        api_version: API_VERSION,
+        recipes: bundled_recipes()?
+            .into_iter()
+            .map(|bundled| CatalogRecipe {
+                id: bundled.recipe.id,
+                revision: bundled.recipe.revision,
+                display_name: bundled.recipe.display_name,
+                status: bundled.recipe.status,
+                architecture: bundled.recipe.architecture,
+                license_hint: bundled.recipe.license_hint,
+            })
+            .collect(),
+    })
+}
+
+#[tauri::command]
 fn get_dependency_plan(
-    recipe_yaml: String,
-    detection: DetectionOutcome,
+    recipe_id: String,
+    detection: Option<DetectionOutcome>,
     storage: State<'_, StorageState>,
 ) -> Result<DependencyPlanResponse, String> {
-    let recipe = parse_recipe(&recipe_yaml).map_err(|error| error.to_string())?;
+    let bundled = bundled_recipe(&recipe_id)?;
     let records = storage
         .registry
         .list_components()
         .map_err(|error| error.to_string())?;
-    let local_components = local_components(records)?;
+    let local_inventory = local_components(records)?;
     Ok(DependencyPlanResponse {
         api_version: API_VERSION,
-        plan: plan_dependencies(&recipe, &detection, &local_components),
+        plan: plan_for(&bundled.recipe, detection.as_ref(), &local_inventory),
     })
 }
 
 #[tauri::command]
 async fn confirm_dependency_download(
-    recipe_yaml: String,
-    detection: DetectionOutcome,
+    app: AppHandle,
+    recipe_id: String,
+    detection: Option<DetectionOutcome>,
     approved_plan: DependencyPlan,
     confirmed: bool,
     storage: State<'_, StorageState>,
@@ -206,34 +317,41 @@ async fn confirm_dependency_download(
         return Err("Explicit confirmation is required before downloading components.".to_owned());
     }
 
-    let recipe = parse_recipe(&recipe_yaml).map_err(|error| error.to_string())?;
+    let bundled = bundled_recipe(&recipe_id)?;
     let records = storage
         .registry
         .list_components()
         .map_err(|error| error.to_string())?;
-    let local_inventory = local_components(records)?;
-    let current_plan = plan_dependencies(&recipe, &detection, &local_inventory);
+    let current_plan = plan_for(
+        &bundled.recipe,
+        detection.as_ref(),
+        &local_components(records)?,
+    );
     validate_dependency_approval(&current_plan, &approved_plan, confirmed)?;
 
     let registry = storage.registry.clone();
     let component_store = storage.component_store.clone();
-    let detection_for_download = detection.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let gate = app.state::<DownloadGate>();
+        let _permit = gate.acquire()?;
         let latest_components = registry
             .list_components()
             .map_err(|error| error.to_string())?;
-        let latest_plan = plan_dependencies(
-            &recipe,
-            &detection_for_download,
+        let latest_plan = plan_for(
+            &bundled.recipe,
+            detection.as_ref(),
             &local_components(latest_components)?,
         );
         validate_dependency_approval(&latest_plan, &approved_plan, true)?;
         let downloaded = download_planned_components(
-            &recipe_yaml,
-            &recipe,
+            bundled.yaml,
+            &bundled.recipe,
             &latest_plan,
             &registry,
             &component_store,
+            |progress| {
+                let _ = app.emit(DEPENDENCY_PROGRESS_EVENT, progress);
+            },
         )?;
         Ok(DependencyDownloadResponse {
             api_version: API_VERSION,
@@ -274,6 +392,7 @@ fn local_components(records: Vec<RegisteredComponent>) -> Result<Vec<LocalCompon
             continue;
         };
         let role = match role {
+            "checkpoint" => dmstudio_resolver::DependencyRole::Checkpoint,
             "diffusion-model" => dmstudio_resolver::DependencyRole::DiffusionModel,
             "text-encoder" => dmstudio_resolver::DependencyRole::TextEncoder,
             "vae" => dmstudio_resolver::DependencyRole::Vae,
@@ -322,13 +441,14 @@ fn source_from_registered_component(record: &RegisteredComponent) -> Option<Sour
 
 fn download_planned_components(
     recipe_yaml: &str,
-    recipe: &dmstudio_resolver::Recipe,
+    recipe: &Recipe,
     plan: &DependencyPlan,
     registry: &Registry,
     component_store: &ComponentStore,
+    mut report: impl FnMut(DependencyDownloadProgress),
 ) -> Result<Vec<StoredComponent>, String> {
     let recipe_revision = registry
-        .register_recipe_revision(&recipe.id, recipe.revision, recipe_yaml, "local-recipe")
+        .register_recipe_revision(&recipe.id, recipe.revision, recipe_yaml, "bundled")
         .map_err(|error| error.to_string())?;
     let mut downloaded = Vec::new();
     for planned in &plan.components {
@@ -366,9 +486,26 @@ fn download_planned_components(
             expected_sha256: sha256.clone(),
             format: file.rsplit('.').next().map(str::to_ascii_lowercase),
         };
+        let mut last_report: Option<Instant> = None;
+        let mut last_phase = None;
         let stored = component_store
-            .download(&spec, |_| {})
-            .map_err(|error| error.to_string())?;
+            .download(&spec, |progress| {
+                let finished = progress.total_bytes == Some(progress.received_bytes);
+                if last_phase != Some(progress.phase)
+                    || finished
+                    || last_report.is_none_or(|last| last.elapsed() >= PROGRESS_EVENT_INTERVAL)
+                {
+                    last_phase = Some(progress.phase);
+                    last_report = Some(Instant::now());
+                    report(DependencyDownloadProgress {
+                        requirement_id: requirement.id.clone(),
+                        phase: progress.phase,
+                        received_bytes: progress.received_bytes,
+                        total_bytes: progress.total_bytes.or(requirement.size_bytes),
+                    });
+                }
+            })
+            .map_err(|error| format!("{}: {error}", requirement.id))?;
         let compatibility = if sha256.is_some() || revision.is_some() {
             "verified"
         } else {
@@ -511,6 +648,7 @@ pub fn run() {
             let recovery_backup = registry
                 .recovery_backup()
                 .map(|path| path.to_string_lossy().into_owned());
+            app.manage(DownloadGate::default());
             app.manage(StorageState {
                 component_store: ComponentStore::open(&paths, registry.clone())?,
                 registry,
@@ -564,6 +702,7 @@ pub fn run() {
             store_catalog_credential,
             remove_catalog_credential,
             get_data_recovery_status,
+            list_catalog_recipes,
             get_dependency_plan,
             confirm_dependency_download
         ])
@@ -574,8 +713,8 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        core_capabilities, core_status, hugging_face_resolve_url, validate_dependency_approval,
-        ServiceState, API_VERSION,
+        bundled_recipe, bundled_recipes, core_capabilities, core_status, hugging_face_resolve_url,
+        plan_for, validate_dependency_approval, DownloadGate, ServiceState, API_VERSION,
     };
     use dmstudio_resolver::{Architecture, DependencyPlan, DependencyPlanStatus};
 
@@ -617,6 +756,7 @@ mod tests {
                 "settings.write",
                 "catalog.credentials",
                 "data.recovery",
+                "model.catalog.list",
                 "model.dependencies.plan",
                 "model.dependencies.download"
             ]
@@ -650,6 +790,34 @@ mod tests {
         assert!(validate_dependency_approval(&unresolved, &unresolved, true)
             .unwrap_err()
             .contains("source missing"));
+    }
+
+    #[test]
+    fn bundled_catalog_recipes_parse_and_plan_without_a_detected_model() {
+        let recipes = bundled_recipes().unwrap();
+        assert!(recipes
+            .iter()
+            .any(|bundled| bundled.recipe.id == "stable-diffusion-1-5"));
+        let sd15 = bundled_recipe("stable-diffusion-1-5").unwrap();
+        let plan = plan_for(&sd15.recipe, None, &[]);
+        assert_eq!(plan.status, DependencyPlanStatus::ReadyToDownload);
+        assert!(bundled_recipe("unknown-recipe")
+            .err()
+            .unwrap()
+            .contains("Unknown catalog recipe"));
+    }
+
+    #[test]
+    fn allows_only_one_dependency_download_at_a_time() {
+        let gate = DownloadGate::default();
+        let permit = gate.acquire().unwrap();
+        assert!(gate
+            .acquire()
+            .err()
+            .unwrap()
+            .contains("already in progress"));
+        drop(permit);
+        assert!(gate.acquire().is_ok());
     }
 
     #[test]

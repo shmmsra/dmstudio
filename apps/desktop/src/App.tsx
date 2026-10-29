@@ -8,6 +8,7 @@ import {
   type CoreStatus,
   type HardwareFitResponse,
 } from "./core";
+import ModelSetup from "./ModelSetup";
 
 const sections = [
   { id: "models", label: "Models" },
@@ -203,18 +204,8 @@ export default function App() {
               </span>
             )}
           </div>
-          {activeSection === "models" && (
-            <section
-              aria-labelledby="dependency-planning-title"
-              className="dependency-planning"
-            >
-              <p className="eyebrow">Model setup</p>
-              <h3 id="dependency-planning-title">Review model dependencies</h3>
-              <p>
-                Required components will be shown here for review before any
-                download. Model import and detection are part of DMS-013.
-              </p>
-            </section>
+          {activeSection === "models" && coreStatus && !requestError && (
+            <ModelSetup />
           )}
           {activeSection === "models" && hardwareFit && (
             <section

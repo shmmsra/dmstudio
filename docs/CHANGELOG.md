@@ -5,6 +5,50 @@
 > Update at the end of every session. Newest entries at the top.
 ---
 
+## 2026-10-29 — DMS-012 verification progress and native-size regression
+
+**What changed**: Download progress now distinguishes transfer, SHA-256
+verification (with bytes checked), and saving. Listener setup errors restore
+retry controls instead of leaving setup stuck. The dev profile optimizes only
+the SHA-256 crate, preserving normal debug behavior elsewhere.
+
+**Why**: The owner reached 3.97/3.97 GiB but still saw “Downloading…”.
+A sample of the running native app confirmed CPU-bound, unoptimized software
+SHA-256 verification. Restarting retained the full staging file and retried
+verification, not a second transfer. Skipping verification was rejected.
+
+**Verification**: The actual pinned 4,265,146,304-byte file verified and
+registered in an isolated test store in 9.77 seconds; the original was preserved
+and no network transfer occurred. Reopening the test registry preserved the
+verified checkpoint association. Automated browser interaction with simulated
+IPC exercised confirmation, transfer, verification, saving, and cached success;
+this is not native-webview end-to-end coverage. Regression tests cover complete
+retained transfers and listener setup failures. Evidence is retained in
+`tmp/dms012-verification/`.
+
+**Result**: The owner confirmed the native flow completes and the verified
+checkpoint persists across launches. DMS-012 is complete; DMS-013 (model
+ingestion) and DMS-026 remain before first image generation.
+
+## 2026-10-29 — DMS-012 bundled SD 1.5 download flow (in progress)
+
+**What changed**: Added a `checkpoint` dependency role, catalog planning
+without a detected model, registry schema v4, and a bundled experimental SD 1.5
+recipe pinned to a Hugging Face revision, size, and SHA-256. The Models panel
+lists bundled recipes with status and license, reviews the plan, requires an
+explicit confirmation checkbox, and shows download progress. Tauri commands
+take bundled recipe IDs instead of arbitrary YAML and permit one download at a
+time.
+
+**Why**: The DMS-012 plumbing had no real source to exercise. An ungated,
+pinned recipe allows an end-to-end download without DMS-013 authentication.
+
+**Verification**: Resolver, data, desktop-core, and frontend tests pass; the
+real native download is pending owner manual verification.
+
+**Limits/next**: No cancel button, no gated-source auth, no generation; the
+recipe makes no runtime-support claim.
+
 ## 2026-10-29 — DMS-012 dependency planning (in progress)
 
 **What changed**: Added strict recipe schema v2 component requirements and a

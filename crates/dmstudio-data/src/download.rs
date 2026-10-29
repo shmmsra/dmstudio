@@ -34,12 +34,21 @@ pub struct DownloadSpec {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-/// Progress for the current transfer, including bytes already present on resume.
+/// Progress for the current phase, including bytes already present on resume.
 pub struct DownloadProgress {
-    /// Total bytes written to the staging file so far.
+    pub phase: DownloadPhase,
+    /// Bytes transferred or checked in the current phase.
     pub received_bytes: u64,
     /// Expected complete size when the server provides it.
     pub total_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DownloadPhase {
+    Downloading,
+    Verifying,
+    Saving,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -169,6 +178,7 @@ impl ComponentStore {
             .is_some_and(|metadata| metadata.total_bytes == Some(resume_offset))
         {
             progress(DownloadProgress {
+                phase: DownloadPhase::Downloading,
                 received_bytes: resume_offset,
                 total_bytes: Some(resume_offset),
             });
@@ -177,6 +187,7 @@ impl ComponentStore {
                 &metadata_path,
                 spec,
                 expected_sha256.as_deref(),
+                &mut progress,
             );
         }
 
@@ -212,6 +223,7 @@ impl ComponentStore {
             self.ensure_space(total.saturating_sub(initial_bytes))?;
         }
         progress(DownloadProgress {
+            phase: DownloadPhase::Downloading,
             received_bytes: initial_bytes,
             total_bytes,
         });
@@ -280,6 +292,7 @@ impl ComponentStore {
                     }
                     received_bytes = received_bytes.saturating_add(read as u64);
                     progress(DownloadProgress {
+                        phase: DownloadPhase::Downloading,
                         received_bytes,
                         total_bytes,
                     });
@@ -316,6 +329,7 @@ impl ComponentStore {
             &metadata_path,
             spec,
             expected_sha256.as_deref(),
+            &mut progress,
         )
     }
 
@@ -427,8 +441,9 @@ impl ComponentStore {
         metadata_path: &Path,
         spec: &DownloadSpec,
         expected_sha256: Option<&str>,
+        progress: &mut impl FnMut(DownloadProgress),
     ) -> Result<StoredComponent, DataError> {
-        let actual_sha256 = hash_file(partial_path)?;
+        let actual_sha256 = hash_file(partial_path, progress)?;
         if expected_sha256.is_some_and(|expected| expected != actual_sha256) {
             remove_partial(partial_path, metadata_path)?;
             return Err(DataError::new(format!(
@@ -441,6 +456,11 @@ impl ComponentStore {
         let size_bytes = fs::metadata(partial_path)
             .map_err(|error| DataError::new(format!("Cannot inspect downloaded file: {error}")))?
             .len();
+        progress(DownloadProgress {
+            phase: DownloadPhase::Saving,
+            received_bytes: size_bytes,
+            total_bytes: Some(size_bytes),
+        });
         let component_path = self.object_path(&actual_sha256);
         let parent = component_path
             .parent()
@@ -449,13 +469,18 @@ impl ComponentStore {
         match fs::hard_link(partial_path, &component_path) {
             Ok(()) => {}
             Err(error) if component_path.exists() => {
-                if hash_file(&component_path)? != actual_sha256 {
+                if hash_file(&component_path, progress)? != actual_sha256 {
                     return Err(DataError::new(format!(
                         "Existing content-addressed file is corrupt: {}.",
                         component_path.display()
                     )));
                 }
                 let _ = error;
+                progress(DownloadProgress {
+                    phase: DownloadPhase::Saving,
+                    received_bytes: size_bytes,
+                    total_bytes: Some(size_bytes),
+                });
             }
             Err(error) => {
                 return Err(DataError::new(format!(
@@ -710,8 +735,18 @@ fn validator_changed(response: &Response, metadata: &PartialMetadata) -> bool {
             .is_some_and(|old| last_modified.is_some_and(|new| old != new))
 }
 
-fn hash_file(path: &Path) -> Result<String, DataError> {
+fn hash_file(
+    path: &Path,
+    progress: &mut impl FnMut(DownloadProgress),
+) -> Result<String, DataError> {
     let mut file = File::open(path)?;
+    let total_bytes = file.metadata()?.len();
+    let mut received_bytes = 0;
+    progress(DownloadProgress {
+        phase: DownloadPhase::Verifying,
+        received_bytes,
+        total_bytes: Some(total_bytes),
+    });
     let mut hasher = Sha256::new();
     let mut buffer = vec![0; CHUNK_SIZE];
     loop {
@@ -720,6 +755,12 @@ fn hash_file(path: &Path) -> Result<String, DataError> {
             break;
         }
         hasher.update(&buffer[..read]);
+        received_bytes += read as u64;
+        progress(DownloadProgress {
+            phase: DownloadPhase::Verifying,
+            received_bytes,
+            total_bytes: Some(total_bytes),
+        });
     }
     Ok(format!("{:x}", hasher.finalize()))
 }
@@ -730,7 +771,7 @@ fn sha256_hex(value: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{ComponentStore, DownloadProgress, DownloadSpec};
+    use super::{ComponentStore, DownloadPhase, DownloadProgress, DownloadSpec};
     use crate::{AppDataPaths, Registry};
     use sha2::{Digest, Sha256};
     use std::fs;
@@ -819,6 +860,98 @@ mod tests {
         (format!("http://{address}/model"), count)
     }
 
+    fn verify_completed_transfer(source: &Path, checksum: &str) -> std::time::Duration {
+        let directory = temp_dir();
+        let component_store = store(&directory);
+        // A complete retained transfer must finish without contacting this URL.
+        let download_spec = spec(
+            "http://127.0.0.1:9/retained-model".to_owned(),
+            Some(checksum.to_owned()),
+        );
+        let transfer_key =
+            super::sha256_hex(format!("{}\n{checksum}", download_spec.source_uri).as_bytes());
+        let partial = component_store.staging.join(format!("{transfer_key}.part"));
+        match fs::hard_link(source, &partial) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
+                fs::copy(source, &partial).unwrap();
+            }
+            Err(error) => panic!("Cannot prepare retained transfer: {error}"),
+        }
+        let size = fs::metadata(source).unwrap().len();
+        super::write_partial_metadata(
+            &component_store.staging.join(format!("{transfer_key}.json")),
+            &super::PartialMetadata {
+                source_uri: download_spec.source_uri.clone(),
+                expected_sha256: Some(checksum.to_owned()),
+                etag: Some("\"retained\"".to_owned()),
+                last_modified: None,
+                total_bytes: Some(size),
+            },
+        )
+        .unwrap();
+        let started = std::time::Instant::now();
+        let mut updates = Vec::new();
+        let stored = component_store
+            .download(&download_spec, |update| updates.push(update))
+            .unwrap();
+        let elapsed = started.elapsed();
+        assert_eq!(stored.sha256, checksum);
+        assert_eq!(stored.size_bytes, size);
+        let verification: Vec<_> = updates
+            .iter()
+            .filter(|update| update.phase == DownloadPhase::Verifying)
+            .collect();
+        assert_eq!(verification.first().unwrap().received_bytes, 0);
+        assert_eq!(verification.last().unwrap().received_bytes, size);
+        assert!(verification
+            .windows(2)
+            .all(|pair| pair[0].received_bytes <= pair[1].received_bytes));
+        assert_eq!(updates.last().unwrap().phase, DownloadPhase::Saving);
+        let registry = Registry::open(directory.join("data/registry.sqlite3")).unwrap();
+        let revision = registry
+            .register_recipe_revision("retained-test", 1, "test", "test")
+            .unwrap();
+        component_store
+            .associate_recipe_component(&revision, &stored, "checkpoint", "verified")
+            .unwrap();
+        drop(component_store);
+        drop(registry);
+        let reopened = Registry::open(directory.join("data/registry.sqlite3")).unwrap();
+        let records = reopened.list_components().unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].sha256, checksum);
+        assert_eq!(records[0].compatibility_status.as_deref(), Some("verified"));
+        assert!(stored.path.is_file());
+        assert!(source.is_file());
+        fs::remove_dir_all(directory).unwrap();
+        elapsed
+    }
+
+    #[test]
+    fn verifies_and_registers_a_complete_retained_transfer_without_network_access() {
+        let directory = temp_dir();
+        let source = directory.join("model");
+        let body = vec![42; super::CHUNK_SIZE * 2 + 17];
+        fs::write(&source, &body).unwrap();
+        verify_completed_transfer(&source, &format!("{:x}", Sha256::digest(&body)));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires DMS_TEST_CHECKPOINT pointing to the pinned 4.27 GB SD 1.5 file"]
+    fn verifies_full_size_sd15_retained_transfer_within_one_minute() {
+        let source =
+            PathBuf::from(std::env::var_os("DMS_TEST_CHECKPOINT").expect("DMS_TEST_CHECKPOINT"));
+        assert_eq!(fs::metadata(&source).unwrap().len(), 4_265_146_304);
+        let elapsed = verify_completed_transfer(
+            &source,
+            "6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa",
+        );
+        println!("Verified and registered 4,265,146,304 bytes in {elapsed:?}; source preserved.");
+        assert!(elapsed < std::time::Duration::from_secs(60), "{elapsed:?}");
+    }
+
     #[test]
     fn downloads_verifies_registers_and_deduplicates_content() {
         let directory = temp_dir();
@@ -837,6 +970,29 @@ mod tests {
         assert_eq!(first, second);
         assert_eq!(first.sha256, checksum);
         assert_eq!(fs::read(&first.path).unwrap(), body);
+        let phases: Vec<_> =
+            progress
+                .iter()
+                .map(|update| update.phase)
+                .fold(Vec::new(), |mut phases, phase| {
+                    if phases.last() != Some(&phase) {
+                        phases.push(phase);
+                    }
+                    phases
+                });
+        assert_eq!(
+            phases,
+            [
+                DownloadPhase::Downloading,
+                DownloadPhase::Verifying,
+                DownloadPhase::Saving,
+            ]
+        );
+        let verified = progress
+            .iter()
+            .rfind(|update| update.phase == DownloadPhase::Verifying)
+            .unwrap();
+        assert_eq!(verified.received_bytes, body.len() as u64);
         assert!(progress.iter().any(|update| {
             update.received_bytes == body.len() as u64
                 && update.total_bytes == Some(body.len() as u64)

@@ -39,7 +39,7 @@ and values outside the enums below are rejected.
 |---|---|
 | `architecture` | `stable-diffusion-1.5`, `stable-diffusion-xl`, or `flux.1` |
 | `sources` | General provenance references, limited to Hugging Face references with a two-part `repo_id`, relative `file` path, and optional 40-hex commit revision and 64-hex SHA-256. No free-form URL or local path. |
-| `dependencies` | Required bundle components, each with a unique slug `id`, role (`diffusion-model`, `text-encoder`, or `vae`), optional Hugging Face `source`, and optional positive `size_bytes`. `source: null` or an empty list is unresolved, not permission to infer a source. |
+| `dependencies` | Required bundle components, each with a unique slug `id`, role (`checkpoint` for a single-file full checkpoint, `diffusion-model`, `text-encoder`, or `vae`), optional Hugging Face `source`, and optional positive `size_bytes`. `source: null` or an empty list is unresolved, not permission to infer a source. |
 | `detection.rules` | A rule has a unique slug ID and non-empty `all` list. Predicates are exact/prefix/suffix tensor-name matches or a tensor dimension equality. Regexes, scripts, and arbitrary expressions are not part of v1. `minimum_matches` must be positive and no greater than the rule count. |
 | `parameters.numeric` | Keys are `steps`, `cfg_scale`, `width`, `height`, and `flow_shift`; each has finite ordered bounds. Schema limits are 1–150 steps, 0–100 CFG/flow shift, and 64–8192 for each dimension. |
 | `parameters.categorical` | Keys are `sampler` and `scheduler`. Samplers: `euler`, `euler_a`, `heun`, `dpmpp2m`. Schedulers: `normal`, `karras`, `exponential`, `sgm_uniform`. Lists must be non-empty and cannot mix values from the two categories. |
@@ -57,6 +57,23 @@ limits. A dependency plan is deterministic for the supplied recipe, detection
 result, and local component inventory. Same-role files without matching
 checksum or pinned-source evidence are uncertain and are never silently reused.
 The user must separately confirm a reviewed plan before downloads start.
+
+Catalog planning (`plan_catalog_dependencies`) plans a recipe without a
+detected local model: a fully pinned, missing component is downloadable, and a
+cached component is reused only when its checksum matches.
+
+## Bundled recipes
+
+[`recipes/`](../recipes/) holds the recipes shipped inside the desktop app.
+They are embedded at build time; the app never fetches or accepts arbitrary
+recipe YAML over IPC, and remote recipe updates remain gated on DMS-029. The
+only bundled recipe is the experimental
+[`stable-diffusion-1-5.yaml`](../recipes/stable-diffusion-1-5.yaml), which pins
+`v1-5-pruned-emaonly.safetensors` (4,265,146,304 bytes) from
+`stable-diffusion-v1-5/stable-diffusion-v1-5` at revision
+`451f4fe16113bff5a5d2269ed5ad43b0592e9a14` with its SHA-256 and the
+`creativeml-openrail-m` license hint. It makes no runtime or generation-support
+claim.
 
 ## Trust boundary
 

@@ -30,7 +30,7 @@ pub struct Recipe {
     pub validation: Option<ValidationEvidence>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RecipeStatus {
     Experimental,
@@ -82,6 +82,7 @@ pub struct ComponentRequirement {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DependencyRole {
+    Checkpoint,
     DiffusionModel,
     TextEncoder,
     Vae,
@@ -90,6 +91,7 @@ pub enum DependencyRole {
 impl DependencyRole {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Checkpoint => "checkpoint",
             Self::DiffusionModel => "diffusion-model",
             Self::TextEncoder => "text-encoder",
             Self::Vae => "vae",

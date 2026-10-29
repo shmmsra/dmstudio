@@ -1,7 +1,7 @@
 use dmstudio_resolver::{
-    parse_recipe, plan_dependencies, Architecture, ComponentRequirement, ComponentRole,
-    DependencyPlanStatus, DependencyRole, DependencyStatus, Detection, DetectionOutcome,
-    FileFormat, LocalCompatibility, LocalComponent, Recipe, SourceReference,
+    parse_recipe, plan_catalog_dependencies, plan_dependencies, Architecture, ComponentRequirement,
+    ComponentRole, DependencyPlanStatus, DependencyRole, DependencyStatus, Detection,
+    DetectionOutcome, FileFormat, LocalCompatibility, LocalComponent, Recipe, SourceReference,
 };
 
 fn recipe() -> Recipe {
@@ -190,4 +190,91 @@ fn does_not_resolve_a_recipe_for_a_different_detected_architecture() {
     assert_eq!(plan.status, DependencyPlanStatus::NeedsResolution);
     assert!(plan.components.is_empty());
     assert!(plan.unresolved[0].contains("does not match"));
+}
+
+fn bundled_sd15() -> Recipe {
+    parse_recipe(include_str!("../../../recipes/stable-diffusion-1-5.yaml")).unwrap()
+}
+
+#[test]
+fn bundled_sd15_recipe_pins_a_single_checkpoint_with_digest_and_size() {
+    let recipe = bundled_sd15();
+
+    assert_eq!(recipe.dependencies.len(), 1);
+    let checkpoint = &recipe.dependencies[0];
+    assert_eq!(checkpoint.role, DependencyRole::Checkpoint);
+    assert_eq!(checkpoint.size_bytes, Some(4_265_146_304));
+    let Some(SourceReference::HuggingFace {
+        revision, sha256, ..
+    }) = &checkpoint.source
+    else {
+        panic!("bundled checkpoint must declare a Hugging Face source");
+    };
+    assert_eq!(revision.as_ref().map(String::len), Some(40));
+    assert_eq!(sha256.as_ref().map(String::len), Some(64));
+    assert!(recipe.license_hint.is_some());
+}
+
+#[test]
+fn catalog_plans_download_missing_bundles_and_report_verified_cache_as_complete() {
+    let recipe = bundled_sd15();
+    let missing = plan_catalog_dependencies(&recipe, &[]);
+    assert_eq!(missing, plan_catalog_dependencies(&recipe, &[]));
+    assert_eq!(missing.status, DependencyPlanStatus::ReadyToDownload);
+    assert_eq!(missing.components[0].status, DependencyStatus::Downloadable);
+    assert_eq!(missing.components[0].size_bytes, Some(4_265_146_304));
+
+    let source = recipe.dependencies[0].source.clone().unwrap();
+    let SourceReference::HuggingFace { sha256, .. } = &source;
+    let cached = plan_catalog_dependencies(
+        &recipe,
+        &[local(
+            DependencyRole::Checkpoint,
+            source.clone(),
+            sha256.as_deref().unwrap(),
+        )],
+    );
+    assert_eq!(cached.status, DependencyPlanStatus::Complete);
+    assert_eq!(cached.components[0].status, DependencyStatus::Cached);
+}
+
+#[test]
+fn catalog_plans_never_reuse_a_same_role_file_with_a_different_digest() {
+    let recipe = bundled_sd15();
+    let source = recipe.dependencies[0].source.clone().unwrap();
+    let plan = plan_catalog_dependencies(
+        &recipe,
+        &[local(DependencyRole::Checkpoint, source, &"f".repeat(64))],
+    );
+
+    assert_eq!(plan.status, DependencyPlanStatus::ReadyToDownload);
+    assert_eq!(plan.components[0].status, DependencyStatus::Downloadable);
+}
+
+#[test]
+fn catalog_plans_mark_partially_cached_bundles_ready_and_empty_recipes_unresolved() {
+    let recipe = recipe();
+    let diffusion_sha = "a".to_owned() + &"0".repeat(63);
+    let partial = plan_catalog_dependencies(
+        &recipe,
+        &[local(
+            DependencyRole::DiffusionModel,
+            source("model.safetensors", "a"),
+            &diffusion_sha,
+        )],
+    );
+    assert_eq!(partial.status, DependencyPlanStatus::ReadyToDownload);
+    assert_eq!(
+        partial
+            .components
+            .iter()
+            .map(|component| component.status.clone())
+            .collect::<Vec<_>>(),
+        [DependencyStatus::Cached, DependencyStatus::Downloadable]
+    );
+
+    let empty = parse_recipe(include_str!("fixtures/recipes/sd15.yaml")).unwrap();
+    let plan = plan_catalog_dependencies(&empty, &[]);
+    assert_eq!(plan.status, DependencyPlanStatus::NeedsResolution);
+    assert!(plan.unresolved[0].contains("no required components"));
 }

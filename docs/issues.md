@@ -249,21 +249,28 @@ details in the [DMS-010 research record](research/dms-010-hardware-fit.md).
 
 ### Phase 3 — Curated image workflow
 
-#### DMS-012 · P1 · IN PROGRESS · Dependency resolution
+#### DMS-012 · P1 · DONE · Dependency resolution
 **Plan and fetch required model components from recipes**
 
-Resolver schema v2, deterministic planning, registry provenance, and explicit
-confirmation IPC are implemented. The owner passed the native Models-panel
-empty-state smoke test. Real download confirmation/fetch remains unverified
-because the candidate fixtures intentionally declare no download sources and
-model import is DMS-013.
+Resolver schema v2, deterministic planning, registry provenance, explicit
+confirmation IPC, and a bundled pinned SD 1.5 recipe with a Models-panel
+review/confirm/progress flow are implemented. The real native download awaits
+owner manual verification.
+
+**Manual finding (2026-10-29)**: The transfer completed, but unoptimized
+development-build SHA-256 verification kept the UI at “Downloading…”.
+The fix adds verification/saving stages and optimizes the hash crate in dev.
+The retained full-size file verified and registered in an isolated native test
+store in 9.77 seconds without network access; browser flow checks use simulated
+IPC. The owner confirmed the native flow completes and the verified checkpoint
+persists across launches.
 
 **Acceptance criteria**:
-- [ ] Given a detected model and local store, produce a deterministic dependency plan with required/missing components, sources, sizes where known, and unresolved items.
-- [ ] Reuse compatible local components and identify uncertain compatibility instead of silently treating it as verified.
-- [ ] Require user confirmation before downloading the plan; report gated, unavailable, or unsupported sources explicitly.
-- [ ] Download/register the resolved bundle through DMS-011 and preserve recipe revision/provenance.
-- [ ] Test complete, partial, ambiguous, and already-cached bundles.
+- [x] Given a detected model and local store, produce a deterministic dependency plan with required/missing components, sources, sizes where known, and unresolved items.
+- [x] Reuse compatible local components and identify uncertain compatibility instead of silently treating it as verified.
+- [x] Require user confirmation before downloading the plan; report gated, unavailable, or unsupported sources explicitly.
+- [x] Download/register the resolved bundle through DMS-011 and preserve recipe revision/provenance.
+- [x] Test complete, partial, ambiguous, and already-cached bundles.
 
 **Dependencies**: DMS-009 and DMS-011.
 
@@ -468,6 +475,7 @@ model import is DMS-013.
 
 | Date | Ticket | Title | Commit |
 |------|--------|-------|--------|
+| 2026-10-29 | DMS-012 · DONE | Recipe schema v2 dependencies, deterministic/catalog planning, registry schema v4 provenance, bundled pinned SD 1.5 recipe, and a Models-panel review/confirm/download/verify flow. Full `make check` passed; the full-size checkpoint verified in 9.77 s; owner native download and persistence verification passed. | pending |
 | 2026-10-29 | DMS-011 · DONE | Added HTTP(S) downloads with progress, validator-bound resumption, SHA-256 verification, atomic content-addressed storage, deduplication, and component source/license/checksum provenance. Full `make check` passed; owner native macOS backend verification passed. | a9fdc49 |
 | 2026-10-29 | DMS-025 · DONE | Defined the SQLite model/component/provenance/recipe/evidence registry, transactional schema migrations, per-OS data/cache paths, typed user settings, and OS-backed Hugging Face credentials. Automated migration/concurrency/missing/corrupt-database tests and the owner native macOS credential-store, desktop, and SQLite checks passed. CivitAI integration remains later work. | 222d150 |
 | 2026-10-29 | DMS-010 · DONE | Hardware snapshots, exact measured-profile fit classification, Models-panel reference check, and profile-gated offload. Scoped macOS baseline passed (7 GiB shared budget, 0/60 observed rated OOMs, owner desktop checks). Windows CUDA fit activation split to DMS-035; Windows stays Unknown. | c6ec40c |

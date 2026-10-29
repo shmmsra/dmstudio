@@ -195,6 +195,86 @@ nav button[aria-current="page"] {
   line-height: 1.5;
 }
 
+.recipe-setup {
+  margin-top: 1rem;
+  padding: 1rem 1.25rem;
+  border: 1px solid #374151;
+  border-radius: 0.75rem;
+  background: #161f2e;
+}
+
+.recipe-setup h4 {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+}
+
+.recipe-status {
+  margin-left: 0.4rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  color: #fde68a;
+  background: #3f3416;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.recipe-setup button {
+  padding: 0.55rem 0.9rem;
+  border: 1px solid #6b7280;
+  border-radius: 0.5rem;
+  color: #fff;
+  background: #29364b;
+  cursor: pointer;
+  font: inherit;
+}
+
+.recipe-setup button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.dependency-components {
+  padding-left: 1.2rem;
+}
+
+.dependency-components p,
+.dependency-source {
+  margin: 0.25rem 0;
+  font-size: 0.9rem;
+}
+
+.dependency-unresolved {
+  color: #fca5a5;
+}
+
+.dependency-confirm {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: start;
+  color: #d1d5db;
+}
+
+.dependency-progress {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  margin-top: 0.75rem;
+  color: #d1d5db;
+}
+
+.dependency-progress progress {
+  width: 16rem;
+}
+
+.dependency-planning .dependency-error {
+  color: #fca5a5;
+}
+
+.dependency-planning .dependency-notice {
+  color: #86efac;
+}
+
 .hardware-fit h3 {
   margin: 0;
   font-size: 1.2rem;

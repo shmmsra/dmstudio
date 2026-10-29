@@ -14,3 +14,7 @@ edition = "2021"
 license = "LicenseRef-PolyForm-Strict-1.0.0"
 rust-version = "1.93.1"
 version = "0.1.0"
+
+# Multi-gigabyte integrity checks must remain practical in native dev builds.
+[profile.dev.package.sha2]
+opt-level = 3

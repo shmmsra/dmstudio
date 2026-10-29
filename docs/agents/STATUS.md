@@ -22,10 +22,11 @@
 
 *Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked.*
 
-**Current test counts**: 11 tests for the disposable DMS-021 spike, twelve
-product UI tests, and 91 product Rust tests on macOS (ten Tauri-core, 16
-local-data, 44 resolver, and 21 worker protocol/supervisor/native-sampler tests),
-plus five ignored native integration tests on macOS. The last pre-DMS-025
+**Current test counts**: 11 tests for the disposable DMS-021 spike, 15
+product UI tests, and 99 product Rust tests on macOS (12 Tauri-core, 18
+local-data, 48 resolver, and 21 worker protocol/supervisor/native-sampler tests),
+plus six ignored native integration tests on macOS. The full-size download
+verification test additionally passed when explicitly enabled. The last pre-DMS-025
 Windows gate passed 76 product Rust tests, including nine Windows-only
 measurement-harness regressions, with six ignored native checks (supervisor smoke, WDDM counter check,
 CUDA allocation self-check, tracing-proxy smoke, 36-job CUDA study, and
@@ -195,6 +196,24 @@ download sources, so an end-to-end real model download was not exercised; no
 model support claim is made. DMS-013 remains responsible for model import and
 discovery.
 
+**DMS-012 update (2026-10-29)**: Added a `checkpoint` role, catalog planning,
+registry schema v4, and a bundled experimental SD 1.5 recipe pinned to a
+Hugging Face revision and SHA-256. The Models panel lists bundled recipes with
+license and status, shows the plan, requires explicit confirmation, and reports
+download progress; IPC accepts bundled recipe IDs only and allows one download
+at a time. The real ~4.3 GB native download awaits owner verification.
+
+**DMS-012 verification fix (2026-10-29)**: The owner completed the transfer
+but found the UI apparently stuck at 3.97/3.97 GiB. Native sampling identified
+unoptimized software SHA-256 verification, not a stalled network request.
+The dev profile now optimizes SHA-256, and progress distinguishes downloading,
+verifying, and saving. The existing pinned 4,265,146,304-byte file verified and
+registered in an isolated store in 9.77 seconds, with registry persistence
+checked after reopen and the original file preserved. Browser interactions
+using simulated IPC passed the full review-to-cached flow; they do not attach
+to the native Tauri webview. The owner confirmed the native flow completes and
+the verified checkpoint persists across launches. **DMS-012 is complete.**
+
 **DMS-008 complete (2026-10-27; `52e23e6`)**: A versioned Tauri
 health/capability contract, placeholder navigation, and recoverable
 connection-error UI are implemented. The full project gate and owner native
@@ -255,6 +274,7 @@ The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.
 
 | Date | Ticket | Summary | Commit |
 |------|--------|---------|--------|
+| 2026-10-29 | DMS-012 | Recipe dependency planning and bundled pinned SD 1.5 download/verify flow; owner native verification passed | pending |
 | 2026-10-29 | DMS-025 | SQLite registry and migrations, typed settings, app data/cache layout, and OS credentials; owner native macOS checks passed | 222d150 |
 | 2026-10-29 | DMS-010 | Hardware fit: scoped macOS baseline passed (7 GiB shared budget, 0/60 observed rated OOMs); Windows CUDA fit split to DMS-035 | c6ec40c |
 | 2026-10-28 | DMS-009 | Bounded model detection, stable parser hardening, and artifact-corpus gates; owner Windows verification and native macOS revalidation passed | a5ab8dd |

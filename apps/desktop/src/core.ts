@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export interface ServiceHealth {
   state: "available" | "unavailable";
@@ -73,7 +74,15 @@ export interface HardwareFitResponse {
   reference: FitQuery;
 }
 
-export type DependencyRole = "diffusion-model" | "text-encoder" | "vae";
+export type DependencyRole =
+  "checkpoint" | "diffusion-model" | "text-encoder" | "vae";
+
+const DEPENDENCY_ROLES: DependencyRole[] = [
+  "checkpoint",
+  "diffusion-model",
+  "text-encoder",
+  "vae",
+];
 export type DependencyStatus =
   "cached" | "downloadable" | "uncertain" | "ambiguous" | "unresolved";
 
@@ -103,6 +112,27 @@ export interface DependencyPlan {
 export interface DependencyPlanResponse {
   apiVersion: string;
   plan: DependencyPlan;
+}
+
+export interface CatalogRecipe {
+  id: string;
+  revision: number;
+  displayName: string;
+  status: "experimental" | "stable" | "deprecated";
+  architecture: string;
+  licenseHint: string | null;
+}
+
+export interface CatalogRecipesResponse {
+  apiVersion: string;
+  recipes: CatalogRecipe[];
+}
+
+export interface DependencyDownloadProgress {
+  requirementId: string;
+  phase: "downloading" | "verifying" | "saving";
+  receivedBytes: number;
+  totalBytes: number | null;
 }
 
 export interface DependencyDownloadResponse {
@@ -281,9 +311,7 @@ function isDependencyPlan(value: unknown): value is DependencyPlan {
     (component) =>
       isRecord(component) &&
       typeof component.requirementId === "string" &&
-      ["diffusion-model", "text-encoder", "vae"].includes(
-        String(component.role),
-      ) &&
+      DEPENDENCY_ROLES.includes(component.role as DependencyRole) &&
       [
         "cached",
         "downloadable",
@@ -314,6 +342,43 @@ function isDependencyPlanResponse(
     supportsContractVersion(value) &&
     isRecord(value.plan) &&
     isDependencyPlan(value.plan)
+  );
+}
+
+function isCatalogRecipesResponse(
+  value: unknown,
+): value is CatalogRecipesResponse {
+  return (
+    supportsContractVersion(value) &&
+    Array.isArray(value.recipes) &&
+    value.recipes.every(
+      (recipe) =>
+        isRecord(recipe) &&
+        typeof recipe.id === "string" &&
+        typeof recipe.revision === "number" &&
+        Number.isSafeInteger(recipe.revision) &&
+        recipe.revision > 0 &&
+        typeof recipe.displayName === "string" &&
+        ["experimental", "stable", "deprecated"].includes(
+          String(recipe.status),
+        ) &&
+        typeof recipe.architecture === "string" &&
+        (recipe.licenseHint === null || typeof recipe.licenseHint === "string"),
+    )
+  );
+}
+
+function isDependencyDownloadProgress(
+  value: unknown,
+): value is DependencyDownloadProgress {
+  return (
+    isRecord(value) &&
+    typeof value.requirementId === "string" &&
+    ["downloading", "verifying", "saving"].includes(String(value.phase)) &&
+    typeof value.receivedBytes === "number" &&
+    Number.isSafeInteger(value.receivedBytes) &&
+    value.receivedBytes >= 0 &&
+    isOptionalByteCount(value.totalBytes)
   );
 }
 
@@ -451,25 +516,43 @@ export function getHardwareFit(query?: FitQuery): Promise<HardwareFitResponse> {
   });
 }
 
+export function listCatalogRecipes(): Promise<CatalogRecipesResponse> {
+  return requestDependency(
+    "list_catalog_recipes",
+    {},
+    isCatalogRecipesResponse,
+  );
+}
+
 export function getDependencyPlan(
-  recipeYaml: string,
-  detection: DetectionOutcome,
+  recipeId: string,
+  detection: DetectionOutcome | null = null,
 ): Promise<DependencyPlanResponse> {
   return requestDependency(
     "get_dependency_plan",
-    { recipeYaml, detection },
+    { recipeId, detection },
     isDependencyPlanResponse,
   );
 }
 
 export function confirmDependencyDownload(
-  recipeYaml: string,
-  detection: DetectionOutcome,
+  recipeId: string,
   approvedPlan: DependencyPlan,
+  detection: DetectionOutcome | null = null,
 ): Promise<DependencyDownloadResponse> {
   return requestDependency(
     "confirm_dependency_download",
-    { recipeYaml, detection, approvedPlan, confirmed: true },
+    { recipeId, detection, approvedPlan, confirmed: true },
     isDependencyDownloadResponse,
   );
+}
+
+export function onDependencyDownloadProgress(
+  handler: (progress: DependencyDownloadProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<unknown>("dependency-download-progress", (event) => {
+    if (isDependencyDownloadProgress(event.payload)) {
+      handler(event.payload);
+    }
+  });
 }

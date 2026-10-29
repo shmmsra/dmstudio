@@ -1,0 +1,62 @@
+schema_version: 2
+id: stable-diffusion-1-5
+revision: 1
+display_name: Stable Diffusion 1.5
+status: experimental
+architecture: stable-diffusion-1.5
+resolver_compatibility:
+  min: 0.1.0
+  max: 0.1.0
+runtime_compatibility:
+  runtime: stable-diffusion-cpp
+  versions: []
+sources:
+  - kind: hugging_face
+    repo_id: stable-diffusion-v1-5/stable-diffusion-v1-5
+    file: v1-5-pruned-emaonly.safetensors
+    revision: 451f4fe16113bff5a5d2269ed5ad43b0592e9a14
+    sha256: 6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa
+dependencies:
+  - id: sd15-checkpoint
+    role: checkpoint
+    source:
+      kind: hugging_face
+      repo_id: stable-diffusion-v1-5/stable-diffusion-v1-5
+      file: v1-5-pruned-emaonly.safetensors
+      revision: 451f4fe16113bff5a5d2269ed5ad43b0592e9a14
+      sha256: 6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa
+    size_bytes: 4265146304
+provenance:
+  basis: >-
+    Single-file checkpoint pinned from the Hugging Face model API (commit,
+    LFS SHA-256, and size) on 2026-10-29; DMS-006 detection signatures.
+    Generation output is not yet validated against references (DMS-028).
+  references:
+    - https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/tree/451f4fe16113bff5a5d2269ed5ad43b0592e9a14
+license_hint: creativeml-openrail-m
+deprecation: null
+detection:
+  minimum_matches: 2
+  rules:
+    - id: sd15-cross-attention-key-v1
+      all:
+        - kind: tensor_name_suffix
+          value: .attn2.to_k.weight
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 768
+    - id: sd15-cross-attention-value-v1
+      all:
+        - kind: tensor_name_suffix
+          value: .attn2.to_v.weight
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 768
+parameters:
+  numeric: {}
+  categorical: {}
+generation:
+  status: unknown
+  defaults: null
+runtime_flags: []
+validation: null

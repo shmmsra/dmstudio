@@ -96,6 +96,23 @@ pub fn plan_dependencies(
             unresolved,
         };
     }
+    plan_recipe_components(recipe, local_components, unresolved)
+}
+
+/// Plans the complete component bundle declared by a trusted catalog recipe
+/// when no local model has been detected.
+pub fn plan_catalog_dependencies(
+    recipe: &Recipe,
+    local_components: &[LocalComponent],
+) -> DependencyPlan {
+    plan_recipe_components(recipe, local_components, Vec::new())
+}
+
+fn plan_recipe_components(
+    recipe: &Recipe,
+    local_components: &[LocalComponent],
+    mut unresolved: Vec<String>,
+) -> DependencyPlan {
     if recipe.dependencies.is_empty() {
         unresolved.push("Recipe declares no required components.".to_owned());
     }

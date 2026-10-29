@@ -181,6 +181,77 @@ Models-panel empty state is visible, the stale model-import placeholder is
 gone, and the app opens/closes cleanly. No real model download was exercised
 because no candidate recipe declares an established source.
 
+### Bundled SD 1.5 real download
+
+**Setup**: Native macOS, network access, and about 4.3 GB of free disk space.
+Run `npm run tauri dev` and open **Models**.
+
+**Steps and pass criteria**:
+1. The Stable Diffusion 1.5 card shows an `experimental` status badge and the
+   `creativeml-openrail-m` license. Nothing downloads on open.
+2. **Review dependencies** says some components need to be downloaded and lists one Full checkpoint
+   component marked Needs download, 3.97 GiB, and the pinned Hugging Face
+   source. **Download** stays disabled until the confirmation box is ticked.
+3. Confirm and download; the progress bar and “X of 3.97 GiB” advance.
+   At transfer completion, the button changes to “Verifying…” and the UI
+   explains that SHA-256 is being checked, with verification byte progress.
+   “Saving…” follows while publishing and registering; neither stage is
+   presented as another download or a completed setup.
+4. Interrupt (disable networking or quit the app mid-download), reopen, review
+   again, and download; the transfer resumes rather than restarting from zero.
+5. On completion, “Downloaded and verified 1 component.” appears and the
+   plan shows the component as Stored locally. After restarting the app,
+   reviewing says all required components are stored locally, with no download offered.
+
+**Fail indicators**: A download starts without confirmation, progress never
+advances, the checksum fails, an interrupted download restarts from zero, or a
+completed component is offered for download again.
+
+### DMS-012 verification regression and final native confirmation
+
+**Test command(s)**:
+```bash
+make check
+# Optional full-size native regression, no network download; preserves input:
+DMS_TEST_CHECKPOINT="/absolute/path/to/v1-5-pruned-emaonly.safetensors" \
+  cargo test -p dmstudio-data --lib \
+  verifies_full_size_sd15_retained_transfer_within_one_minute \
+  --locked -- --ignored --nocapture
+npm run tauri dev
+```
+
+**Setup**: The full-size regression expects the pinned 4,265,146,304-byte
+checkpoint, uses an isolated store under `tmp/`, and leaves the input unchanged.
+If the input is on another filesystem, preparation copies it and needs another
+4.3 GB of disk space. It checks SHA-256, publication, registration, and registry
+persistence after reopen. Do not remove the app's retained `.downloads` file.
+
+**What to observe**: For the owner's existing completed transfer, open Models,
+review and confirm once. Transfer progress may jump to 3.97 GiB immediately;
+the app must then show “Verifying…” with advancing checked bytes, followed by
+“Downloaded and verified 1 component.” and “Stored locally”. Restart and
+review once to confirm the cached state remains. Saving may be too brief to see.
+
+**Pass criteria**: The existing file is verified without another network
+transfer, verification completes within one minute on the native Mac baseline,
+and reviewing after restart reports all required components stored locally.
+
+**Fail indicators**: “Downloading…” persists while hashing, verification
+exceeds one minute on this baseline, an error leaves retry controls stuck, or
+the verified component disappears after restart.
+
+**Agent evidence (2026-10-29)**: Native sampling found software SHA-256 in
+`hash_file` during the apparent stall. After the dev-profile fix, the retained
+full-size checkpoint verified and registered in 9.77 seconds, with verified
+registry state preserved after reopen and no network request. Automated browser
+interaction passed confirmation gating, 50% transfer, 50% verification,
+indeterminate saving, and cached success using simulated Tauri IPC. This does
+not claim attachment to the native macOS webview. Logs are retained under
+`tmp/dms012-verification/`.
+
+**Recorded result (2026-10-29, owner native macOS)**: The owner confirmed the
+download verifies to the stored state and is remembered across app launches.
+
 ## DMS-008 desktop shell and core IPC
 
 **Test command(s)**:

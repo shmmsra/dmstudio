@@ -50,3 +50,20 @@ confirmation and a plan unchanged from the one reviewed.
 - Registry schema version 3 records recipe-revision/component associations.
 - DMS-013 remains responsible for model import and catalog discovery; this
   decision does not add credentialed gated-source support.
+
+## Addendum (2026-10-29): bundled catalog recipes
+
+- A `checkpoint` role represents a single-file full checkpoint (for example
+  SD 1.5 `.safetensors`). Registry schema version 4 widens the
+  recipe-component role constraint; version-3 databases are rebuilt in place.
+- The desktop embeds reviewed recipes from `recipes/` and its IPC accepts only a
+  bundled recipe ID, never arbitrary recipe YAML, so a renderer cannot request
+  downloads from unreviewed locations.
+- Catalog plans need no detected model; downloads remain gated on an unchanged
+  reviewed plan plus explicit confirmation, run one at a time, and report
+  throttled byte progress. Cancellation is not provided yet.
+- Progress reports `downloading`, `verifying`, and `saving` separately.
+  Verification counts bytes checked and must finish before publication and
+  registration. The development profile optimizes the SHA-256 crate so
+  multi-gigabyte integrity checks remain practical; checks are never bypassed.
+  A complete retained transfer is reverified locally rather than fetched again.

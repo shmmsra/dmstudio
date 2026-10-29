@@ -7,8 +7,8 @@ mod header;
 mod recipe;
 
 pub use dependency::{
-    plan_dependencies, DependencyPlan, DependencyPlanStatus, DependencyStatus, LocalCompatibility,
-    LocalComponent, PlannedComponent,
+    plan_catalog_dependencies, plan_dependencies, DependencyPlan, DependencyPlanStatus,
+    DependencyStatus, LocalCompatibility, LocalComponent, PlannedComponent,
 };
 pub use fit::{
     estimate_fit, parse_measured_profiles, FitProfile, FitQuery, FitResult, FitStatus, GpuMemory,

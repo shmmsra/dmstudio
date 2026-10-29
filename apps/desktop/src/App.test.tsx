@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import App from "./App";
 import {
   confirmDependencyDownload,
@@ -18,6 +19,18 @@ import {
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
+}));
+
+const progressListeners: ((event: { payload: unknown }) => void)[] = [];
+const unlistenMock = vi.fn();
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(
+    async (_event: string, handler: (event: { payload: unknown }) => void) => {
+      progressListeners.push(handler);
+      return unlistenMock;
+    },
+  ),
 }));
 
 const invokeMock = vi.mocked(invoke);
@@ -43,6 +56,7 @@ const capabilities = {
     "settings.write",
     "catalog.credentials",
     "data.recovery",
+    "model.catalog.list",
     "model.dependencies.plan",
     "model.dependencies.download",
   ],
@@ -92,8 +106,57 @@ const hardwareFit = {
   },
 };
 
+const catalog = {
+  apiVersion: "1.0",
+  recipes: [
+    {
+      id: "stable-diffusion-1-5",
+      revision: 1,
+      displayName: "Stable Diffusion 1.5",
+      status: "experimental",
+      architecture: "stable-diffusion-1.5",
+      licenseHint: "creativeml-openrail-m",
+    },
+  ],
+};
+
+function checkpointPlan(status: "downloadable" | "cached") {
+  return {
+    recipeId: "stable-diffusion-1-5",
+    recipeRevision: 1,
+    architecture: "stable-diffusion-1.5",
+    status: status === "cached" ? "complete" : "ready_to_download",
+    components: [
+      {
+        requirementId: "sd15-checkpoint",
+        role: "checkpoint",
+        status,
+        source: {
+          kind: "hugging_face",
+          repo_id: "stable-diffusion-v1-5/stable-diffusion-v1-5",
+          file: "v1-5-pruned-emaonly.safetensors",
+          revision: "451f4fe16113bff5a5d2269ed5ad43b0592e9a14",
+          sha256:
+            "6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa",
+        },
+        sizeBytes: 4265146304,
+        localSha256:
+          status === "cached"
+            ? "6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa"
+            : null,
+        explanation: "Planned component.",
+      },
+    ],
+    unresolved: [],
+  };
+}
+
 describe("application shell", () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    progressListeners.length = 0;
+    unlistenMock.mockReset();
+  });
 
   beforeEach(() => {
     invokeMock.mockReset();
@@ -108,6 +171,10 @@ describe("application shell", () => {
 
       if (command === "get_hardware_fit") {
         return hardwareFit;
+      }
+
+      if (command === "list_catalog_recipes") {
+        return catalog;
       }
 
       throw new Error(`Unexpected command: ${command}`);
@@ -131,7 +198,10 @@ describe("application shell", () => {
       }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/before any download.*DMS-013/i),
+      screen.getByText(/before anything is downloaded.*DMS-013/i),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(/creativeml-openrail-m/),
     ).toBeInTheDocument();
     expect(
       screen.queryByText(
@@ -313,7 +383,13 @@ describe("application shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry connection" }));
 
     await waitFor(() => {
-      expect(invokeMock).toHaveBeenCalledTimes(6);
+      expect(
+        invokeMock.mock.calls.filter(([command]) =>
+          ["get_core_status", "get_capabilities", "get_hardware_fit"].includes(
+            command,
+          ),
+        ),
+      ).toHaveLength(6);
     });
     expect(
       await screen.findByText(
@@ -390,22 +466,200 @@ describe("application shell", () => {
       throw new Error(`Unexpected command: ${command}`);
     });
 
-    const result = await getDependencyPlan("recipe yaml", detection);
-    await confirmDependencyDownload("recipe yaml", detection, result.plan);
+    const result = await getDependencyPlan("stable-diffusion-1-5", detection);
+    await confirmDependencyDownload(
+      "stable-diffusion-1-5",
+      result.plan,
+      detection,
+    );
 
     expect(invokeMock).toHaveBeenNthCalledWith(1, "get_dependency_plan", {
-      recipeYaml: "recipe yaml",
+      recipeId: "stable-diffusion-1-5",
       detection,
     });
     expect(invokeMock).toHaveBeenNthCalledWith(
       2,
       "confirm_dependency_download",
       {
-        recipeYaml: "recipe yaml",
+        recipeId: "stable-diffusion-1-5",
         detection,
         approvedPlan: plan,
         confirmed: true,
       },
+    );
+  });
+
+  it("reviews a catalog plan, requires confirmation, shows progress, and then reports it cached", async () => {
+    let downloaded = false;
+    let finishDownload: (value: unknown) => void = () => undefined;
+    invokeMock.mockImplementation(async (command, args) => {
+      switch (command) {
+        case "get_core_status":
+          return coreStatus;
+        case "get_capabilities":
+          return capabilities;
+        case "get_hardware_fit":
+          return hardwareFit;
+        case "list_catalog_recipes":
+          return catalog;
+        case "get_dependency_plan":
+          expect(args).toEqual({
+            recipeId: "stable-diffusion-1-5",
+            detection: null,
+          });
+          return {
+            apiVersion: "1.0",
+            plan: checkpointPlan(downloaded ? "cached" : "downloadable"),
+          };
+        case "confirm_dependency_download":
+          expect(args).toMatchObject({ confirmed: true, detection: null });
+          return new Promise((resolve) => {
+            finishDownload = resolve;
+          });
+        default:
+          throw new Error(`Unexpected command: ${command}`);
+      }
+    });
+
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Review dependencies" }),
+    );
+    expect(await screen.findByText(/Needs download/)).toBeInTheDocument();
+    const downloadButton = screen.getByRole("button", { name: "Download" });
+    expect(downloadButton).toBeDisabled();
+    expect(
+      invokeMock.mock.calls.some(
+        ([command]) => command === "confirm_dependency_download",
+      ),
+    ).toBe(false);
+
+    fireEvent.click(screen.getByRole("checkbox", { name: /3\.97 GiB/ }));
+    fireEvent.click(downloadButton);
+    await waitFor(() => expect(progressListeners).toHaveLength(1));
+    progressListeners[0]({
+      payload: {
+        requirementId: "sd15-checkpoint",
+        phase: "downloading",
+        receivedBytes: 2132573152,
+        totalBytes: 4265146304,
+      },
+    });
+    expect(await screen.findByText("1.99 GiB of 3.97 GiB")).toBeInTheDocument();
+
+    progressListeners[0]({
+      payload: {
+        requirementId: "sd15-checkpoint",
+        phase: "verifying",
+        receivedBytes: 2132573152,
+        totalBytes: 4265146304,
+      },
+    });
+    expect(
+      await screen.findByRole("button", { name: "Verifying…" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("progressbar", { name: "Verification progress" }),
+    ).toHaveAttribute("value", "50");
+    expect(
+      screen.getByText(/Download complete. Checking SHA-256/),
+    ).toBeInTheDocument();
+
+    progressListeners[0]({
+      payload: {
+        requirementId: "sd15-checkpoint",
+        phase: "saving",
+        receivedBytes: 4265146304,
+        totalBytes: 4265146304,
+      },
+    });
+    expect(
+      await screen.findByRole("button", { name: "Saving…" }),
+    ).toBeDisabled();
+    expect(
+      screen.queryByText("Downloaded and verified 1 component."),
+    ).not.toBeInTheDocument();
+
+    downloaded = true;
+    finishDownload({
+      apiVersion: "1.0",
+      downloaded: [
+        {
+          sha256:
+            "6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa",
+          sizeBytes: 4265146304,
+          path: "/store/component",
+        },
+      ],
+    });
+    expect(
+      await screen.findByText("Downloaded and verified 1 component."),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText("All required components are stored locally."),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Stored locally/)).toBeInTheDocument();
+    expect(unlistenMock).toHaveBeenCalled();
+  });
+
+  it("reports listener setup failures and allows retry without starting a download", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, args) =>
+      command === "get_dependency_plan"
+        ? { apiVersion: "1.0", plan: checkpointPlan("downloadable") }
+        : defaultInvoke(command, args),
+    );
+    vi.mocked(listen).mockRejectedValueOnce(
+      new Error("Cannot subscribe to download progress."),
+    );
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Review dependencies" }),
+    );
+    fireEvent.click(await screen.findByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "Download" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Cannot subscribe",
+    );
+    expect(screen.getByRole("button", { name: "Download" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(screen.getByRole("button", { name: "Download" })).toBeEnabled();
+    expect(
+      invokeMock.mock.calls.some(
+        ([command]) => command === "confirm_dependency_download",
+      ),
+    ).toBe(false);
+  });
+
+  it("shows explicit download failures such as gated sources", async () => {
+    invokeMock.mockImplementation(async (command) => {
+      switch (command) {
+        case "get_core_status":
+          return coreStatus;
+        case "get_capabilities":
+          return capabilities;
+        case "get_hardware_fit":
+          return hardwareFit;
+        case "list_catalog_recipes":
+          return catalog;
+        case "get_dependency_plan":
+          return { apiVersion: "1.0", plan: checkpointPlan("downloadable") };
+        case "confirm_dependency_download":
+          throw "sd15-checkpoint: Source requires authentication or access approval (HTTP 401)";
+        default:
+          throw new Error(`Unexpected command: ${command}`);
+      }
+    });
+
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Review dependencies" }),
+    );
+    fireEvent.click(await screen.findByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "Download" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /requires authentication/,
     );
   });
 });
