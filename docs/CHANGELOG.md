@@ -5,6 +5,29 @@
 > Update at the end of every session. Newest entries at the top.
 ---
 
+## 2026-10-29 — DMS-011 verified downloads and component store
+
+**What changed**: Added a reusable `dmstudio-data` component-store API that
+streams HTTP(S) downloads with progress, resumes only with byte-range support
+and a stable ETag/Last-Modified validator, verifies optional declared
+SHA-256, and atomically publishes files by calculated content hash. Concurrent
+downloads deduplicate safely. SQLite schema version 2 associates source,
+revision, checksum, and license provenance with stored components. Added
+focused local-server tests and ADR-012.
+
+**Why**: DMS-025 supplied the registry but deliberately left model-file
+storage and download behavior to consuming tickets. DMS-011 establishes the
+framework-independent storage API that DMS-012 can reuse.
+
+**Verification**: Full `make check` passed, including 80 product Rust tests,
+ten UI tests, and `cargo check --workspace`; the one native credential-store
+test remains ignored. The owner separately supplied passing native macOS
+output for all 13 regular data-crate tests and Clippy.
+
+**Limits/next**: This is a backend API only; download UI, recipe planning,
+catalog discovery/authentication, and CivitAI support are not included. Next
+is DMS-012 (recipe dependency planning and fetch).
+
 ## 2026-10-29 — DMS-025 local data foundation
 
 **What changed**: Added the `dmstudio-data` crate with a versioned SQLite

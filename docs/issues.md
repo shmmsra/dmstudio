@@ -249,18 +249,6 @@ details in the [DMS-010 research record](research/dms-010-hardware-fit.md).
 
 ### Phase 3 — Curated image workflow
 
-#### DMS-011 · P1 · OPEN · Model storage
-**Implement reliable downloads and a deduplicated component store**
-
-**Acceptance criteria**:
-- [ ] Download declared model/component files with progress, resumability where the source supports it, and integrity verification when checksums are available.
-- [ ] Store files content-addressably, register them in the DMS-025 registry, and deduplicate shared components without corrupting active downloads.
-- [ ] Handle interruption, insufficient disk space, missing checksums, and source errors with actionable messages.
-- [ ] Preserve source, checksum/provenance, and license metadata without claiming independent license verification.
-- [ ] Add automated tests for interrupted/resumed downloads, deduplication, and failed integrity checks.
-
-**Dependencies**: DMS-007 and DMS-025.
-
 #### DMS-012 · P1 · OPEN · Dependency resolution
 **Plan and fetch required model components from recipes**
 
@@ -474,6 +462,7 @@ details in the [DMS-010 research record](research/dms-010-hardware-fit.md).
 
 | Date | Ticket | Title | Commit |
 |------|--------|-------|--------|
+| 2026-10-29 | DMS-011 · DONE | Added HTTP(S) downloads with progress, validator-bound resumption, SHA-256 verification, atomic content-addressed storage, deduplication, and component source/license/checksum provenance. Full `make check` passed; owner native macOS backend verification passed. | pending |
 | 2026-10-29 | DMS-025 · DONE | Defined the SQLite model/component/provenance/recipe/evidence registry, transactional schema migrations, per-OS data/cache paths, typed user settings, and OS-backed Hugging Face credentials. Automated migration/concurrency/missing/corrupt-database tests and the owner native macOS credential-store, desktop, and SQLite checks passed. CivitAI integration remains later work. | 222d150 |
 | 2026-10-29 | DMS-010 · DONE | Hardware snapshots, exact measured-profile fit classification, Models-panel reference check, and profile-gated offload. Scoped macOS baseline passed (7 GiB shared budget, 0/60 observed rated OOMs, owner desktop checks). Windows CUDA fit activation split to DMS-035; Windows stays Unknown. | c6ec40c |
 | 2026-10-28 | DMS-009 · DONE | Bounded SafeTensors/GGUF detection, recipe matching, stable parser hardening, and bounded artifact-corpus gates; owner Windows verification and native macOS revalidation passed. No catalog-wide accuracy claim. | a5ab8dd |

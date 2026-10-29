@@ -9,7 +9,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-pub const SCHEMA_VERSION: i64 = 1;
+mod download;
+
+pub use download::{ComponentStore, DownloadProgress, DownloadSpec, StoredComponent};
+
+pub const SCHEMA_VERSION: i64 = 2;
 const CREDENTIAL_SERVICE: &str = "com.dmstudio.catalog";
 const SETTINGS_KEY: &str = "user_preferences";
 
@@ -281,6 +285,16 @@ fn open_and_migrate(path: &Path) -> Result<(), DataError> {
         transaction.commit()?;
     }
 
+    if version < 2 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute_batch(
+            "ALTER TABLE sources ADD COLUMN component_id TEXT REFERENCES components(id);
+            CREATE INDEX sources_component_id ON sources(component_id);
+            PRAGMA user_version = 2;",
+        )?;
+        transaction.commit()?;
+    }
+
     connection.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
     Ok(())
 }
@@ -429,7 +443,11 @@ mod tests {
 
     fn temp_dir() -> std::path::PathBuf {
         static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::current_dir().unwrap().join("tmp").join(format!(
+        let repository_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .expect("dmstudio-data is nested under the repository root");
+        let path = repository_root.join("tmp").join(format!(
             "dmstudio-data-test-{}-{}-{}",
             std::process::id(),
             SystemTime::now()
@@ -494,6 +512,56 @@ mod tests {
             assert!(tables.iter().any(|table| table == expected));
         }
         assert_eq!(registry.schema_version().unwrap(), SCHEMA_VERSION);
+        drop(connection);
+        drop(registry);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn migration_adds_component_provenance_to_existing_v1_sources() {
+        let directory = temp_dir();
+        let database_path = directory.join("registry.sqlite3");
+        let connection = Connection::open(&database_path).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE components (id TEXT PRIMARY KEY NOT NULL, sha256 TEXT NOT NULL UNIQUE);
+                CREATE TABLE sources (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    model_id TEXT,
+                    source_type TEXT NOT NULL,
+                    source_uri TEXT NOT NULL,
+                    revision TEXT,
+                    license TEXT,
+                    checksum_sha256 TEXT
+                );
+                INSERT INTO sources
+                    (id, source_type, source_uri)
+                    VALUES ('existing-source', 'huggingface', 'https://example.invalid/model');
+                PRAGMA user_version = 1;",
+            )
+            .unwrap();
+        drop(connection);
+
+        let registry = Registry::open(&database_path).unwrap();
+        let connection = Connection::open(&database_path).unwrap();
+        let columns = connection
+            .prepare("PRAGMA table_info(sources)")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        let preserved_source: String = connection
+            .query_row(
+                "SELECT source_uri FROM sources WHERE id = 'existing-source'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        assert_eq!(registry.schema_version().unwrap(), SCHEMA_VERSION);
+        assert!(columns.iter().any(|column| column == "component_id"));
+        assert_eq!(preserved_source, "https://example.invalid/model");
         drop(connection);
         drop(registry);
         fs::remove_dir_all(directory).unwrap();

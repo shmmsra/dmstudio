@@ -86,14 +86,15 @@ uses a disposable dummy secret and a dedicated test service/account; it does not
 read or overwrite DM Studio catalog credentials. Close DM Studio before
 inspecting the SQLite file.
 
-**What to observe**: All six regular `dmstudio-data` tests pass. The ignored
-native credential-store test stores, reads, and removes its dummy secret. The
-desktop starts and creates the registry under the app-data directory. SQLite
-prints schema version `1` and integrity result `ok`. The cache directory is
-separate at `~/Library/Caches/com.dmstudio.app`.
+**What to observe**: All current regular `dmstudio-data` tests pass (13 after
+DMS-011). The ignored native credential-store test stores, reads, and removes
+its dummy secret. The desktop starts and creates the registry under the
+app-data directory. SQLite prints schema version `2` and integrity result
+`ok`. The cache directory is separate at
+`~/Library/Caches/com.dmstudio.app`.
 
 **Pass criteria**: Both Rust test commands pass, the app opens normally, the
-registry reports version `1` and `ok`, and the test credential is removed after
+registry reports version `2` and `ok`, and the test credential is removed after
 the native test. No catalog token is entered or printed during the check.
 
 **Fail indicators**: The app cannot initialize its data directories, the
@@ -105,6 +106,39 @@ credential value is written to app settings/logs.
 credential-store output and SQLite schema `1`/integrity `ok`, and confirmed
 that the desktop window opened and closed normally. Regular registry tests
 passed in the agent's full project gate.
+
+## DMS-011 verified downloads and component storage
+
+**Test command(s)**:
+```bash
+cargo test -p dmstudio-data --lib
+cargo clippy -p dmstudio-data --all-targets -- -D warnings
+```
+
+**Setup**: Run on the native macOS baseline. The downloader tests use an
+in-process loopback HTTP server and repository-local `tmp/` directories; no
+external model, catalog credentials, or public network access is required.
+This ticket exposes the framework-independent backend API only; there is no
+download UI or Tauri command to exercise yet.
+
+**What to observe**: Thirteen regular data-crate tests pass and the one native
+credential-store test remains ignored. The test output includes interrupted
+transfer resumption with an ETag, concurrent downloads of identical bytes,
+registry deduplication and provenance, progress updates, HTTP failure handling,
+disk-space rejection, and checksum mismatch rejection.
+
+**Pass criteria**: Both commands exit successfully. No checksum-mismatched or
+incomplete file is published under the content-addressed store; concurrent
+downloads of identical content result in one component row and one stored
+object; a supported interrupted transfer resumes at the saved byte offset.
+
+**Fail indicators**: A test needs public-network access, an interrupted file
+resumes without a stable validator, duplicate content creates multiple stored
+objects, invalid checksums are registered as available, source metadata is
+missing, or either command fails.
+
+**Recorded result (2026-10-29, owner native macOS)**: The owner supplied
+passing output for all 13 regular tests and the data-crate Clippy command.
 
 ## DMS-008 desktop shell and core IPC
 

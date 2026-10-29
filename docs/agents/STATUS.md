@@ -23,7 +23,7 @@
 *Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked.*
 
 **Current test counts**: 11 tests for the disposable DMS-021 spike, ten
-product UI tests, and 73 product Rust tests on macOS (eight Tauri-core, six
+product UI tests, and 80 product Rust tests on macOS (eight Tauri-core, 13
 local-data, 38 resolver, and 21 worker protocol/supervisor/native-sampler tests),
 plus five ignored native integration tests on macOS. The last pre-DMS-025
 Windows gate passed 76 product Rust tests, including nine Windows-only
@@ -173,8 +173,16 @@ corrupt-database preservation/recovery; wired Tauri app-data/cache initializatio
 and settings/credential IPC. The full project gate passed. The owner supplied
 passing native macOS credential-store output, SQLite schema `1`/integrity `ok`,
 and confirmed the desktop opened and closed normally. Windows and Linux
-DMS-025 runtime verification are not claimed. Next recommended ticket:
-**DMS-011** (reliable downloads and a deduplicated component store).
+DMS-025 runtime verification are not claimed.
+
+**DMS-011 complete (2026-10-29; awaiting commit)**: Added the backend
+component-store API, streamed progress, validator-bound HTTP range resumption,
+SHA-256 verification, atomic content-addressed publication, concurrent
+deduplication, and source/license/checksum registry provenance through schema
+version 2. The full project gate passed with 80 product Rust tests and ten UI
+tests; the owner supplied passing native macOS backend-test and Clippy output.
+No download UI, recipe planning, or catalog discovery is included. Next is
+**DMS-012** (recipe dependency planning).
 
 **DMS-008 complete (2026-10-27; `52e23e6`)**: A versioned Tauri
 health/capability contract, placeholder navigation, and recoverable

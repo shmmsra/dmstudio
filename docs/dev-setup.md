@@ -31,6 +31,12 @@ Both Rust workers and the C++ bridge must be rebuilt for the Metal batched-CFG
 workaround. Agents run tests only on the current native device; other platforms are
 human manual verification, not container or VM runs.
 
+DMS-011 uses the locked `reqwest` 0.13.5 blocking client for HTTP(S),
+`fs2` for available-space checks and cross-process transfer locks, and the
+existing `sha2` crate for content identity and integrity verification. These
+are ordinary Cargo dependencies; no additional tools, credentials, or model
+downloads are required for the local-server tests.
+
 Keep local test artifacts in the repository's git-ignored `tmp/` directory. DMS-021
 uses `tmp/dms021-sdcpp` for upstream source, `tmp/dms021-build-mac` for the native
 Mac build, `tmp/dms021-cargo-target` for Rust output, and
