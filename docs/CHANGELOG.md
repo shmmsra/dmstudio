@@ -5,6 +5,25 @@
 > Update at the end of every session. Newest entries at the top.
 ---
 
+## 2026-10-29 — DMS-036 UI/UX audit and design foundation queued
+
+**What changed**: Added the owner-requested P1 ticket for a current-app audit,
+competitor comparison, collaborative design exploration, approved mockups and
+information architecture, a reusable design foundation, and a redesign of the
+existing shell/screens. Comparison includes LM Studio, Zig-AI,
+StabilityMatrix, Draw Things, DiffusionBee, and ComfyUI front ends.
+
+**Why**: The current developer-oriented UI does not match the intended
+approachable desktop experience. Establishing the design foundation before
+model ingestion, generation, and gallery UI avoids extending that experience
+and reworking those screens later.
+
+**Limits/next**: DMS-036 is open and next to pick, ahead of DMS-013 and
+DMS-026; DMS-027 follows DMS-026 using the same foundation. No design, UI
+library, or implementation is selected by this ticket. Owner design approval
+precedes implementation, and later tickets retain their functional scope.
+This update changes planning documentation only.
+
 ## 2026-10-29 — DMS-012 verification progress and native-size regression
 
 **What changed**: Download progress now distinguishes transfer, SHA-256

@@ -247,6 +247,31 @@ details in the [DMS-010 research record](research/dms-010-hardware-fit.md).
 
 **Dependencies**: DMS-010 (closed) and DMS-024.
 
+#### DMS-036 · P1 · OPEN · UI/UX audit and design foundation
+**Establish a polished, approachable desktop experience before adding more feature screens**
+
+Owner-requested on 2026-10-29. The current UI feels developer-oriented and
+does not meet the intended product experience. Pick this ticket next, before
+DMS-013, DMS-026, and DMS-027 build more UI on the existing shell.
+
+**Acceptance criteria**:
+- [ ] Audit the current native app's navigation, visual hierarchy, terminology, model setup/download flow, and empty/loading/progress/error states; record concrete usability findings with screenshots and prioritized recommendations.
+- [ ] Compare LM Studio, Zig-AI, StabilityMatrix, Draw Things, DiffusionBee, and ComfyUI front ends. Record the inspected products/versions or sources, useful patterns, and pitfalls relevant to DM Studio; distinguish observed behavior from unverified assumptions.
+- [ ] Brainstorm design directions with the owner, using the DMS-001 user and image-workflow boundary. Aim for an approachable creative desktop product, with advanced technical details available through progressive disclosure rather than dominating the default experience.
+- [ ] Propose information architecture and representative mockups for discovery/model management, generation, gallery, and settings, including a new user's path to a first image. Obtain explicit owner approval before selecting the direction or implementing the redesign; record the approved direction and rationale in an ADR.
+- [ ] Define a reusable design foundation covering typography, color/theme tokens and dark mode, spacing, layout, controls, iconography, and interaction/state patterns. Include keyboard navigation, visible focus, readable contrast, and window resizing; choose any component library only through the approved design/implementation plan.
+- [ ] Apply the approved foundation to the existing shell and implemented screens, preserving working model review, explicit download confirmation, progress/verification, persistence, hardware-fit uncertainty, and recoverable errors.
+- [ ] Provide screen/state guidance for DMS-013, DMS-026, and DMS-027 so those tickets use the same design foundation. Future screens remain design concepts here, not claims of implemented functionality.
+- [ ] Add appropriate UI regression coverage and update the native manual-testing runbook; obtain owner verification of the redesigned experience before closing.
+
+**Out of scope**: Implementing model ingestion, generation/queue, or gallery
+features owned by later tickets; expanding the first-release product boundary;
+copying competitor branding or assets. This ticket does not preselect a visual
+style, navigation structure, or UI library.
+
+**Dependencies**: DMS-008 and DMS-012 (both complete). Complete before the
+feature UI work in DMS-013, DMS-026, and DMS-027.
+
 ### Phase 3 — Curated image workflow
 
 #### DMS-012 · P1 · DONE · Dependency resolution
@@ -285,7 +310,7 @@ persists across launches.
 - [ ] Handle missing metadata, unavailable range requests, gated downloads, and upstream API failures with explicit explanations.
 - [ ] Keep catalog claims scoped to tested architectures/files and document source-specific coverage.
 
-**Dependencies**: DMS-009, DMS-012, and DMS-025. Use DMS-010 fit results when available; otherwise report fit as unknown rather than blocking ingestion.
+**Dependencies**: DMS-009, DMS-012, DMS-025, and DMS-036. Use DMS-010 fit results when available; otherwise report fit as unknown rather than blocking ingestion.
 
 #### DMS-026 · P1 · OPEN · Generation UI
 **Build the text-to-image screen and job queue**
@@ -297,7 +322,7 @@ persists across launches.
 - [ ] Surface worker errors from DMS-024 as actionable, recoverable messages.
 - [ ] Add automated tests for job state transitions and a manual test for cancellation and worker crash mid-generation.
 
-**Dependencies**: DMS-008, DMS-012, and DMS-024.
+**Dependencies**: DMS-008, DMS-012, DMS-024, and DMS-036.
 
 #### DMS-027 · P1 · OPEN · Gallery
 **Save outputs with reproducibility metadata and support re-runs**
@@ -309,6 +334,8 @@ persists across launches.
 - [ ] Add automated tests for metadata round-trip and re-run behavior.
 
 **Dependencies**: DMS-026.
+
+Use the approved DMS-036 design foundation and gallery screen/state guidance.
 
 #### DMS-028 · P1 · OPEN · Output parity
 **Validate recipes against fixed-seed reference outputs**

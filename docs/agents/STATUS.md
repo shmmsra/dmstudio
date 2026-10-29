@@ -54,6 +54,15 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
+**Next: DMS-036 (P1, open)** — Owner-requested UI/UX audit, competitor
+comparison (LM Studio, Zig-AI, StabilityMatrix, Draw Things, DiffusionBee,
+and ComfyUI front ends), and collaborative design exploration. Obtain owner
+approval of the design direction before redesigning the existing shell and
+implemented screens. Establish reusable visual/interaction patterns and
+guidance for future screens before DMS-013 model ingestion, DMS-026 generation
+UI, and DMS-027 gallery. Those feature tickets retain their functionality;
+DMS-036 does not implement it. DMS-035 remains the P2 Windows-only fit follow-up.
+
 **DMS-007 complete (`e1ae673`)**: strict YAML recipe schema v1, validation,
 documentation, and initial experimental fixtures are implemented and owner
 verified. DMS-009's DMS-007 dependency is now satisfied.
