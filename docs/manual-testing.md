@@ -170,7 +170,7 @@ evidence from DMS-012 does not constitute acceptance of this redesign.
 cargo test -p dmstudio-data --lib
 cargo test -p dmstudio-data --lib -- --ignored
 npm run tauri dev
-sqlite3 "$HOME/Library/Application Support/com.dmstudio.app/registry.sqlite3" \
+sqlite3 "$HOME/Library/Application Support/com.dmstudio.desktop/registry.sqlite3" \
   'PRAGMA user_version; PRAGMA integrity_check;'
 ```
 
@@ -184,7 +184,7 @@ DMS-012). The ignored native credential-store test stores, reads, and removes
 its dummy secret. The desktop starts and creates the registry under the
 app-data directory. SQLite prints schema version `3` and integrity result
 `ok`. The cache directory is separate at
-`~/Library/Caches/com.dmstudio.app`.
+`~/Library/Caches/com.dmstudio.desktop`.
 
 **Pass criteria**: Both Rust test commands pass, the app opens normally, the
 registry reports version `3` and `ok`, and the test credential is removed after
