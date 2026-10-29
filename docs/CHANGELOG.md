@@ -1,9 +1,100 @@
 # DM Studio — Changelog
 
-> Chronological log of what changed in this repo and *why*. The "why" matters more than the "what" — the diff already shows the what.
+> Chronological log of what changed in this repo and _why_. The "why" matters more than the "what" — the diff already shows the what.
 >
 > Update at the end of every session. Newest entries at the top.
+
 ---
+
+## 2026-10-29 — DMS-036 model-specific fit placement
+
+**What changed**: Moved the complete reference-fit report into the matching
+model's detail view, including its evidence, limitations, and nested exact
+workload disclosure. Settings now presents a device profile and hardware facts
+without duplicating a recipe fit.
+
+**Why**: The owner preferred fit information to answer the model-specific
+question "will this model fit my device?" at the point where they inspect that
+model. Device capabilities remain global and belong in Settings.
+
+**Limits/next**: Fit remains explicitly tied to a reference workload and is
+shown only for a matching recipe ID; unknown fit never blocks downloads. The
+owner passed native review of this fit-placement change; overall DMS-036 visual
+acceptance and review of other states remain pending.
+
+## 2026-10-29 — DMS-036 model list/detail UX pass
+
+**What changed**: Replaced the expandable model card with a compact model list
+and explicit detail view with a return action. Required-file review now has an
+independent show/hide control and a separate **Review again** refresh action.
+Reference fit appears in model detail only when its recipe matches; device
+hardware and full-width fit evidence are grouped in Settings.
+
+**Why**: Owner feedback found that the first visual pass still had unclear
+relationships between model and hardware content, no obvious way to leave the
+expanded card, and a narrow view for long technical details. The revised
+structure makes model selection, inspection, and file review distinct steps.
+
+**Limits/next**: Download confirmation, progress phases, errors, and in-session
+review state remain intact. No discovery, import, generation, or installer
+functionality was added. UI tests pass; owner native interaction and visual
+acceptance remain pending.
+
+## 2026-10-29 — DMS-036 first desktop UI pass
+
+**What changed**: Implemented the owner-approved React/CSS redesign: compact
+icon-and-label navigation, page-specific headings, graphite/lavender semantic
+tokens with system light/dark themes, model identity cards and a clear file
+review action, a compact reference-fit card, and intentionally honest Create
+and Settings states. Raw capabilities and hardware evidence move into
+disclosures; runtime configuration status remains visible. Catalog loading,
+empty, and retry states are explicit. Model review stays mounted across
+navigation to preserve in-flight state.
+
+**Why**: The native screenshots showed that diagnostics and oversized framing
+dominated the actual tasks. Reorganizing hierarchy and actions addresses that
+without inventing later features. License/source disclosure, explicit download
+consent, verification/saving, registry persistence, and Unknown fit are retained.
+
+**Rejected/limits**: No new UI library, dependency, downloaded font, competitor
+asset, fake model imagery, or nonfunctional discovery/import/install controls.
+Generation, queue, and gallery remain later tickets. Browser layout/interaction
+checks use simulated Tauri responses and do not establish native integration.
+The runbook, ADR-014, and feature-ticket guidance are updated. Owner native
+review and final visual approval remain pending; DMS-036 is not closed.
+
+## 2026-10-29 — DMS-036 native screenshot review
+
+**What changed**: Reviewed the owner's native Models, Generate, and Settings
+screenshots and added prioritized visual findings to the DMS-036 audit.
+
+**Why**: The screenshots confirm that oversized framing, repeated diagnostic
+content, and a global warning dominate the actual application. The problem
+requires reorganizing task hierarchy and actions, not just changing colors.
+
+**Limits/next**: Evidence covers the core-available/worker-unavailable state
+only. Other runtime states and interactions remain pending. The next step is a
+separately approved redesign plan for the existing screens; future discovery,
+generation, and gallery functionality stays in its own tickets.
+
+## 2026-10-29 — DMS-036 UI/UX audit started
+
+**What changed**: Started the audit-only phase of DMS-036 and recorded initial
+source-level UX findings and first-party competitor references in
+[`docs/research/dms-036-ui-audit.md`](research/dms-036-ui-audit.md).
+
+**Why**: The owner approved reviewing the existing experience and gathering
+design options before choosing a direction or modifying UI code.
+
+**Limits/next**: DMS-036 remains in progress. The browser preview cannot access
+Tauri IPC, so its connection-error screenshot is not treated as representative
+or retained as product evidence. The owner supplied screenshots of LM Studio,
+Stability Matrix, and Zig-AI; they are retained under ignored `tmp/screenshots/`
+and their release versions are not visible. The owner selected a hybrid
+creative-first direction; ADR-014 and wireframes record it. A native DM Studio
+app capture remains pending; the owner wants to review the actual app before
+refining visual details, with a simple, elegant, intuitive, classy experience
+as the qualitative goal. No UI code or component library has been selected.
 
 ## 2026-10-29 — DMS-036 UI/UX audit and design foundation queued
 
@@ -795,10 +886,10 @@ the MLX assessment. DMS-021 remains open; no implementation stack was selected.
 
 **Why**: This project will be developed by humans + multiple AI agents across many sessions. Without the agent-config layer and a strict plan/review/commit-approval workflow, every session would start from zero. The scaffold installs the contract.
 
-**What was rejected**: *(none — first scaffold)*
+**What was rejected**: _(none — first scaffold)_
 
 **What's next**: Begin Phase 1 work as tracked in `docs/issues.md`.
 
 ---
 
-*Add new entries above this line. Format: `## YYYY-MM-DD — Short title`, followed by `What / Why / Rejected / Next` sub-headings.*
+_Add new entries above this line. Format: `## YYYY-MM-DD — Short title`, followed by `What / Why / Rejected / Next` sub-headings._

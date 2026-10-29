@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CoreRequestError,
   getCapabilities,
@@ -6,17 +6,82 @@ import {
   getHardwareFit,
   type CoreCapabilities,
   type CoreStatus,
+  type HardwareReport,
   type HardwareFitResponse,
 } from "./core";
 import ModelSetup from "./ModelSetup";
 
 const sections = [
   { id: "models", label: "Models" },
-  { id: "generation", label: "Generate" },
+  { id: "generation", label: "Create" },
   { id: "settings", label: "Settings" },
 ] as const;
 
 type SectionId = (typeof sections)[number]["id"];
+
+function SectionIcon({ section }: { section: SectionId }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {section === "generation" && (
+        <path d="m12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3Z" />
+      )}
+      {section === "models" && (
+        <>
+          <path d="m12 3 9 5-9 5-9-5 9-5Z" />
+          <path d="m3 12 9 5 9-5M3 16l9 5 9-5" />
+        </>
+      )}
+      {section === "settings" && (
+        <>
+          <path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h4m4 0h10" />
+          <circle cx="9" cy="6" r="2" />
+          <circle cx="15" cy="12" r="2" />
+          <circle cx="9" cy="18" r="2" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+function GenerationSetup({ worker }: { worker: CoreStatus["worker"] }) {
+  return (
+    <details className="setup-details">
+      <summary>
+        Generation setup details
+        <span className="runtime-state">
+          {worker.state === "unavailable" ? "Not configured" : "Configured"}
+        </span>
+      </summary>
+      {worker.state === "unavailable" ? (
+        <div>
+          <p>
+            Generation needs a local runtime. Model review and downloads are
+            still available.
+          </p>
+          <p>{worker.message}</p>
+          <p>{worker.recovery}</p>
+          <p>
+            Guided runtime installation is not available in this version.
+            Runtime configuration alone does not enable the Create screen yet.
+          </p>
+        </div>
+      ) : (
+        <p>
+          The local generation runtime is configured. Image creation is not
+          implemented in this version yet.
+        </p>
+      )}
+    </details>
+  );
+}
 
 function formatMemory(bytes: number | null): string {
   return bytes === null
@@ -24,20 +89,77 @@ function formatMemory(bytes: number | null): string {
     : `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
 }
 
-function fitStatusLabel(status: HardwareFitResponse["fit"]["status"]): string {
-  switch (status) {
-    case "fits":
-      return "Fits";
-    case "fits_with_offload":
-      return "Fits with offload";
-    case "wont_fit":
-      return "Won't fit";
-    case "unknown":
-      return "Unknown";
-  }
+function DeviceProfile({ hardware }: { hardware: HardwareReport }) {
+  return (
+    <section aria-labelledby="device-profile-title" className="device-profile">
+      <h2 id="device-profile-title">Device profile</h2>
+      <p className="device-name">
+        {hardware.snapshot.gpu?.model ?? "GPU not identified"}
+      </p>
+      <p className="device-memory">
+        {formatMemory(hardware.snapshot.systemTotalBytes)} system memory
+      </p>
+      <details className="device-details">
+        <summary>Hardware details</summary>
+        <dl className="hardware-details">
+          <div>
+            <dt>GPU</dt>
+            <dd>
+              {hardware.snapshot.gpu?.vendor ?? "Unknown"}
+              {hardware.snapshot.gpu?.model
+                ? ` — ${hardware.snapshot.gpu.model}`
+                : ""}
+            </dd>
+          </div>
+          <div>
+            <dt>GPU memory type</dt>
+            <dd>
+              {hardware.snapshot.gpu?.kind === "unified"
+                ? "Unified memory (shared with system)"
+                : hardware.snapshot.gpu?.kind === "discrete_vram"
+                  ? "Discrete VRAM"
+                  : "Unknown"}
+            </dd>
+          </div>
+          <div>
+            <dt>GPU working-set limit</dt>
+            <dd>
+              {formatMemory(
+                hardware.snapshot.gpu?.workingSetLimitBytes ?? null,
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt>Available GPU memory</dt>
+            <dd>
+              {formatMemory(hardware.snapshot.gpu?.availableBytes ?? null)}
+            </dd>
+          </div>
+          <div>
+            <dt>System memory in use (OS and other apps)</dt>
+            <dd>{formatMemory(hardware.snapshot.systemUsedBytes)}</dd>
+          </div>
+          <div>
+            <dt>System memory available</dt>
+            <dd>{formatMemory(hardware.snapshot.systemAvailableBytes)}</dd>
+          </div>
+          <div>
+            <dt>System memory total</dt>
+            <dd>{formatMemory(hardware.snapshot.systemTotalBytes)}</dd>
+          </div>
+        </dl>
+        {hardware.warnings.map((warning) => (
+          <p className="hardware-warning" key={warning}>
+            {warning}
+          </p>
+        ))}
+      </details>
+    </section>
+  );
 }
 
 export default function App() {
+  const mainRef = useRef<HTMLElement>(null);
   const [activeSection, setActiveSection] = useState<SectionId>("models");
   const [coreStatus, setCoreStatus] = useState<CoreStatus | null>(null);
   const [coreCapabilities, setCoreCapabilities] =
@@ -97,32 +219,53 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <aside className="sidebar" aria-label="Main navigation">
+      <a className="skip-link" href="#main-content">
+        Skip to content
+      </a>
+      <aside className="sidebar" aria-label="Workspace">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">
-            D
+            <span />
           </span>
           <span>DM Studio</span>
         </div>
-        <nav>
+        <nav aria-label="Main navigation">
           {sections.map((section) => (
             <button
               aria-current={activeSection === section.id ? "page" : undefined}
               key={section.id}
+              className={section.id === "settings" ? "nav-settings" : undefined}
               onClick={() => setActiveSection(section.id)}
               type="button"
             >
-              {section.label}
+              <SectionIcon section={section.id} />
+              <span>{section.label}</span>
             </button>
           ))}
         </nav>
-        <p className="sidebar-caption">Local image generation</p>
+        <p className="sidebar-caption">
+          <span className="local-mark" aria-hidden="true" /> Local workspace
+        </p>
       </aside>
 
-      <main className="main-content">
+      <main
+        className="main-content"
+        id="main-content"
+        ref={mainRef}
+        tabIndex={-1}
+      >
         <header className="page-header">
-          <p className="eyebrow">Workspace</p>
-          <h1>DM Studio</h1>
+          <div>
+            <h1>{activeLabel}</h1>
+            <p>
+              {activeSection === "models" &&
+                "A good image starts with the right model."}
+              {activeSection === "generation" && "A space for your next idea."}
+              {activeSection === "settings" &&
+                "Your workspace and what powers it."}
+            </p>
+          </div>
+          <span className="workspace-label">Local image studio</span>
         </header>
 
         {requestError && (
@@ -169,188 +312,101 @@ export default function App() {
           </section>
         )}
 
-        {coreStatus?.worker.state === "unavailable" && (
-          <section className="status-banner" role="status">
-            <span className="status-dot" aria-hidden="true" />
-            <div>
-              <strong>Generation is unavailable</strong>
-              <p>{coreStatus.worker.message}</p>
-              <p>{coreStatus.worker.recovery}</p>
+        <section
+          hidden={activeSection !== "models"}
+          aria-label="Model workspace"
+        >
+          {isLoading && (
+            <p className="loading-state" role="status">
+              Connecting to your workspace…
+            </p>
+          )}
+          {coreStatus && !requestError && (
+            <ModelSetup hardwareFit={hardwareFit} />
+          )}
+          {coreStatus && !requestError && (
+            <GenerationSetup worker={coreStatus.worker} />
+          )}
+        </section>
+
+        {activeSection === "generation" && (
+          <section className="create-workspace" aria-labelledby="create-title">
+            <div className="create-art" aria-hidden="true">
+              <div className="art-frame">
+                <SectionIcon section="generation" />
+              </div>
+              <span className="art-orbit" />
             </div>
+            <p className="eyebrow">Imagine what comes next</p>
+            <h2 id="create-title">Every image starts with an idea.</h2>
+            <p className="empty-copy">
+              Image creation isn't available in this version yet. In the
+              meantime, get to know the models and review the files they need.
+            </p>
+            <button
+              className="button-primary"
+              onClick={() => {
+                setActiveSection("models");
+                mainRef.current?.focus();
+              }}
+              type="button"
+            >
+              Explore models <span aria-hidden="true">→</span>
+            </button>
+            {coreStatus && !requestError && (
+              <GenerationSetup worker={coreStatus.worker} />
+            )}
           </section>
         )}
 
-        <section aria-labelledby="section-title" className="content-panel">
-          <p className="eyebrow">{activeLabel}</p>
-          <h2 id="section-title">{activeLabel}</h2>
-          <p className="welcome-copy">
-            {activeSection === "generation" &&
-              "Image generation will be available when the inference worker is ready."}
-            {activeSection === "settings" &&
-              "Application settings will be available in a later milestone."}
-          </p>
-          <div className="connection-details">
-            <span>
-              Core:{" "}
-              {isLoading
-                ? "connecting"
-                : requestError
-                  ? "unavailable"
-                  : (coreStatus?.core.state ?? "unknown")}
-            </span>
-            {coreCapabilities && (
-              <span>
-                Core capabilities: {coreCapabilities.capabilities.join(", ")}
-              </span>
+        {activeSection === "settings" && (
+          <section
+            className="settings-workspace"
+            aria-labelledby="workspace-title"
+          >
+            <div className="settings-card">
+              <p className="eyebrow">Appearance</p>
+              <h2 id="workspace-title">At home on your desktop.</h2>
+              <p>
+                DM Studio follows your system's light or dark appearance. Model
+                files stay on your device; downloading them requires your
+                confirmation.
+              </p>
+              <p className="muted-copy">
+                Additional workspace preferences are not available in this
+                version.
+              </p>
+            </div>
+            {hardwareFit && !requestError && (
+              <DeviceProfile hardware={hardwareFit.hardware} />
             )}
-          </div>
-          {activeSection === "models" && coreStatus && !requestError && (
-            <ModelSetup />
-          )}
-          {activeSection === "models" && hardwareFit && (
-            <section
-              aria-labelledby="hardware-fit-title"
-              className="hardware-fit"
-            >
-              <p className="eyebrow">Hardware fit</p>
-              <h3 id="hardware-fit-title">Device and memory estimate</h3>
-              <p>
-                Reference check: {hardwareFit.reference.recipeId} at{" "}
-                {hardwareFit.reference.width} × {hardwareFit.reference.height};
-                quantization{" "}
-                {hardwareFit.reference.quantization ?? "bound to checkpoint"}.
-              </p>
-              {hardwareFit.reference.workload && (
-                <details>
-                  <summary>Exact reference workload</summary>
-                  <p>
-                    Backend: {hardwareFit.reference.workload.backend}; steps:{" "}
-                    {hardwareFit.reference.workload.steps}; batch: 1.
-                  </p>
-                  <p>Prompt: {hardwareFit.reference.workload.prompt}</p>
-                  <p>
-                    Checkpoint SHA-256:{" "}
-                    <code>{hardwareFit.reference.workload.modelSha256}</code>
-                  </p>
-                  <p>
-                    Native bridge SHA-256:{" "}
-                    <code>{hardwareFit.reference.workload.bridgeSha256}</code>
-                  </p>
-                  <p>
-                    Execution policy:{" "}
-                    <code>
-                      {hardwareFit.reference.workload.executionPolicy}
-                    </code>
-                  </p>
-                </details>
-              )}
-              <p>
-                <strong>Fit:</strong> {fitStatusLabel(hardwareFit.fit.status)}
-              </p>
-              {hardwareFit.fit.peakMemory && (
-                <p>
-                  {hardwareFit.fit.peakMemory.sharedBudgetBytes !== null ? (
-                    <>
-                      Conservative shared-memory budget:{" "}
-                      {formatMemory(
-                        hardwareFit.fit.peakMemory.sharedBudgetBytes,
-                      )}{" "}
-                      (includes headroom; not measured GPU allocation).
-                    </>
-                  ) : (
-                    <>
-                      Measured peak: GPU{" "}
-                      {formatMemory(hardwareFit.fit.peakMemory.gpuBytes)},
-                      system{" "}
-                      {formatMemory(hardwareFit.fit.peakMemory.systemBytes)}
-                    </>
-                  )}
-                </p>
-              )}
-              {hardwareFit.fit.evidence.length > 0 && (
-                <div>
-                  <p>Evidence</p>
-                  <ul>
-                    {hardwareFit.fit.evidence.map((item) => (
-                      <li key={item}>{item}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              {hardwareFit.fit.limitations.map((limitation) => (
-                <p key={limitation}>{limitation}</p>
-              ))}
-              <dl className="hardware-details">
-                <div>
-                  <dt>GPU</dt>
-                  <dd>
-                    {hardwareFit.hardware.snapshot.gpu?.vendor ?? "Unknown"}
-                    {hardwareFit.hardware.snapshot.gpu?.model
-                      ? ` — ${hardwareFit.hardware.snapshot.gpu.model}`
-                      : ""}
-                  </dd>
-                </div>
-                <div>
-                  <dt>GPU memory type</dt>
-                  <dd>
-                    {hardwareFit.hardware.snapshot.gpu?.kind === "unified"
-                      ? "Unified memory (shared with system)"
-                      : hardwareFit.hardware.snapshot.gpu?.kind ===
-                          "discrete_vram"
-                        ? "Discrete VRAM"
-                        : "Unknown"}
-                  </dd>
-                </div>
-                <div>
-                  <dt>GPU working-set limit</dt>
-                  <dd>
-                    {formatMemory(
-                      hardwareFit.hardware.snapshot.gpu?.workingSetLimitBytes ??
-                        null,
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Available GPU memory</dt>
-                  <dd>
-                    {formatMemory(
-                      hardwareFit.hardware.snapshot.gpu?.availableBytes ?? null,
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt>System memory in use (OS and other apps)</dt>
-                  <dd>
-                    {formatMemory(
-                      hardwareFit.hardware.snapshot.systemUsedBytes,
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt>System memory available</dt>
-                  <dd>
-                    {formatMemory(
-                      hardwareFit.hardware.snapshot.systemAvailableBytes,
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt>System memory total</dt>
-                  <dd>
-                    {formatMemory(
-                      hardwareFit.hardware.snapshot.systemTotalBytes,
-                    )}
-                  </dd>
-                </div>
-              </dl>
-              {hardwareFit.hardware.warnings.map((warning) => (
-                <p className="hardware-warning" key={warning}>
-                  {warning}
-                </p>
-              ))}
-            </section>
-          )}
-        </section>
+            {coreStatus && !requestError && (
+              <GenerationSetup worker={coreStatus.worker} />
+            )}
+            <details className="diagnostics">
+              <summary>Advanced diagnostics</summary>
+              <div className="connection-details">
+                <span>
+                  Core:{" "}
+                  {isLoading
+                    ? "connecting"
+                    : requestError
+                      ? "unavailable"
+                      : (coreStatus?.core.state ?? "unknown")}
+                </span>
+                {coreStatus && !requestError && (
+                  <span>Generation runtime: {coreStatus.worker.state}</span>
+                )}
+                {coreCapabilities && !requestError && (
+                  <span>
+                    Core capabilities:{" "}
+                    {coreCapabilities.capabilities.join(", ")}
+                  </span>
+                )}
+              </div>
+            </details>
+          </section>
+        )}
       </main>
     </div>
   );

@@ -72,6 +72,7 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0011](0011-local-data-storage.md) | Local registry, settings, and credential storage | Accepted |
 | [0012](0012-download-and-component-store.md) | Verified downloads and content-addressed component store | Accepted |
 | [0013](0013-recipe-component-requirements.md) | Recipe component requirements and dependency planning | Accepted |
+| [0014](0014-creative-first-desktop-experience.md) | Creative-first desktop experience | Accepted |
 
 *Add new rows as ADRs accumulate.*
 

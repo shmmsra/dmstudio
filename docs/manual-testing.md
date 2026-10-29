@@ -33,19 +33,19 @@ repository's git-ignored `tmp/` directory for later inspection. Do not commit th
 ### <feature name>
 
 **Test command(s)**:
-  <exact shell command(s) to run>
+<exact shell command(s) to run>
 
 **Setup** (if any):
-  <env vars, flags, or preconditions>
+<env vars, flags, or preconditions>
 
 **What to observe**:
-  <exact log lines, UI state, CLI output, or JSON fields to inspect>
+<exact log lines, UI state, CLI output, or JSON fields to inspect>
 
 **Pass criteria**:
-  <concrete, observable — not "it should work" but "CLI prints X", "UI shows Y", "log contains Z">
+<concrete, observable — not "it should work" but "CLI prints X", "UI shows Y", "log contains Z">
 
 **Fail indicators**:
-  <symptoms that mean the feature is broken or another feature has regressed>
+<symptoms that mean the feature is broken or another feature has regressed>
 ```
 
 ---
@@ -53,6 +53,7 @@ repository's git-ignored `tmp/` directory for later inspection. Do not commit th
 ## Product foundation smoke test
 
 **Test command(s)**:
+
 ```bash
 npm run tauri dev
 ```
@@ -60,19 +61,110 @@ npm run tauri dev
 **Setup**: Follow [dev setup](dev-setup.md); install the native Tauri
 prerequisites for the current OS and run `npm ci` from the repository root.
 
-**What to observe**: A native desktop window opens with the title “DM Studio” and
-shows the centered “Local image generation” welcome panel. Confirm the window
-can be resized and closed normally.
+**What to observe**: A native desktop window opens with the title “DM Studio”
+and the Models workspace. The navigation shows Models, Create, and Settings.
+Confirm the window can be resized and closed normally.
 
 **Pass criteria**: The app starts without a build/runtime error, displays the
-expected title and welcome copy, and closes cleanly.
+expected title and Models workspace, and closes cleanly.
 
 **Fail indicators**: The app does not launch, the window is blank, the title or
-welcome content is missing, or the process crashes on close.
+Models content is missing, or the process crashes on close.
+
+## DMS-036 desktop design foundation
+
+**Test command(s)** (from the repository root):
+
+```bash
+npm run tauri dev
+```
+
+**Setup**: Use the native macOS baseline and the existing app data. Do not clear
+the registry or delete downloaded files. The previously verified SD 1.5 file
+can exercise cached review without another download. For keyboard testing,
+enable macOS Keyboard navigation if necessary. No credentials, new component
+library, or additional dependency is required.
+
+**What to observe**:
+
+1. Models opens with a single page heading, labeled navigation, and a compact
+   model list. Each model row shows its identity, experimental status, and
+   license hint, with an explicit **View <model>** action. No transfer starts
+   on launch. Raw capability names and device diagnostics are absent from the
+   Models view.
+2. Open the model. The detail view has a clear **Back to models** action,
+   model identity, license terms, and the fit status/details only when the
+   workload recipe matches that model. The reference label includes its
+   resolution and does not imply installed files or generation readiness.
+   Expand **Reference fit details** and **Exact reference workload** when
+   available; evidence and limitations are associated with this model detail.
+3. Choose **Review files**. The source, file size, and required components are
+   readable. The existing verified checkpoint should report **Stored locally**
+   with no download offered. If a file is missing, **Download** remains
+   disabled until the review/license checkbox is selected; do not download
+   again just for this visual check. **Hide required files** collapses only
+   that plan; **Show required files** restores it, while **Review again**
+   refreshes the plan independently.
+4. Use **Back to models**, reopen the model, and navigate to Settings and back.
+   The reviewed plan, confirmation state, errors, and any in-flight transfer
+   state remain available. During an active transfer, verify the distinct
+   download, verification, and saving feedback remains intact.
+5. Settings contains a **Device profile**, with GPU and system-memory facts.
+   Expand **Hardware details** for the GPU memory type/limits, available system
+   memory, and warnings. It does not duplicate model-specific fit status or
+   evidence. Unknown fit must not disable model-file review/download.
+6. **Generation setup details** displays **Not configured** or **Configured**
+   accurately. Expand it for the existing runtime guidance. There is no fake
+   installer; file downloads remain independent of runtime configuration.
+7. Create has an intentional empty state that explicitly says image creation
+   is not available in this version. **Explore models** returns to Models.
+   Settings describes the system-following appearance and contains a closed
+   **Advanced diagnostics** disclosure; expand it to see `Core: available`,
+   generation runtime status, and raw capabilities.
+8. Switch the OS between Light and Dark appearance while the app is open.
+   Resize from a wide window to a narrow window: model details and technical
+   disclosures use the available width without a narrow side panel; navigation
+   becomes an icon-and-label rail. At 480 CSS pixels
+   or below, navigation becomes a top row. Keep labels, long sources, and
+   controls readable without horizontal scrolling. Native minimum-window
+   constraints may prevent reaching every browser-tested width.
+9. Use Tab/Shift+Tab: **Skip to content** is the first focusable control; Enter
+   moves into main content. Navigation, review, disclosures, and confirmation
+   controls have a visible focus ring. Enter/Space activate buttons and
+   disclosures; Space toggles a focused checkbox. Increase text/zoom where
+   supported and check that content remains reachable. Close/relaunch and
+   confirm verified files still report stored after review.
+
+**Pass criteria**: Every applicable observation above holds, the owner accepts
+the actual native visual direction, cached-file state survives relaunch, and
+model review/confirmation behaves as before. No generation readiness is
+inferred from a completed download or a configured worker. For a transfer
+actually needed by the owner, also use the existing DMS-012 download runbook:
+verify transfer, verification, saving, retry, and navigation away/back without
+resetting the job.
+
+**Fail indicators**: A download starts without consent, list/detail navigation
+has no clear return path, collapsing file review refreshes or loses the plan,
+navigation loses an in-flight job, a cached file is downloaded again, a fit
+estimate is shown against an unrelated model, a configured runtime is
+presented as an implemented Create screen, fit uncertainty blocks file
+download, keyboard focus/labels disappear, theme contrast is unreadable, or
+text/controls are clipped.
+
+**Verification state**: The owner confirmed the latest native review of the
+list/detail flow and model-specific fit placement passed; overall visual
+acceptance and review of remaining states are pending. The latest macOS
+`make check` passed with 99 Rust tests and 21 UI tests, and the native app built
+and launched. Browser evidence in
+`tmp/dms036-ui/` uses simulated IPC; it covers
+layout/theme checks, keyboard skip/disclosure behavior, and the download state
+sequence, not native integration or persistence. Existing native download
+evidence from DMS-012 does not constitute acceptance of this redesign.
 
 ## DMS-025 local data and credential storage
 
 **Test command(s)**:
+
 ```bash
 cargo test -p dmstudio-data --lib
 cargo test -p dmstudio-data --lib -- --ignored
@@ -110,6 +202,7 @@ passed in the agent's full project gate.
 ## DMS-011 verified downloads and component storage
 
 **Test command(s)**:
+
 ```bash
 cargo test -p dmstudio-data --lib
 cargo clippy -p dmstudio-data --all-targets -- -D warnings
@@ -143,6 +236,7 @@ passing output for all 13 regular tests and the data-crate Clippy command.
 ## DMS-012 recipe dependency planning
 
 **Test command(s)**:
+
 ```bash
 cargo test -p dmstudio-resolver --test recipe --test dependencies --locked
 cargo test -p dmstudio-data --lib --locked
@@ -162,8 +256,9 @@ reuse, partial plans, architecture mismatch, ambiguity, and uncertain
 compatibility. Data tests cover immutable recipe revisions, component
 associations, checksum validation, and explicit gated/unavailable source errors.
 Desktop-core tests reject unconfirmed or stale plans. In the native app, the
-Models panel shows “Review model dependencies” and explains that import and
-detection are part of DMS-013.
+Models panel shows “Available models” and explains that required files are
+reviewed before download. Bundled-source review is covered separately below;
+local import/discovery remain DMS-013, without ticket IDs in product copy.
 
 **Pass criteria**: All listed commands pass; the panel does not initiate a
 download on startup or navigation; and the desktop opens and closes normally.
@@ -187,9 +282,10 @@ because no candidate recipe declares an established source.
 Run `npm run tauri dev` and open **Models**.
 
 **Steps and pass criteria**:
+
 1. The Stable Diffusion 1.5 card shows an `experimental` status badge and the
    `creativeml-openrail-m` license. Nothing downloads on open.
-2. **Review dependencies** says some components need to be downloaded and lists one Full checkpoint
+2. **Review files** says some components need to be downloaded and lists one Full checkpoint
    component marked Needs download, 3.97 GiB, and the pinned Hugging Face
    source. **Download** stays disabled until the confirmation box is ticked.
 3. Confirm and download; the progress bar and “X of 3.97 GiB” advance.
@@ -210,6 +306,7 @@ completed component is offered for download again.
 ### DMS-012 verification regression and final native confirmation
 
 **Test command(s)**:
+
 ```bash
 make check
 # Optional full-size native regression, no network download; preserves input:
@@ -255,6 +352,7 @@ download verifies to the stored state and is remembered across app launches.
 ## DMS-008 desktop shell and core IPC
 
 **Test command(s)**:
+
 ```bash
 # Start the frontend without the Tauri core to exercise the unavailable-core UI.
 npm run dev --workspace @dmstudio/desktop
@@ -271,14 +369,16 @@ worker binary or model weights are required.
 offers actionable guidance and a retry button without blocking navigation.
 After launching the native app, the core status is available, the worker is
 explicitly reported as unavailable with generation guidance, and the Models,
-Generate, and Settings sections can each be selected. Core capability names
-`core.health` and `core.capabilities` appear in the connection details. Close
+Create, and Settings sections can each be selected. Open Settings →
+**Advanced diagnostics** to inspect core status and capability names
+`core.health` and `core.capabilities`; open **Generation setup details** for
+runtime recovery guidance. Close
 and relaunch the native app and confirm it returns to the available-core state.
 
 **Pass criteria**: Both commands start successfully; browser-only mode displays
 a recoverable core error, while native mode displays the versioned core
 response, accurate worker-unavailable state, and all three navigable
-placeholders. Restarting the app restores the core status without losing the
+destinations. Restarting the app restores the core status without losing the
 ability to navigate.
 
 **Fail indicators**: Blank or frozen UI, a retry action that leaves the app
@@ -288,6 +388,7 @@ incompatible contract response presented as a successful connection.
 ## DMS-024 worker protocol, supervisor, and native smoke test
 
 **Test command(s)** (from the repository root):
+
 ```bash
 cmake -S apps/inference-worker/native -B "$PWD/tmp/dms024-build-mac" \
   -DSDCPP_SOURCE_DIR="$PWD/tmp/dms021-sdcpp" -DSD_METAL=ON \
@@ -345,6 +446,7 @@ publishing, first-run download, and verification are deferred to DMS-030.
 ## DMS-009 SafeTensors and GGUF detection
 
 **Test command(s)** (from the repository root):
+
 ```bash
 cargo test -p dmstudio-resolver --test detection --test parser_hardening --test held_out --locked -- --nocapture
 make check
@@ -384,6 +486,7 @@ coverage-guided fuzzing and do not provide sanitizer coverage. Earlier recorded
 ## DMS-010 hardware fit and offload
 
 **Test command(s)** (from the repository root, on native macOS):
+
 ```bash
 set -o pipefail
 mkdir -p tmp/dms010-memory-profile
@@ -395,6 +498,7 @@ DMS_SD_BRIDGE="$PWD/tmp/dms024-build-mac/bin/libdmstudio-sdcpp-bridge.dylib" \
 DMS_SD_BRIDGE="$PWD/tmp/dms024-build-mac/bin/libdmstudio-sdcpp-bridge.dylib" \
   npm run tauri dev
 ```
+
 **Setup**: Follow [dev setup](dev-setup.md), build the pinned native bridge as
 in the DMS-024 section above, and provide the licensed SD 1.5 model used for
 the DMS-021 smoke test. The harness runs five sequential 512x512/20-step
@@ -457,6 +561,7 @@ pending; the later sections record the follow-up results and current blockers.
 ### DMS-010 cold-worker and resident repeatability
 
 **Test command(s)** (native macOS, from the repository root):
+
 ```bash
 set -o pipefail
 DMS_SD_BRIDGE="$PWD/tmp/dms024-build-mac/bin/libdmstudio-sdcpp-bridge.dylib" \
@@ -507,6 +612,7 @@ pending at this checkpoint; the separate Windows sections record later work.
 ### DMS-010 frozen exact-workload evaluation and desktop check
 
 **Test command(s)** (native macOS, repository root):
+
 ```bash
 set -o pipefail
 DMS_SD_BRIDGE="$PWD/tmp/dms024-build-mac/bin/libdmstudio-sdcpp-bridge.dylib" \
@@ -519,6 +625,7 @@ DMS_SD_BRIDGE="$PWD/tmp/dms024-build-mac/bin/libdmstudio-sdcpp-bridge.dylib" \
 ```
 
 After inspecting and closing that app, check an unavailable native bridge:
+
 ```bash
 DMS_SD_BRIDGE="$PWD/tmp/dms010-absent.dylib" npm run tauri dev
 ```
@@ -541,9 +648,9 @@ unrated planned jobs fail the evaluation; they are not silently included as
 successful rated jobs. Raw provenance may contain identifying device details
 and must not be committed or shared.
 
-On the matching native build/host, Models shows the reference recipe and
-resolution, **Fit: Fits** when current capacity is sufficient, and
-**Conservative shared-memory budget: 7.0 GiB**, explicitly not measured GPU
+On the matching native build/host, Models shows a **Fits** reference badge when
+current capacity is sufficient. Expand **Reference fit details** for the recipe,
+resolution, and **Conservative shared-memory budget: 7.0 GiB**, explicitly not measured GPU
 allocation. Expand **Exact reference workload** to inspect checkpoint/bridge
 digests, Metal, 20 steps, batch one, execution policy, and the exact prompt.
 The panel explicitly says no local model is selected/verified here; this is
@@ -551,7 +658,7 @@ not generation readiness or a family-wide fit guarantee. The hardware fields
 remain unified/shared, not VRAM, and show current system availability and
 Metal's working-set limit.
 
-With the missing bridge, **Fit: Unknown** and an explicit verification reason
+With the missing bridge, the **Unknown** badge and an explicit verification reason
 must appear; the shared budget must not be displayed as a validated fit.
 Other hardware, capacities, checkpoint/build identities, or settings abstain.
 Low available memory also produces `Unknown` because no offload fallback is
@@ -601,6 +708,7 @@ validation passed as recorded below; Windows owner review remains pending.
 ### DMS-010 native Windows handoff
 
 **Test command(s)** (PowerShell, repository root):
+
 ```powershell
 make check
 & $env:ComSpec /d /c 'call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" >nul && cmake --build tmp\dms024-build-windows-cuda --target dmstudio-sdcpp-bridge --parallel 4'
@@ -614,6 +722,7 @@ npm run tauri build -- --debug --no-bundle
 ```
 
 After inspecting and closing that app, check an absent bridge:
+
 ```powershell
 $env:DMS_SD_BRIDGE = Join-Path (Get-Location) 'tmp\dms010-absent.dll'
 if (Test-Path $env:DMS_SD_BRIDGE) { throw "Negative-control bridge must not exist" }
@@ -627,13 +736,14 @@ for another installed edition. Keep all logs/images under ignored `tmp\`.
 Do not run the macOS-only measurement or 60-job evaluation on Windows and do
 not force an OOM.
 
-**What to observe**: Models identifies NVIDIA RTX A1000 Laptop GPU and
+**What to observe**: Models identifies NVIDIA RTX A1000 Laptop GPU; expand
+**Reference fit details** to inspect
 **Discrete VRAM**, available GPU memory separately from system-used/available/
 total RAM, and an unavailable Metal working-set limit. Fit is **Unknown** with
 no measured peak/shared budget: the exact reference is Metal, not a validated
 CUDA profile. With the bridge absent, also expect an explicit bridge
 verification error and generation-unavailable recovery guidance. Navigate
-Models/Generate/Settings and confirm the content changes.
+Models/Create/Settings and confirm the content changes.
 
 **Pass criteria**: All checks/builds and the enabled native smoke exit 0.
 The smoke validates progress and a complete nonuniform 512x512 PPM. Both native
@@ -666,6 +776,7 @@ CPU-offload and memory evidence; it does not rerun or replace the Mac studies.
 ### DMS-010 Windows CUDA memory study
 
 **Test command(s)** (PowerShell, repository root):
+
 ```powershell
 make check
 if ($LASTEXITCODE -ne 0) { throw "Product gate failed" }
@@ -714,6 +825,7 @@ already choose CPU parameters, so standard must not be described as a
 no-offload control.
 
 For review of the existing run without repeating generation:
+
 ```powershell
 $evidence = 'tmp\dms010-windows-study\1793210052-25604'
 Get-Content "$evidence\summary.json"
@@ -724,6 +836,7 @@ $jobs | Where-Object { $_.event -eq 'completed' } | Group-Object series,mode | S
 Select-String -Path "$evidence\calibration-standard-0.stderr.log" -Pattern 'auto-fit:|total params memory size'
 Select-String -Path "$evidence\calibration-cpu-offload-0.stderr.log" -Pattern 'total params memory size'
 ```
+
 Expect 36 job IDs with two records each, nine completed jobs per series/mode,
 and 36 images. Inspect representative images and traces as well as counts.
 
@@ -752,6 +865,7 @@ See the research record's matrix, detailed maxima, and activation prerequisites.
 
 **Test command(s)** (PowerShell, repository root; the existing pinned native
 source, build directory, bridge, and licensed checkpoint must be present):
+
 ```powershell
 # Keep MSVC environment setup and native build in the same cmd.exe process.
 & $env:ComSpec /c 'call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" >nul && cmake -S apps\inference-worker\native -B tmp\dms024-build-windows-cuda -DDMS_BUILD_CUDA_MEMORY_TRACE=ON && cmake --build tmp\dms024-build-windows-cuda --target dmstudio-cuda-memory-trace dmstudio-cuda-memory-self-check --parallel 2'
@@ -842,6 +956,7 @@ evaluation below did not meet its denominator.
 ### DMS-010 frozen Windows candidate evaluation
 
 **Test command(s)** (PowerShell, repository root):
+
 ```powershell
 if (Test-Path Env:\DMS_CUDA_MEMORY_TRACER) { Remove-Item Env:\DMS_CUDA_MEMORY_TRACER }
 $env:DMS_SD_BRIDGE = (Resolve-Path tmp\dms024-build-windows-cuda\bin\dmstudio-sdcpp-bridge.dll).Path
@@ -917,6 +1032,7 @@ evaluation is ignored in that ordinary gate and remains explicitly failed.
 ## Product check gate
 
 **Test command(s)**:
+
 ```bash
 make check
 ```
@@ -927,11 +1043,13 @@ make check
 **What to observe**: Full output of the check pipeline.
 
 **Pass criteria**:
+
 - Exit code 0
 - Rust and frontend format, lint, test, type-check, and build checks pass
 - The gate exits nonzero when any configured check fails yet
 
 **Fail indicators**:
+
 - Exit code non-zero
 - Whitespace errors in staged or unstaged changes
 - Pre-commit hook missing or not executable (`.git/hooks/pre-commit` should exist after `make setup-hooks`)
@@ -939,6 +1057,7 @@ make check
 ## DMS-034 repository layout and command forwarding
 
 **Test command(s)** (from the repository root):
+
 ```bash
 npm ci
 make check
@@ -986,6 +1105,7 @@ inference runtime was not rebuilt and image generation was not rerun.
 ## DMS-007 recipe schema and fixtures
 
 **Test command(s)**:
+
 ```bash
 cargo test -p dmstudio-resolver --test recipe --locked
 cargo clippy -p dmstudio-resolver --all-targets --locked -- -D warnings
@@ -1022,6 +1142,7 @@ On the current Mac, use the [already-built quick start](../spikes/native-worker/
 **Setup**: Use the pinned stable-diffusion.cpp commit, the same SD 1.5 checkpoint, prompt, dimensions, steps, and seed for both paths. Review the checkpoint's CreativeML OpenRAIL-M license and verify its SHA-256 as documented in the spike README. Record OS/build toolchain, CPU/GPU/backend, memory, and exact build settings.
 
 **What to observe**:
+
 - Both worker modes load the model and write an image; the CLI path writes PNG and the FFI path writes PPM.
 - `--exercise-crash` reports a killed worker while the parent remains alive and proceeds to the requested generation.
 - FFI logs include progress callbacks and model-load time; repeated FFI generations reuse one worker context.
@@ -1030,12 +1151,14 @@ On the current Mac, use the [already-built quick start](../spikes/native-worker/
 - Record wall time and peak memory for the cold load and each generation where measurable.
 
 **Pass criteria**:
+
 - On macOS Apple Silicon with Metal, both paths generate a 512×512 image from the selected candidate model, the parent survives the crash probe, and the evidence is recorded.
 - Open the generated images and confirm they contain visible, nonblank image content. Correct dimensions, a valid file format, and exit code 0 alone are not a pass. Older builds produced white output; rebuild both Rust workers and the native bridge before retesting the fix.
 - Windows and Linux each build and run the same spike with CPU or Vulkan; a compile-only result does not count as a run.
 - Failure, cancellation, and any platform-specific limitations are reported explicitly. Do not claim broader model or hardware support from this spike.
 
 **Fail indicators**:
+
 - The parent exits when a worker is killed or reports a failed worker as successful.
 - Either integration path cannot produce a nonblank image on a required test target, cancellation cannot be observed, or build/link/runtime errors prevent a valid comparison.
 - The tested model/hash, hardware/backend, or output measurements are missing or differ between comparisons without explanation.
@@ -1158,4 +1281,4 @@ backend, or inference language.
 
 ---
 
-*Add new sections below this line as features land. Group by feature area (e.g. CLI, API, UI, integrations).*
+_Add new sections below this line as features land. Group by feature area (e.g. CLI, API, UI, integrations)._

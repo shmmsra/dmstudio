@@ -17,22 +17,22 @@
 
 ## Status legend
 
-| Status | Meaning |
-|--------|---------|
-| `OPEN` | Ready to work on, not yet started |
+| Status        | Meaning                                      |
+| ------------- | -------------------------------------------- |
+| `OPEN`        | Ready to work on, not yet started            |
 | `IN PROGRESS` | Actively being worked on — note session date |
-| `BLOCKED` | Cannot proceed — reason and blocker recorded |
-| `DONE` | Complete and committed — note commit hash |
-| `REJECTED` | Will not implement — reason recorded |
+| `BLOCKED`     | Cannot proceed — reason and blocker recorded |
+| `DONE`        | Complete and committed — note commit hash    |
+| `REJECTED`    | Will not implement — reason recorded         |
 
 ## Priority legend
 
-| Priority | Meaning |
-|----------|---------|
-| **P0** | Blocking — nothing else should be worked on until resolved |
-| **P1** | High — next logical thing to do in the current phase |
-| **P2** | Medium — important but not urgent; can wait one session |
-| **P3** | Low — nice to have; do it when there's slack |
+| Priority | Meaning                                                    |
+| -------- | ---------------------------------------------------------- |
+| **P0**   | Blocking — nothing else should be worked on until resolved |
+| **P1**   | High — next logical thing to do in the current phase       |
+| **P2**   | Medium — important but not urgent; can wait one session    |
+| **P3**   | Low — nice to have; do it when there's slack               |
 
 ---
 
@@ -51,9 +51,11 @@ Tickets use the prefix `DMS-NNN`, numbered sequentially (e.g. `DMS-001`, `DMS-00
 ### Phase 1 — Decisions and feasibility
 
 #### DMS-023 · P2 · OPEN · Project governance
+
 **Confirm the project name, licence, support policy, and security reporting**
 
 **Acceptance criteria**:
+
 - [ ] Check "dmstudio" availability (domain, GitHub org, package names, basic trademark search) and record the decision (vision §12, Q9).
 - [ ] Confirm the project licence; `LICENSE` is currently MIT from the bootstrap, and any change requires an ADR (vision §12, Q8).
 - [ ] Name a primary maintainer and backup for each release-critical area (release engineering, runtime upgrades, recipe review, security, each supported OS/GPU combination), or state plainly that support is best-effort (vision §5.6).
@@ -62,9 +64,11 @@ Tickets use the prefix `DMS-NNN`, numbered sequentially (e.g. `DMS-001`, `DMS-00
 **Dependencies**: DMS-001 and DMS-003. Must be complete before DMS-030 packaging and the DMS-015 release.
 
 #### DMS-021 · P1 · DONE · Feasibility spike (f2b1a85; retained evidence)
+
 **Validate a native stable-diffusion.cpp worker spike**
 
 **Acceptance criteria**:
+
 - [x] On macOS Apple Silicon (Metal), run stable-diffusion.cpp in a separate worker process driven by a minimal parent process, and generate one image for one candidate architecture. (Original blank-output claim withdrawn; disabling batched CFG fixes the pinned runtime's Metal defect. Both worker paths now produce pixel-checked, visually inspected nonblank SD 1.5 output on the DMS-003 baseline; owner accepted corrected results.)
 - [x] Build and run the spike on Windows (a CPU or Vulkan backend is enough) to surface platform-specific assumptions early. (Windows CPU and RTX A1000 CUDA CLI/FFI generation, crash probes, and cancellation passed native-device verification; the owner confirmed Windows verification. CUDA memory/placement evidence is in the research report.)
 - [ ] **DEFERRED by owner (2026-10-27)**: Build and run the spike on Linux with CPU or Vulkan. Not an active DMS-021 closure blocker; resume when a native Linux test device/owner is available. No Linux support claim follows, and agents must not launch containers, VMs, or remote environments for verification.
@@ -118,9 +122,11 @@ evaluation on further upstream repairs. Closure recorded in `f2b1a85`; this
 completed-ticket detail is retained as the DMS-005 evidence handoff.
 
 #### DMS-005 · P1 · DONE (2026-10-27) · Engineering foundation
+
 **Select the implementation stack, desktop shell, and worker integration**
 
 **Acceptance criteria**:
+
 - [x] Compare viable languages, desktop shells, and UI/core integration approaches against the approved product boundary and platform matrix; evaluate Tauri alongside reasonable alternatives without presuming it is selected.
 - [x] Select options that build for macOS, Windows, and Linux; isolate platform-specific components behind interfaces (NFR-8, ADR-002). Linux runtime support remains unclaimed pending native-device validation.
 - [x] Decide the Rust core, Tauri v2 shell, worker protocol, stable-diffusion.cpp C API integration, and MLX status using DMS-002 and DMS-021 evidence.
@@ -155,9 +161,11 @@ is necessary or adopting it on performance grounds.
 ### Phase 2 — Resolver, hardware, and UI foundation
 
 #### DMS-024 · P1 · DONE (2026-10-28) · Worker runtime
+
 **Implement the worker supervisor and protocol**
 
 **Acceptance criteria**:
+
 - [x] Implement the worker protocol selected in DMS-005 (versioned, framed messages) with contract tests.
 - [x] Spawn the worker build matching the selected backend behind a platform-neutral supervisor; refuse unsupported backends with an actionable error. Native Metal build/smoke passed on macOS; native CUDA build/smoke passed on the Windows RTX A1000 baseline.
 - [x] Keep a model resident between jobs, unload it after a configurable idle TTL, and serialize jobs per worker.
@@ -188,9 +196,11 @@ general model support or a performance benchmark.
 **Dependencies**: DMS-005, DMS-021, and DMS-022.
 
 #### DMS-009 · P1 · DONE (2026-10-28; a5ab8dd) · Model detection
+
 **Implement content-based detection with safe abstention**
 
 **Acceptance criteria**:
+
 - [x] Read SafeTensors headers and GGUF metadata without loading model weights.
 - [x] Treat model files as untrusted input: bound header sizes and allocations, reject malformed input safely, and exercise both parsers with stable-Rust deterministic randomized/mutation, truncation, and resource-limit tests. Owner approved this replacement for nightly-only fuzzing on 2026-10-28; no sanitizer/coverage-guidance equivalence is claimed.
 - [x] Never deserialize checkpoint suffixes (`.ckpt`, `.pt`, `.bin`); reject them before parsing.
@@ -222,6 +232,7 @@ See the [resolver baseline](research/dms-006-resolver-baseline.md).
 **Dependencies**: DMS-007.
 
 #### DMS-035 · P2 · OPEN · Windows CUDA hardware fit
+
 **Activate measured fit guidance for the Windows RTX A1000/4 GB target**
 
 Split from DMS-010 on 2026-10-29 by owner decision. DMS-010 closed on the
@@ -239,6 +250,7 @@ budget. Evidence: `tmp/dms010-windows-rated/1793247929-36784/`;
 details in the [DMS-010 research record](research/dms-010-hardware-fit.md).
 
 **Acceptance criteria**:
+
 - [ ] Design, review, and implement admission that distinguishes a cold full-workload start from continuing in a verified same-workload resident worker, shared by the real generation path and evaluator. Do not add back historical peaks or unverified memory; abstain when attribution is uncertain.
 - [ ] Test restart/PID changes, model/bridge/settings changes, missing telemetry, and competing memory use.
 - [ ] Freeze the revised policy/candidate and pass a fresh 60-job evaluation (12 cold, 48 resident) with new seeds; do not reuse the failed 0/12 result or earlier `Unknown` jobs.
@@ -247,7 +259,8 @@ details in the [DMS-010 research record](research/dms-010-hardware-fit.md).
 
 **Dependencies**: DMS-010 (closed) and DMS-024.
 
-#### DMS-036 · P1 · OPEN · UI/UX audit and design foundation
+#### DMS-036 · P1 · IN PROGRESS (2026-10-29) · UI/UX audit and design foundation
+
 **Establish a polished, approachable desktop experience before adding more feature screens**
 
 Owner-requested on 2026-10-29. The current UI feels developer-oriented and
@@ -255,13 +268,14 @@ does not meet the intended product experience. Pick this ticket next, before
 DMS-013, DMS-026, and DMS-027 build more UI on the existing shell.
 
 **Acceptance criteria**:
+
 - [ ] Audit the current native app's navigation, visual hierarchy, terminology, model setup/download flow, and empty/loading/progress/error states; record concrete usability findings with screenshots and prioritized recommendations.
-- [ ] Compare LM Studio, Zig-AI, StabilityMatrix, Draw Things, DiffusionBee, and ComfyUI front ends. Record the inspected products/versions or sources, useful patterns, and pitfalls relevant to DM Studio; distinguish observed behavior from unverified assumptions.
-- [ ] Brainstorm design directions with the owner, using the DMS-001 user and image-workflow boundary. Aim for an approachable creative desktop product, with advanced technical details available through progressive disclosure rather than dominating the default experience.
-- [ ] Propose information architecture and representative mockups for discovery/model management, generation, gallery, and settings, including a new user's path to a first image. Obtain explicit owner approval before selecting the direction or implementing the redesign; record the approved direction and rationale in an ADR.
-- [ ] Define a reusable design foundation covering typography, color/theme tokens and dark mode, spacing, layout, controls, iconography, and interaction/state patterns. Include keyboard navigation, visible focus, readable contrast, and window resizing; choose any component library only through the approved design/implementation plan.
-- [ ] Apply the approved foundation to the existing shell and implemented screens, preserving working model review, explicit download confirmation, progress/verification, persistence, hardware-fit uncertainty, and recoverable errors.
-- [ ] Provide screen/state guidance for DMS-013, DMS-026, and DMS-027 so those tickets use the same design foundation. Future screens remain design concepts here, not claims of implemented functionality.
+- [x] Compare LM Studio, Zig-AI, StabilityMatrix, Draw Things, DiffusionBee, and ComfyUI front ends. The audit distinguishes owner-supplied screenshots from first-party documentation/marketing sources and notes unavailable release versions.
+- [x] Brainstorm design directions with the owner, using the DMS-001 user and image-workflow boundary. Owner selected a hybrid creative-first direction with progressive disclosure; the qualitative goals are simple, elegant, intuitive, and classy.
+- [x] Propose information architecture and representative wireframes for discovery/model management, generation, gallery, and settings, including a new user's path to a first image. Owner selected the hybrid creative-first direction on 2026-10-29; see [ADR-014](decisions/0014-creative-first-desktop-experience.md) and the [DMS-036 proposal](research/dms-036-ui-audit.md). Follow-up UI passes add explicit model list/detail navigation and keep recipe-matched fit evidence with its model; owner passed native review of this flow, while remaining states and final visual acceptance are pending.
+- [x] Define a reusable design foundation covering typography, color/theme tokens and dark mode, spacing, layout, controls, iconography, and interaction/state patterns. The approved pass uses existing React/CSS, system themes, original icons, visible focus, and deliberate compact navigation. The audit records token/pattern guidance and bounded contrast/layout evidence.
+- [x] Apply the approved foundation to the existing shell and implemented screens, preserving working model review, explicit download confirmation, progress/verification, persistence, hardware-fit uncertainty, and recoverable errors. Implementation and regression coverage are in place; native owner acceptance is still required below.
+- [x] Provide screen/state guidance for DMS-013, DMS-026, and DMS-027 so those tickets use the same design foundation. Future screens remain design concepts here, not claims of implemented functionality.
 - [ ] Add appropriate UI regression coverage and update the native manual-testing runbook; obtain owner verification of the redesigned experience before closing.
 
 **Out of scope**: Implementing model ingestion, generation/queue, or gallery
@@ -275,6 +289,7 @@ feature UI work in DMS-013, DMS-026, and DMS-027.
 ### Phase 3 — Curated image workflow
 
 #### DMS-012 · P1 · DONE · Dependency resolution
+
 **Plan and fetch required model components from recipes**
 
 Resolver schema v2, deterministic planning, registry provenance, explicit
@@ -291,6 +306,7 @@ IPC. The owner confirmed the native flow completes and the verified checkpoint
 persists across launches.
 
 **Acceptance criteria**:
+
 - [x] Given a detected model and local store, produce a deterministic dependency plan with required/missing components, sources, sizes where known, and unresolved items.
 - [x] Reuse compatible local components and identify uncertain compatibility instead of silently treating it as verified.
 - [x] Require user confirmation before downloading the plan; report gated, unavailable, or unsupported sources explicitly.
@@ -300,9 +316,11 @@ persists across launches.
 **Dependencies**: DMS-009 and DMS-011.
 
 #### DMS-013 · P1 · OPEN · Model ingestion
+
 **Support local import and Hugging Face discovery**
 
 **Acceptance criteria**:
+
 - [ ] Import local files/folders without moving originals, with an optional copy or link into the store (FR-6); register detected models and unsupported/ambiguous files with their status.
 - [ ] Search and display Hugging Face results with source, file, license metadata, and detection/fit status where known; show licenses prominently and flag non-commercial terms.
 - [ ] Authenticate gated Hugging Face downloads using credentials stored via DMS-025.
@@ -313,9 +331,11 @@ persists across launches.
 **Dependencies**: DMS-009, DMS-012, DMS-025, and DMS-036. Use DMS-010 fit results when available; otherwise report fit as unknown rather than blocking ingestion.
 
 #### DMS-026 · P1 · OPEN · Generation UI
+
 **Build the text-to-image screen and job queue**
 
 **Acceptance criteria**:
+
 - [ ] Generate text-to-image with recipe defaults and resolution presets (FR-11).
 - [ ] Expose advanced overrides: seed, steps, CFG, sampler, negative prompt; LoRA only if DMS-001 put it in scope (FR-13).
 - [ ] Provide a job queue with live step progress, cancellation, and previews where the runtime supports them (FR-14).
@@ -325,9 +345,11 @@ persists across launches.
 **Dependencies**: DMS-008, DMS-012, DMS-024, and DMS-036.
 
 #### DMS-027 · P1 · OPEN · Gallery
+
 **Save outputs with reproducibility metadata and support re-runs**
 
 **Acceptance criteria**:
+
 - [ ] Embed generation metadata in outputs (PNG text chunks): prompt, parameters, seed, model/component hashes, recipe revision, and runtime version.
 - [ ] Browse outputs in a gallery and "re-run with these settings" (FR-15).
 - [ ] When a referenced model or recipe is missing or changed, explain the difference instead of silently substituting.
@@ -338,9 +360,11 @@ persists across launches.
 Use the approved DMS-036 design foundation and gallery screen/state guidance.
 
 #### DMS-028 · P1 · OPEN · Output parity
+
 **Validate recipes against fixed-seed reference outputs**
 
 **Acceptance criteria**:
+
 - [ ] Produce fixed-seed reference outputs (ComfyUI or upstream) for each initial stable recipe, with documented provenance.
 - [ ] Define and document the comparison method and perceptual-similarity threshold (NFR-4).
 - [ ] Automate the comparison where hardware is available; record hardware, runtime, and recipe versions.
@@ -349,9 +373,11 @@ Use the approved DMS-036 design foundation and gallery screen/state guidance.
 **Dependencies**: DMS-007 and DMS-024.
 
 #### DMS-029 · P1 · OPEN · Recipe trust
+
 **Implement the minimum recipe-index trust and rollback for the first release**
 
 **Acceptance criteria**:
+
 - [ ] Verify the signature and hashes of a versioned recipe index, and pin each app release to a known-good revision.
 - [ ] Keep the last verified local snapshot; reject updates that fail signature, schema, or compatibility checks with an explanation; support rollback.
 - [ ] Allow local recipe import only with an explicit untrusted-content warning.
@@ -361,9 +387,11 @@ Use the approved DMS-036 design foundation and gallery screen/state guidance.
 **Dependencies**: DMS-007. DMS-019 owns the broader public ecosystem process.
 
 #### DMS-030 · P1 · OPEN · Distribution
+
 **Package, sign, and update the desktop app**
 
 **Acceptance criteria**:
+
 - [ ] Produce signed installers/packages for each platform advertised as supported (NFR-5): Developer ID signing and notarization for macOS first; Windows and Linux signing when those platforms are advertised.
 - [ ] Meet the NFR-2 installer-size target or record the deviation; if DMS-005 chose first-run backend download, download and verify the GPU backend for the detected vendor.
 - [ ] Define the app update and runtime/backend upgrade path, including pinning and rollback.
@@ -372,9 +400,11 @@ Use the approved DMS-036 design foundation and gallery screen/state guidance.
 **Dependencies**: DMS-005, DMS-023, and DMS-024.
 
 #### DMS-014 · P1 · OPEN · First image workflow
+
 **Deliver the first end-to-end desktop image-generation path**
 
 **Acceptance criteria**:
+
 - [ ] A new user on the supported matrix can import or discover a supported image model, understand fit/dependencies, obtain required files, and generate an image entirely through the desktop app.
 - [ ] Fixed-seed reference validation (DMS-028) passes through the full app path for each initial stable recipe.
 - [ ] `docs/manual-testing.md` covers the full workflow, including failure and cancellation paths.
@@ -382,9 +412,11 @@ Use the approved DMS-036 design foundation and gallery screen/state guidance.
 **Dependencies**: DMS-010, DMS-013, DMS-027, and DMS-028.
 
 #### DMS-015 · P1 · OPEN · First release readiness
+
 **Harden and document the supported image release**
 
 **Acceptance criteria**:
+
 - [ ] Publish the exact tested OS/GPU/backend/recipe matrix, known limitations, support boundary (per DMS-023), and manual test results.
 - [ ] Verify offline generation after models are downloaded and no telemetry is sent by default.
 - [ ] Verify worker crash/OOM recovery and the documented fit/OOM gate on the release matrix.
@@ -398,9 +430,11 @@ Use the approved DMS-036 design foundation and gallery screen/state guidance.
 ### Phase 4 — Catalog expansion
 
 #### DMS-016 · P2 · OPEN · Catalog expansion
+
 **Add CivitAI with safe content and access handling**
 
 **Acceptance criteria**:
+
 - [ ] Integrate the public API with source-specific errors and explicit handling for gated/authenticated content; store API keys via DMS-025.
 - [ ] Enable the NSFW filter by default and provide clear user-visible controls consistent with the vision.
 - [ ] Measure detection and coverage separately for CivitAI results and supported file types.
@@ -411,9 +445,11 @@ Use the approved DMS-036 design foundation and gallery screen/state guidance.
 ### Phase 5 — Video
 
 #### DMS-017 · P2 · OPEN · Video generation
+
 **Add a measured, low-memory video workflow**
 
 **Acceptance criteria**:
+
 - [ ] Select and validate initial video recipes only after image-resolution and fit gates pass.
 - [ ] Constrain frames, FPS, and resolution to recipe-valid values and present validated offload settings.
 - [ ] Support long-job progress, cancellation, output metadata, and recovery from worker failure.
@@ -424,9 +460,11 @@ Use the approved DMS-036 design foundation and gallery screen/state guidance.
 ### Phase 6 — Local integrations
 
 #### DMS-018 · P2 · OPEN · Local API
+
 **Expose a secure local HTTP API and headless mode**
 
 **Acceptance criteria**:
+
 - [ ] Specify and test the OpenAI-compatible `POST /v1/images/generations` endpoint plus native model, job, and download endpoints (FR-23, FR-24).
 - [ ] Support headless mode (server only, no UI; FR-26).
 - [ ] Use secure defaults: bind to loopback, validate the Host header against DNS rebinding, no permissive CORS, and require a token for any non-loopback binding; document the threat model.
@@ -436,9 +474,11 @@ Use the approved DMS-036 design foundation and gallery screen/state guidance.
 **Dependencies**: DMS-015.
 
 #### DMS-031 · P2 · OPEN · MCP
+
 **Add an MCP server for supported operations**
 
 **Acceptance criteria**:
+
 - [ ] Expose `generate_image`, `list_models`, and `job_status` (and `generate_video` once Phase 5 ships) with bounded, documented inputs (FR-25).
 - [ ] Return image content and file paths, with useful job and error responses.
 - [ ] Demonstrate "chat → image" from LM Studio via MCP.
@@ -446,9 +486,11 @@ Use the approved DMS-036 design foundation and gallery screen/state guidance.
 **Dependencies**: DMS-018.
 
 #### DMS-032 · P2 · OPEN · Prompt enhancement
+
 **Support optional prompt enhancement through an external LLM endpoint**
 
 **Acceptance criteria**:
+
 - [ ] Let the user configure any OpenAI-compatible endpoint (e.g., LM Studio at `localhost:1234/v1`); disabled by default.
 - [ ] Make clear when prompts are sent to a non-local endpoint.
 - [ ] Degrade gracefully when the endpoint is unavailable or slow.
@@ -457,9 +499,11 @@ Use the approved DMS-036 design foundation and gallery screen/state guidance.
 **Dependencies**: DMS-015. A bundled llama.cpp worker and VRAM-aware multi-worker scheduling (FR-21b, FR-22) need a separate follow-up ticket if justified.
 
 #### DMS-033 · P3 · OPEN · LM Studio interoperability
+
 **Opt-in import from the LM Studio model directory**
 
 **Acceptance criteria**:
+
 - [ ] Let the user opt in to scanning LM Studio's model directory, using only documented locations or a user-selected path.
 - [ ] Register supported files through the shared resolver path without moving them; report unsupported files as such.
 - [ ] Do not depend on undocumented LM Studio behavior.
@@ -469,9 +513,11 @@ Use the approved DMS-036 design foundation and gallery screen/state guidance.
 ### Phase 7 — Resolver ecosystem and expansion
 
 #### DMS-019 · P3 · OPEN · Resolver ecosystem
+
 **Publish and govern the independent resolver and recipe ecosystem**
 
 **Acceptance criteria**:
+
 - [ ] Publish the resolver library and language-neutral specification with compatibility and versioning guarantees.
 - [ ] Establish signed-index release, verification, pinning, rollback, review, deprecation, and vulnerability-reporting processes.
 - [ ] Provide contribution guidance and CI for schema, fixture, dependency, runtime-compatibility, and reference-generation validation.
@@ -481,9 +527,11 @@ Use the approved DMS-036 design foundation and gallery screen/state guidance.
 **Dependencies**: DMS-006, DMS-007, DMS-029, and DMS-015. The contract and resolver implementation are Phase 1/2 work; this ticket covers public release and ecosystem governance. **Epic**: split before starting.
 
 #### DMS-020 · P3 · OPEN · Editing and platform expansion
+
 **Evaluate post-launch modalities and additional hardware platforms**
 
 **Acceptance criteria**:
+
 - [ ] Use user evidence and maintainer/test-owner capacity to prioritize image-to-image, editing, LoRA, image-to-video, or additional OS/GPU combinations (e.g., Windows/Linux with NVIDIA, AMD, or Intel) not covered by the first release.
 - [ ] For each selected capability, define a tested model/runtime/hardware matrix and measurable exit criteria before implementation.
 - [ ] Do not advertise platform parity or general model compatibility without corresponding test evidence and an identified test owner.
@@ -494,31 +542,31 @@ Use the approved DMS-036 design foundation and gallery screen/state guidance.
 
 ---
 
-*Add new tickets to their phase section using the next sequential ID (next: DMS-036). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence.*
+_Add new tickets to their phase section using the next sequential ID (next: DMS-037). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
 
 ---
 
 ## Recently closed
 
-| Date | Ticket | Title | Commit |
-|------|--------|-------|--------|
-| 2026-10-29 | DMS-012 · DONE | Recipe schema v2 dependencies, deterministic/catalog planning, registry schema v4 provenance, bundled pinned SD 1.5 recipe, and a Models-panel review/confirm/download/verify flow. Full `make check` passed; the full-size checkpoint verified in 9.77 s; owner native download and persistence verification passed. | 8f4ca5a |
-| 2026-10-29 | DMS-011 · DONE | Added HTTP(S) downloads with progress, validator-bound resumption, SHA-256 verification, atomic content-addressed storage, deduplication, and component source/license/checksum provenance. Full `make check` passed; owner native macOS backend verification passed. | a9fdc49 |
+| Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
+| ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-10-29 | DMS-012 · DONE | Recipe schema v2 dependencies, deterministic/catalog planning, registry schema v4 provenance, bundled pinned SD 1.5 recipe, and a Models-panel review/confirm/download/verify flow. Full `make check` passed; the full-size checkpoint verified in 9.77 s; owner native download and persistence verification passed.                                                                 | 8f4ca5a |
+| 2026-10-29 | DMS-011 · DONE | Added HTTP(S) downloads with progress, validator-bound resumption, SHA-256 verification, atomic content-addressed storage, deduplication, and component source/license/checksum provenance. Full `make check` passed; owner native macOS backend verification passed.                                                                                                                 | a9fdc49 |
 | 2026-10-29 | DMS-025 · DONE | Defined the SQLite model/component/provenance/recipe/evidence registry, transactional schema migrations, per-OS data/cache paths, typed user settings, and OS-backed Hugging Face credentials. Automated migration/concurrency/missing/corrupt-database tests and the owner native macOS credential-store, desktop, and SQLite checks passed. CivitAI integration remains later work. | 222d150 |
-| 2026-10-29 | DMS-010 · DONE | Hardware snapshots, exact measured-profile fit classification, Models-panel reference check, and profile-gated offload. Scoped macOS baseline passed (7 GiB shared budget, 0/60 observed rated OOMs, owner desktop checks). Windows CUDA fit activation split to DMS-035; Windows stays Unknown. | c6ec40c |
-| 2026-10-28 | DMS-009 · DONE | Bounded SafeTensors/GGUF detection, recipe matching, stable parser hardening, and bounded artifact-corpus gates; owner Windows verification and native macOS revalidation passed. No catalog-wide accuracy claim. | a5ab8dd |
-| 2026-10-28 | DMS-024 · DONE | Implemented the isolated worker protocol/supervisor and native bridge; macOS Metal and Windows CUDA smoke tests and owner desktop verification passed. Signed artifact distribution remains DMS-030. | 4395bda |
-| 2026-10-27 | DMS-008 · DONE | Added versioned Tauri health/capability IPC, typed frontend validation, recoverable connection errors, and Models/Generate/Settings navigation. Automated tests, full `make check`, and owner native startup/navigation/disconnect-reconnect smoke test passed; worker supervision remains DMS-024. | 52e23e6 |
-| 2026-10-27 | DMS-007 · DONE | Defined strict YAML recipe schema v1 with resolver/runtime compatibility, immutable revisions, data-only allowlists, validation rules, and experimental fixtures for the initial architecture candidates; owner manual verification passed. Unknown support settings remain unspecified. | e1ae673 |
-| 2026-10-27 | DMS-034 · DONE | Grouped desktop source under `apps/desktop/`, retained prefixed resolver names, isolated `spikes/native-worker/`, and documented future placement rules in ADR-008. Root commands preserved; product gate, 11 spike tests, and owner desktop smoke passed. Native inference runtime was not rebuilt/rerun; other-platform verification is not claimed. | ccad399 |
-| 2026-10-27 | DMS-006 · DONE | Defined the standalone resolver contract and detection baseline; added a conservative SafeTensors prototype, provenance-noted fixtures, and documented source/range probes and limitations. | d5cdaaf |
-| 2026-10-27 | DMS-021 · DONE | Native worker feasibility and Rust MLX trial; owner-accepted outputs, Linux deferred, unverified performance target carried to DMS-005. | f2b1a85 |
-| 2026-10-26 | DMS-004 · DONE | Reconciled the resolver gate at ≥95% eligible supported-bundle resolution; defined held-out detection metrics and gates, unknown/ambiguous abstention, and hardware-specific OOM limits. | 2704c35 |
-| 2026-10-26 | DMS-003 · DONE | Confirm initial platform and hardware test matrix: macOS M3 Max/48 GB as the release-blocking baseline; Windows RTX A1000/4 GB as a non-blocking target; Intel Macs and Linux excluded; other Apple Silicon best-effort. [ADR-004](decisions/0004-initial-platform-and-hardware-matrix.md). | fdde16e |
-| 2026-10-27 | DMS-005 · DONE | Selected Rust core, Tauri v2 shell, and isolated stable-diffusion.cpp worker; recorded ADR-005 and architecture diagrams. | 74ecc51 |
-| 2026-10-27 | DMS-022 · DONE | Pinned Rust, frontend, and native C++ toolchains; scaffolded Tauri/React app; added product checks and macOS/Windows/Linux CI. Owner passed native macOS smoke. ADR-006/007. | 1284943 |
-| 2026-10-26 | DMS-002 · DONE | Evaluated zig-ai; owner chose independent implementation with zig-ai as inspiration/reference. [Research](research/dms-002-zig-ai-evaluation.md); [ADR-003](decisions/0003-independent-implementation-zig-ai-reference.md). DMS-005 later selected the product stack. | bec949d |
-| 2026-10-25 | DMS-001 · DONE | Confirm first-release product boundary: SD 1.5, SDXL, FLUX.1 candidates; LoRA application deferred. Approved boundary: vision §5.5. | 4c6bdc1 |
-| 2026-10-25 | — | ai-sdlc-bootstrap scaffold | 2b81343 |
+| 2026-10-29 | DMS-010 · DONE | Hardware snapshots, exact measured-profile fit classification, Models-panel reference check, and profile-gated offload. Scoped macOS baseline passed (7 GiB shared budget, 0/60 observed rated OOMs, owner desktop checks). Windows CUDA fit activation split to DMS-035; Windows stays Unknown.                                                                                      | c6ec40c |
+| 2026-10-28 | DMS-009 · DONE | Bounded SafeTensors/GGUF detection, recipe matching, stable parser hardening, and bounded artifact-corpus gates; owner Windows verification and native macOS revalidation passed. No catalog-wide accuracy claim.                                                                                                                                                                     | a5ab8dd |
+| 2026-10-28 | DMS-024 · DONE | Implemented the isolated worker protocol/supervisor and native bridge; macOS Metal and Windows CUDA smoke tests and owner desktop verification passed. Signed artifact distribution remains DMS-030.                                                                                                                                                                                  | 4395bda |
+| 2026-10-27 | DMS-008 · DONE | Added versioned Tauri health/capability IPC, typed frontend validation, recoverable connection errors, and Models/Generate/Settings navigation. Automated tests, full `make check`, and owner native startup/navigation/disconnect-reconnect smoke test passed; worker supervision remains DMS-024.                                                                                   | 52e23e6 |
+| 2026-10-27 | DMS-007 · DONE | Defined strict YAML recipe schema v1 with resolver/runtime compatibility, immutable revisions, data-only allowlists, validation rules, and experimental fixtures for the initial architecture candidates; owner manual verification passed. Unknown support settings remain unspecified.                                                                                              | e1ae673 |
+| 2026-10-27 | DMS-034 · DONE | Grouped desktop source under `apps/desktop/`, retained prefixed resolver names, isolated `spikes/native-worker/`, and documented future placement rules in ADR-008. Root commands preserved; product gate, 11 spike tests, and owner desktop smoke passed. Native inference runtime was not rebuilt/rerun; other-platform verification is not claimed.                                | ccad399 |
+| 2026-10-27 | DMS-006 · DONE | Defined the standalone resolver contract and detection baseline; added a conservative SafeTensors prototype, provenance-noted fixtures, and documented source/range probes and limitations.                                                                                                                                                                                           | d5cdaaf |
+| 2026-10-27 | DMS-021 · DONE | Native worker feasibility and Rust MLX trial; owner-accepted outputs, Linux deferred, unverified performance target carried to DMS-005.                                                                                                                                                                                                                                               | f2b1a85 |
+| 2026-10-26 | DMS-004 · DONE | Reconciled the resolver gate at ≥95% eligible supported-bundle resolution; defined held-out detection metrics and gates, unknown/ambiguous abstention, and hardware-specific OOM limits.                                                                                                                                                                                              | 2704c35 |
+| 2026-10-26 | DMS-003 · DONE | Confirm initial platform and hardware test matrix: macOS M3 Max/48 GB as the release-blocking baseline; Windows RTX A1000/4 GB as a non-blocking target; Intel Macs and Linux excluded; other Apple Silicon best-effort. [ADR-004](decisions/0004-initial-platform-and-hardware-matrix.md).                                                                                           | fdde16e |
+| 2026-10-27 | DMS-005 · DONE | Selected Rust core, Tauri v2 shell, and isolated stable-diffusion.cpp worker; recorded ADR-005 and architecture diagrams.                                                                                                                                                                                                                                                             | 74ecc51 |
+| 2026-10-27 | DMS-022 · DONE | Pinned Rust, frontend, and native C++ toolchains; scaffolded Tauri/React app; added product checks and macOS/Windows/Linux CI. Owner passed native macOS smoke. ADR-006/007.                                                                                                                                                                                                          | 1284943 |
+| 2026-10-26 | DMS-002 · DONE | Evaluated zig-ai; owner chose independent implementation with zig-ai as inspiration/reference. [Research](research/dms-002-zig-ai-evaluation.md); [ADR-003](decisions/0003-independent-implementation-zig-ai-reference.md). DMS-005 later selected the product stack.                                                                                                                 | bec949d |
+| 2026-10-25 | DMS-001 · DONE | Confirm first-release product boundary: SD 1.5, SDXL, FLUX.1 candidates; LoRA application deferred. Approved boundary: vision §5.5.                                                                                                                                                                                                                                                   | 4c6bdc1 |
+| 2026-10-25 | —              | ai-sdlc-bootstrap scaffold                                                                                                                                                                                                                                                                                                                                                            | 2b81343 |
 
-*When a ticket is closed: move it to this table, set the commit hash, and remove it from the Open section. Keep the last ~20 closures here; archive older ones to `docs/CHANGELOG.md`.*
+_When a ticket is closed: move it to this table, set the commit hash, and remove it from the Open section. Keep the last ~20 closures here; archive older ones to `docs/CHANGELOG.md`._

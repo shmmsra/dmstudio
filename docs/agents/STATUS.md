@@ -9,20 +9,20 @@
 
 ## Phase status
 
-| Phase | Status |
-|-------|--------|
-| 0 — Project bootstrap | ✅ Complete |
-| 1 — Decisions and feasibility | 🔄 In progress |
+| Phase                                     | Status         |
+| ----------------------------------------- | -------------- |
+| 0 — Project bootstrap                     | ✅ Complete    |
+| 1 — Decisions and feasibility             | 🔄 In progress |
 | 2 — Resolver, hardware, and UI foundation | 🔄 In progress |
-| 3 — Curated image workflow | 🔄 In progress |
-| 4 — Catalog expansion | 📋 Planned |
-| 5 — Video | 📋 Planned |
-| 6 — Local integrations | 📋 Planned |
-| 7 — Resolver ecosystem and expansion | 📋 Planned |
+| 3 — Curated image workflow                | 🔄 In progress |
+| 4 — Catalog expansion                     | 📋 Planned     |
+| 5 — Video                                 | 📋 Planned     |
+| 6 — Local integrations                    | 📋 Planned     |
+| 7 — Resolver ecosystem and expansion      | 📋 Planned     |
 
-*Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked.*
+_Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
-**Current test counts**: 11 tests for the disposable DMS-021 spike, 15
+**Current test counts**: 11 tests for the disposable DMS-021 spike, 21
 product UI tests, and 99 product Rust tests on macOS (12 Tauri-core, 18
 local-data, 48 resolver, and 21 worker protocol/supervisor/native-sampler tests),
 plus six ignored native integration tests on macOS. The full-size download
@@ -54,7 +54,7 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
-**Next: DMS-036 (P1, open)** — Owner-requested UI/UX audit, competitor
+**In progress: DMS-036 (P1)** — Owner-requested UI/UX audit, competitor
 comparison (LM Studio, Zig-AI, StabilityMatrix, Draw Things, DiffusionBee,
 and ComfyUI front ends), and collaborative design exploration. Obtain owner
 approval of the design direction before redesigning the existing shell and
@@ -62,6 +62,24 @@ implemented screens. Establish reusable visual/interaction patterns and
 guidance for future screens before DMS-013 model ingestion, DMS-026 generation
 UI, and DMS-027 gallery. Those feature tickets retain their functionality;
 DMS-036 does not implement it. DMS-035 remains the P2 Windows-only fit follow-up.
+The owner selected a hybrid creative-first direction (ADR-014); wireframes and
+the sourced competitor review are recorded in `docs/research/dms-036-ui-audit.md`.
+The qualitative design goals are simple, elegant, intuitive, and classy.
+Owner-supplied native Models, Generate, and Settings screenshots have now been
+reviewed with the worker unavailable; they confirm oversized page framing,
+repeated diagnostics, and weak task/action hierarchy. Other states and
+interactions still require native review. The owner approved the first UI pass and then identified unresolved model-list,
+detail-navigation, and hardware-fit hierarchy issues. The second pass replaces
+the expandable model card with a list-to-detail flow, provides an explicit
+return action and separate file-review visibility/refresh controls, associates
+reference fit only with a matching recipe. Following owner feedback, the full
+fit report now lives in that model's detail; Settings contains device facts
+only. This is implemented with 21 UI regression tests and feature guidance in
+the audit/runbook. The owner said the list/detail structure is much better and passed the latest
+native fit-placement review. Other states and the overall final visual
+acceptance remain pending; do not close DMS-036 or begin future feature UI on
+that basis alone. Browser checks use simulated Tauri data, not the native
+webview. The latest full gate passed with 99 Rust tests and 21 UI tests.
 
 **DMS-007 complete (`e1ae673`)**: strict YAML recipe schema v1, validation,
 documentation, and initial experimental fixtures are implemented and owner
@@ -281,22 +299,22 @@ The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.
 
 ## Recently closed
 
-| Date | Ticket | Summary | Commit |
-|------|--------|---------|--------|
-| 2026-10-29 | DMS-012 | Recipe dependency planning and bundled pinned SD 1.5 download/verify flow; owner native verification passed | 8f4ca5a |
-| 2026-10-29 | DMS-025 | SQLite registry and migrations, typed settings, app data/cache layout, and OS credentials; owner native macOS checks passed | 222d150 |
-| 2026-10-29 | DMS-010 | Hardware fit: scoped macOS baseline passed (7 GiB shared budget, 0/60 observed rated OOMs); Windows CUDA fit split to DMS-035 | c6ec40c |
+| Date       | Ticket  | Summary                                                                                                                                      | Commit  |
+| ---------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-10-29 | DMS-012 | Recipe dependency planning and bundled pinned SD 1.5 download/verify flow; owner native verification passed                                  | 8f4ca5a |
+| 2026-10-29 | DMS-025 | SQLite registry and migrations, typed settings, app data/cache layout, and OS credentials; owner native macOS checks passed                  | 222d150 |
+| 2026-10-29 | DMS-010 | Hardware fit: scoped macOS baseline passed (7 GiB shared budget, 0/60 observed rated OOMs); Windows CUDA fit split to DMS-035                | c6ec40c |
 | 2026-10-28 | DMS-009 | Bounded model detection, stable parser hardening, and artifact-corpus gates; owner Windows verification and native macOS revalidation passed | a5ab8dd |
-| 2026-10-28 | DMS-024 | Isolated worker protocol/supervisor; native macOS Metal and Windows CUDA smoke tests and owner desktop verification passed | 4395bda |
-| 2026-10-27 | DMS-034 | Purpose-based repository layout, root workspace commands, and lasting naming rules (ADR-008) | ccad399 |
-| 2026-10-27 | DMS-021 | Native worker feasibility and Rust MLX trial; Linux deferred, MLX experimental | f2b1a85 |
-| 2026-10-26 | DMS-003 | Confirmed initial hardware test matrix (ADR-004) | fdde16e |
-| 2026-10-26 | DMS-002 | Approved independent implementation with zig-ai as inspiration/reference (ADR-003) | bec949d |
-| 2026-10-25 | DMS-001 | Approved first-release image workflow, candidate families, and deferred LoRA application | 4c6bdc1 |
-| 2026-10-25 | — | ai-sdlc-bootstrap scaffold | 2b81343 |
+| 2026-10-28 | DMS-024 | Isolated worker protocol/supervisor; native macOS Metal and Windows CUDA smoke tests and owner desktop verification passed                   | 4395bda |
+| 2026-10-27 | DMS-034 | Purpose-based repository layout, root workspace commands, and lasting naming rules (ADR-008)                                                 | ccad399 |
+| 2026-10-27 | DMS-021 | Native worker feasibility and Rust MLX trial; Linux deferred, MLX experimental                                                               | f2b1a85 |
+| 2026-10-26 | DMS-003 | Confirmed initial hardware test matrix (ADR-004)                                                                                             | fdde16e |
+| 2026-10-26 | DMS-002 | Approved independent implementation with zig-ai as inspiration/reference (ADR-003)                                                           | bec949d |
+| 2026-10-25 | DMS-001 | Approved first-release image workflow, candidate families, and deferred LoRA application                                                     | 4c6bdc1 |
+| 2026-10-25 | —       | ai-sdlc-bootstrap scaffold                                                                                                                   | 2b81343 |
 
 ---
 
 ## Deferred — pull only when a specific need surfaces
 
-*Add tickets here when they're explicitly de-prioritized rather than open.*
+_Add tickets here when they're explicitly de-prioritized rather than open._
