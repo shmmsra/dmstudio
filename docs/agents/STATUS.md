@@ -175,7 +175,7 @@ passing native macOS credential-store output, SQLite schema `1`/integrity `ok`,
 and confirmed the desktop opened and closed normally. Windows and Linux
 DMS-025 runtime verification are not claimed.
 
-**DMS-011 complete (2026-10-29; awaiting commit)**: Added the backend
+**DMS-011 complete (2026-10-29; `a9fdc49`)**: Added the backend
 component-store API, streamed progress, validator-bound HTTP range resumption,
 SHA-256 verification, atomic content-addressed publication, concurrent
 deduplication, and source/license/checksum registry provenance through schema

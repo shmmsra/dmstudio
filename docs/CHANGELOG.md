@@ -22,7 +22,8 @@ framework-independent storage API that DMS-012 can reuse.
 **Verification**: Full `make check` passed, including 80 product Rust tests,
 ten UI tests, and `cargo check --workspace`; the one native credential-store
 test remains ignored. The owner separately supplied passing native macOS
-output for all 13 regular data-crate tests and Clippy.
+output for all 13 regular data-crate tests and Clippy. Implementation landed
+in `a9fdc49`.
 
 **Limits/next**: This is a backend API only; download UI, recipe planning,
 catalog discovery/authentication, and CivitAI support are not included. Next
