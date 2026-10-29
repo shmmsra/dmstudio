@@ -351,24 +351,18 @@ The first-pass native macOS `make check` passed with 99 product Rust tests and
 18 UI tests; the latest full gate passed with 99 Rust tests and 21 UI tests.
 `npm run tauri dev` built and launched the native desktop process with the
 redesigned frontend. The owner confirmed the list/detail and model-specific fit
-placement in native review. Overall visual acceptance and review of remaining
-states are still pending.
+placement in native review. On 2026-10-29 the owner then passed the remaining
+native runbook states (cached review, Settings, Create, theme switching, narrow
+windows, keyboard focus, relaunch persistence) and accepted the redesign.
 
-## Next audit work
+## Follow-up guidance
 
-- Native Models, Generate, and Settings screenshots with an unavailable worker
-  have been reviewed. Inspect the remaining native loading, model-review,
-  download/verification, error, keyboard, and narrow-window states separately.
-  Do not use a browser-without-Tauri screenshot as product evidence.
-- Confirm competitor screenshot attribution/version where possible. Owner
-  screenshots now cover LM Studio Library/Model Search/Chat, Stability Matrix
-  Packages/Inference/Model Browser, and Zig-AI Image Generation/Models/Settings;
-  version numbers are not visible in the supplied images.
-- Review the running redesigned UI with the owner using the DMS-036 manual
-  runbook. Confirm native theme changes, keyboard focus, reference details,
-  cached-file persistence, unavailable/error states, and resized windows.
-- Refine visual details from the owner's actual-app feedback. The future-screen
-  wireframes remain guidance, not authorization for their feature work.
+- The native review is complete. Future tickets (DMS-013, DMS-026, DMS-027)
+  apply the foundation above and add their own native review of new screens.
+- Competitor screenshots are owner-supplied; their version numbers are not
+  visible in the supplied images.
+- Future-screen wireframes remain guidance, not authorization for their
+  feature work.
 
 ## Sources
 

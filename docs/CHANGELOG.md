@@ -6,6 +6,19 @@
 
 ---
 
+## 2026-10-29 — DMS-036 closed
+
+**What changed**: The owner completed the remaining native DMS-036 runbook
+review (cached file review, Settings, Create, theme switching, narrow windows,
+keyboard focus, and relaunch persistence) and accepted the redesigned
+experience. DMS-036 is marked done.
+
+**Why**: Owner native acceptance was the final open criterion; the code,
+regression tests, and future-screen guidance were already in place.
+
+**Limits/next**: DMS-013 model ingestion is next and should apply the DMS-036
+foundation and screen guidance.
+
 ## 2026-10-29 — DMS-036 model-specific fit placement
 
 **What changed**: Moved the complete reference-fit report into the matching

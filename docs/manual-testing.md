@@ -151,9 +151,10 @@ presented as an implemented Create screen, fit uncertainty blocks file
 download, keyboard focus/labels disappear, theme contrast is unreadable, or
 text/controls are clipped.
 
-**Verification state**: The owner confirmed the latest native review of the
-list/detail flow and model-specific fit placement passed; overall visual
-acceptance and review of remaining states are pending. The latest macOS
+**Verification state**: Passed. On 2026-10-29 the owner reviewed every
+observation above in the native macOS app, including cached review, Settings,
+Create, theme switching, narrow windows, keyboard focus, and relaunch
+persistence, and accepted the redesigned experience. The latest macOS
 `make check` passed with 99 Rust tests and 21 UI tests, and the native app built
 and launched. Browser evidence in
 `tmp/dms036-ui/` uses simulated IPC; it covers

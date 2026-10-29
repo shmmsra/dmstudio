@@ -259,7 +259,7 @@ details in the [DMS-010 research record](research/dms-010-hardware-fit.md).
 
 **Dependencies**: DMS-010 (closed) and DMS-024.
 
-#### DMS-036 · P1 · IN PROGRESS (2026-10-29) · UI/UX audit and design foundation
+#### DMS-036 · P1 · DONE (2026-10-29) · UI/UX audit and design foundation
 
 **Establish a polished, approachable desktop experience before adding more feature screens**
 
@@ -269,14 +269,14 @@ DMS-013, DMS-026, and DMS-027 build more UI on the existing shell.
 
 **Acceptance criteria**:
 
-- [ ] Audit the current native app's navigation, visual hierarchy, terminology, model setup/download flow, and empty/loading/progress/error states; record concrete usability findings with screenshots and prioritized recommendations.
+- [x] Audit the current native app's navigation, visual hierarchy, terminology, model setup/download flow, and empty/loading/progress/error states; record concrete usability findings with screenshots and prioritized recommendations.
 - [x] Compare LM Studio, Zig-AI, StabilityMatrix, Draw Things, DiffusionBee, and ComfyUI front ends. The audit distinguishes owner-supplied screenshots from first-party documentation/marketing sources and notes unavailable release versions.
 - [x] Brainstorm design directions with the owner, using the DMS-001 user and image-workflow boundary. Owner selected a hybrid creative-first direction with progressive disclosure; the qualitative goals are simple, elegant, intuitive, and classy.
-- [x] Propose information architecture and representative wireframes for discovery/model management, generation, gallery, and settings, including a new user's path to a first image. Owner selected the hybrid creative-first direction on 2026-10-29; see [ADR-014](decisions/0014-creative-first-desktop-experience.md) and the [DMS-036 proposal](research/dms-036-ui-audit.md). Follow-up UI passes add explicit model list/detail navigation and keep recipe-matched fit evidence with its model; owner passed native review of this flow, while remaining states and final visual acceptance are pending.
+- [x] Propose information architecture and representative wireframes for discovery/model management, generation, gallery, and settings, including a new user's path to a first image. Owner selected the hybrid creative-first direction on 2026-10-29; see [ADR-014](decisions/0014-creative-first-desktop-experience.md) and the [DMS-036 proposal](research/dms-036-ui-audit.md). Follow-up UI passes add explicit model list/detail navigation and keep recipe-matched fit evidence with its model; owner passed native review of this flow and accepted the remaining states.
 - [x] Define a reusable design foundation covering typography, color/theme tokens and dark mode, spacing, layout, controls, iconography, and interaction/state patterns. The approved pass uses existing React/CSS, system themes, original icons, visible focus, and deliberate compact navigation. The audit records token/pattern guidance and bounded contrast/layout evidence.
-- [x] Apply the approved foundation to the existing shell and implemented screens, preserving working model review, explicit download confirmation, progress/verification, persistence, hardware-fit uncertainty, and recoverable errors. Implementation and regression coverage are in place; native owner acceptance is still required below.
+- [x] Apply the approved foundation to the existing shell and implemented screens, preserving working model review, explicit download confirmation, progress/verification, persistence, hardware-fit uncertainty, and recoverable errors. Implementation and regression coverage are in place; the owner accepted it in native review.
 - [x] Provide screen/state guidance for DMS-013, DMS-026, and DMS-027 so those tickets use the same design foundation. Future screens remain design concepts here, not claims of implemented functionality.
-- [ ] Add appropriate UI regression coverage and update the native manual-testing runbook; obtain owner verification of the redesigned experience before closing.
+- [x] Add appropriate UI regression coverage and update the native manual-testing runbook; obtain owner verification of the redesigned experience before closing. 21 UI regression tests cover the flow; the owner passed every DMS-036 runbook observation natively on 2026-10-29.
 
 **Out of scope**: Implementing model ingestion, generation/queue, or gallery
 features owned by later tickets; expanding the first-release product boundary;
