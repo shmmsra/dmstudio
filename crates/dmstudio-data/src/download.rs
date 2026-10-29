@@ -1044,6 +1044,7 @@ mod tests {
             registered[0].compatibility_status.as_deref(),
             Some("verified")
         );
+        drop(connection);
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -1126,6 +1127,7 @@ mod tests {
         assert_eq!(component_count, 1);
         assert_eq!(source_count, 2);
         assert_eq!(fs::read(first.path).unwrap(), body);
+        drop(connection);
         fs::remove_dir_all(directory).unwrap();
     }
 
