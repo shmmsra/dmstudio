@@ -167,7 +167,7 @@ work into **DMS-035 (P2, open)**: resident-aware admission, a fresh complete
 60-job evaluation, owner review, and Windows profile/UI activation. Until then
 Windows fit stays `Unknown` with no budget.
 
-**DMS-025 complete; commit pending (2026-10-29)**: Added the `dmstudio-data`
+**DMS-025 complete (2026-10-29; `222d150`)**: Added the `dmstudio-data`
 SQLite registry/schema migrations, typed settings, concurrent access, and
 corrupt-database preservation/recovery; wired Tauri app-data/cache initialization
 and settings/credential IPC. The full project gate passed. The owner supplied
@@ -236,7 +236,7 @@ The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.
 
 | Date | Ticket | Summary | Commit |
 |------|--------|---------|--------|
-| 2026-10-29 | DMS-025 | SQLite registry and migrations, typed settings, app data/cache layout, and OS credentials; owner native macOS checks passed | pending |
+| 2026-10-29 | DMS-025 | SQLite registry and migrations, typed settings, app data/cache layout, and OS credentials; owner native macOS checks passed | 222d150 |
 | 2026-10-29 | DMS-010 | Hardware fit: scoped macOS baseline passed (7 GiB shared budget, 0/60 observed rated OOMs); Windows CUDA fit split to DMS-035 | c6ec40c |
 | 2026-10-28 | DMS-009 | Bounded model detection, stable parser hardening, and artifact-corpus gates; owner Windows verification and native macOS revalidation passed | a5ab8dd |
 | 2026-10-28 | DMS-024 | Isolated worker protocol/supervisor; native macOS Metal and Windows CUDA smoke tests and owner desktop verification passed | 4395bda |
