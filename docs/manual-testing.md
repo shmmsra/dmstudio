@@ -566,6 +566,172 @@ separate 60-job rated evaluation is blocked. Windows remains `Unknown`,
 no extra retry profile is enabled, and owner evidence review is pending.
 See the research record's matrix, detailed maxima, and activation prerequisites.
 
+### DMS-010 Windows CUDA allocation tracing
+
+**Test command(s)** (PowerShell, repository root; the existing pinned native
+source, build directory, bridge, and licensed checkpoint must be present):
+```powershell
+# Keep MSVC environment setup and native build in the same cmd.exe process.
+& $env:ComSpec /c 'call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" >nul && cmake -S apps\inference-worker\native -B tmp\dms024-build-windows-cuda -DDMS_BUILD_CUDA_MEMORY_TRACE=ON && cmake --build tmp\dms024-build-windows-cuda --target dmstudio-cuda-memory-trace dmstudio-cuda-memory-self-check --parallel 2'
+if ($LASTEXITCODE -ne 0) { throw "CUDA trace targets failed to build" }
+$env:DMS_CUDA_MEMORY_TRACER = (Resolve-Path tmp\dms024-build-windows-cuda\bin\dmstudio-cuda-memory-trace.dll).Path
+$env:DMS_SD_BRIDGE = (Resolve-Path tmp\dms024-build-windows-cuda\bin\dmstudio-sdcpp-bridge.dll).Path
+$env:DMS_SD_MODEL = (Resolve-Path tmp\dms021-sd15.safetensors).Path
+cargo test -p dmstudio-inference-worker --test windows_fit verifies_native_cuda --locked -- --ignored --nocapture --test-threads=1
+if ($LASTEXITCODE -ne 0) { throw "CUDA allocation self-check or proxy smoke failed" }
+$stamp = Get-Date -Format yyyyMMdd-HHmmss
+cargo test -p dmstudio-inference-worker --test windows_fit records_windows_cuda_calibration_and_verification --locked -- --ignored --nocapture > "tmp\dms010-windows-study\cuda-attributed-$stamp.log" 2>&1
+$studyExitCode = $LASTEXITCODE
+Remove-Item Env:\DMS_CUDA_MEMORY_TRACER
+if ($studyExitCode -ne 0) { throw "CUDA-attributed study failed" }
+```
+
+**Setup**: Native Windows only. CUDA 12.6 with matching CUPTI headers/library
+and runtime is required only for these optional targets. Adjust the VS setup
+path if the installed edition differs. Building just the two named targets
+does not rebuild the production bridge; retain its existing hash. Do not set
+`CUDA_INJECTION64_PATH` globally or attach tracing to unrelated applications.
+Avoid concurrent inference, do not stop unrelated apps, and do not force
+system-wide memory exhaustion. Do not run `make check` while study workers
+are running, because Windows locks their executable.
+
+**What to observe**: The native self-check allocates 16 MiB via the CUDA
+runtime, 4 MiB directly through the driver, 8 MiB of pinned host RAM, and one
+VMM backing allocation. Its trace must count each once, keep mapped backing
+alive after its handle closes, and return live allocations to zero after
+unmapping/freeing. On the baseline the backing granularity is 2 MiB, yielding
+22 MiB requested-device and 8 MiB pinned-host peaks. These are known test
+allocations, not an inference requirement.
+
+For inference workers the test-only tracer DLL also acts as a forwarding
+bridge: it initializes CUPTI explicitly, loads the unchanged real bridge from
+the child-only `DMS_CUDA_TRACE_BRIDGE` path, and delegates the existing ABI.
+The original bridge digest and tracer/proxy digest are recorded separately.
+The tracer's directory is prepended only to the child's DLL search `PATH`
+so its matching CUPTI dependency can load. Before the worker unloads the
+proxy, it destroys the delegated context, unsubscribes its callbacks, and
+writes a `finished` boundary. Missing completion boundaries or nonzero
+worker exits fail the study.
+Instrumentation can perturb memory and timing; this is not an uninstrumented
+rated evaluation. Environment-based injection is used for the synthetic
+self-check only: it did not initialize tracing for the dynamically loaded
+inference bridge in the first attempted study.
+
+Each study worker additionally writes `<worker>.allocations.jsonl` and a
+post-shutdown `<worker>.allocations.summary.json`. Job ledger records contain
+`cudaAllocations` and explicit `allocationError` fields. The provenance records
+the tracer digest; snapshots include the C++ tracer and Rust accounting code.
+Logs must confirm actual CPU parameter placement, not infer placement from
+the requested standard/offload flag alone.
+
+**Pass criteria**: Ordinary accounting regressions, the native self-check,
+and the fresh 36-job study pass with no missing/unsupported allocation events,
+API failures, PID/schema mismatches, missing sequence numbers, or unmatched
+releases. `allocationTracingRequested` is true; all jobs have allocation
+summaries, valid WDDM/RAM samples, progress, and complete nonuniform images.
+All worker shutdowns succeed. VMM handles are distinct from their physical
+backing lifetime; virtual-address reservations and mappings are not counted
+again as new physical allocations.
+
+**Fail indicators/limits**: Injection that fails to load must fail validation,
+not fall back to WDDM-only success. Async/pool/array/imported/registered memory
+or partial/aliased VMM mappings outside the supported accounting must be
+reported as unsupported. Public API requested-byte high-water marks do not
+include hidden CUDA context, module, or driver allocations, and are not WDDM
+residency or paging measurements. Host allocations overlap process/WDDM
+accounting; do not sum overlapping pools. Cumulative worker peaks include
+earlier jobs. Calibration/verification remains `Unknown` with rated denominator
+zero; a new frozen-budget review must precede any separate rated evaluation.
+
+**Verification state (2026-10-29)**: Native synthetic and real-bridge live-read/
+clean-shutdown checks passed. The final attributed study passed 36/36 jobs
+in 579.34 seconds including setup/hashing. Evidence:
+`tmp/dms010-windows-study/1793212249-34472/`; console:
+`tmp/dms010-windows-study/cuda-proxy-study-shared-trace-final.log`.
+An independent audit checked every attempt/completion pair, all 36 PPMs,
+and all 12 final balanced traces. Four PNG previews are in the same folder.
+Both execution modes had identical requested device/pinned-host maxima
+2,524,586,240 / 2,851,326,080 bytes and zero managed allocations.
+The research record preserves bring-up failures and details the proposed
+calibration-only 3.75 GiB GPU / 9 GiB system budgets. At that checkpoint they
+were not yet frozen or activated. The later owner-approved frozen-candidate
+evaluation below did not meet its denominator.
+
+### DMS-010 frozen Windows candidate evaluation
+
+**Test command(s)** (PowerShell, repository root):
+```powershell
+if (Test-Path Env:\DMS_CUDA_MEMORY_TRACER) { Remove-Item Env:\DMS_CUDA_MEMORY_TRACER }
+$env:DMS_SD_BRIDGE = (Resolve-Path tmp\dms024-build-windows-cuda\bin\dmstudio-sdcpp-bridge.dll).Path
+$env:DMS_SD_MODEL = (Resolve-Path tmp\dms021-sd15.safetensors).Path
+$env:DMS_CUDA_FIT_CANDIDATE = (Resolve-Path tmp\dms010-windows-candidate\frozen-v1.json).Path
+Get-FileHash $env:DMS_CUDA_FIT_CANDIDATE -Algorithm SHA256
+New-Item -ItemType Directory -Force tmp\dms010-windows-rated | Out-Null
+$stamp = Get-Date -Format yyyyMMdd-HHmmss
+cargo test -p dmstudio-inference-worker --test windows_fit evaluates_frozen_windows_candidate_on_sixty_jobs --locked -- --ignored --nocapture > "tmp\dms010-windows-rated\evaluation-$stamp.log" 2>&1
+$evaluationExitCode = $LASTEXITCODE
+if ($evaluationExitCode -ne 0) { throw "Frozen Windows candidate did not pass; inspect its summary and every planned slot" }
+```
+
+**Setup**: Require the retained owner-approved frozen candidate, not an
+arbitrarily generated replacement. It fixes 4,026,531,840 GPU bytes and
+9,663,676,416 system bytes, exact RTX A1000/system capacity, original
+bridge/checkpoint hashes, and the 512x512/20-step reference workload.
+If the candidate is missing, reproduce calibration and obtain budget review
+before freezing a new file; do not tune against evaluation jobs.
+No CUPTI/proxy is used, and production profile data is not changed. The
+test records the candidate digest before any evaluation job and rechecks
+candidate/model/bridge identities afterward. Do not stop unrelated apps,
+force an OOM, lower the frozen budget, or add worker allocations back to
+available-memory snapshots to obtain eligibility.
+
+**What to observe**: `DMS010 windows_rated_evidence=...` identifies the retained
+candidate copy, source/harness snapshots, provenance, job ledger, worker logs,
+images, WDDM/process traces, and summary. Twelve fresh workers each have
+five planned slots (one cold, four resident), with seeds 3000-3059. Each
+slot records either candidate `Fits` followed by an attempted/terminal pair,
+or an explicit `ineligible` record containing the live snapshot and reason.
+Classification uses the isolated frozen candidate, not the production registry.
+Raw NVIDIA free VRAM and current system availability are checked before
+every slot; retained resident allocations are not added back.
+
+**Pass criteria**: All 60 planned slots are eligible, attempted, and completed;
+zero ineligible slots or other failures; observed reported OOM rate strictly
+below 2%; valid complete nonuniform images/progress; sampled dedicated and
+lifetime private-commit maxima below the unchanged budgets; expected CPU
+parameter placement and clean worker shutdown; unchanged candidate, model,
+and bridge hashes. Require `considered: 60`, `attempts: 60`, `completed: 60`,
+`ineligible: 0`, `inputsUnchanged: true`, and `observedGatePassed: true`.
+A passing candidate-only evaluation would still not activate a production
+profile or constitute a statistical safety guarantee.
+
+**Fail indicators**: Unknown/ineligible slots are neither OOMs nor successful
+generations and cannot be included in the rated denominator. In particular,
+a worker retaining GPU allocations may leave raw free VRAM below the full
+prospective budget, making later resident slots ineligible even if generation
+could succeed. An incomplete 60-job denominator fails the evaluation; do not
+silently replace resident slots with fresh-worker jobs or reinterpret the
+budget as incremental headroom. Any budget/identity/placement/image/counter/
+shutdown failure also fails the gate.
+
+**Verification state (2026-10-29)**: This candidate **did not pass**.
+All 60 planned slots were considered, but only 12 cold jobs were eligible
+and generated; all completed without OOMs/other failures. All 48 resident
+slots were explicitly ineligible (`Unknown`) because free VRAM was 3,747 MiB,
+below the unchanged 3,840 MiB GPU budget; system RAM was sufficient.
+The observed candidate rate is 0/12, not 0/60. Budget, placement, image,
+counter, shutdown, and unchanged-identity checks passed for attempted jobs,
+but the required complete denominator failed and Cargo exited nonzero.
+Evidence: `tmp/dms010-windows-rated/1793247929-36784/` contains the exact
+frozen candidate, 12 PPMs, two PNG previews, all 60 slot records, and audit.
+Candidate SHA-256:
+`cd9701b62cf30b4ab2c1355ebe7d21ad27eb4c8d564a6021488cf27774639289`.
+No production activation or budget tuning followed. Resident admission/
+headroom policy needs separate review before a new full evaluation.
+The final ordinary `make check` passed 76 Rust and ten UI tests;
+`tmp/dms010-windows-rated/make-check-final.log` is retained. The candidate
+evaluation is ignored in that ordinary gate and remains explicitly failed.
+
 ## Product check gate
 
 **Test command(s)**:

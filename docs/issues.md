@@ -311,6 +311,35 @@ and safe offload gating, not a production offload profile or owner acceptance.
 The research record contains the explicit validated/unvalidated matrix and
 activation prerequisites. Owner review remains pending; DMS-010 stays open.
 
+**CUDA allocation-attribution follow-up (2026-10-28)**: Owner-approved opt-in
+CUPTI tracing and native live-read/clean-shutdown checks now accompany the
+WDDM sampler. A fresh 36/36-job study passed with no reported OOMs/other
+failures, valid images, unchanged inputs, and 12 balanced final worker
+traces. Both standard and offload peaked at 2,524,586,240 requested device
+bytes and 2,851,326,080 pinned-host bytes; no managed memory or extra offload
+advantage was observed. Evidence and four PNG previews:
+`tmp/dms010-windows-study/1793212249-34472/`. Intermediate failures are
+preserved separately, not pooled. Public API attribution excludes hidden
+driver/context/module overhead and is not a paging measurement.
+A calibration-only 3.75 GiB GPU / 9 GiB system budget is proposed for review,
+not frozen or registered. The next approval is for freezing an exact
+candidate and a separate uninstrumented 60-job evaluation before activation.
+Windows remains Unknown; rated denominators remain zero. The open criteria
+and owner-review requirements are not closed by the attributed study.
+
+**Frozen candidate evaluation (2026-10-29)**: Owner-approved 3.75 GiB GPU /
+9 GiB system candidate was frozen before a new uninstrumented 60-slot run.
+It **did not pass**: 12 cold `Fits` jobs completed, zero reported OOMs/other
+failures, while all 48 resident slots were ineligible. Raw resident free VRAM
+was 3,747 MiB, below the unchanged 3,840 MiB full budget; system RAM remained
+sufficient. Candidate/model/bridge identities were unchanged, images/counters/
+placement/shutdown checks passed for attempted jobs, and all 60 planned slots
+are recorded. Evidence: `tmp/dms010-windows-rated/1793247929-36784/`.
+The observed candidate rate is 0/12, not 0/60, and the complete denominator
+requirement failed. No budget lowering or worker-memory add-back was used.
+A reviewed resident-admission/headroom policy and another independently frozen
+evaluation remain necessary. No production activation; DMS-010 stays open.
+
 ### Phase 3 — Curated image workflow
 
 #### DMS-025 · P1 · OPEN · Local data

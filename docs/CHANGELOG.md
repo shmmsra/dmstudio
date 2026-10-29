@@ -5,6 +5,64 @@
 > Update at the end of every session. Newest entries at the top.
 ---
 
+## 2026-10-29 — DMS-010 frozen Windows candidate evaluation
+
+**What changed**: Added an ignored candidate-only native evaluation with
+strict identity/budget checks, raw live hardware snapshots, complete planned-slot
+accounting, WDDM/RAM budget checks, and no tracing proxy. Added regressions
+for malformed snapshots, resident-capacity abstention, and incomplete
+denominators. The approved candidate stays under ignored `tmp/`; production
+profiles, desktop behavior, and Mac policy are unchanged.
+
+**Result**: The frozen 3.75 GiB GPU / 9 GiB system candidate **did not pass**.
+Twelve cold jobs completed without OOMs or other failures, but all 48
+resident slots were ineligible: free VRAM was 3,747 MiB versus the 3,840 MiB
+full budget. Candidate/model/bridge hashes were unchanged. The observed
+candidate rate is 0/12, not 0/60. Evidence:
+`tmp/dms010-windows-rated/1793247929-36784/` (12 PPMs, two PNGs, complete
+ledger and independent audit). The native test correctly returned failure.
+The final ordinary `make check` passed 76 Rust and ten UI tests; that
+does not turn the separately enabled native evaluation into a pass.
+
+**Rejected/next**: Did not lower the budget, add back worker-owned memory,
+count Unknown slots as successes, or substitute fresh-worker generations.
+A reviewed resident admission/headroom policy and another independent
+evaluation are required before activation; DMS-010 remains open.
+
+## 2026-10-29 — DMS-010 CUDA allocation attribution
+
+**What changed**: Added opt-in Windows-only CUPTI tracing targets, strict
+requested-allocation accounting regressions, and native synthetic/real-bridge
+smoke checks. The measurement harness can collect CUDA device, pinned-host,
+managed, and VMM backing lifetimes alongside its existing WDDM/RAM traces.
+It records separate production-bridge and tracing-proxy hashes and requires
+clean worker shutdown and tracing unsubscribe boundaries.
+
+**Why**: WDDM dedicated/shared totals alone could not distinguish CUDA device
+requests from pinned host buffers. Environment-based injection did not load
+for the dynamic inference bridge, so a test-only forwarding DLL initializes
+CUPTI before loading the original bridge. Bring-up failures are preserved
+and excluded from successful measurement results; native coverage now checks
+live file sharing, dependency discovery, and safe callback teardown.
+
+**Limits**: Tracing is disabled by default, uses the already-installed stable
+CUDA 12.6 / CUPTI 2024.3.1 SDK, and changes no production inference settings,
+bridge source, profile data, or Mac behavior. Public requested-byte peaks
+exclude hidden CUDA driver/context/module overhead and are not physical
+residency or paging measurements. No rated Windows result is implied.
+
+**Evidence**: Final attributed study passed 36/36 `Unknown` jobs, with no
+reported OOMs/other failures, valid images, unchanged inputs, and 12 balanced
+final worker traces. Evidence:
+`tmp/dms010-windows-study/1793212249-34472/`; 36 PPMs and four PNG previews.
+Requested device/pinned-host peaks were 2,524,586,240 / 2,851,326,080 bytes
+for both modes; no managed allocation or extra explicit-offload benefit.
+Final Windows `make check` passed 74 Rust and ten UI tests.
+
+**Next**: Review a calibration-only 3.75 GiB GPU / 9 GiB system policy-budget
+proposal, not yet frozen or activated. A separate uninstrumented eligible-job
+evaluation must follow that freeze, not reuse `Unknown` study jobs.
+
 ## 2026-10-28 — DMS-010 Windows CUDA memory study
 
 **What changed**: Added a Windows-only native calibration/verification

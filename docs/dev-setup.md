@@ -120,12 +120,40 @@ The DMS-010 Windows measurement integration tests use the stable, locked
 `windows-sys` 0.61 bindings as a Windows-only dev dependency for PDH and
 process-memory APIs. Cargo resolves it normally; no new runtime DLL or
 separate SDK installation is introduced. Ordinary tests do not require a
-GPU. The two ignored native telemetry/study checks require Windows WDDM's
+GPU. The ignored native WDDM telemetry/study checks require Windows WDDM's
 `GPU Process Memory` performance-counter set. The 36-generation study also
 requires the existing native CUDA bridge, NVIDIA reporting, and licensed
 checkpoint; see the [Windows measurement runbook](manual-testing.md#dms-010-windows-cuda-memory-study).
 Unavailable/invalid counters fail the native study rather than becoming
 zero-valued measured requirements.
+
+The opt-in Windows allocation tracer additionally uses the stable CUDA Toolkit
+12.6 CUPTI headers, import library, and matching `cupti64_*.dll` (verified with
+CUPTI 2024.3.1). These were already installed on the Windows baseline; no new
+package was installed. `DMS_BUILD_CUDA_MEMORY_TRACE=ON` adds only test targets,
+disabled by default. The build copies the matching CUPTI DLL beside the test
+tracing DLL. Neither is linked into or distributed with the production bridge.
+When `DMS_CUDA_MEMORY_TRACER` is explicitly supplied, the harness loads a
+test-only forwarding bridge that starts CUPTI before loading the original
+bridge and delegates unchanged calls to it. Environment-only CUDA injection
+worked for the self-check executable but did not load for the dynamically
+loaded production bridge; missing traces were rejected, not accepted as
+WDDM-only results. `CUDA_INJECTION64_PATH` is used only on the synthetic
+self-check child, not set globally. Ordinary tests and the desktop need no
+CUPTI installation. Use a configured VS 2022 x64 compiler/Ninja
+environment to build the optional targets. See the
+[allocation-tracing runbook](manual-testing.md#dms-010-windows-cuda-allocation-tracing).
+Requested CUDA allocations are not physical residency, and do not include
+hidden driver/context/module overhead.
+
+The ignored Windows frozen-candidate evaluation needs no CUPTI or additional
+dependency: it reuses the original bridge, locked resolver/protocol libraries,
+`sysinfo`, WDDM sampler, and `nvidia-smi`. Its candidate stays under ignored
+`tmp/dms010-windows-candidate/`, separate from the production registry.
+Require retained owner-approved evidence and a pre-evaluation freeze; the
+harness rejects changed workload/budgets and records ineligible slots instead
+of manufacturing a complete rated denominator. See the
+[Windows evaluation runbook](manual-testing.md#dms-010-frozen-windows-candidate-evaluation).
 
 The native-worker spike remains excluded from the product Cargo workspace and
 has its own lockfile and [build/test commands](../spikes/native-worker/README.md).

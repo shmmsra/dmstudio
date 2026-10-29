@@ -1,6 +1,6 @@
 # DM Studio — Current Status & Backlog
 
-> Updated: 2026-10-28
+> Updated: 2026-10-29
 > For the full feature history see [`docs/CHANGELOG.md`](../CHANGELOG.md).
 > For per-ticket detail see [`docs/issues.md`](../issues.md).
 > For the full phase breakdown see [`docs/requirements.md`](../requirements.md).
@@ -25,10 +25,12 @@
 **Current test counts**: 11 tests for the disposable DMS-021 spike, ten
 product UI tests, and 67 product Rust tests on macOS (eight Tauri-core, 38 resolver, and
 21 worker protocol/supervisor/native-sampler tests), plus four ignored native
-integration tests on macOS. Windows additionally has three passing
-measurement-harness regressions (70 product Rust tests total on Windows)
-and three ignored native checks (supervisor smoke, WDDM counter check, and
-36-job CUDA study). The DMS-010 macOS sampler now records the worker's
+integration tests on macOS. Windows additionally has nine passing
+measurement-harness regressions (76 product Rust tests total on Windows)
+and six ignored native checks (supervisor smoke, WDDM counter check,
+CUDA allocation self-check, tracing-proxy smoke, 36-job CUDA study, and
+frozen-candidate evaluation).
+The DMS-010 macOS sampler now records the worker's
 `rusage_info_v4` physical-footprint lifetime maximum; measurements remain
 historical exploratory data. Exact-workload activation now uses separately
 frozen shared-budget data and a new 60-job native evaluation. DMS-008
@@ -124,6 +126,40 @@ with zero eligible rated jobs. Evidence:
 passed 70 product Rust tests and ten UI tests. The research record now maps
 acceptance evidence and explicitly lists validated/unvalidated combinations.
 Owner evidence review is still pending; DMS-010 is not closed.
+
+**DMS-010 CUDA attribution follow-up (2026-10-28)**: Owner-approved optional
+CUPTI instrumentation now separates public requested-device and pinned-host
+allocations while preserving the original production bridge. Native synthetic
+and real-bridge/live-read/clean-shutdown checks passed. The final fresh study
+passed 36/36 `Unknown` jobs with valid images/traces and unchanged inputs;
+all 12 worker traces ended balanced. Both modes peaked at 2,524,586,240
+requested device bytes and 2,851,326,080 pinned-host bytes, with no managed
+allocations and no extra explicit-offload benefit. Evidence:
+`tmp/dms010-windows-study/1793212249-34472/` (36 PPMs, four PNG previews).
+Bring-up failures are retained and excluded. Attribution does not measure
+hidden driver overhead or prove absence of paging. At that checkpoint,
+calibration supported reviewing a proposed 3.75 GiB GPU /
+9 GiB system policy budget, not activation. The final attributed study started
+on 2026-10-29 local time. Production profiles and Mac behavior are unchanged.
+Final Windows `make check` passed 74 Rust and ten UI tests.
+
+**DMS-010 Windows candidate evaluation (2026-10-29)**: The owner approved
+freezing that exact candidate and running the independent uninstrumented
+60-slot evaluation without activation. It **did not pass**: all 12 cold jobs
+completed, zero reported OOMs/other failures, but all 48 resident slots were
+ineligible under the unchanged full-budget classifier. Cold free VRAM was
+4,157,603,840 bytes; resident free VRAM was 3,929,014,272, below the frozen
+4,026,531,840-byte GPU budget. RAM remained sufficient. Every slot is
+accounted for; the candidate-only denominator is 12, not 60.
+Evidence: `tmp/dms010-windows-rated/1793247929-36784/` (12 PPMs, two PNG
+previews); unchanged candidate digest
+`cd9701b62cf30b4ab2c1355ebe7d21ad27eb4c8d564a6021488cf27774639289`.
+No budgets were lowered and no worker-owned memory added back. The remaining
+blocker is a reviewed resident admission/accounting policy plus a new full
+evaluation, not a generation OOM. No production CUDA profile or offload tier
+is enabled; Windows remains Unknown in the product and DMS-010 stays open.
+The final ordinary project gate passed 76 Rust and ten UI tests; the
+separately enabled candidate evaluation remains explicitly failed.
 
 **DMS-008 complete (2026-10-27; `52e23e6`)**: A versioned Tauri
 health/capability contract, placeholder navigation, and recoverable

@@ -415,6 +415,201 @@ profile and rated-job acceptance work remains incomplete for the reasons
 above. Windows owner review remains pending. Do not mark the expanded ticket
 done merely because the unrated calibration/verification generated images.
 
+## Windows CUDA allocation-attribution follow-up (2026-10-28 to 2026-10-29)
+
+The owner approved an opt-in test-only CUPTI tracer and fresh measurements
+to investigate the remaining Windows activation blocker. The production
+bridge, its ABI, execution settings, and measured-profile JSON are unchanged.
+Native CMake adds tracer/self-check targets only with
+`DMS_BUILD_CUDA_MEMORY_TRACE=ON`; ordinary builds do not need CUPTI.
+The installed CUDA 12.6 / CUPTI 2024.3.1 SDK is used without installing tools.
+
+The tracer records successful public runtime/driver allocation and free
+callbacks, distinguishing requested device, pinned-host, and managed bytes.
+Nested runtime/driver callbacks are deduplicated. CUDA VMM physical backing
+is counted once at `cuMemCreate`; closing its handle does not release its
+bytes while a mapping remains. Address-space reservations and mappings do
+not add another allocation. Strict Rust accounting rejects PID/schema/
+sequence mismatches, unsupported operations, unmatched frees, duplicate
+live pointers, and partial/aliased/overlapping VMM mappings.
+
+The synthetic native self-check exercises both runtime and direct driver
+allocation, pinned host allocation, and VMM create/map/release/unmap. Its
+known peaks are 23,068,672 requested device bytes (20 MiB plus 2 MiB VMM
+granularity) and 8,388,608 pinned host bytes, with zero live bytes after
+cleanup. The public-API trace is synchronous and flushed per record; it
+does not rely on asynchronous activity buffers or unsafe CUDA teardown
+from a DLL exit handler.
+
+An initial inference attempt using `CUDA_INJECTION64_PATH` produced valid
+images but no allocation traces, even though executable injection passed
+the synthetic self-check. Those measurements were explicitly rejected and
+the run stopped; its partial attempt/outcome ledger remains at
+`tmp/dms010-windows-study/1793211436-39552/`, console
+`tmp/dms010-windows-study/cuda-attributed-run-20261028.log`. It is not a
+passing study, and its jobs are not pooled with later results.
+The revised test-only DLL initializes CUPTI explicitly before loading and
+forwarding the existing bridge ABI to the original DLL. Provenance records
+the original bridge and tracing-proxy hashes separately. Instrumentation
+may perturb allocations and timings; this is not an uninstrumented rated
+evaluation.
+
+Intermediate bring-up failures are retained, not counted as successful
+validation: `1793211681-37816/` contains 12 failed first-job attempts when the
+proxy's CUPTI dependency was absent from the child DLL search path.
+`proxy-smoke-30868/` generated an image but failed clean shutdown because
+CUPTI retained callbacks across proxy unload. `1793212061-34288/` was stopped
+after live reads were rejected by the CRT writer's file-sharing mode.
+The fixes prepend the tracer directory only to the child's `PATH`, unsubscribe
+before unloading the proxy, and open the trace with reader sharing.
+The native proxy smoke now checks a live trace before shutdown and a
+`finished` unsubscribe boundary afterward, with a successful child exit.
+Final synthetic/proxy native checks passed in
+`tmp/dms010-windows-study/cuda-proxy-native-checks-final.log`;
+smoke evidence is `tmp/dms010-windows-study/proxy-smoke-820/`.
+
+### Final attributed study
+
+The final harness completed **36/36 `Unknown` jobs** over 12 fresh workers
+(12 cold, 24 resident), zero reported OOMs/other failures, with unchanged
+model, production bridge, and tracer hashes. All 12 workers shut down cleanly,
+with completed unsubscribe boundaries and zero remaining tracked device/
+pinned-host/managed allocations. Each job has valid WDDM/RAM and public
+allocation evidence. Duration was 579.34 seconds including hashing/setup,
+not an inference benchmark.
+
+The final Windows `make check` passed 74 product Rust tests and ten UI tests;
+five native checks are ignored by default. Log:
+`tmp/dms010-windows-study/cuda-attribution-make-check-final.log`.
+
+Evidence: `tmp/dms010-windows-study/1793212249-34472/`; console:
+`tmp/dms010-windows-study/cuda-proxy-study-shared-trace-final.log`.
+The evidence audit independently checked all 36 attempt/completion pairs,
+36 complete nonuniform PPMs, and 12 balanced final worker traces.
+`attribution-summary.json` aggregates the ledger; four PNG previews show
+standard/offload cold and resident outputs. This is a new attributed study,
+not a revision or pooling of the previous WDDM-only results.
+
+| Series | Mode | Jobs | Max requested device bytes | Max requested pinned-host bytes | Max sampled dedicated bytes | Lifetime peak private-commit bytes |
+|---|---|---:|---:|---:|---:|---:|
+| Calibration | Standard auto-fit | 9 | 2,524,586,240 | 2,851,326,080 | 2,634,067,968 | 6,492,897,280 |
+| Calibration | Explicit CPU offload | 9 | 2,524,586,240 | 2,851,326,080 | 2,634,067,968 | 6,492,491,776 |
+| Verification | Standard auto-fit | 9 | 2,524,586,240 | 2,851,326,080 | 2,634,067,968 | 6,494,711,808 |
+| Verification | Explicit CPU offload | 9 | 2,524,586,240 | 2,851,326,080 | 2,634,067,968 | 6,491,885,568 |
+
+No managed allocation was observed. All four series/mode combinations had
+sampled shared maxima 2,933,915,648 bytes and GPU commit maxima
+5,567,983,616 bytes. The largest actual PDH sample gap was 87 ms.
+Standard auto-fit again selected `diffusion=cpu,te=cpu,vae=cpu`; explicit
+offload offered no additional memory reduction. Requested allocation maxima
+and sampled WDDM maxima are different metrics, not additive pools.
+
+### Candidate-review handoff, not activation
+
+Public API attribution now separates requested device storage from the
+large pinned-host buffers. It does not expose every driver allocation or
+prove absence of paging. A possible conservative candidate for review,
+using **only standard calibration** (not tuning on verification), is:
+
+- GPU policy budget: round up
+  `max(requested device, sampled dedicated) * 1.25 + 512 MiB` to 256 MiB,
+  yielding **3.75 GiB (4,026,531,840 bytes)**.
+- System policy budget: round up
+  `lifetime peak private commit * 1.25 + 1 GiB` to whole GiB,
+  yielding **9 GiB (9,663,676,416 bytes)**.
+
+These are proposed policy margins, not measured allocation peaks or a
+statistical safety guarantee. The host allocation is already represented
+in process commit and is not added again. The GPU margin exceeds the
+observed requested-vs-dedicated difference, but hidden overhead and
+instrumentation effects still require independent evaluation. There is
+no supported offload tier to register.
+
+**At the attribution checkpoint, no candidate had been frozen or activated.**
+The next step required owner approval of the budget and an implementation/
+evaluation plan: bind the exact Windows hardware/workload/original-bridge
+identity, freeze the candidate, then attempt a separate 60-job standard
+evaluation without the tracing proxy. Check current fit before each job,
+record all outcomes/ineligible jobs, verify actual placement and budgets,
+and activate only after passing. These 36 `Unknown` jobs remain excluded.
+At that checkpoint Windows rated denominators were zero; owner evidence
+review was pending.
+The earlier broad counter-attribution blocker is narrowed to candidate
+review and independent validation, not declared a passing fit/OOM gate.
+
+Public API requested-byte high-water marks are not physical residency and
+exclude hidden CUDA driver/context/module allocations. Managed memory, if
+observed, cannot silently be treated as dedicated VRAM. Pinned-host, process
+RAM, and WDDM shared/committed accounting overlap and must not be summed
+as independent pools. Worker peaks remain cumulative, not independent
+resident-generation measurements. Attribution alone does not approve a
+profile: a reviewed frozen budget and exact placement policy must precede
+a separate rated evaluation.
+
+## Frozen Windows candidate evaluation (2026-10-29)
+
+The owner approved freezing the proposed 3.75 GiB GPU / 9 GiB system budgets
+and attempting 12 cold plus 48 resident slots using the original bridge,
+new seeds 3000-3059, no CUPTI/proxy, live pre-job fit checks, and no production
+activation. The candidate was frozen before the first evaluation job at
+`tmp/dms010-windows-candidate/frozen-v1.json`, SHA-256
+`cd9701b62cf30b4ab2c1355ebe7d21ad27eb4c8d564a6021488cf27774639289`.
+It binds the exact checkpoint, original bridge, hardware/system capacity,
+and reference workload. Budget values and calibration evidence were not
+changed after observing verification or evaluation outcomes.
+
+**The evaluation did not pass.** All 60 planned slots were considered:
+12 cold slots were candidate `Fits`, attempted, and completed; 48 resident
+slots were explicitly `Unknown`/ineligible and not generated. There were
+zero reported OOMs or other generation/measurement/shutdown failures.
+Candidate-only observed OOMs are **0/12**, not 0/60; ineligible slots are
+neither OOMs nor successes. The required complete 60-job denominator was
+not met and `observedGatePassed` is false. The native test correctly exited
+nonzero rather than presenting an incomplete denominator as a pass.
+
+Evidence: `tmp/dms010-windows-rated/1793247929-36784/`; console:
+`tmp/dms010-windows-rated/frozen-candidate-run.log`. Duration was 338.27
+seconds including hashing/setup, not a benchmark. Candidate/model/bridge
+digests were unchanged. The retained ledger has 60 distinct job IDs:
+12 attempted/completed pairs and 48 explicit ineligible records. An
+independent audit verified every slot and all 12 complete nonuniform PPMs.
+Two cold-job PNG previews and `audit.json` are in the same directory.
+
+| Metric | Recorded value |
+|---|---:|
+| Cold pre-job free GPU memory | 4,157,603,840 bytes (3,965 MiB) |
+| Resident pre-job free GPU memory | 3,929,014,272 bytes (3,747 MiB) |
+| Unchanged candidate GPU budget | 4,026,531,840 bytes (3,840 MiB) |
+| Resident available system-memory range | 36,166,725,632-36,280,078,336 bytes |
+| Unchanged candidate system budget | 9,663,676,416 bytes |
+| Maximum sampled dedicated bytes among attempted jobs | 2,487,070,720 |
+| Maximum worker lifetime private-commit bytes among attempted jobs | 6,192,586,752 |
+
+All attempted cold jobs stayed within both frozen budgets and logs confirmed
+the expected CPU parameter placement. Resident RAM snapshots were sufficient;
+raw free VRAM was 97 MiB below the full GPU budget. This is consistent with
+resident worker retention, not evidence that a resident generation would OOM.
+Earlier attributed traces showed retained device allocations after completion,
+but their exact amounts are not added to this evaluation's availability.
+
+The evaluator deliberately uses unmodified raw live snapshots through the
+existing classifier. Adding back worker-owned memory, changing the budget
+to incremental headroom, replacing resident slots with fresh workers, or
+lowering the frozen budget would change the approved gate; none was done.
+Regular regressions cover strict admission and incomplete-denominator rejection.
+
+The remaining prerequisite is a reviewed distinction between prospective
+full-workload admission and safe resident continuation, with defensible
+ownership/headroom accounting if that behavior is implemented. Production
+changes were explicitly outside this evaluation's approval. After that
+decision, freeze the relevant policy/candidate before another independent
+evaluation; do not recycle these cold jobs. No production profile is enabled,
+the product still reports Windows `Unknown`, and DMS-010 remains open.
+The final ordinary `make check` passed 76 product Rust tests and ten UI
+tests (six native checks ignored), logged at
+`tmp/dms010-windows-rated/make-check-final.log`. A green ordinary gate
+does not override the separately enabled candidate evaluation's failure.
+
 ## Remaining limitations
 
 The earlier exploratory runs alone do not authorize a profile. They measure macOS
@@ -423,7 +618,7 @@ generation peaks, and were collected on only one device. The native OOM
 classifier and recovery path have not been exercised with a real OOM.
 Windows native reporting, abstention, CUDA smoke, and standard/CPU-offload
 study evidence are recorded above, but no validated CUDA fit/offload profile
-or rated Windows evaluation exists. Real native OOM exhaustion has not
+or passing complete rated Windows evaluation exists. Real native OOM exhaustion has not
 been forced; retry/recovery is covered with isolated fake-worker tests.
 Future profile registration still requires reviewed evidence for the exact
 hardware/workload; §13 denominators remain separate per hardware and fit class.
