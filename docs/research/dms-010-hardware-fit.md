@@ -1,8 +1,10 @@
 # DMS-010 Hardware-Fit Evidence
 
-**Status:** Scoped macOS baseline complete; Windows CUDA study passed; profile activation blocked on memory attribution, owner review pending
+**Status:** DMS-010 closed on its scoped macOS baseline (2026-10-29). Windows
+CUDA fit activation was split into DMS-035; Windows remains `Unknown` in the
+product.
 
-**Date:** 2026-10-28
+**Date:** 2026-10-28 (closure recorded 2026-10-29)
 
 ## Scope and implementation checkpoint
 
@@ -604,11 +606,23 @@ ownership/headroom accounting if that behavior is implemented. Production
 changes were explicitly outside this evaluation's approval. After that
 decision, freeze the relevant policy/candidate before another independent
 evaluation; do not recycle these cold jobs. No production profile is enabled,
-the product still reports Windows `Unknown`, and DMS-010 remains open.
+and the product still reports Windows `Unknown`.
 The final ordinary `make check` passed 76 product Rust tests and ten UI
 tests (six native checks ignored), logged at
 `tmp/dms010-windows-rated/make-check-final.log`. A green ordinary gate
 does not override the separately enabled candidate evaluation's failure.
+
+## Closure and Windows split (2026-10-29)
+
+The owner closed DMS-010 on the completed, release-blocking macOS baseline
+(ADR-004): exact-reference 7 GiB shared budget, 0/60 observed rated OOMs, and
+passing owner desktop checks. Windows RTX A1000 remains a non-blocking target.
+Its resident-admission policy, fresh complete evaluation, owner review, and
+any profile/UI activation moved to DMS-035 at lower priority. The Windows
+measurements, CUPTI tooling, rejected candidate result, and evidence above
+remain the starting point; the failed 0/12 candidate result is not a pass and
+must not be recycled. Until DMS-035 passes, Windows fit stays `Unknown`
+without a budget, and no CUDA fit or offload profile is registered.
 
 ## Remaining limitations
 

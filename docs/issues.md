@@ -221,124 +221,31 @@ See the [resolver baseline](research/dms-006-resolver-baseline.md).
 
 **Dependencies**: DMS-007.
 
-#### DMS-010 · P1 · IN PROGRESS (2026-10-28) · Hardware fit
-**Measure conservative memory-fit estimates for supported image recipes**
+#### DMS-035 · P2 · OPEN · Windows CUDA hardware fit
+**Activate measured fit guidance for the Windows RTX A1000/4 GB target**
+
+Split from DMS-010 on 2026-10-29 by owner decision. DMS-010 closed on the
+release-blocking macOS baseline; Windows is a non-blocking target (ADR-004)
+and remains `Unknown` in the product until this ticket passes.
+
+**Starting point**: Windows hardware reporting, abstention, CUDA smoke, WDDM
+sampling, opt-in CUPTI allocation tracing, and a 36/36-job attributed study
+are committed (`c6ec40c`). Standard auto-fit already places parameters on CPU
+RAM; explicit offload showed no extra GPU-memory benefit. The frozen 3.75 GiB
+GPU / 9 GiB system candidate **failed** its 60-slot evaluation: 12 cold jobs
+completed with zero OOMs, but 48 resident slots were ineligible because the
+resident worker's own memory left 3,747 MiB free, below the 3,840 MiB full
+budget. Evidence: `tmp/dms010-windows-rated/1793247929-36784/`;
+details in the [DMS-010 research record](research/dms-010-hardware-fit.md).
 
 **Acceptance criteria**:
-- [x] Detect the GPU model/vendor, available VRAM or unified memory, and system RAM (FR-17) behind a platform-neutral interface; clearly distinguish unavailable or uncertain hardware data.
-- [x] Model Apple Silicon unified memory (including the GPU working-set limit and memory used by other apps) separately from discrete VRAM; never present one as the other.
-- [ ] Measure peak memory by supported recipe, quantization, and resolution on a disclosed initial test matrix.
-- [x] Show Fits / Fits with offload / Won’t fit / Unknown, with the estimate and its evidence/limits available to the user.
-- [x] Add validated offload profiles only where measured and expose them to DMS-024's OOM retry; do not imply that every low-memory configuration (e.g., 16 GB Macs, 4–8 GB GPUs) can run every supported recipe.
-- [ ] Exercise the §13 OOM target for jobs labeled Fits/Fits with offload, and document results and unsupported combinations.
+- [ ] Design, review, and implement admission that distinguishes a cold full-workload start from continuing in a verified same-workload resident worker, shared by the real generation path and evaluator. Do not add back historical peaks or unverified memory; abstain when attribution is uncertain.
+- [ ] Test restart/PID changes, model/bridge/settings changes, missing telemetry, and competing memory use.
+- [ ] Freeze the revised policy/candidate and pass a fresh 60-job evaluation (12 cold, 48 resident) with new seeds; do not reuse the failed 0/12 result or earlier `Unknown` jobs.
+- [ ] After owner review, register the exact Windows profile, select the matching Windows reference in the desktop, and verify configured and missing-bridge behavior natively.
+- [ ] Do not enable a CUDA offload tier unless it shows a measured benefit.
 
-**Dependencies**: DMS-024 and at least one supported recipe from DMS-007. This can progress alongside DMS-009.
-
-**Implementation checkpoint (2026-10-28)**: Added platform-specific hardware
-snapshots, an exact-profile fit classifier, a minimal Models-panel reference
-check, and profile-gated CPU-offload handling. A macOS-only sampler now records
-`rusage_info_v4` worker physical-footprint lifetime maxima for five sequential
-SD 1.5 generations per mode on the M3 Max: 5,182,771,736 bytes standard and
-6,687,020,456 bytes with CPU parameter offload. These are exploratory process
-high-water marks, not per-generation or GPU-only peaks, and do not establish
-safe requirements. At that initial checkpoint the profile registry remained empty. No §13
-OOM-rate claim, validated production offload profile, or Windows native
-verification is made. The owner confirmed the Models-panel Unknown/hardware
-display on the native M3 Max desktop. See the
-[research record](research/dms-010-hardware-fit.md) and
-[manual runbook](manual-testing.md#dms-010-hardware-fit-and-offload).
-
-**Repeatability checkpoint (2026-10-28)**: Completed 36/36 native macOS jobs
-in separate calibration and verification series over 12 fresh workers, with
-zero reported OOMs or other failures. Jobs are labeled `Unknown`; they do not
-count toward §13. Persisted provenance and attempt/outcome records are under
-`tmp/dms010-repeatability/1793202057-68844/`. Owner evidence review passed. Profile
-activation was blocked on binding evidence to the exact checkpoint,
-runtime/backend, and workload settings and defining an appropriate
-unified-memory/GPU requirement.
-
-**Exact-workload follow-up**: Generic code now matches checkpoint/native-build
-SHA-256, backend/policy, prompt, steps, dimensions, quantization, GPU identity,
-and total RAM against validated schema-v1 JSON data. Actual generation hashes
-files and rejects setting/identity mismatches; changing measured identity
-restarts the resident worker. The frozen standard budget is 7 GiB, calibration
-maximum × 1.25 + 1 GiB rounded up; this is policy headroom, not measured GPU
-allocation. CPU offload remains unregistered because it used more process
-footprint on this Mac. The UI discloses an exact-reference forecast, not an
-imported model's readiness; other devices/workloads/builds remain `Unknown`.
-The separate frozen-candidate evaluation passed 60/60 attempted `Fits` jobs
-(12 cold, 48 resident), zero reported OOMs/other failures, with maximum
-5,143,007,648-byte footprint below the unchanged 7 GiB budget. This is an
-observed rate, not a population guarantee; previous `Unknown` jobs are excluded.
-The owner supplied passing final macOS desktop output: measured bridge
-reported Fits with the 7 GiB shared budget and exact workload; missing bridge
-reported Unknown with a verification error, no budget, and unavailable-worker
-guidance. The scoped macOS baseline is complete.
-
-**Windows validation (2026-10-28)**: Agent-run native validation passed on the
-RTX A1000 Laptop GPU: full `make check` (67 product Rust tests, ten UI tests;
-one native test ignored by default on Windows), rebuilt CUDA bridge, native
-debug/no-bundle desktop build, and the separately enabled SD 1.5 512x512,
-20-step supervisor smoke with progress and a complete nonuniform image.
-The smoke test took 177.30 seconds including identity verification; this is
-not an inference benchmark. Actual native Models-panel text and IPC responses
-confirmed 4 GiB discrete VRAM, separate system RAM, `Unknown`, and no memory
-requirement. The missing-bridge control showed the verification error and
-generation-unavailable guidance without a budget; navigation also passed.
-Evidence and screenshots remain under
-`tmp/dms010-windows-validation/20261028-224749/`. Node was 24.18.0 rather than
-pinned 24.16.0; the pin is unchanged. No CUDA fit/offload profile or Windows
-§13 denominator is claimed. Owner review remains pending; no global completion
-claim.
-
-**Expanded Windows measurement scope (2026-10-28)**: The owner requested CUDA
-standard/CPU-offload measurements rather than scoped Mac-only closure.
-The native study completed 36/36 `Unknown` jobs (12 cold, 24 resident across
-12 workers), zero reported OOMs/other failures, and valid images and
-PID-attributed memory traces. Evidence:
-`tmp/dms010-windows-study/1793210052-25604/`. Standard mode's runtime auto-fit
-already selects CPU parameter placement; explicit offload had identical GPU
-maxima, so no additional offload advantage is established.
-WDDM sampled maxima were 2,615,193,600 bytes dedicated, 2,933,915,648 shared,
-and 5,549,109,248 committed. They cannot be treated as isolated CUDA device
-allocation peaks or summed with RAM as independent pools. Host/device/paging
-attribution is insufficient to freeze a defensible CUDA fit budget.
-No CUDA profile or rated evaluation was enabled; both Windows fit-class
-denominators remain zero. The open measurement/OOM criteria reflect this
-expanded Windows scope, not failure of the separately completed Mac 0/60 gate.
-Completed checkboxes describe implemented reporting, four-state handling,
-and safe offload gating, not a production offload profile or owner acceptance.
-The research record contains the explicit validated/unvalidated matrix and
-activation prerequisites. Owner review remains pending; DMS-010 stays open.
-
-**CUDA allocation-attribution follow-up (2026-10-28)**: Owner-approved opt-in
-CUPTI tracing and native live-read/clean-shutdown checks now accompany the
-WDDM sampler. A fresh 36/36-job study passed with no reported OOMs/other
-failures, valid images, unchanged inputs, and 12 balanced final worker
-traces. Both standard and offload peaked at 2,524,586,240 requested device
-bytes and 2,851,326,080 pinned-host bytes; no managed memory or extra offload
-advantage was observed. Evidence and four PNG previews:
-`tmp/dms010-windows-study/1793212249-34472/`. Intermediate failures are
-preserved separately, not pooled. Public API attribution excludes hidden
-driver/context/module overhead and is not a paging measurement.
-A calibration-only 3.75 GiB GPU / 9 GiB system budget is proposed for review,
-not frozen or registered. The next approval is for freezing an exact
-candidate and a separate uninstrumented 60-job evaluation before activation.
-Windows remains Unknown; rated denominators remain zero. The open criteria
-and owner-review requirements are not closed by the attributed study.
-
-**Frozen candidate evaluation (2026-10-29)**: Owner-approved 3.75 GiB GPU /
-9 GiB system candidate was frozen before a new uninstrumented 60-slot run.
-It **did not pass**: 12 cold `Fits` jobs completed, zero reported OOMs/other
-failures, while all 48 resident slots were ineligible. Raw resident free VRAM
-was 3,747 MiB, below the unchanged 3,840 MiB full budget; system RAM remained
-sufficient. Candidate/model/bridge identities were unchanged, images/counters/
-placement/shutdown checks passed for attempted jobs, and all 60 planned slots
-are recorded. Evidence: `tmp/dms010-windows-rated/1793247929-36784/`.
-The observed candidate rate is 0/12, not 0/60, and the complete denominator
-requirement failed. No budget lowering or worker-memory add-back was used.
-A reviewed resident-admission/headroom policy and another independently frozen
-evaluation remain necessary. No production activation; DMS-010 stays open.
+**Dependencies**: DMS-010 (closed) and DMS-024.
 
 ### Phase 3 — Curated image workflow
 
@@ -571,7 +478,7 @@ evaluation remain necessary. No production activation; DMS-010 stays open.
 
 ---
 
-*Add new tickets to their phase section using the next sequential ID (next: DMS-035). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence.*
+*Add new tickets to their phase section using the next sequential ID (next: DMS-036). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence.*
 
 ---
 
@@ -579,6 +486,7 @@ evaluation remain necessary. No production activation; DMS-010 stays open.
 
 | Date | Ticket | Title | Commit |
 |------|--------|-------|--------|
+| 2026-10-29 | DMS-010 · DONE | Hardware snapshots, exact measured-profile fit classification, Models-panel reference check, and profile-gated offload. Scoped macOS baseline passed (7 GiB shared budget, 0/60 observed rated OOMs, owner desktop checks). Windows CUDA fit activation split to DMS-035; Windows stays Unknown. | c6ec40c |
 | 2026-10-28 | DMS-009 · DONE | Bounded SafeTensors/GGUF detection, recipe matching, stable parser hardening, and bounded artifact-corpus gates; owner Windows verification and native macOS revalidation passed. No catalog-wide accuracy claim. | a5ab8dd |
 | 2026-10-28 | DMS-024 · DONE | Implemented the isolated worker protocol/supervisor and native bridge; macOS Metal and Windows CUDA smoke tests and owner desktop verification passed. Signed artifact distribution remains DMS-030. | 4395bda |
 | 2026-10-27 | DMS-008 · DONE | Added versioned Tauri health/capability IPC, typed frontend validation, recoverable connection errors, and Models/Generate/Settings navigation. Automated tests, full `make check`, and owner native startup/navigation/disconnect-reconnect smoke test passed; worker supervision remains DMS-024. | 52e23e6 |

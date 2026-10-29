@@ -157,9 +157,16 @@ previews); unchanged candidate digest
 No budgets were lowered and no worker-owned memory added back. The remaining
 blocker is a reviewed resident admission/accounting policy plus a new full
 evaluation, not a generation OOM. No production CUDA profile or offload tier
-is enabled; Windows remains Unknown in the product and DMS-010 stays open.
+is enabled; Windows remains Unknown in the product.
 The final ordinary project gate passed 76 Rust and ten UI tests; the
 separately enabled candidate evaluation remains explicitly failed.
+
+**DMS-010 closed (2026-10-29; `c6ec40c`)**: The owner closed DMS-010 on the
+completed, release-blocking macOS baseline and split the Windows CUDA fit
+work into **DMS-035 (P2, open)**: resident-aware admission, a fresh complete
+60-job evaluation, owner review, and Windows profile/UI activation. Until then
+Windows fit stays `Unknown` with no budget. Next recommended ticket:
+**DMS-025** (model registry, app data layout, credential storage).
 
 **DMS-008 complete (2026-10-27; `52e23e6`)**: A versioned Tauri
 health/capability contract, placeholder navigation, and recoverable
@@ -221,6 +228,7 @@ The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.
 
 | Date | Ticket | Summary | Commit |
 |------|--------|---------|--------|
+| 2026-10-29 | DMS-010 | Hardware fit: scoped macOS baseline passed (7 GiB shared budget, 0/60 observed rated OOMs); Windows CUDA fit split to DMS-035 | c6ec40c |
 | 2026-10-28 | DMS-009 | Bounded model detection, stable parser hardening, and artifact-corpus gates; owner Windows verification and native macOS revalidation passed | a5ab8dd |
 | 2026-10-28 | DMS-024 | Isolated worker protocol/supervisor; native macOS Metal and Windows CUDA smoke tests and owner desktop verification passed | 4395bda |
 | 2026-10-27 | DMS-034 | Purpose-based repository layout, root workspace commands, and lasting naming rules (ADR-008) | ccad399 |

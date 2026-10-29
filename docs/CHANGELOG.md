@@ -5,6 +5,17 @@
 > Update at the end of every session. Newest entries at the top.
 ---
 
+## 2026-10-29 — DMS-010 closed; Windows fit split to DMS-035
+
+**What changed**: Documentation only. Closed DMS-010 on the completed,
+release-blocking macOS baseline and opened DMS-035 (P2) for the non-blocking
+Windows RTX A1000 fit work.
+
+**Why**: The Windows resident-admission redesign and fresh 60-job evaluation
+are substantial and not needed for the macOS release baseline (ADR-004).
+Windows users keep the current, safe `Unknown` result with no budget until
+DMS-035 passes. Existing Windows tooling and evidence are its starting point.
+
 ## 2026-10-29 — DMS-010 frozen Windows candidate evaluation
 
 **What changed**: Added an ignored candidate-only native evaluation with
