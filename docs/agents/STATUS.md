@@ -14,7 +14,7 @@
 | 0 — Project bootstrap | ✅ Complete |
 | 1 — Decisions and feasibility | 🔄 In progress |
 | 2 — Resolver, hardware, and UI foundation | 🔄 In progress |
-| 3 — Curated image workflow | 📋 Planned |
+| 3 — Curated image workflow | 🔄 In progress |
 | 4 — Catalog expansion | 📋 Planned |
 | 5 — Video | 📋 Planned |
 | 6 — Local integrations | 📋 Planned |
@@ -23,11 +23,11 @@
 *Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked.*
 
 **Current test counts**: 11 tests for the disposable DMS-021 spike, ten
-product UI tests, and 67 product Rust tests on macOS (eight Tauri-core, 38 resolver, and
-21 worker protocol/supervisor/native-sampler tests), plus four ignored native
-integration tests on macOS. Windows additionally has nine passing
-measurement-harness regressions (76 product Rust tests total on Windows)
-and six ignored native checks (supervisor smoke, WDDM counter check,
+product UI tests, and 73 product Rust tests on macOS (eight Tauri-core, six
+local-data, 38 resolver, and 21 worker protocol/supervisor/native-sampler tests),
+plus five ignored native integration tests on macOS. The last pre-DMS-025
+Windows gate passed 76 product Rust tests, including nine Windows-only
+measurement-harness regressions, with six ignored native checks (supervisor smoke, WDDM counter check,
 CUDA allocation self-check, tracing-proxy smoke, 36-job CUDA study, and
 frozen-candidate evaluation).
 The DMS-010 macOS sampler now records the worker's
@@ -165,8 +165,16 @@ separately enabled candidate evaluation remains explicitly failed.
 completed, release-blocking macOS baseline and split the Windows CUDA fit
 work into **DMS-035 (P2, open)**: resident-aware admission, a fresh complete
 60-job evaluation, owner review, and Windows profile/UI activation. Until then
-Windows fit stays `Unknown` with no budget. Next recommended ticket:
-**DMS-025** (model registry, app data layout, credential storage).
+Windows fit stays `Unknown` with no budget.
+
+**DMS-025 complete; commit pending (2026-10-29)**: Added the `dmstudio-data`
+SQLite registry/schema migrations, typed settings, concurrent access, and
+corrupt-database preservation/recovery; wired Tauri app-data/cache initialization
+and settings/credential IPC. The full project gate passed. The owner supplied
+passing native macOS credential-store output, SQLite schema `1`/integrity `ok`,
+and confirmed the desktop opened and closed normally. Windows and Linux
+DMS-025 runtime verification are not claimed. Next recommended ticket:
+**DMS-011** (reliable downloads and a deduplicated component store).
 
 **DMS-008 complete (2026-10-27; `52e23e6`)**: A versioned Tauri
 health/capability contract, placeholder navigation, and recoverable
@@ -228,6 +236,7 @@ The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.
 
 | Date | Ticket | Summary | Commit |
 |------|--------|---------|--------|
+| 2026-10-29 | DMS-025 | SQLite registry and migrations, typed settings, app data/cache layout, and OS credentials; owner native macOS checks passed | pending |
 | 2026-10-29 | DMS-010 | Hardware fit: scoped macOS baseline passed (7 GiB shared budget, 0/60 observed rated OOMs); Windows CUDA fit split to DMS-035 | c6ec40c |
 | 2026-10-28 | DMS-009 | Bounded model detection, stable parser hardening, and artifact-corpus gates; owner Windows verification and native macOS revalidation passed | a5ab8dd |
 | 2026-10-28 | DMS-024 | Isolated worker protocol/supervisor; native macOS Metal and Windows CUDA smoke tests and owner desktop verification passed | 4395bda |

@@ -1,0 +1,595 @@
+use keyring::Entry;
+use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior};
+use serde::{Deserialize, Serialize};
+use std::ffi::OsString;
+use std::fmt;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+pub const SCHEMA_VERSION: i64 = 1;
+const CREDENTIAL_SERVICE: &str = "com.dmstudio.catalog";
+const SETTINGS_KEY: &str = "user_preferences";
+
+#[derive(Debug)]
+pub struct DataError {
+    message: String,
+    corrupt_database: bool,
+}
+
+impl DataError {
+    fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            corrupt_database: false,
+        }
+    }
+
+    fn corrupt(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            corrupt_database: true,
+        }
+    }
+}
+
+impl fmt::Display for DataError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for DataError {}
+
+impl From<io::Error> for DataError {
+    fn from(error: io::Error) -> Self {
+        Self::new(error.to_string())
+    }
+}
+
+impl From<rusqlite::Error> for DataError {
+    fn from(error: rusqlite::Error) -> Self {
+        let corrupt_database = matches!(
+            error,
+            rusqlite::Error::SqliteFailure(ref code, _)
+                if matches!(code.code, ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
+        );
+        Self {
+            message: error.to_string(),
+            corrupt_database,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct AppDataPaths {
+    data_dir: PathBuf,
+    cache_dir: PathBuf,
+}
+
+impl AppDataPaths {
+    pub fn create(
+        data_dir: impl Into<PathBuf>,
+        cache_dir: impl Into<PathBuf>,
+    ) -> Result<Self, DataError> {
+        let data_dir = data_dir.into();
+        let cache_dir = cache_dir.into();
+        fs::create_dir_all(&data_dir)?;
+        fs::create_dir_all(&cache_dir)?;
+        Ok(Self {
+            data_dir,
+            cache_dir,
+        })
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
+    pub fn cache_dir(&self) -> &Path {
+        &self.cache_dir
+    }
+
+    pub fn registry_path(&self) -> PathBuf {
+        self.data_dir.join("registry.sqlite3")
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ColorScheme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserSettings {
+    #[serde(default)]
+    pub color_scheme: ColorScheme,
+    #[serde(default)]
+    pub default_model_id: Option<String>,
+    #[serde(default)]
+    pub output_directory: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Registry {
+    path: Arc<PathBuf>,
+    recovery_backup: Option<PathBuf>,
+}
+
+impl Registry {
+    pub fn open(path: impl Into<PathBuf>) -> Result<Self, DataError> {
+        let path = path.into();
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            fs::create_dir_all(parent)?;
+        }
+
+        match open_and_migrate(&path) {
+            Ok(()) => Ok(Self {
+                path: Arc::new(path),
+                recovery_backup: None,
+            }),
+            Err(error) if error.corrupt_database => {
+                let backup = preserve_corrupt_database(&path)?;
+                open_and_migrate(&path)?;
+                Ok(Self {
+                    path: Arc::new(path),
+                    recovery_backup: Some(backup),
+                })
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn recovery_backup(&self) -> Option<&Path> {
+        self.recovery_backup.as_deref()
+    }
+
+    pub fn schema_version(&self) -> Result<i64, DataError> {
+        let connection = self.connection()?;
+        Ok(connection.query_row("PRAGMA user_version", [], |row| row.get(0))?)
+    }
+
+    pub fn get_settings(&self) -> Result<UserSettings, DataError> {
+        let connection = self.connection()?;
+        let stored = connection
+            .query_row(
+                "SELECT value_json FROM settings WHERE key = ?1",
+                [SETTINGS_KEY],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        let settings = stored
+            .map(|json| {
+                serde_json::from_str(&json)
+                    .map_err(|error| DataError::new(format!("Invalid persisted settings: {error}")))
+            })
+            .transpose()?;
+        Ok(settings.unwrap_or_default())
+    }
+
+    pub fn set_settings(&self, settings: &UserSettings) -> Result<(), DataError> {
+        let json = serde_json::to_string(settings)
+            .map_err(|error| DataError::new(format!("Cannot serialize settings: {error}")))?;
+        let connection = self.connection()?;
+        connection.execute(
+            "INSERT INTO settings (key, value_json, updated_at) \
+             VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) \
+             ON CONFLICT(key) DO UPDATE SET \
+             value_json = excluded.value_json, updated_at = excluded.updated_at",
+            (SETTINGS_KEY, &json),
+        )?;
+        Ok(())
+    }
+
+    fn connection(&self) -> Result<Connection, DataError> {
+        let connection = Connection::open(self.path.as_path())?;
+        connection.busy_timeout(Duration::from_secs(5))?;
+        connection.execute_batch("PRAGMA foreign_keys = ON;")?;
+        Ok(connection)
+    }
+}
+
+fn open_and_migrate(path: &Path) -> Result<(), DataError> {
+    let mut connection = Connection::open(path)?;
+    connection.busy_timeout(Duration::from_secs(5))?;
+
+    let integrity: String = connection
+        .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
+        .map_err(DataError::from)?;
+    if integrity != "ok" {
+        return Err(DataError::corrupt(format!(
+            "Database integrity check failed: {integrity}"
+        )));
+    }
+
+    let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if version > SCHEMA_VERSION {
+        return Err(DataError::new(format!(
+            "Database schema version {version} is newer than supported version {SCHEMA_VERSION}"
+        )));
+    }
+
+    if version < 1 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute_batch(
+            "CREATE TABLE models (
+                id TEXT PRIMARY KEY NOT NULL,
+                display_name TEXT NOT NULL,
+                architecture TEXT,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+            );
+            CREATE TABLE components (
+                id TEXT PRIMARY KEY NOT NULL,
+                sha256 TEXT NOT NULL UNIQUE,
+                format TEXT,
+                size_bytes INTEGER,
+                relative_path TEXT,
+                status TEXT NOT NULL
+            );
+            CREATE TABLE model_components (
+                model_id TEXT NOT NULL REFERENCES models(id) ON DELETE CASCADE,
+                component_id TEXT NOT NULL REFERENCES components(id),
+                role TEXT NOT NULL,
+                compatibility_status TEXT NOT NULL,
+                PRIMARY KEY (model_id, component_id, role)
+            );
+            CREATE TABLE sources (
+                id TEXT PRIMARY KEY NOT NULL,
+                model_id TEXT REFERENCES models(id) ON DELETE CASCADE,
+                source_type TEXT NOT NULL,
+                source_uri TEXT NOT NULL,
+                revision TEXT,
+                license TEXT,
+                checksum_sha256 TEXT
+            );
+            CREATE TABLE recipe_revisions (
+                id TEXT PRIMARY KEY NOT NULL,
+                recipe_id TEXT NOT NULL,
+                revision TEXT NOT NULL,
+                content_sha256 TEXT NOT NULL,
+                source TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                UNIQUE (recipe_id, revision)
+            );
+            CREATE TABLE detection_evidence (
+                id TEXT PRIMARY KEY NOT NULL,
+                model_id TEXT NOT NULL REFERENCES models(id) ON DELETE CASCADE,
+                recipe_revision_id TEXT REFERENCES recipe_revisions(id),
+                confidence REAL NOT NULL,
+                evidence_json TEXT NOT NULL CHECK (json_valid(evidence_json)),
+                detected_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+            );
+            CREATE TABLE settings (
+                key TEXT PRIMARY KEY NOT NULL,
+                value_json TEXT NOT NULL CHECK (json_valid(value_json)),
+                updated_at TEXT NOT NULL
+            );
+            PRAGMA user_version = 1;",
+        )?;
+        transaction.commit()?;
+    }
+
+    connection.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
+    Ok(())
+}
+
+fn preserve_corrupt_database(path: &Path) -> Result<PathBuf, DataError> {
+    let filename = path
+        .file_name()
+        .ok_or_else(|| DataError::new("Database path has no file name"))?
+        .to_string_lossy();
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| DataError::new(format!("System clock is before Unix epoch: {error}")))?
+        .as_nanos();
+
+    for suffix in 0..u32::MAX {
+        let marker = if suffix == 0 {
+            timestamp.to_string()
+        } else {
+            format!("{timestamp}-{suffix}")
+        };
+        let backup = path.with_file_name(format!("{filename}.corrupt-{marker}"));
+        if !backup.exists() {
+            let mut moves = vec![(path.to_path_buf(), backup.clone())];
+            for suffix in ["-wal", "-shm"] {
+                let mut sidecar_name = path
+                    .file_name()
+                    .ok_or_else(|| DataError::new("Database path has no file name"))?
+                    .to_os_string();
+                sidecar_name.push(suffix);
+                let sidecar = path.with_file_name(sidecar_name);
+                if sidecar.exists() {
+                    let mut backup_sidecar_name: OsString = backup
+                        .file_name()
+                        .ok_or_else(|| DataError::new("Backup path has no file name"))?
+                        .to_os_string();
+                    backup_sidecar_name.push(suffix);
+                    moves.push((sidecar, backup.with_file_name(backup_sidecar_name)));
+                }
+            }
+
+            let mut completed = Vec::new();
+            for (original, preserved) in moves {
+                if let Err(error) = fs::rename(&original, &preserved) {
+                    let mut rollback_errors = Vec::new();
+                    for (restore_path, restore_from) in completed.into_iter().rev() {
+                        if let Err(rollback_error) = fs::rename(&restore_path, &restore_from) {
+                            rollback_errors.push(rollback_error.to_string());
+                        }
+                    }
+                    let rollback_message = if rollback_errors.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" Rollback also failed: {}", rollback_errors.join("; "))
+                    };
+                    return Err(DataError::new(format!(
+                        "Could not preserve corrupt database file {}: {error}.{rollback_message}",
+                        original.display()
+                    )));
+                }
+                completed.push((preserved, original));
+            }
+            return Ok(backup);
+        }
+    }
+
+    Err(DataError::new(
+        "Could not choose a unique backup name for the corrupt database",
+    ))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CatalogProvider {
+    HuggingFace,
+}
+
+impl CatalogProvider {
+    fn account(self) -> &'static str {
+        match self {
+            Self::HuggingFace => "huggingface",
+        }
+    }
+
+    pub fn parse(provider: &str) -> Result<Self, DataError> {
+        match provider {
+            "huggingface" => Ok(Self::HuggingFace),
+            _ => Err(DataError::new(format!(
+                "Unsupported catalog credential provider: {provider}"
+            ))),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct OsCredentialStore {
+    service: &'static str,
+}
+
+impl Default for OsCredentialStore {
+    fn default() -> Self {
+        Self {
+            service: CREDENTIAL_SERVICE,
+        }
+    }
+}
+
+impl OsCredentialStore {
+    fn entry(&self, provider: CatalogProvider) -> Result<Entry, DataError> {
+        Entry::new(self.service, provider.account())
+            .map_err(|error| DataError::new(format!("Cannot access OS credential store: {error}")))
+    }
+
+    pub fn set(&self, provider: CatalogProvider, secret: &str) -> Result<(), DataError> {
+        self.entry(provider)?
+            .set_password(secret)
+            .map_err(|error| DataError::new(format!("Cannot store catalog credential: {error}")))
+    }
+
+    pub fn get(&self, provider: CatalogProvider) -> Result<String, DataError> {
+        self.entry(provider)?
+            .get_password()
+            .map_err(|error| DataError::new(format!("Cannot retrieve catalog credential: {error}")))
+    }
+
+    pub fn remove(&self, provider: CatalogProvider) -> Result<(), DataError> {
+        self.entry(provider)?
+            .delete_credential()
+            .map_err(|error| DataError::new(format!("Cannot remove catalog credential: {error}")))
+    }
+
+    #[cfg(test)]
+    fn for_service(service: &'static str) -> Self {
+        Self { service }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        AppDataPaths, CatalogProvider, ColorScheme, OsCredentialStore, Registry, UserSettings,
+        SCHEMA_VERSION,
+    };
+    use rusqlite::Connection;
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir() -> std::path::PathBuf {
+        static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::current_dir().unwrap().join("tmp").join(format!(
+            "dmstudio-data-test-{}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+            NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn initializes_a_missing_database_and_persists_settings() {
+        let directory = temp_dir();
+        let database_path = directory.join("registry.sqlite3");
+        let registry = Registry::open(&database_path).unwrap();
+
+        assert_eq!(registry.schema_version().unwrap(), SCHEMA_VERSION);
+        let settings = UserSettings {
+            color_scheme: ColorScheme::Dark,
+            default_model_id: Some("local-model".to_owned()),
+            output_directory: None,
+        };
+        registry.set_settings(&settings).unwrap();
+        drop(registry);
+
+        let reopened = Registry::open(&database_path).unwrap();
+        assert_eq!(reopened.get_settings().unwrap(), settings);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn migration_creates_the_registry_entities() {
+        let directory = temp_dir();
+        let database_path = directory.join("registry.sqlite3");
+        let connection = Connection::open(&database_path).unwrap();
+        connection
+            .execute_batch("PRAGMA user_version = 0;")
+            .unwrap();
+        drop(connection);
+
+        let registry = Registry::open(&database_path).unwrap();
+        let connection = Connection::open(&database_path).unwrap();
+        let tables = connection
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+
+        for expected in [
+            "models",
+            "components",
+            "model_components",
+            "sources",
+            "recipe_revisions",
+            "detection_evidence",
+            "settings",
+        ] {
+            assert!(tables.iter().any(|table| table == expected));
+        }
+        assert_eq!(registry.schema_version().unwrap(), SCHEMA_VERSION);
+        drop(connection);
+        drop(registry);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn recovers_corrupt_database_without_discarding_the_original() {
+        let directory = temp_dir();
+        let database_path = directory.join("registry.sqlite3");
+        fs::write(&database_path, b"not a sqlite database").unwrap();
+
+        let opened = Registry::open(&database_path).unwrap();
+
+        let backup_path = opened.recovery_backup().unwrap();
+        assert_eq!(fs::read(backup_path).unwrap(), b"not a sqlite database");
+        assert_eq!(opened.schema_version().unwrap(), SCHEMA_VERSION);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn supports_concurrent_settings_writes() {
+        let directory = temp_dir();
+        let database_path = directory.join("registry.sqlite3");
+        let registry = Registry::open(&database_path).unwrap();
+        let workers = (0..8)
+            .map(|index| {
+                let registry = registry.clone();
+                std::thread::spawn(move || {
+                    registry
+                        .set_settings(&UserSettings {
+                            default_model_id: Some(format!("worker-{index}")),
+                            ..UserSettings::default()
+                        })
+                        .unwrap();
+                })
+            })
+            .collect::<Vec<_>>();
+
+        for worker in workers {
+            worker.join().unwrap();
+        }
+
+        let winning_setting = registry.get_settings().unwrap().default_model_id.unwrap();
+        assert!(winning_setting.starts_with("worker-"));
+        assert!(winning_setting["worker-".len()..]
+            .parse::<usize>()
+            .is_ok_and(|index| index < 8));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn creates_platform_directories_without_mixing_cache_and_persistent_data() {
+        let directory = temp_dir();
+        let paths = AppDataPaths::create(directory.join("data"), directory.join("cache")).unwrap();
+
+        assert!(paths.data_dir().is_dir());
+        assert!(paths.cache_dir().is_dir());
+        assert_eq!(
+            paths.registry_path(),
+            directory.join("data").join("registry.sqlite3")
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn only_known_catalog_credential_names_are_accepted() {
+        assert_eq!(
+            CatalogProvider::parse("huggingface").unwrap(),
+            CatalogProvider::HuggingFace
+        );
+        assert!(CatalogProvider::parse("civitai").is_err());
+        assert!(CatalogProvider::parse("unknown").is_err());
+    }
+
+    struct NativeCredentialCleanup(OsCredentialStore);
+
+    impl Drop for NativeCredentialCleanup {
+        fn drop(&mut self) {
+            let _ = self.0.remove(CatalogProvider::HuggingFace);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires access to the native OS credential store"]
+    fn native_credential_store_round_trips_and_removes_a_dummy_secret() {
+        let store = NativeCredentialCleanup(OsCredentialStore::for_service("com.dmstudio.test"));
+        let dummy_secret = "dmstudio-native-store-test-only";
+        store
+            .0
+            .set(CatalogProvider::HuggingFace, dummy_secret)
+            .unwrap();
+        assert_eq!(
+            store.0.get(CatalogProvider::HuggingFace).unwrap(),
+            dummy_secret
+        );
+        store.0.remove(CatalogProvider::HuggingFace).unwrap();
+        assert!(store.0.get(CatalogProvider::HuggingFace).is_err());
+    }
+}

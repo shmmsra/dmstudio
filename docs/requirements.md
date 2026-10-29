@@ -48,7 +48,7 @@
 
 ### Phase 3 — Curated image workflow
 
-- [ ] Implement the model registry, app data layout, and OS credential storage (DMS-025)
+- [x] Implement the model registry, app data layout, and OS credential storage (DMS-025; full project gate and owner native macOS credential-store, desktop, and SQLite verification passed 2026-10-29)
 - [ ] Implement resumable, integrity-aware downloads and deduplicated component storage (DMS-011)
 - [ ] Resolve and fetch required components from recipes (DMS-012)
 - [ ] Support local model import and Hugging Face discovery through the shared resolver path (DMS-013)

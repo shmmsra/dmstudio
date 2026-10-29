@@ -249,18 +249,6 @@ details in the [DMS-010 research record](research/dms-010-hardware-fit.md).
 
 ### Phase 3 — Curated image workflow
 
-#### DMS-025 · P1 · OPEN · Local data
-**Implement the model registry, app data layout, and credential storage**
-
-**Acceptance criteria**:
-- [ ] Define the logical model registry (SQLite per vision §7 unless DMS-005 decided otherwise): models, components, content hashes, sources, recipe revisions, detection evidence, and status.
-- [ ] Define the per-OS app data/cache layout and versioned schema migrations.
-- [ ] Persist user settings.
-- [ ] Store catalog credentials (Hugging Face token, later CivitAI key) in the OS credential store, never in plain-text config or logs.
-- [ ] Add automated tests for migrations, concurrent access, and recovery from a missing or corrupted database.
-
-**Dependencies**: DMS-022.
-
 #### DMS-011 · P1 · OPEN · Model storage
 **Implement reliable downloads and a deduplicated component store**
 
@@ -486,6 +474,7 @@ details in the [DMS-010 research record](research/dms-010-hardware-fit.md).
 
 | Date | Ticket | Title | Commit |
 |------|--------|-------|--------|
+| 2026-10-29 | DMS-025 · DONE | Defined the SQLite model/component/provenance/recipe/evidence registry, transactional schema migrations, per-OS data/cache paths, typed user settings, and OS-backed Hugging Face credentials. Automated migration/concurrency/missing/corrupt-database tests and the owner native macOS credential-store, desktop, and SQLite checks passed. CivitAI integration remains later work. | pending |
 | 2026-10-29 | DMS-010 · DONE | Hardware snapshots, exact measured-profile fit classification, Models-panel reference check, and profile-gated offload. Scoped macOS baseline passed (7 GiB shared budget, 0/60 observed rated OOMs, owner desktop checks). Windows CUDA fit activation split to DMS-035; Windows stays Unknown. | c6ec40c |
 | 2026-10-28 | DMS-009 · DONE | Bounded SafeTensors/GGUF detection, recipe matching, stable parser hardening, and bounded artifact-corpus gates; owner Windows verification and native macOS revalidation passed. No catalog-wide accuracy claim. | a5ab8dd |
 | 2026-10-28 | DMS-024 · DONE | Implemented the isolated worker protocol/supervisor and native bridge; macOS Metal and Windows CUDA smoke tests and owner desktop verification passed. Signed artifact distribution remains DMS-030. | 4395bda |

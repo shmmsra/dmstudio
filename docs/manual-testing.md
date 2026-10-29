@@ -70,6 +70,42 @@ expected title and welcome copy, and closes cleanly.
 **Fail indicators**: The app does not launch, the window is blank, the title or
 welcome content is missing, or the process crashes on close.
 
+## DMS-025 local data and credential storage
+
+**Test command(s)**:
+```bash
+cargo test -p dmstudio-data --lib
+cargo test -p dmstudio-data --lib -- --ignored
+npm run tauri dev
+sqlite3 "$HOME/Library/Application Support/com.dmstudio.app/registry.sqlite3" \
+  'PRAGMA user_version; PRAGMA integrity_check;'
+```
+
+**Setup**: Run on the native macOS baseline. The ignored credential-store test
+uses a disposable dummy secret and a dedicated test service/account; it does not
+read or overwrite DM Studio catalog credentials. Close DM Studio before
+inspecting the SQLite file.
+
+**What to observe**: All six regular `dmstudio-data` tests pass. The ignored
+native credential-store test stores, reads, and removes its dummy secret. The
+desktop starts and creates the registry under the app-data directory. SQLite
+prints schema version `1` and integrity result `ok`. The cache directory is
+separate at `~/Library/Caches/com.dmstudio.app`.
+
+**Pass criteria**: Both Rust test commands pass, the app opens normally, the
+registry reports version `1` and `ok`, and the test credential is removed after
+the native test. No catalog token is entered or printed during the check.
+
+**Fail indicators**: The app cannot initialize its data directories, the
+registry is missing or fails integrity checking, the native credential store
+cannot round-trip the dummy value, a test secret remains after the test, or a
+credential value is written to app settings/logs.
+
+**Recorded result (2026-10-29, native macOS)**: The owner supplied passing
+credential-store output and SQLite schema `1`/integrity `ok`, and confirmed
+that the desktop window opened and closed normally. Regular registry tests
+passed in the agent's full project gate.
+
 ## DMS-008 desktop shell and core IPC
 
 **Test command(s)**:

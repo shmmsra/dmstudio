@@ -5,6 +5,28 @@
 > Update at the end of every session. Newest entries at the top.
 ---
 
+## 2026-10-29 — DMS-025 local data foundation
+
+**What changed**: Added the `dmstudio-data` crate with a versioned SQLite
+registry schema, typed user preferences, concurrent settings access, and
+corrupt-database preservation/recovery. The Tauri app now initializes separate
+platform app-data/cache directories and exposes settings, credential
+set/remove, and recovery-status commands. Catalog secrets use the OS credential
+store and are never returned over IPC. Added ADR-011 and native manual steps.
+
+**Why**: DMS-025 establishes the persistence and credential boundary needed by
+model ingestion and downloads without putting secrets in ordinary app files.
+
+**Verification**: The full project gate passed with 73 Rust and ten UI tests.
+The owner supplied a passing native credential-store round-trip, SQLite schema
+version `1` and integrity `ok`, and confirmed the desktop opened and closed
+normally on macOS.
+
+**Limits/next**: Windows/Linux DMS-025 runtime verification is not claimed.
+Registry entity CRUD and model-file storage remain with the tickets that
+consume them. Next is DMS-011 (reliable downloads and a deduplicated component
+store). No settings UI or catalog/download workflow was added.
+
 ## 2026-10-29 — DMS-010 closed; Windows fit split to DMS-035
 
 **What changed**: Documentation only. Closed DMS-010 on the completed,

@@ -29,7 +29,15 @@ const coreStatus = {
 
 const capabilities = {
   apiVersion: "1.0",
-  capabilities: ["core.health", "core.capabilities", "hardware.fit"],
+  capabilities: [
+    "core.health",
+    "core.capabilities",
+    "hardware.fit",
+    "settings.read",
+    "settings.write",
+    "catalog.credentials",
+    "data.recovery",
+  ],
 };
 
 const hardwareFit = {

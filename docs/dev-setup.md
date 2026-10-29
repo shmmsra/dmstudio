@@ -205,6 +205,13 @@ serial numbers or raw provenance reports into committed evidence.
 | Tauri platform dependencies | Native desktop build and WebView | macOS: Xcode Command Line Tools; Windows: Microsoft C++ Build Tools and WebView2; Linux: WebKitGTK 4.1 development libraries and build tools. See [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). |
 | `make` | Shared local and CI check entry point | `brew install make` / `apt install make`; Windows: install GNU Make, e.g. `choco install make` |
 
+Catalog credentials are stored through the OS credential service, not in
+project configuration. macOS Keychain and Windows Credential Manager are
+provided by the OS. A Linux desktop runtime needs an available Secret Service
+provider (for example, GNOME Keyring); credential operations fail explicitly
+when no provider is available. `cargo` fetches the Rust SQLite and keyring
+libraries as part of the normal build.
+
 *Add rows for project-specific tools — e.g. `gh` CLI, `terraform`, `docker`, `kubectl`, `psql`, language-specific formatters/linters not bundled with the toolchain.*
 
 ---

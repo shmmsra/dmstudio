@@ -2,6 +2,7 @@
 members = [
     "apps/inference-worker",
     "apps/desktop/src-tauri",
+    "crates/dmstudio-data",
     "crates/dmstudio-resolver",
     "crates/dmstudio-worker",
 ]

@@ -1,3 +1,4 @@
+use dmstudio_data::{AppDataPaths, CatalogProvider, OsCredentialStore, Registry, UserSettings};
 use dmstudio_resolver::{estimate_fit, parse_measured_profiles, FitProfile, FitQuery, FitResult};
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::supervisor::{file_sha256, WorkerConfig, WorkerSupervisor};
@@ -71,7 +72,83 @@ fn core_status(worker_available: bool) -> CoreStatus {
 fn core_capabilities() -> CoreCapabilities {
     CoreCapabilities {
         api_version: API_VERSION,
-        capabilities: vec!["core.health", "core.capabilities", "hardware.fit"],
+        capabilities: vec![
+            "core.health",
+            "core.capabilities",
+            "hardware.fit",
+            "settings.read",
+            "settings.write",
+            "catalog.credentials",
+            "data.recovery",
+        ],
+    }
+}
+
+struct StorageState {
+    registry: Registry,
+    credentials: OsCredentialStore,
+    recovery_backup: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DataRecoveryStatus {
+    recovered: bool,
+    backup_path: Option<String>,
+}
+
+#[tauri::command]
+fn get_user_settings(storage: State<'_, StorageState>) -> Result<UserSettings, String> {
+    storage
+        .registry
+        .get_settings()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn set_user_settings(
+    settings: UserSettings,
+    storage: State<'_, StorageState>,
+) -> Result<(), String> {
+    storage
+        .registry
+        .set_settings(&settings)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn store_catalog_credential(
+    provider: String,
+    credential: String,
+    storage: State<'_, StorageState>,
+) -> Result<(), String> {
+    if credential.is_empty() {
+        return Err("Catalog credential must not be empty.".to_owned());
+    }
+    let provider = CatalogProvider::parse(&provider).map_err(|error| error.to_string())?;
+    storage
+        .credentials
+        .set(provider, &credential)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn remove_catalog_credential(
+    provider: String,
+    storage: State<'_, StorageState>,
+) -> Result<(), String> {
+    let provider = CatalogProvider::parse(&provider).map_err(|error| error.to_string())?;
+    storage
+        .credentials
+        .remove(provider)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn get_data_recovery_status(storage: State<'_, StorageState>) -> DataRecoveryStatus {
+    DataRecoveryStatus {
+        recovered: storage.recovery_backup.is_some(),
+        backup_path: storage.recovery_backup.clone(),
     }
 }
 
@@ -174,6 +251,18 @@ fn measured_fit_profiles() -> Result<Vec<FitProfile>, String> {
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
+            let paths =
+                AppDataPaths::create(app.path().app_data_dir()?, app.path().app_cache_dir()?)?;
+            let registry = Registry::open(paths.registry_path())?;
+            let recovery_backup = registry
+                .recovery_backup()
+                .map(|path| path.to_string_lossy().into_owned());
+            app.manage(StorageState {
+                registry,
+                credentials: OsCredentialStore::default(),
+                recovery_backup,
+            });
+
             let resource_dir = app.path().resource_dir()?;
             let executable_name = if cfg!(windows) {
                 "dmstudio-inference-worker.exe"
@@ -214,7 +303,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_core_status,
             get_capabilities,
-            get_hardware_fit
+            get_hardware_fit,
+            get_user_settings,
+            set_user_settings,
+            store_catalog_credential,
+            remove_catalog_credential,
+            get_data_recovery_status
         ])
         .run(tauri::generate_context!())
         .expect("error while running DM Studio");
@@ -254,7 +348,15 @@ mod tests {
         assert_eq!(capabilities.api_version, API_VERSION);
         assert_eq!(
             capabilities.capabilities,
-            ["core.health", "core.capabilities", "hardware.fit"]
+            [
+                "core.health",
+                "core.capabilities",
+                "hardware.fit",
+                "settings.read",
+                "settings.write",
+                "catalog.credentials",
+                "data.recovery"
+            ]
         );
     }
 

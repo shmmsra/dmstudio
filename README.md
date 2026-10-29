@@ -33,6 +33,7 @@ make check   # verify baseline
 │   │   └── package.json         # Desktop dependencies and tool commands
 │   └── inference-worker/       # Isolated Rust worker and pinned native bridge
 ├── crates/
+│   ├── dmstudio-data/          # Local SQLite registry, settings, and OS credentials
 │   ├── dmstudio-resolver/       # Independent Rust resolver and fixtures
 │   └── dmstudio-worker/         # Worker protocol and process supervisor
 ├── spikes/
