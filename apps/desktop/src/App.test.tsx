@@ -1298,7 +1298,7 @@ describe("application shell", () => {
     render(<App />);
 
     const setup = await screen.findByRole("button", {
-      name: /^Stable Diffusion 1\.5, Setup, Files ready/,
+      name: /^Stable Diffusion 1\.5, Setup, Ready to generate/,
     });
     fireEvent.click(setup);
     const details = screen.getByRole("region", { name: "Model details" });
@@ -1386,34 +1386,68 @@ describe("application shell", () => {
     expect(within(disclosure).getByText(/Core: available/)).toBeVisible();
   });
 
-  it("keeps Create honest even when the generation worker is configured", async () => {
+  it("opens Create with a ready setup and shows runtime blockers beside Generate", async () => {
     const defaultInvoke = invokeMock.getMockImplementation()!;
-    invokeMock.mockImplementation(async (command, args) =>
-      command === "get_core_status"
-        ? {
-            ...coreStatus,
-            worker: { state: "available", message: null, recovery: null },
-          }
-        : defaultInvoke(command, args),
-    );
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "get_generation_options") {
+        return {
+          apiVersion: "1.0",
+          runtime: {
+            available: false,
+            message: "The image engine isn't installed on this device yet.",
+            recovery: "Build the local inference worker and native bridge.",
+          },
+          models: [
+            {
+              recipeId: "stable-diffusion-1-5",
+              recipeRevision: 2,
+              displayName: "Stable Diffusion 1.5",
+              readiness: "ready",
+              message: null,
+              options: {
+                defaults: {
+                  width: 512,
+                  height: 512,
+                  steps: 20,
+                  cfgScale: 7,
+                  sampler: "euler_a",
+                  scheduler: "normal",
+                },
+                presets: [{ label: "Square", width: 512, height: 512 }],
+                steps: { minimum: 1, maximum: 100 },
+                cfgScale: { minimum: 1, maximum: 20 },
+                width: { minimum: 256, maximum: 1024 },
+                height: { minimum: 256, maximum: 1024 },
+                dimensionMultiple: 64,
+                samplers: ["euler_a"],
+                schedulers: ["normal"],
+              },
+            },
+          ],
+        };
+      }
+      if (command === "list_generation_jobs") {
+        return { apiVersion: "1.0", jobs: [] };
+      }
+      return defaultInvoke(command, args);
+    });
     render(<App />);
-    await screen.findByRole("region", { name: "My models" });
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(invokeMock).not.toHaveBeenCalledWith("get_generation_options", {});
+    await openSetup();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Create with this model/ }),
+    );
     expect(
       screen.getByRole("heading", { name: "Create", level: 1 }),
     ).toBeVisible();
-    expect(
-      screen.getByText(/Image creation isn't available in this version yet/),
-    ).toBeVisible();
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /generate/i }),
-    ).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Explore models" }));
-    expect(
-      screen.getByRole("heading", { name: "Models", level: 1 }),
-    ).toBeVisible();
     expect(screen.getByRole("main")).toHaveFocus();
+    expect(await screen.findByLabelText("Model")).toHaveValue(
+      "stable-diffusion-1-5",
+    );
+    expect(
+      screen.getByText("The image engine isn't installed on this device yet."),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
   });
 
   it("shows catalog loading, empty and recoverable error states explicitly", async () => {

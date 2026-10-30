@@ -1,7 +1,7 @@
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::protocol::{
-    read_frame, write_frame, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerRequest,
-    PROTOCOL_VERSION,
+    read_frame, write_frame, SamplingOptions, WorkerCommand, WorkerEvent, WorkerEventKind,
+    WorkerRequest, PROTOCOL_VERSION,
 };
 use libloading::Library;
 use std::ffi::{c_char, c_void, CStr, CString};
@@ -11,14 +11,25 @@ use std::sync::{Arc, Mutex};
 
 type Create =
     unsafe extern "C" fn(*const c_char, *const c_char, i32, i32, *mut c_char, usize) -> *mut c_void;
+/// Mirrors `dms_sd_generation_params` in `native/src/sd_cpp_bridge.h`.
+#[repr(C)]
+struct NativeGenerationParams {
+    prompt: *const c_char,
+    negative_prompt: *const c_char,
+    output_path: *const c_char,
+    preview_path: *const c_char,
+    sample_method: *const c_char,
+    scheduler: *const c_char,
+    width: i32,
+    height: i32,
+    steps: i32,
+    cfg_scale: f32,
+    seed: i64,
+}
 type Generate = unsafe extern "C" fn(
     *mut c_void,
-    *const c_char,
-    *const c_char,
-    i32,
-    i32,
-    i32,
-    i64,
+    *const NativeGenerationParams,
+    Option<ProgressCallback>,
     Option<ProgressCallback>,
     *mut c_void,
     *mut c_char,
@@ -64,10 +75,12 @@ struct GenerationInput {
     steps: u32,
     seed: i64,
     offload_to_cpu: bool,
+    sampling: SamplingOptions,
+    preview_path: Option<String>,
 }
 
-unsafe extern "C" fn write_progress(step: i32, steps: i32, user_data: *mut c_void) {
-    if user_data.is_null() || step < 0 || steps <= 0 {
+fn write_sink_event(user_data: *mut c_void, event: impl FnOnce(String) -> WorkerEventKind) {
+    if user_data.is_null() {
         return;
     }
     let sink = unsafe { &*(user_data.cast::<ProgressSink>()) };
@@ -77,13 +90,43 @@ unsafe extern "C" fn write_progress(step: i32, steps: i32, user_data: *mut c_voi
     let event = WorkerEvent {
         protocol_version: PROTOCOL_VERSION.to_owned(),
         request_id: sink.request_id,
-        event: WorkerEventKind::Progress {
-            job_id: sink.job_id.clone(),
-            step: step as u32,
-            total_steps: steps as u32,
-        },
+        event: event(sink.job_id.clone()),
     };
     let _ = write_frame(&mut *output, &event);
+}
+
+unsafe extern "C" fn write_progress(step: i32, steps: i32, user_data: *mut c_void) {
+    if step < 0 || steps <= 0 {
+        return;
+    }
+    write_sink_event(user_data, |job_id| WorkerEventKind::Progress {
+        job_id,
+        step: step as u32,
+        total_steps: steps as u32,
+    });
+}
+
+unsafe extern "C" fn write_preview(step: i32, steps: i32, user_data: *mut c_void) {
+    if step < 0 || steps <= 0 {
+        return;
+    }
+    write_sink_event(user_data, |job_id| WorkerEventKind::Preview {
+        job_id,
+        step: step as u32,
+        total_steps: steps as u32,
+    });
+}
+
+fn optional_c_string(value: Option<&str>) -> Result<Option<CString>, String> {
+    value
+        .map(|value| CString::new(value).map_err(|error| error.to_string()))
+        .transpose()
+}
+
+fn c_string_pointer(value: &Option<CString>) -> *const c_char {
+    value
+        .as_ref()
+        .map_or(std::ptr::null(), |value| value.as_ptr())
 }
 
 fn load_model(
@@ -97,7 +140,7 @@ fn load_model(
     let create: Create =
         *unsafe { library.get(b"dms_sd_create\0") }.map_err(|error| error.to_string())?;
     let generate: Generate =
-        *unsafe { library.get(b"dms_sd_generate\0") }.map_err(|error| error.to_string())?;
+        *unsafe { library.get(b"dms_sd_generate_ex\0") }.map_err(|error| error.to_string())?;
     let destroy: Destroy =
         *unsafe { library.get(b"dms_sd_destroy\0") }.map_err(|error| error.to_string())?;
     #[cfg(target_os = "macos")]
@@ -185,9 +228,33 @@ fn handle_generate(
     let prompt = CString::new(generation.prompt).map_err(|error| error.to_string())?;
     let output_path_c =
         CString::new(generation.output_path.as_str()).map_err(|error| error.to_string())?;
-    let width = i32::try_from(generation.width).map_err(|error| error.to_string())?;
-    let height = i32::try_from(generation.height).map_err(|error| error.to_string())?;
-    let steps = i32::try_from(generation.steps).map_err(|error| error.to_string())?;
+    let negative_prompt = optional_c_string(generation.sampling.negative_prompt.as_deref())?;
+    let preview_path = optional_c_string(generation.preview_path.as_deref())?;
+    let sample_method = optional_c_string(
+        generation
+            .sampling
+            .sampler
+            .map(|sampler| sampler.runtime_name()),
+    )?;
+    let scheduler = optional_c_string(
+        generation
+            .sampling
+            .scheduler
+            .map(|scheduler| scheduler.runtime_name()),
+    )?;
+    let params = NativeGenerationParams {
+        prompt: prompt.as_ptr(),
+        negative_prompt: c_string_pointer(&negative_prompt),
+        output_path: output_path_c.as_ptr(),
+        preview_path: c_string_pointer(&preview_path),
+        sample_method: c_string_pointer(&sample_method),
+        scheduler: c_string_pointer(&scheduler),
+        width: i32::try_from(generation.width).map_err(|error| error.to_string())?,
+        height: i32::try_from(generation.height).map_err(|error| error.to_string())?,
+        steps: i32::try_from(generation.steps).map_err(|error| error.to_string())?,
+        cfg_scale: generation.sampling.cfg_scale.unwrap_or(-1.0),
+        seed: generation.seed,
+    };
     let mut error = vec![0 as c_char; 2048];
     let progress_sink = ProgressSink {
         output: Arc::clone(output),
@@ -197,13 +264,11 @@ fn handle_generate(
     let status = unsafe {
         (model.generate)(
             model.context,
-            prompt.as_ptr(),
-            output_path_c.as_ptr(),
-            width,
-            height,
-            steps,
-            generation.seed,
+            &params,
             Some(write_progress),
+            preview_path
+                .as_ref()
+                .map(|_| write_preview as ProgressCallback),
             (&progress_sink as *const ProgressSink).cast_mut().cast(),
             error.as_mut_ptr(),
             error.len(),
@@ -295,15 +360,23 @@ fn run() -> Result<(), String> {
                 steps,
                 seed,
                 offload_to_cpu,
+                sampling,
+                preview_path,
             } => {
-                if width == 0 || height == 0 || steps == 0 {
+                if width == 0
+                    || height == 0
+                    || steps == 0
+                    || sampling
+                        .cfg_scale
+                        .is_some_and(|cfg| !cfg.is_finite() || cfg < 0.0)
+                {
                     emit(
                         &output,
                         request.request_id,
                         WorkerEventKind::Failed {
                             job_id,
                             code: "invalid_request".to_owned(),
-                            message: "dimensions and steps must be greater than zero".to_owned(),
+                            message: "dimensions and steps must be greater than zero and guidance must be a finite non-negative value".to_owned(),
                         },
                     )?;
                     continue;
@@ -319,6 +392,8 @@ fn run() -> Result<(), String> {
                     steps,
                     seed,
                     offload_to_cpu,
+                    sampling,
+                    preview_path,
                 };
                 if let Err(message) = handle_generate(generation, backend, &mut loaded, &output) {
                     let (code, message) = message

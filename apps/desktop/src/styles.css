@@ -62,7 +62,9 @@ body {
 }
 
 button,
-input {
+input,
+select,
+textarea {
   font: inherit;
 }
 button {
@@ -1175,6 +1177,273 @@ details > div > p {
   font-size: 0.95rem;
 }
 
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.link-button {
+  padding: 0;
+  border: 0;
+  color: var(--accent);
+  background: none;
+  font-size: 0.85rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.create-layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+.create-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.create-controls > label,
+.create-advanced label,
+.create-presets legend {
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  font-weight: 550;
+}
+.create-controls select,
+.create-controls textarea,
+.create-controls input[type="number"],
+.create-controls input[inputmode="numeric"] {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  color: var(--text);
+  background: var(--surface-raised);
+  font: inherit;
+}
+.create-controls textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+.create-controls > .button-primary {
+  margin-top: 8px;
+}
+.create-presets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 4px 0 0;
+  padding: 0;
+  border: 0;
+}
+.create-presets legend {
+  margin-bottom: 8px;
+}
+.create-presets label {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  cursor: pointer;
+}
+.create-presets label:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-surface);
+}
+.create-presets input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.create-presets label:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.create-presets span {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.85rem;
+}
+.create-presets small {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.create-advanced {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+}
+.create-advanced[open] {
+  padding-bottom: 4px;
+}
+.create-advanced summary {
+  margin-bottom: 8px;
+  color: var(--text-secondary);
+  font-weight: 550;
+  cursor: pointer;
+}
+.create-advanced-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-block: 8px;
+}
+.create-advanced-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.create-seed {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.create-blocker,
+.create-failure {
+  padding: 12px 14px;
+  border-radius: var(--radius-control);
+  color: var(--warning);
+  background: var(--warning-surface);
+  font-size: 0.88rem;
+}
+.create-failure {
+  color: var(--error);
+  background: var(--error-surface);
+}
+.create-failure-details {
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+}
+.create-result {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
+}
+.create-result-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.create-result-body > .button-secondary {
+  align-self: flex-start;
+}
+.create-result-empty {
+  display: grid;
+  min-height: 320px;
+  place-content: center;
+  gap: 8px;
+  padding: 28px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  text-align: center;
+}
+.create-image,
+.create-canvas-placeholder {
+  display: block;
+  width: 100%;
+  max-width: min(100%, 640px);
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+}
+.create-image[data-preview="true"] {
+  image-rendering: auto;
+  filter: blur(0.5px);
+}
+.create-result-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.create-result-status progress {
+  flex: 1 1 160px;
+  height: 6px;
+  accent-color: var(--accent);
+}
+.create-job-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px 20px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+.create-job-facts dt {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+.create-job-facts dd {
+  margin: 2px 0 0;
+}
+.create-queue h2 {
+  margin-bottom: 10px;
+}
+.create-queue ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+}
+.create-queue-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  color: var(--text);
+  background: var(--surface);
+  text-align: left;
+}
+.create-queue-item:hover {
+  background: var(--surface-hover);
+}
+.create-queue-item[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-surface);
+}
+.create-queue-prompt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.create-queue-status {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+.create-queue-status[data-status="failed"] {
+  color: var(--error);
+}
+.create-queue-status[data-status="completed"] {
+  color: var(--success);
+}
+
 @media (max-width: 1150px) {
   .hardware-details {
     grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -1182,6 +1451,9 @@ details > div > p {
 }
 
 @media (max-width: 800px) {
+  .create-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .model-browser {
     grid-template-columns: minmax(0, 1fr);
   }

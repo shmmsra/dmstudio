@@ -72,8 +72,17 @@ only bundled recipe is the experimental
 `v1-5-pruned-emaonly.safetensors` (4,265,146,304 bytes) from
 `stable-diffusion-v1-5/stable-diffusion-v1-5` at revision
 `451f4fe16113bff5a5d2269ed5ad43b0592e9a14` with its SHA-256 and the
-`creativeml-openrail-m` license hint. It makes no runtime or generation-support
-claim.
+`creativeml-openrail-m` license hint.
+
+Revision 2 (DMS-026) adds parameter ranges and `verified` generation defaults
+equal to the pinned runtime's SD 1.5 defaults (512×512, 20 steps, CFG 7,
+`euler_a`, `normal` schedule) and lists runtime
+`e41fbcf455e0fbb45e08bd535b00d6cba865e921`. "Verified" records that these exact
+settings completed on the native baselines; it is not reference-output parity,
+so the recipe remains experimental until DMS-028
+([ADR-017](decisions/0017-generation-queue-and-previews.md)). The generation
+screen offers only settings within these ranges, in multiples of 64 pixels,
+plus architecture resolution presets filtered by them.
 
 ## Trust boundary
 

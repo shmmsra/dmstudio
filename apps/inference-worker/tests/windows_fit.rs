@@ -10,8 +10,8 @@ use dmstudio_resolver::{
     GpuMemoryKind, HardwareSnapshot,
 };
 use dmstudio_worker::protocol::{
-    read_frame, write_frame, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerRequest,
-    PROTOCOL_VERSION,
+    read_frame, write_frame, SamplingOptions, WorkerCommand, WorkerEvent, WorkerEventKind,
+    WorkerRequest, PROTOCOL_VERSION,
 };
 use dmstudio_worker::supervisor::{file_sha256, EXECUTION_POLICY};
 use std::io::{BufReader, BufWriter, Write};
@@ -162,6 +162,8 @@ impl NativeWorker {
                     steps: 20,
                     seed,
                     offload_to_cpu: offload,
+                    sampling: SamplingOptions::default(),
+                    preview_path: None,
                 },
             },
         )

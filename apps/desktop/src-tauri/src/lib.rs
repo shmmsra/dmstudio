@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
+mod generation;
 mod hardware;
 
 const API_VERSION: &str = "1.0";
@@ -112,6 +113,7 @@ fn core_capabilities() -> CoreCapabilities {
             "model.local.import",
             "model.dependencies.plan",
             "model.dependencies.download",
+            "generation.text_to_image",
         ],
     }
 }
@@ -2380,7 +2382,7 @@ pub fn run() {
             app.manage(FitRuntime {
                 bridge_library: bridge_library.clone(),
             });
-            app.manage(WorkerSupervisor::new(WorkerConfig {
+            let supervisor = WorkerSupervisor::new(WorkerConfig {
                 executable,
                 arguments: Vec::new(),
                 environment: Vec::new(),
@@ -2389,7 +2391,16 @@ pub fn run() {
                 startup_timeout: Duration::from_secs(10),
                 request_timeout: Duration::from_secs(60 * 60),
                 idle_ttl: Duration::from_secs(10 * 60),
-            }));
+            });
+            let storage = app.state::<StorageState>();
+            app.manage(generation::GenerationState::new(
+                app.handle().clone(),
+                supervisor.clone(),
+                storage.component_store.clone(),
+                storage.registry.clone(),
+                generation::GenerationPaths::create(paths.data_dir(), paths.cache_dir())?,
+            ));
+            app.manage(supervisor);
             start_download_queue(app.handle().clone());
             Ok(())
         })
@@ -2421,7 +2432,13 @@ pub fn run() {
             import_local_models,
             pick_local_model_paths,
             get_dependency_plan,
-            confirm_dependency_download
+            confirm_dependency_download,
+            generation::get_generation_options,
+            generation::enqueue_generation,
+            generation::list_generation_jobs,
+            generation::cancel_generation,
+            generation::retry_generation,
+            generation::get_generation_image
         ])
         .run(tauri::generate_context!())
         .expect("error while running DM Studio");
@@ -2689,7 +2706,7 @@ mod tests {
     }
 
     #[test]
-    fn reports_a_configured_worker_without_claiming_generation_capabilities() {
+    fn reports_a_configured_worker_as_available_without_recovery_guidance() {
         let status = core_status(true);
 
         assert_eq!(status.worker.state, ServiceState::Available);
@@ -2722,7 +2739,8 @@ mod tests {
                 "model.catalog.huggingface.download",
                 "model.local.import",
                 "model.dependencies.plan",
-                "model.dependencies.download"
+                "model.dependencies.download",
+                "generation.text_to_image"
             ]
         );
     }
@@ -3013,7 +3031,7 @@ mod tests {
             assert_eq!(fit.status, FitStatus::Fits);
             assert_eq!(
                 fit.peak_memory.unwrap().shared_budget_bytes,
-                Some(7 * 1024u64.pow(3))
+                Some(8 * 1024u64.pow(3))
             );
         } else {
             assert_eq!(fit.status, FitStatus::Unknown);

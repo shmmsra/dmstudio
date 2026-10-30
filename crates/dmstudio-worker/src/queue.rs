@@ -1,0 +1,422 @@
+//! In-memory text-to-image job queue: one active job, FIFO order, cancellation,
+//! and retry. Jobs do not survive an app restart; saved outputs do.
+
+use crate::protocol::{Sampler, Scheduler};
+use crate::supervisor::{GenerationUpdate, WorkerError};
+use serde::Serialize;
+use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Finished jobs beyond this count are forgotten, oldest first.
+const RETAINED_FINISHED_JOBS: usize = 100;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerationSpec {
+    pub recipe_id: String,
+    pub recipe_revision: u64,
+    pub model_display_name: String,
+    pub model_sha256: String,
+    pub prompt: String,
+    pub negative_prompt: String,
+    pub width: u32,
+    pub height: u32,
+    pub steps: u32,
+    pub cfg_scale: f32,
+    pub sampler: Sampler,
+    pub scheduler: Scheduler,
+    pub seed: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GenerationJobStatus {
+    Queued,
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+impl GenerationJobStatus {
+    pub fn is_finished(self) -> bool {
+        matches!(self, Self::Completed | Self::Failed | Self::Cancelled)
+    }
+}
+
+/// A user-facing explanation of why a job failed, with a next step.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerationFailure {
+    pub code: String,
+    pub message: String,
+    pub recovery: String,
+    /// Technical detail for diagnostics; not the primary explanation.
+    pub details: String,
+}
+
+impl GenerationFailure {
+    /// Returns `None` for cancellation, which is not a failure.
+    pub fn from_worker_error(error: &WorkerError) -> Option<Self> {
+        let (code, message, recovery) = match error {
+            WorkerError::Cancelled => return None,
+            WorkerError::Configuration(_) => (
+                "runtime_unavailable",
+                "The image engine couldn't start this job.",
+                "Check that the model's files are still on this device and the generation runtime is configured (Settings → Advanced diagnostics), then retry.",
+            ),
+            WorkerError::WorkerExited(_) => (
+                "worker_crashed",
+                "The image engine stopped unexpectedly.",
+                "Retry — DM Studio restarts the engine automatically. If it keeps happening, try a smaller image size or fewer steps.",
+            ),
+            WorkerError::JobFailed { code, .. } if code == "out_of_memory" => (
+                "out_of_memory",
+                "This device ran out of memory while creating the image.",
+                "Close other memory-heavy apps or choose a smaller image size, then retry.",
+            ),
+            WorkerError::JobFailed { .. } => (
+                "generation_failed",
+                "The image engine couldn't create this image.",
+                "Retry. If it fails again, try different settings.",
+            ),
+            WorkerError::Timeout(_) => (
+                "timed_out",
+                "The image engine stopped responding, so the job was stopped.",
+                "Retry. If it happens again, try a smaller image size or fewer steps.",
+            ),
+            WorkerError::UnsupportedProtocol(_)
+            | WorkerError::BackendMismatch { .. }
+            | WorkerError::Protocol(_)
+            | WorkerError::Io(_) => (
+                "runtime_error",
+                "The image engine returned an unexpected response.",
+                "Retry — DM Studio restarts the engine automatically. If it persists, rebuild or reinstall the generation runtime.",
+            ),
+        };
+        Some(Self {
+            code: code.to_owned(),
+            message: message.to_owned(),
+            recovery: recovery.to_owned(),
+            details: error.to_string(),
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerationJob {
+    pub id: String,
+    pub spec: GenerationSpec,
+    pub status: GenerationJobStatus,
+    pub step: u32,
+    pub total_steps: u32,
+    /// Step of the latest preview, when the runtime produced one.
+    pub preview_step: Option<u32>,
+    pub cancel_requested: bool,
+    pub output_path: Option<String>,
+    pub failure: Option<GenerationFailure>,
+    pub retry_of: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QueueError {
+    UnknownJob(String),
+    NotCancellable(String),
+    NotRetryable(String),
+}
+
+impl fmt::Display for QueueError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownJob(id) => write!(formatter, "generation job {id} was not found"),
+            Self::NotCancellable(id) => {
+                write!(formatter, "generation job {id} has already finished")
+            }
+            Self::NotRetryable(id) => write!(
+                formatter,
+                "only failed or cancelled generation jobs can be retried ({id})"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for QueueError {}
+
+/// Runs one job to completion and returns the output path.
+pub trait GenerationExecutor: Send + Sync + 'static {
+    fn execute(
+        &self,
+        job: &GenerationJob,
+        cancelled: &AtomicBool,
+        on_update: &mut dyn FnMut(GenerationUpdate),
+    ) -> Result<String, WorkerError>;
+}
+
+type Observer = Box<dyn Fn(&GenerationJob) + Send + Sync>;
+
+struct State {
+    jobs: Vec<GenerationJob>,
+    active: Option<(String, Arc<AtomicBool>)>,
+    next_id: u64,
+    shutdown: bool,
+}
+
+struct Inner {
+    state: Mutex<State>,
+    wake: Condvar,
+    executor: Box<dyn GenerationExecutor>,
+    observer: Observer,
+    session: String,
+}
+
+/// Owns the background thread that runs queued jobs. Dropping the queue stops
+/// accepting work after the active job returns.
+pub struct GenerationQueue {
+    inner: Arc<Inner>,
+}
+
+impl GenerationQueue {
+    pub fn new(
+        executor: impl GenerationExecutor,
+        observer: impl Fn(&GenerationJob) + Send + Sync + 'static,
+    ) -> Self {
+        let session = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_millis())
+            .unwrap_or_default();
+        let inner = Arc::new(Inner {
+            state: Mutex::new(State {
+                jobs: Vec::new(),
+                active: None,
+                next_id: 1,
+                shutdown: false,
+            }),
+            wake: Condvar::new(),
+            executor: Box::new(executor),
+            observer: Box::new(observer),
+            session: format!("{session:x}"),
+        });
+        let runner = Arc::clone(&inner);
+        thread::spawn(move || run(runner));
+        Self { inner }
+    }
+
+    pub fn enqueue(&self, spec: GenerationSpec) -> GenerationJob {
+        self.insert(spec, None)
+    }
+
+    pub fn list(&self) -> Vec<GenerationJob> {
+        self.lock().jobs.clone()
+    }
+
+    pub fn get(&self, id: &str) -> Option<GenerationJob> {
+        self.lock().jobs.iter().find(|job| job.id == id).cloned()
+    }
+
+    /// Cancels a queued job immediately or asks the running job to stop.
+    pub fn cancel(&self, id: &str) -> Result<GenerationJob, QueueError> {
+        let snapshot = {
+            let mut state = self.lock();
+            let active = state.active.clone();
+            let job = state
+                .jobs
+                .iter_mut()
+                .find(|job| job.id == id)
+                .ok_or_else(|| QueueError::UnknownJob(id.to_owned()))?;
+            match job.status {
+                GenerationJobStatus::Queued => job.status = GenerationJobStatus::Cancelled,
+                GenerationJobStatus::Running => {
+                    job.cancel_requested = true;
+                    if let Some((active_id, flag)) = active {
+                        if active_id == id {
+                            flag.store(true, Ordering::Relaxed);
+                        }
+                    }
+                }
+                _ => return Err(QueueError::NotCancellable(id.to_owned())),
+            }
+            job.clone()
+        };
+        (self.inner.observer)(&snapshot);
+        Ok(snapshot)
+    }
+
+    /// Queues a new job with the same settings, including the same seed.
+    pub fn retry(&self, id: &str) -> Result<GenerationJob, QueueError> {
+        let spec = {
+            let state = self.lock();
+            let job = state
+                .jobs
+                .iter()
+                .find(|job| job.id == id)
+                .ok_or_else(|| QueueError::UnknownJob(id.to_owned()))?;
+            if !matches!(
+                job.status,
+                GenerationJobStatus::Failed | GenerationJobStatus::Cancelled
+            ) {
+                return Err(QueueError::NotRetryable(id.to_owned()));
+            }
+            job.spec.clone()
+        };
+        Ok(self.insert(spec, Some(id.to_owned())))
+    }
+
+    fn insert(&self, spec: GenerationSpec, retry_of: Option<String>) -> GenerationJob {
+        let snapshot = {
+            let mut state = self.lock();
+            let id = format!("gen-{}-{}", self.inner.session, state.next_id);
+            state.next_id += 1;
+            let job = GenerationJob {
+                id,
+                spec,
+                status: GenerationJobStatus::Queued,
+                step: 0,
+                total_steps: 0,
+                preview_step: None,
+                cancel_requested: false,
+                output_path: None,
+                failure: None,
+                retry_of,
+            };
+            state.jobs.push(job.clone());
+            prune_finished(&mut state.jobs);
+            job
+        };
+        self.inner.wake.notify_all();
+        (self.inner.observer)(&snapshot);
+        snapshot
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.inner
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl Drop for GenerationQueue {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.inner.state.lock() {
+            state.shutdown = true;
+            if let Some((_, flag)) = &state.active {
+                flag.store(true, Ordering::Relaxed);
+            }
+        }
+        self.inner.wake.notify_all();
+    }
+}
+
+fn prune_finished(jobs: &mut Vec<GenerationJob>) {
+    let finished = jobs.iter().filter(|job| job.status.is_finished()).count();
+    let mut excess = finished.saturating_sub(RETAINED_FINISHED_JOBS);
+    jobs.retain(|job| {
+        if excess > 0 && job.status.is_finished() {
+            excess -= 1;
+            false
+        } else {
+            true
+        }
+    });
+}
+
+fn run(inner: Arc<Inner>) {
+    loop {
+        let (job, cancelled) = {
+            let mut state = inner
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            loop {
+                if state.shutdown {
+                    return;
+                }
+                if let Some(job) = state
+                    .jobs
+                    .iter_mut()
+                    .find(|job| job.status == GenerationJobStatus::Queued)
+                {
+                    job.status = GenerationJobStatus::Running;
+                    job.total_steps = job.spec.steps;
+                    let job = job.clone();
+                    let cancelled = Arc::new(AtomicBool::new(false));
+                    state.active = Some((job.id.clone(), Arc::clone(&cancelled)));
+                    break (job, cancelled);
+                }
+                state = inner
+                    .wake
+                    .wait(state)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+            }
+        };
+        (inner.observer)(&job);
+
+        let update_inner = Arc::clone(&inner);
+        let job_id = job.id.clone();
+        let mut on_update = move |update: GenerationUpdate| {
+            let snapshot = update_job(&update_inner, &job_id, |job| match update {
+                GenerationUpdate::Progress { step, total_steps } => {
+                    job.step = step;
+                    job.total_steps = total_steps;
+                }
+                GenerationUpdate::Preview { step, .. } => job.preview_step = Some(step),
+            });
+            if let Some(snapshot) = snapshot {
+                (update_inner.observer)(&snapshot);
+            }
+        };
+        let result = inner.executor.execute(&job, &cancelled, &mut on_update);
+
+        let snapshot = {
+            let mut state = inner
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state.active = None;
+            let snapshot = state
+                .jobs
+                .iter_mut()
+                .find(|candidate| candidate.id == job.id)
+                .map(|job| {
+                    match &result {
+                        Ok(output) => {
+                            job.status = GenerationJobStatus::Completed;
+                            job.step = job.total_steps;
+                            job.output_path = Some(output.clone());
+                        }
+                        Err(error) => match GenerationFailure::from_worker_error(error) {
+                            None => job.status = GenerationJobStatus::Cancelled,
+                            Some(failure) => {
+                                job.status = GenerationJobStatus::Failed;
+                                job.failure = Some(failure);
+                            }
+                        },
+                    }
+                    job.clone()
+                });
+            prune_finished(&mut state.jobs);
+            snapshot
+        };
+        if let Some(snapshot) = snapshot {
+            (inner.observer)(&snapshot);
+        }
+    }
+}
+
+fn update_job(
+    inner: &Inner,
+    id: &str,
+    change: impl FnOnce(&mut GenerationJob),
+) -> Option<GenerationJob> {
+    let mut state = inner
+        .state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let job = state.jobs.iter_mut().find(|job| job.id == id)?;
+    change(job);
+    Some(job.clone())
+}

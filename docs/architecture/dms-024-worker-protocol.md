@@ -33,9 +33,26 @@ Example request:
 }
 ```
 
+DMS-026 added optional, additive generation fields without changing the
+protocol version ([ADR-017](../decisions/0017-generation-queue-and-previews.md)).
+Omitted fields keep the runtime's model defaults, so earlier v1 requests are
+unchanged:
+
+- `negative_prompt`: string.
+- `cfg_scale`: finite guidance scale, 0–100.
+- `sampler`: one of `euler`, `euler_a`, `heun`, `dpmpp2m`.
+- `scheduler`: one of `discrete`, `karras`, `exponential`, `sgm_uniform`.
+- `preview_path`: a worker-writable file, distinct from `output_path`, where
+  the worker atomically replaces a latent-projection PPM preview and then sends
+  a `preview` event.
+
+Unknown sampler or scheduler names are rejected when the request is parsed.
+
 Events for a generation use that request ID and include:
 
 - `progress`: `job_id`, completed `step`, and `total_steps`.
+- `preview`: `job_id`, `step`, and `total_steps`, only when the request set
+  `preview_path`. An unrequested preview is a protocol error.
 - `completed`: `job_id` and `output_path`.
 - `failed`: `job_id`, stable error `code`, and human-readable `message`.
   The worker reports `out_of_memory` only when the native runtime explicitly

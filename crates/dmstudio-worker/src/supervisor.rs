@@ -1,7 +1,7 @@
 use crate::backend::Backend;
 use crate::protocol::{
-    read_frame, write_frame, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerRequest,
-    PROTOCOL_VERSION,
+    read_frame, write_frame, SamplingOptions, WorkerCommand, WorkerEvent, WorkerEventKind,
+    WorkerRequest, PROTOCOL_VERSION,
 };
 use dmstudio_resolver::{FitQuery, ValidatedOffloadProfile};
 use sha2::{Digest, Sha256};
@@ -17,7 +17,11 @@ use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub const EXECUTION_POLICY: &str = "sdcpp-worker-v1-batch1-defaults-batched-cfg-off-auto-fit";
+/// Binds measured workloads to the request semantics below: batch one, runtime
+/// sampling defaults (no overrides), no previews, batched CFG off, and
+/// automatic fit. Change it whenever those semantics change.
+pub const EXECUTION_POLICY: &str =
+    "sdcpp-worker-v2-batch1-runtime-defaults-no-preview-batched-cfg-off-auto-fit";
 
 pub fn file_sha256(path: &std::path::Path) -> io::Result<String> {
     let mut file = std::fs::File::open(path)?;
@@ -48,7 +52,7 @@ pub struct WorkerConfig {
     pub idle_ttl: Duration,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GenerationRequest {
     pub job_id: String,
     pub model_path: String,
@@ -58,6 +62,8 @@ pub struct GenerationRequest {
     pub height: u32,
     pub steps: u32,
     pub seed: i64,
+    pub sampling: SamplingOptions,
+    pub preview_path: Option<String>,
     pub hardware_key: Option<String>,
     pub fit_query: FitQuery,
     pub offload_retry_profile: Option<ValidatedOffloadProfile>,
@@ -105,6 +111,20 @@ impl fmt::Display for WorkerError {
 }
 
 impl std::error::Error for WorkerError {}
+
+/// Live updates for one generation attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GenerationUpdate {
+    Progress {
+        step: u32,
+        total_steps: u32,
+    },
+    /// A new preview was written to the request's `preview_path`.
+    Preview {
+        step: u32,
+        total_steps: u32,
+    },
+}
 
 struct Process {
     child: Child,
@@ -170,6 +190,19 @@ impl WorkerSupervisor {
         cancelled: &AtomicBool,
         mut on_progress: impl FnMut(u32, u32),
     ) -> Result<String, WorkerError> {
+        self.generate_with_updates(request, cancelled, |update| {
+            if let GenerationUpdate::Progress { step, total_steps } = update {
+                on_progress(step, total_steps);
+            }
+        })
+    }
+
+    pub fn generate_with_updates(
+        &self,
+        request: &GenerationRequest,
+        cancelled: &AtomicBool,
+        mut on_update: impl FnMut(GenerationUpdate),
+    ) -> Result<String, WorkerError> {
         if cancelled.load(Ordering::Relaxed) {
             return Err(WorkerError::Cancelled);
         }
@@ -181,6 +214,8 @@ impl WorkerSupervisor {
                 || workload.execution_policy != EXECUTION_POLICY
                 || workload.steps != request.steps
                 || workload.prompt != request.prompt
+                || !request.sampling.is_default()
+                || request.preview_path.is_some()
                 || request.fit_query.width != request.width
                 || request.fit_query.height != request.height
             {
@@ -218,15 +253,14 @@ impl WorkerSupervisor {
             .offload_retry_profile
             .as_ref()
             .is_some_and(ValidatedOffloadProfile::start_with_offload);
-        let result =
-            self.generate_attempt(request, start_with_offload, cancelled, &mut on_progress);
+        let result = self.generate_attempt(request, start_with_offload, cancelled, &mut on_update);
         match result {
             Err(WorkerError::JobFailed { ref code, .. })
                 if code == "out_of_memory"
                     && request.offload_retry_profile.is_some()
                     && !start_with_offload =>
             {
-                self.generate_attempt(request, true, cancelled, &mut on_progress)
+                self.generate_attempt(request, true, cancelled, &mut on_update)
             }
             result => result,
         }
@@ -237,7 +271,7 @@ impl WorkerSupervisor {
         request: &GenerationRequest,
         offload_to_cpu: bool,
         cancelled: &AtomicBool,
-        on_progress: &mut impl FnMut(u32, u32),
+        on_update: &mut impl FnMut(GenerationUpdate),
     ) -> Result<String, WorkerError> {
         if cancelled.load(Ordering::Relaxed) {
             return Err(WorkerError::Cancelled);
@@ -282,6 +316,8 @@ impl WorkerSupervisor {
                 steps: request.steps,
                 seed: request.seed,
                 offload_to_cpu,
+                sampling: request.sampling.clone(),
+                preview_path: request.preview_path.clone(),
             },
         };
         if let Err(error) = write_frame(&mut process.stdin, &protocol_request) {
@@ -315,7 +351,16 @@ impl WorkerSupervisor {
                             job_id,
                             step,
                             total_steps,
-                        } if job_id == request.job_id => on_progress(step, total_steps),
+                        } if job_id == request.job_id => {
+                            on_update(GenerationUpdate::Progress { step, total_steps })
+                        }
+                        WorkerEventKind::Preview {
+                            job_id,
+                            step,
+                            total_steps,
+                        } if job_id == request.job_id && request.preview_path.is_some() => {
+                            on_update(GenerationUpdate::Preview { step, total_steps })
+                        }
                         WorkerEventKind::Completed {
                             job_id,
                             output_path,
@@ -391,6 +436,24 @@ fn validate_generation(request: &GenerationRequest) -> Result<(), WorkerError> {
     if request.width > 16_384 || request.height > 16_384 || request.steps > 10_000 {
         return Err(WorkerError::Configuration(
             "generation dimensions or step count exceed the worker limits".to_owned(),
+        ));
+    }
+    if request
+        .sampling
+        .cfg_scale
+        .is_some_and(|cfg| !cfg.is_finite() || !(0.0..=100.0).contains(&cfg))
+    {
+        return Err(WorkerError::Configuration(
+            "guidance scale must be a finite value from 0 to 100".to_owned(),
+        ));
+    }
+    if request
+        .preview_path
+        .as_deref()
+        .is_some_and(|path| path.is_empty() || path == request.output_path)
+    {
+        return Err(WorkerError::Configuration(
+            "preview path must be non-empty and differ from the output path".to_owned(),
         ));
     }
     Ok(())

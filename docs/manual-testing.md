@@ -350,6 +350,111 @@ not claim attachment to the native macOS webview. Logs are retained under
 **Recorded result (2026-10-29, owner native macOS)**: The owner confirmed the
 download verifies to the stored state and is remembered across app launches.
 
+## DMS-026 text-to-image generation and job queue
+
+**Test command(s)** (native macOS, repository root):
+
+```bash
+make check
+cmake -S apps/inference-worker/native -B "$PWD/tmp/dms026-build-mac" \
+  -DSDCPP_SOURCE_DIR="$PWD/tmp/dms021-sdcpp" -DSD_METAL=ON \
+  -DSD_WEBP=OFF -DSD_WEBM=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build "$PWD/tmp/dms026-build-mac" --target dmstudio-sdcpp-bridge --parallel
+cargo build -p dmstudio-inference-worker --locked
+DMS_SD_BRIDGE="$PWD/tmp/dms026-build-mac/bin/libdmstudio-sdcpp-bridge.dylib" \
+  DMS_SD_MODEL="$PWD/tmp/dms021-sd15.safetensors" \
+  cargo test -p dmstudio-inference-worker --test native_smoke --locked \
+    -- --ignored applies_sampling_overrides generates_an_image_through
+DMS_SD_BRIDGE="$PWD/tmp/dms026-build-mac/bin/libdmstudio-sdcpp-bridge.dylib" \
+  npm run tauri dev
+```
+
+For the unavailable-runtime check, close the app and relaunch with a missing
+bridge:
+
+```bash
+DMS_SD_BRIDGE="$PWD/tmp/dms026-absent.dylib" npm run tauri dev
+```
+
+**Setup**: The bundled Stable Diffusion 1.5 setup's files must already be in
+My models (download them through DMS-038 if needed; about 4 GiB). Bridges
+built before DMS-026 lack `dms_sd_generate_ex` and must be rebuilt. Keep
+Activity Monitor (or `ps`) available to find the `dmstudio-inference-worker`
+process for the crash check.
+
+**What to observe**:
+
+1. **Native smoke.** Both ignored tests pass. The overrides test proves that
+   explicit SD 1.5 defaults reproduce the runtime-default image byte for byte,
+   that negative prompt/CFG/sampler/scheduler change the image, and that 64×64
+   previews stream (`tmp/dms026-native-smoke/`).
+2. **Readiness.** In Models, the Stable Diffusion 1.5 row reads **Ready to
+   generate**; its detail shows **Create with this model**, which opens Create
+   with that model selected. With its files deleted, Create instead says no
+   model is ready and **Go to Models** returns to Models.
+3. **Defaults.** Create shows the model, a prompt box, and Size presets
+   **Square 512 × 512** (selected), **Portrait 512 × 768**, and **Landscape
+   768 × 512**. **Advanced** is collapsed; expanded, it shows negative prompt,
+   Steps 20, Guidance (CFG) 7, Sampler **Euler a**, Scheduler **Normal**, and
+   **Random seed** checked.
+4. **Generate.** Enter `a red paper kite in a blue sky` and choose
+   **Generate** (or ⌘↩). The result shows **Waiting in queue**, then **Loading
+   model…**, then **Step N of 20** with a progress bar and a coarse preview
+   that sharpens, then **Done** with the 512×512 image, model, size, the seed
+   actually used, and sampling settings. A PNG named after the job exists in
+   the app data `outputs/` directory.
+5. **Overrides.** Choose Portrait, set a fixed seed (for example 42), 30 steps,
+   CFG 5.5, DPM++ 2M, Karras, and a negative prompt. The result reports those
+   settings. Repeating with the same seed and settings gives the same image.
+   **Reuse seed** fills the seed field; **Reset to recommended settings**
+   restores the defaults. Out-of-range values (for example 101 steps) are
+   rejected with a message next to Generate and nothing is queued.
+6. **Queue and cancellation.** Queue three prompts quickly. Only one runs; the
+   others show **Waiting in queue** under **This session** in submission order.
+   **Cancel** a waiting job: it becomes **Cancelled** without running. Cancel the
+   running job mid-way: it shows **Stopping…**, then **Cancelled**, and the
+   next job starts (after reloading the model). **Retry with the same
+   settings** queues a new job with the same seed.
+7. **Worker crash mid-generation.** While a job is at a visible step, run
+   `kill -9 <worker pid>` (find it with `pgrep -f dmstudio-inference-worker`).
+   The job becomes **Failed** with **The image engine stopped unexpectedly.**, a
+   recovery step, and **Technical details** containing the exit status. The app
+   stays usable; **Retry with the same settings** completes on a fresh worker.
+8. **Runtime unavailable.** With the missing bridge, Create keeps the form but
+   shows **The image engine isn't installed on this device yet.** and a next
+   step beside a disabled **Generate**; Models remains fully usable.
+9. **Reference fit.** Models shows the Stable Diffusion 1.5 reference check
+   as **Fits** with **Conservative shared-memory budget: 8.0 GiB** when
+   launched with the `dms026` bridge (the refrozen DMS-010 profile).
+10. **Missing file.** After a completed job, delete the SD 1.5 checkpoint in
+    My models (only if you can download it again). Create then says no model
+    is ready; a job queued just before removal fails with **The image engine
+    couldn't start this job.** and a recovery step, not a crash.
+
+**Pass criteria**: Automated checks and both native smoke tests pass; only
+ready setups can be chosen; defaults, presets, and overrides match the recipe;
+one job runs at a time in order; progress, previews, final image, and seed are
+shown; queued and running cancellation are distinct and leave the app usable;
+the worker crash is reported with recovery guidance and Retry succeeds; the
+runtime blocker appears beside Generate only; finished PNGs are saved.
+
+**Fail indicators**: Generate is offered for a setup without files or without
+the runtime; settings outside the recipe ranges are queued; two jobs run at
+once; progress stalls without a status; cancelling one job affects another; a
+crash freezes the UI, loses other jobs, or is shown as a raw error only; Retry
+changes the seed; the reference fit or Models page breaks; or a running
+generation blocks download cancellation.
+
+**Recorded result (2026-10-30)**: Agent checks: `make check` (157 Rust, 49
+UI), both native smoke tests, the 36-job calibration and 60/60 rated
+re-measurement, and Chromium layout checks with simulated IPC
+(`tmp/dms026-ui/`). The owner generated images natively with the `dms026`
+bridge and approved the commit. Without `DMS_SD_BRIDGE`, debug builds look for
+the bridge in `target/debug/` and correctly report the engine as missing
+(DMS-041 tracks a stable dev location). Steps 6–10 (cancellation, worker
+crash, runtime blocker, reference fit, missing file) were not separately
+reported.
+
 ## DMS-038 persistent download queue and My models
 
 **Test command(s)** (from the repository root):
@@ -1054,6 +1159,14 @@ Unknown, an explicit verification error, no budget, and generation-unavailable
 guidance. Unified-memory labeling and hardware readings remained visible in
 both cases. The scoped macOS baseline is complete. Native Windows agent
 validation passed as recorded below; Windows owner review remains pending.
+
+**DMS-026 update (2026-10-30)**: The bridge was rebuilt with
+`dms_sd_generate_ex` and the profile refrozen under execution policy v2. Use
+`tmp/dms026-build-mac/bin/libdmstudio-sdcpp-bridge.dylib` in the commands
+above; the frozen budget is now **8.0 GiB** (unchanged rule applied to the new
+calibration). The new rated run passed 60/60 with zero OOMs and a 5,295,772,232
+byte maximum footprint (`tmp/dms010-rated-evaluation/1793376287-40200/`). The
+`dms024` bridge no longer matches and shows `Unknown`.
 
 ### DMS-010 native Windows handoff
 

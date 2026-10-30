@@ -83,7 +83,7 @@ fn loads_versioned_profiles_and_matches_only_the_exact_workload_and_capacity() {
     assert_eq!(result.status, FitStatus::Fits);
     assert_eq!(
         result.peak_memory.unwrap().shared_budget_bytes,
-        Some(7 * 1024u64.pow(3))
+        Some(8 * 1024u64.pow(3))
     );
     assert!(result.validated_offload_profile().is_none());
     for field in ["model", "bridge", "policy", "backend", "steps", "prompt"] {

@@ -16,6 +16,24 @@ extern "C" {
 
 typedef struct dms_sd_context dms_sd_context;
 typedef void (*dms_sd_progress_callback)(int step, int steps, void* user_data);
+/* Called after a preview image has been written to preview_path. */
+typedef void (*dms_sd_preview_callback)(int step, int steps, void* user_data);
+
+/* Optional fields use NULL (strings) or a negative cfg_scale to request the
+ * pinned runtime's model defaults. */
+typedef struct dms_sd_generation_params {
+    const char* prompt;
+    const char* negative_prompt;
+    const char* output_path;
+    const char* preview_path;
+    const char* sample_method;
+    const char* scheduler;
+    int width;
+    int height;
+    int steps;
+    float cfg_scale;
+    long long seed;
+} dms_sd_generation_params;
 
 DMS_SD_EXPORT dms_sd_context* dms_sd_create(
     const char* model_path,
@@ -34,6 +52,14 @@ DMS_SD_EXPORT int dms_sd_generate(
     long long seed,
     dms_sd_progress_callback progress,
     void* progress_user_data,
+    char* error,
+    size_t error_capacity);
+DMS_SD_EXPORT int dms_sd_generate_ex(
+    dms_sd_context* context,
+    const dms_sd_generation_params* params,
+    dms_sd_progress_callback progress,
+    dms_sd_preview_callback preview,
+    void* user_data,
     char* error,
     size_t error_capacity);
 DMS_SD_EXPORT void dms_sd_cancel(dms_sd_context* context);

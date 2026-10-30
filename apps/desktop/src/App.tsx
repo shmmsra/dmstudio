@@ -12,6 +12,7 @@ import {
   type HardwareReport,
   type HardwareFitResponse,
 } from "./core";
+import Create from "./Create";
 import ModelSetup from "./ModelSetup";
 
 const sections = [
@@ -74,10 +75,7 @@ function GenerationRuntime({ worker }: { worker: CoreStatus["worker"] }) {
           <p>{worker.recovery}</p>
         </>
       ) : (
-        <p>
-          The runtime is configured. Image creation is not available in this
-          version yet.
-        </p>
+        <p>The runtime is configured. Create images from the Create page.</p>
       )}
     </div>
   );
@@ -323,6 +321,7 @@ export default function App() {
   const [catalogCredentialAvailable, setCatalogCredentialAvailable] = useState<
     boolean | null
   >(null);
+  const [createRecipeId, setCreateRecipeId] = useState<string | null>(null);
 
   const requestCore = useCallback(
     () => Promise.all([getCoreStatus(), getCapabilities(), getHardwareFit()]),
@@ -481,36 +480,30 @@ export default function App() {
                 setActiveSection("settings");
                 mainRef.current?.focus();
               }}
+              onCreate={(recipeId) => {
+                setCreateRecipeId(recipeId);
+                setActiveSection("generation");
+                mainRef.current?.focus();
+              }}
             />
           )}
         </section>
 
-        {activeSection === "generation" && (
-          <section className="create-workspace" aria-labelledby="create-title">
-            <div className="create-art" aria-hidden="true">
-              <div className="art-frame">
-                <SectionIcon section="generation" />
-              </div>
-              <span className="art-orbit" />
-            </div>
-            <p className="eyebrow">Imagine what comes next</p>
-            <h2 id="create-title">Every image starts with an idea.</h2>
-            <p className="empty-copy">
-              Image creation isn't available in this version yet. In the
-              meantime, get to know the models and review the files they need.
-            </p>
-            <button
-              className="button-primary"
-              onClick={() => {
+        <section
+          hidden={activeSection !== "generation"}
+          aria-label="Create workspace"
+        >
+          {coreStatus && !requestError && (
+            <Create
+              active={activeSection === "generation"}
+              preferredRecipeId={createRecipeId}
+              onOpenModels={() => {
                 setActiveSection("models");
                 mainRef.current?.focus();
               }}
-              type="button"
-            >
-              Explore models <span aria-hidden="true">→</span>
-            </button>
-          </section>
-        )}
+            />
+          )}
+        </section>
 
         {activeSection === "settings" && (
           <section

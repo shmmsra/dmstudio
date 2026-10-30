@@ -1024,3 +1024,337 @@ export function confirmDependencyDownload(
     isDownloadJobResponse,
   );
 }
+
+export type GenerationSampler = "euler" | "euler_a" | "heun" | "dpmpp2m";
+export type GenerationSchedulerOption =
+  "normal" | "karras" | "exponential" | "sgm_uniform";
+
+export interface GenerationSettings {
+  width: number;
+  height: number;
+  steps: number;
+  cfgScale: number;
+  sampler: GenerationSampler;
+  scheduler: GenerationSchedulerOption;
+}
+
+export interface NumericBounds {
+  minimum: number;
+  maximum: number;
+}
+
+export interface GenerationOptions {
+  defaults: GenerationSettings;
+  presets: { label: string; width: number; height: number }[];
+  steps: NumericBounds;
+  cfgScale: NumericBounds;
+  width: NumericBounds;
+  height: NumericBounds;
+  dimensionMultiple: number;
+  samplers: GenerationSampler[];
+  schedulers: GenerationSchedulerOption[];
+}
+
+export interface GenerationModel {
+  recipeId: string;
+  recipeRevision: number;
+  displayName: string;
+  readiness: "ready" | "needs_files" | "unavailable";
+  message: string | null;
+  options: GenerationOptions | null;
+}
+
+export interface GenerationOptionsResponse {
+  apiVersion: string;
+  runtime: {
+    available: boolean;
+    message: string | null;
+    recovery: string | null;
+  };
+  models: GenerationModel[];
+}
+
+export type GenerationJobStatus =
+  "queued" | "running" | "completed" | "failed" | "cancelled";
+
+export interface GenerationJob {
+  id: string;
+  spec: {
+    recipeId: string;
+    recipeRevision: number;
+    modelDisplayName: string;
+    modelSha256: string;
+    prompt: string;
+    negativePrompt: string;
+    width: number;
+    height: number;
+    steps: number;
+    cfgScale: number;
+    sampler: "euler" | "euler_a" | "heun" | "dpmpp2m";
+    scheduler: "discrete" | "karras" | "exponential" | "sgm_uniform";
+    seed: number;
+  };
+  status: GenerationJobStatus;
+  step: number;
+  totalSteps: number;
+  previewStep: number | null;
+  cancelRequested: boolean;
+  outputPath: string | null;
+  failure: {
+    code: string;
+    message: string;
+    recovery: string;
+    details: string;
+  } | null;
+  retryOf: string | null;
+}
+
+export interface GenerationJobResponse {
+  apiVersion: string;
+  job: GenerationJob;
+}
+
+export interface GenerationJobsResponse {
+  apiVersion: string;
+  jobs: GenerationJob[];
+}
+
+export interface GenerationInput {
+  recipeId: string;
+  prompt: string;
+  negativePrompt: string;
+  settings: GenerationSettings;
+  seed: number | null;
+}
+
+const GENERATION_SAMPLERS = ["euler", "euler_a", "heun", "dpmpp2m"];
+const GENERATION_SCHEDULERS = [
+  "normal",
+  "karras",
+  "exponential",
+  "sgm_uniform",
+];
+const JOB_SCHEDULERS = ["discrete", "karras", "exponential", "sgm_uniform"];
+const JOB_STATUSES = ["queued", "running", "completed", "failed", "cancelled"];
+
+function isCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isBounds(value: unknown): value is NumericBounds {
+  return (
+    isRecord(value) &&
+    typeof value.minimum === "number" &&
+    typeof value.maximum === "number" &&
+    value.minimum <= value.maximum
+  );
+}
+
+function isGenerationSettings(value: unknown): value is GenerationSettings {
+  return (
+    isRecord(value) &&
+    isCount(value.width) &&
+    isCount(value.height) &&
+    isCount(value.steps) &&
+    typeof value.cfgScale === "number" &&
+    GENERATION_SAMPLERS.includes(value.sampler as string) &&
+    GENERATION_SCHEDULERS.includes(value.scheduler as string)
+  );
+}
+
+function isGenerationOptions(value: unknown): value is GenerationOptions {
+  return (
+    isRecord(value) &&
+    isGenerationSettings(value.defaults) &&
+    Array.isArray(value.presets) &&
+    value.presets.every(
+      (preset) =>
+        isRecord(preset) &&
+        typeof preset.label === "string" &&
+        isCount(preset.width) &&
+        isCount(preset.height),
+    ) &&
+    isBounds(value.steps) &&
+    isBounds(value.cfgScale) &&
+    isBounds(value.width) &&
+    isBounds(value.height) &&
+    isCount(value.dimensionMultiple) &&
+    Array.isArray(value.samplers) &&
+    value.samplers.every((sampler) => GENERATION_SAMPLERS.includes(sampler)) &&
+    Array.isArray(value.schedulers) &&
+    value.schedulers.every((scheduler) =>
+      GENERATION_SCHEDULERS.includes(scheduler),
+    )
+  );
+}
+
+function isOptionalString(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+function isGenerationOptionsResponse(
+  value: unknown,
+): value is GenerationOptionsResponse {
+  return (
+    supportsContractVersion(value) &&
+    isRecord(value.runtime) &&
+    typeof value.runtime.available === "boolean" &&
+    isOptionalString(value.runtime.message) &&
+    isOptionalString(value.runtime.recovery) &&
+    Array.isArray(value.models) &&
+    value.models.every(
+      (model) =>
+        isRecord(model) &&
+        typeof model.recipeId === "string" &&
+        isCount(model.recipeRevision) &&
+        typeof model.displayName === "string" &&
+        ["ready", "needs_files", "unavailable"].includes(
+          model.readiness as string,
+        ) &&
+        isOptionalString(model.message) &&
+        (model.options === null || isGenerationOptions(model.options)),
+    )
+  );
+}
+
+export function isGenerationJob(value: unknown): value is GenerationJob {
+  if (!isRecord(value) || !isRecord(value.spec)) return false;
+  const spec = value.spec;
+  const failure = value.failure;
+  return (
+    typeof value.id === "string" &&
+    typeof spec.recipeId === "string" &&
+    isCount(spec.recipeRevision) &&
+    typeof spec.modelDisplayName === "string" &&
+    typeof spec.modelSha256 === "string" &&
+    typeof spec.prompt === "string" &&
+    typeof spec.negativePrompt === "string" &&
+    isCount(spec.width) &&
+    isCount(spec.height) &&
+    isCount(spec.steps) &&
+    typeof spec.cfgScale === "number" &&
+    GENERATION_SAMPLERS.includes(spec.sampler as string) &&
+    JOB_SCHEDULERS.includes(spec.scheduler as string) &&
+    isCount(spec.seed) &&
+    JOB_STATUSES.includes(value.status as string) &&
+    isCount(value.step) &&
+    isCount(value.totalSteps) &&
+    (value.previewStep === null || isCount(value.previewStep)) &&
+    typeof value.cancelRequested === "boolean" &&
+    isOptionalString(value.outputPath) &&
+    isOptionalString(value.retryOf) &&
+    (failure === null ||
+      (isRecord(failure) &&
+        typeof failure.code === "string" &&
+        typeof failure.message === "string" &&
+        typeof failure.recovery === "string" &&
+        typeof failure.details === "string"))
+  );
+}
+
+function isGenerationJobResponse(
+  value: unknown,
+): value is GenerationJobResponse {
+  return supportsContractVersion(value) && isGenerationJob(value.job);
+}
+
+function isGenerationJobsResponse(
+  value: unknown,
+): value is GenerationJobsResponse {
+  return (
+    supportsContractVersion(value) &&
+    Array.isArray(value.jobs) &&
+    value.jobs.every(isGenerationJob)
+  );
+}
+
+export function getGenerationOptions(): Promise<GenerationOptionsResponse> {
+  return requestDependency(
+    "get_generation_options",
+    {},
+    isGenerationOptionsResponse,
+  );
+}
+
+export function enqueueGeneration(
+  input: GenerationInput,
+): Promise<GenerationJobResponse> {
+  return requestDependency(
+    "enqueue_generation",
+    { input },
+    isGenerationJobResponse,
+  );
+}
+
+export function listGenerationJobs(): Promise<GenerationJobsResponse> {
+  return requestDependency(
+    "list_generation_jobs",
+    {},
+    isGenerationJobsResponse,
+  );
+}
+
+export function cancelGeneration(id: string): Promise<GenerationJobResponse> {
+  return requestDependency(
+    "cancel_generation",
+    { id },
+    isGenerationJobResponse,
+  );
+}
+
+export function retryGeneration(id: string): Promise<GenerationJobResponse> {
+  return requestDependency("retry_generation", { id }, isGenerationJobResponse);
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+  }
+  return btoa(binary);
+}
+
+/** Returns a PNG data URL for a job's saved output or latest preview. */
+export async function getGenerationImage(
+  id: string,
+  kind: "output" | "preview",
+): Promise<string> {
+  let response: unknown;
+  try {
+    response = await invoke<unknown>("get_generation_image", { id, kind });
+  } catch (error: unknown) {
+    throw new DependencyRequestError(
+      typeof error === "string"
+        ? error
+        : error instanceof Error
+          ? error.message
+          : "The image could not be loaded.",
+    );
+  }
+  const bytes =
+    response instanceof ArrayBuffer
+      ? new Uint8Array(response)
+      : response instanceof Uint8Array
+        ? response
+        : Array.isArray(response) &&
+            response.every((byte) => Number.isInteger(byte))
+          ? Uint8Array.from(response as number[])
+          : null;
+  if (!bytes || bytes.length === 0) {
+    throw new DependencyRequestError(
+      "The desktop core returned an invalid image.",
+    );
+  }
+  return `data:image/png;base64,${bytesToBase64(bytes)}`;
+}
+
+export function onGenerationQueueChanged(
+  handler: (job: GenerationJob) => void,
+): Promise<UnlistenFn> {
+  return listen<unknown>("generation-queue-changed", (event) => {
+    if (isGenerationJob(event.payload)) {
+      handler(event.payload);
+    }
+  });
+}

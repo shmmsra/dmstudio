@@ -1,0 +1,466 @@
+use dmstudio_resolver::FitQuery;
+use dmstudio_worker::backend::Backend;
+use dmstudio_worker::protocol::{Sampler, SamplingOptions, Scheduler};
+use dmstudio_worker::queue::{
+    GenerationExecutor, GenerationFailure, GenerationJob, GenerationJobStatus, GenerationQueue,
+    GenerationSpec, QueueError,
+};
+use dmstudio_worker::supervisor::{
+    GenerationRequest, GenerationUpdate, WorkerConfig, WorkerError, WorkerSupervisor,
+};
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+static NEXT_ARTIFACT: AtomicU64 = AtomicU64::new(0);
+const WAIT: Duration = Duration::from_secs(10);
+
+fn artifact(extension: &str) -> PathBuf {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp/dms026-queue-tests");
+    std::fs::create_dir_all(&root).expect("create repository-local test artifacts");
+    root.join(format!(
+        "queue-{}-{}.{extension}",
+        std::process::id(),
+        NEXT_ARTIFACT.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
+fn spec(prompt: &str) -> GenerationSpec {
+    GenerationSpec {
+        recipe_id: "stable-diffusion-1-5".to_owned(),
+        recipe_revision: 2,
+        model_display_name: "Stable Diffusion 1.5".to_owned(),
+        model_sha256: "0".repeat(64),
+        prompt: prompt.to_owned(),
+        negative_prompt: String::new(),
+        width: 64,
+        height: 64,
+        steps: 4,
+        cfg_scale: 7.0,
+        sampler: Sampler::EulerA,
+        scheduler: Scheduler::Discrete,
+        seed: 42,
+    }
+}
+
+/// Collects every observed snapshot and lets tests wait for a job state.
+struct Observed {
+    receiver: Receiver<GenerationJob>,
+    seen: Vec<GenerationJob>,
+}
+
+impl Observed {
+    fn new() -> (Self, impl Fn(&GenerationJob) + Send + Sync + 'static) {
+        let (sender, receiver) = mpsc::channel();
+        let sender = Mutex::new(sender);
+        (
+            Self {
+                receiver,
+                seen: Vec::new(),
+            },
+            move |job: &GenerationJob| {
+                let _ = sender.lock().unwrap().send(job.clone());
+            },
+        )
+    }
+
+    fn wait_for(&mut self, id: &str, predicate: impl Fn(&GenerationJob) -> bool) -> GenerationJob {
+        loop {
+            let job = self
+                .receiver
+                .recv_timeout(WAIT)
+                .expect("expected job update before timeout");
+            self.seen.push(job.clone());
+            if job.id == id && predicate(&job) {
+                return job;
+            }
+        }
+    }
+
+    fn statuses(&self, id: &str) -> Vec<GenerationJobStatus> {
+        let mut statuses: Vec<_> = self
+            .seen
+            .iter()
+            .filter(|job| job.id == id)
+            .map(|job| job.status)
+            .collect();
+        statuses.dedup();
+        statuses
+    }
+}
+
+/// Runs each job through a scripted closure while checking there is never
+/// more than one job executing.
+type Script = Box<
+    dyn Fn(
+            &GenerationJob,
+            &AtomicBool,
+            &mut dyn FnMut(GenerationUpdate),
+        ) -> Result<String, WorkerError>
+        + Send
+        + Sync,
+>;
+
+struct ScriptedExecutor {
+    running: Arc<AtomicUsize>,
+    order: Arc<Mutex<Vec<String>>>,
+    script: Script,
+}
+
+impl GenerationExecutor for ScriptedExecutor {
+    fn execute(
+        &self,
+        job: &GenerationJob,
+        cancelled: &AtomicBool,
+        on_update: &mut dyn FnMut(GenerationUpdate),
+    ) -> Result<String, WorkerError> {
+        assert_eq!(
+            self.running.fetch_add(1, Ordering::SeqCst),
+            0,
+            "only one job may run"
+        );
+        self.order.lock().unwrap().push(job.spec.prompt.clone());
+        let result = (self.script)(job, cancelled, on_update);
+        self.running.fetch_sub(1, Ordering::SeqCst);
+        result
+    }
+}
+
+fn scripted(
+    script: impl Fn(
+            &GenerationJob,
+            &AtomicBool,
+            &mut dyn FnMut(GenerationUpdate),
+        ) -> Result<String, WorkerError>
+        + Send
+        + Sync
+        + 'static,
+) -> (ScriptedExecutor, Arc<Mutex<Vec<String>>>) {
+    let order = Arc::new(Mutex::new(Vec::new()));
+    (
+        ScriptedExecutor {
+            running: Arc::new(AtomicUsize::new(0)),
+            order: Arc::clone(&order),
+            script: Box::new(script),
+        },
+        order,
+    )
+}
+
+/// Executes jobs through the real supervisor and the fake worker process.
+struct SupervisorExecutor {
+    supervisor: WorkerSupervisor,
+}
+
+impl SupervisorExecutor {
+    fn new(mode: &str, marker: Option<PathBuf>) -> Self {
+        let mut environment = vec![(OsString::from("DMS_FAKE_WORKER_MODE"), OsString::from(mode))];
+        if let Some(marker) = marker {
+            environment.push((OsString::from("DMS_FAKE_WORKER_MARKER"), marker.into()));
+        }
+        Self {
+            supervisor: WorkerSupervisor::new(WorkerConfig {
+                executable: PathBuf::from(env!("CARGO_BIN_EXE_dmstudio-worker-fake")),
+                arguments: Vec::new(),
+                environment,
+                bridge_library: None,
+                backend: Backend::for_current_platform().unwrap_or(Backend::Metal),
+                startup_timeout: Duration::from_secs(10),
+                request_timeout: Duration::from_secs(10),
+                idle_ttl: Duration::from_secs(30),
+            }),
+        }
+    }
+}
+
+impl GenerationExecutor for SupervisorExecutor {
+    fn execute(
+        &self,
+        job: &GenerationJob,
+        cancelled: &AtomicBool,
+        on_update: &mut dyn FnMut(GenerationUpdate),
+    ) -> Result<String, WorkerError> {
+        let output = artifact("ppm");
+        let request = GenerationRequest {
+            job_id: job.id.clone(),
+            model_path: "/models/test.safetensors".to_owned(),
+            output_path: output.to_string_lossy().into_owned(),
+            prompt: job.spec.prompt.clone(),
+            width: job.spec.width,
+            height: job.spec.height,
+            steps: job.spec.steps,
+            seed: job.spec.seed,
+            sampling: SamplingOptions {
+                negative_prompt: Some(job.spec.negative_prompt.clone()),
+                cfg_scale: Some(job.spec.cfg_scale),
+                sampler: Some(job.spec.sampler),
+                scheduler: Some(job.spec.scheduler),
+            },
+            preview_path: Some(artifact("preview.ppm").to_string_lossy().into_owned()),
+            hardware_key: None,
+            fit_query: FitQuery {
+                recipe_id: job.spec.recipe_id.clone(),
+                quantization: None,
+                width: job.spec.width,
+                height: job.spec.height,
+                workload: None,
+            },
+            offload_retry_profile: None,
+        };
+        self.supervisor
+            .generate_with_updates(&request, cancelled, on_update)
+    }
+}
+
+#[test]
+fn runs_queued_jobs_one_at_a_time_in_submission_order() {
+    let (executor, order) = scripted(|job, _, on_update| {
+        for step in 1..=job.spec.steps {
+            on_update(GenerationUpdate::Progress {
+                step,
+                total_steps: job.spec.steps,
+            });
+        }
+        thread::sleep(Duration::from_millis(20));
+        Ok(format!("/outputs/{}.png", job.id))
+    });
+    let (mut observed, observer) = Observed::new();
+    let queue = GenerationQueue::new(executor, observer);
+    let jobs: Vec<_> = ["first", "second", "third"]
+        .into_iter()
+        .map(|prompt| queue.enqueue(spec(prompt)))
+        .collect();
+    assert!(jobs
+        .iter()
+        .all(|job| job.status == GenerationJobStatus::Queued));
+    assert_ne!(jobs[0].id, jobs[1].id);
+
+    let last = observed.wait_for(&jobs[2].id, |job| {
+        job.status == GenerationJobStatus::Completed
+    });
+    assert_eq!(*order.lock().unwrap(), ["first", "second", "third"]);
+    assert_eq!(last.step, 4);
+    assert_eq!(
+        last.output_path.as_deref(),
+        Some(format!("/outputs/{}.png", last.id).as_str())
+    );
+    for job in &jobs {
+        assert_eq!(
+            observed.statuses(&job.id),
+            [
+                GenerationJobStatus::Queued,
+                GenerationJobStatus::Running,
+                GenerationJobStatus::Completed
+            ]
+        );
+    }
+    let progress: Vec<_> = observed
+        .seen
+        .iter()
+        .filter(|job| job.id == jobs[0].id && job.status == GenerationJobStatus::Running)
+        .map(|job| job.step)
+        .collect();
+    assert_eq!(progress, [0, 1, 2, 3, 4]);
+}
+
+#[test]
+fn cancelling_a_queued_job_skips_it_without_running() {
+    let gate = Arc::new(AtomicBool::new(false));
+    let release = Arc::clone(&gate);
+    let (executor, order) = scripted(move |_, _, _| {
+        while !gate.load(Ordering::SeqCst) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        Ok("/outputs/done.png".to_owned())
+    });
+    let (mut observed, observer) = Observed::new();
+    let queue = GenerationQueue::new(executor, observer);
+    let first = queue.enqueue(spec("first"));
+    let second = queue.enqueue(spec("second"));
+    let third = queue.enqueue(spec("third"));
+    observed.wait_for(&first.id, |job| job.status == GenerationJobStatus::Running);
+
+    let cancelled = queue.cancel(&second.id).unwrap();
+    assert_eq!(cancelled.status, GenerationJobStatus::Cancelled);
+    release.store(true, Ordering::SeqCst);
+    observed.wait_for(&third.id, |job| {
+        job.status == GenerationJobStatus::Completed
+    });
+    assert_eq!(*order.lock().unwrap(), ["first", "third"]);
+    assert_eq!(
+        observed.statuses(&second.id),
+        [GenerationJobStatus::Queued, GenerationJobStatus::Cancelled]
+    );
+    assert_eq!(
+        queue.cancel(&second.id),
+        Err(QueueError::NotCancellable(second.id.clone()))
+    );
+}
+
+#[test]
+fn cancelling_the_running_job_stops_the_worker_and_continues_with_the_next_job() {
+    let queue_executor = SupervisorExecutor::new("slow", None);
+    let (mut observed, observer) = Observed::new();
+    let queue = GenerationQueue::new(queue_executor, observer);
+    let mut long = spec("long");
+    long.steps = 200;
+    let running = queue.enqueue(long);
+    let next = queue.enqueue(spec("next"));
+    observed.wait_for(&running.id, |job| job.step >= 2);
+
+    let requested = queue.cancel(&running.id).unwrap();
+    assert_eq!(requested.status, GenerationJobStatus::Running);
+    assert!(requested.cancel_requested);
+    let cancelled = observed.wait_for(&running.id, |job| job.status.is_finished());
+    assert_eq!(cancelled.status, GenerationJobStatus::Cancelled);
+    assert!(cancelled.failure.is_none());
+    assert!(cancelled.step < 200);
+
+    let completed = observed.wait_for(&next.id, |job| job.status.is_finished());
+    assert_eq!(completed.status, GenerationJobStatus::Completed);
+    assert_eq!(completed.step, completed.total_steps);
+}
+
+#[test]
+fn a_worker_crash_mid_generation_fails_the_job_and_retry_recovers_with_the_same_settings() {
+    let marker = artifact("marker");
+    let (mut observed, observer) = Observed::new();
+    let queue = GenerationQueue::new(
+        SupervisorExecutor::new("crash-mid-job-once", Some(marker.clone())),
+        observer,
+    );
+    let mut original = spec("crash");
+    original.seed = 1234;
+    let crashed = queue.enqueue(original.clone());
+    let failed = observed.wait_for(&crashed.id, |job| job.status.is_finished());
+    assert_eq!(failed.status, GenerationJobStatus::Failed);
+    assert_eq!(failed.step, 1, "progress before the crash is preserved");
+    let failure = failed.failure.unwrap();
+    assert_eq!(failure.code, "worker_crashed");
+    assert!(failure.recovery.contains("Retry"));
+    assert!(failure.details.contains("crashed mid-generation"));
+
+    let retried = queue.retry(&crashed.id).unwrap();
+    assert_eq!(retried.retry_of.as_deref(), Some(crashed.id.as_str()));
+    assert_eq!(retried.spec, original);
+    let recovered = observed.wait_for(&retried.id, |job| job.status.is_finished());
+    assert_eq!(recovered.status, GenerationJobStatus::Completed);
+    assert!(recovered.preview_step.is_some());
+    assert_eq!(
+        std::fs::read_to_string(&marker).unwrap().lines().count(),
+        2,
+        "retry starts a fresh worker"
+    );
+    std::fs::remove_file(marker).unwrap();
+}
+
+#[test]
+fn only_finished_unsuccessful_jobs_can_be_retried() {
+    let (executor, _) = scripted(|_, _, _| Ok("/outputs/done.png".to_owned()));
+    let (mut observed, observer) = Observed::new();
+    let queue = GenerationQueue::new(executor, observer);
+    let job = queue.enqueue(spec("done"));
+    observed.wait_for(&job.id, |job| job.status == GenerationJobStatus::Completed);
+    assert_eq!(
+        queue.retry(&job.id),
+        Err(QueueError::NotRetryable(job.id.clone()))
+    );
+    assert_eq!(
+        queue.retry("missing"),
+        Err(QueueError::UnknownJob("missing".to_owned()))
+    );
+    assert_eq!(
+        queue.cancel("missing"),
+        Err(QueueError::UnknownJob("missing".to_owned()))
+    );
+    assert_eq!(
+        queue.get(&job.id).unwrap().status,
+        GenerationJobStatus::Completed
+    );
+    assert_eq!(queue.list().len(), 1);
+}
+
+#[test]
+fn records_preview_steps_as_they_arrive() {
+    let (executor, _) = scripted(|_, _, on_update| {
+        on_update(GenerationUpdate::Progress {
+            step: 1,
+            total_steps: 2,
+        });
+        on_update(GenerationUpdate::Preview {
+            step: 1,
+            total_steps: 2,
+        });
+        Ok("/outputs/preview.png".to_owned())
+    });
+    let (mut observed, observer) = Observed::new();
+    let queue = GenerationQueue::new(executor, observer);
+    let job = queue.enqueue(spec("preview"));
+    observed.wait_for(&job.id, |job| job.preview_step == Some(1));
+    observed.wait_for(&job.id, |job| job.status == GenerationJobStatus::Completed);
+}
+
+#[test]
+fn explains_worker_errors_with_actionable_recovery() {
+    let cases = [
+        (
+            WorkerError::Configuration("worker executable was not found".to_owned()),
+            "runtime_unavailable",
+        ),
+        (
+            WorkerError::WorkerExited(" with status 9".to_owned()),
+            "worker_crashed",
+        ),
+        (
+            WorkerError::JobFailed {
+                code: "out_of_memory".to_owned(),
+                message: "inference ran out of memory".to_owned(),
+            },
+            "out_of_memory",
+        ),
+        (
+            WorkerError::JobFailed {
+                code: "inference_failed".to_owned(),
+                message: "generate_image failed".to_owned(),
+            },
+            "generation_failed",
+        ),
+        (WorkerError::Timeout(String::new()), "timed_out"),
+        (
+            WorkerError::Protocol("bad frame".to_owned()),
+            "runtime_error",
+        ),
+        (
+            WorkerError::UnsupportedProtocol("9.0".to_owned()),
+            "runtime_error",
+        ),
+        (
+            WorkerError::BackendMismatch {
+                expected: "metal".to_owned(),
+                actual: "cuda".to_owned(),
+            },
+            "runtime_error",
+        ),
+        (WorkerError::Io("broken pipe".to_owned()), "runtime_error"),
+    ];
+    for (error, code) in cases {
+        let failure = GenerationFailure::from_worker_error(&error).unwrap();
+        assert_eq!(failure.code, code);
+        assert!(!failure.message.is_empty() && !failure.recovery.is_empty());
+        assert_eq!(failure.details, error.to_string());
+    }
+    let oom = GenerationFailure::from_worker_error(&WorkerError::JobFailed {
+        code: "out_of_memory".to_owned(),
+        message: String::new(),
+    })
+    .unwrap();
+    assert!(oom.recovery.contains("smaller image size"));
+    assert_eq!(
+        GenerationFailure::from_worker_error(&WorkerError::Cancelled),
+        None
+    );
+}

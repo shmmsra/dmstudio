@@ -321,6 +321,27 @@ OpenAI-compatible local API (DMS-018); headless mode.
 **Dependencies**: DMS-008 (complete). Estimated medium change (~600–900 lines)
 plus an HTTP server dependency in the desktop crate.
 
+#### DMS-041 · P2 · OPEN · Native runtime dev build outside tmp/
+
+**Give the pinned stable-diffusion.cpp source and native bridge a stable dev location**
+
+Since the DMS-021 spike, the pinned runtime checkout (`tmp/dms021-sdcpp`) and
+the bridge build (`tmp/dms026-build-mac`) live in the scratch `tmp/` folder,
+and development builds only find the bridge through `DMS_SD_BRIDGE`. Cleaning
+`tmp/` breaks generation, and plain `npm run tauri dev` reports the engine as
+missing. The bridge is general-purpose (any runtime-supported model), not
+model-specific; only the DMS-010 fit profile binds a particular bridge digest.
+
+**Acceptance criteria**:
+
+- [ ] Fetch the pinned runtime source into a dedicated git-ignored location (for example `third_party/`) with a script that verifies the pinned commit; keep it out of `tmp/`.
+- [ ] Add a make target that builds the bridge and worker into a fixed git-ignored build directory (for example `target/native/`) on macOS (Metal) and Windows (CUDA).
+- [ ] Debug builds find the bridge there without `DMS_SD_BRIDGE`; the variable still overrides; release lookup stays with packaging (DMS-030).
+- [ ] Record that rebuilding the bridge changes its digest and leaves the reference fit `Unknown` until DMS-010 re-measurement, unless the build is byte-identical.
+- [ ] Update `.gitignore`, the worker README, `dev-setup.md`, CI if affected, and the manual-testing commands.
+
+**Dependencies**: DMS-024. Related: DMS-030.
+
 ### Phase 3 — Curated image workflow
 
 #### DMS-012 · P1 · DONE · Dependency resolution
@@ -431,17 +452,28 @@ only for now; include a revised library/download UI in this ticket.
 
 **Dependencies**: DMS-013.
 
-#### DMS-026 · P1 · OPEN · Generation UI
+#### DMS-026 · P1 · DONE (2026-10-30) · Generation UI
 
 **Build the text-to-image screen and job queue**
 
+Owner-approved plan (2026-10-30): bundled SD 1.5 recipe revision 2 declares
+the pinned runtime's defaults as verified (still experimental pending
+DMS-028); additive protocol fields and a new `dms_sd_generate_ex` bridge entry
+add negative prompt, CFG, sampler, scheduler, and latent-projection previews;
+the macOS reference fit profile was re-measured and re-evaluated with the
+rebuilt bridge under the unchanged DMS-010 procedure
+([ADR-017](decisions/0017-generation-queue-and-previews.md)). LoRA stays in
+DMS-020. Jobs are in memory for the session; saved PNGs persist; the gallery
+and embedded metadata remain DMS-027.
+
 **Acceptance criteria**:
 
-- [ ] Generate text-to-image with recipe defaults and resolution presets (FR-11).
-- [ ] Expose advanced overrides: seed, steps, CFG, sampler, negative prompt; LoRA only if DMS-001 put it in scope (FR-13).
-- [ ] Provide a job queue with live step progress, cancellation, and previews where the runtime supports them (FR-14).
-- [ ] Surface worker errors from DMS-024 as actionable, recoverable messages.
-- [ ] Add automated tests for job state transitions and a manual test for cancellation and worker crash mid-generation.
+- [x] Generate text-to-image with recipe defaults and resolution presets (FR-11).
+- [x] Expose advanced overrides: seed, steps, CFG, sampler, negative prompt; LoRA only if DMS-001 put it in scope (FR-13). Scheduler is also exposed; LoRA is out of scope (DMS-020).
+- [x] Provide a job queue with live step progress, cancellation, and previews where the runtime supports them (FR-14).
+- [x] Surface worker errors from DMS-024 as actionable, recoverable messages.
+- [x] Add automated tests for job state transitions and a manual test for cancellation and worker crash mid-generation ([DMS-026 manual test](manual-testing.md#dms-026-text-to-image-generation-and-job-queue)).
+- [x] Owner closure (2026-10-30): the owner generated images natively with the `dms026` bridge and approved the commit ("lgtm, commit"). Cancellation, worker-crash, missing-runtime, and reference-fit checks were not separately reported.
 
 **Dependencies**: DMS-008, DMS-012, DMS-024, and DMS-036.
 
@@ -511,6 +543,43 @@ Use the approved DMS-036 design foundation and gallery screen/state guidance.
 - [ ] `docs/manual-testing.md` covers the full workflow, including failure and cancellation paths.
 
 **Dependencies**: DMS-010, DMS-013, DMS-027, and DMS-028.
+
+#### DMS-039 · P1 · OPEN · SDXL bundled setup
+
+**Add an experimental single-checkpoint SDXL setup that can generate**
+
+The DMS-026 generation path supports bundled single-checkpoint setups; only
+SD 1.5 exists. SDXL base is distributed as a single checkpoint, so it should
+need a recipe and native validation rather than new pipeline code.
+
+**Acceptance criteria**:
+
+- [ ] Add a bundled SDXL recipe pinned to a Hugging Face revision, SHA-256, and size, with license hint, detection rules validated against the real file, parameter ranges, and SDXL resolution presets (1024×1024, 832×1216, 1216×832).
+- [ ] Declare `verified` defaults only for settings that completed natively on the macOS baseline with the pinned runtime; record the evidence in the recipe provenance. Keep the recipe experimental until DMS-028.
+- [ ] Download, plan, and generate it through the existing Models and Create flows; confirm previews, cancellation, and errors work at SDXL sizes.
+- [ ] Report fit as Unknown unless an SDXL profile is separately measured and evaluated under the DMS-010 procedure (out of scope unless the owner asks).
+- [ ] Add recipe/resolver tests and a native smoke test; update the manual-testing runbook and recipe-format documentation.
+
+**Dependencies**: DMS-026. DMS-028 for stable status.
+
+#### DMS-040 · P1 · OPEN · FLUX.1 multi-file setup
+
+**Generate with recipes whose model is split across several files**
+
+FLUX.1 needs a diffusion model, text encoders (CLIP-L and T5-XXL), and a VAE.
+DMS-026 readiness, the worker protocol, and the native bridge accept only one
+checkpoint path, so multi-file setups need pipeline changes as well as a
+recipe.
+
+**Acceptance criteria**:
+
+- [ ] Extend the worker protocol (additively), bridge, and supervisor to pass role-specific component paths (diffusion model, text encoders, VAE) to the runtime; keep single-checkpoint requests unchanged.
+- [ ] Resolve every planned component to a present, checksum-matched file before queuing; explain which component is missing otherwise.
+- [ ] Add a bundled experimental FLUX.1 recipe (variant chosen with the owner, considering license terms and memory), pinned components, verified defaults (including flow shift where applicable), and presets.
+- [ ] Generate natively on the macOS baseline with progress, previews where the runtime supports them, cancellation, and actionable errors; record memory observations without claiming fit.
+- [ ] Add protocol, supervisor, resolver, desktop-core, and UI tests plus native smoke and manual tests; record the design in an ADR if the protocol or bridge contract changes.
+
+**Dependencies**: DMS-026. DMS-028 for stable status.
 
 #### DMS-015 · P1 · OPEN · First release readiness
 
@@ -643,14 +712,15 @@ Use the approved DMS-036 design foundation and gallery screen/state guidance.
 
 ---
 
-_Add new tickets to their phase section using the next sequential ID (next: DMS-039). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
+_Add new tickets to their phase section using the next sequential ID (next: DMS-042). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
 
 ---
 
 ## Recently closed
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
-| ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-10-30 | DMS-026 · DONE | Create workspace with recipe defaults/presets, advanced overrides, single-active queue with progress, latent previews, cancel/retry, and actionable worker errors; SD 1.5 recipe revision 2; `dms_sd_generate_ex` bridge; macOS reference profile re-measured (8 GiB budget, 60/60 rated, ADR-017). `make check` passed (157 Rust / 49 UI); owner generated images natively. | pending |
 | 2026-10-30 | DMS-038 · DONE | Persistent single-active download queue (schema v6) with cancel, retry, and interrupted-job recovery; one list/detail Models page with grouped My models rows and plain-language usability status; native import pickers; on-demand header-only Hub compatibility checks (ADR-016). `make check` passed (37 UI / 131 Rust); owner native manual tests passed. | 085ebe9 |
 | 2026-10-30 | DMS-013 · DONE | Local import, unified Hugging Face search/details, pinned checksum downloads with Settings-managed tokens, visible downloaded/imported/partial files with reveal, cancellation, and reviewed deletion (ADR-015). `make check` passed (34 UI / 124 Rust); owner closed it as acceptable for now—UI follow-up in DMS-038, local import not owner-tested. | cb94eb2 |
 | 2026-10-29 | DMS-012 · DONE | Recipe schema v2 dependencies, deterministic/catalog planning, registry schema v4 provenance, bundled pinned SD 1.5 recipe, and a Models-panel review/confirm/download/verify flow. Full `make check` passed; the full-size checkpoint verified in 9.77 s; owner native download and persistence verification passed.                                                                 | 8f4ca5a |

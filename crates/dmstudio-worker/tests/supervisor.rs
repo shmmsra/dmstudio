@@ -3,7 +3,10 @@ use dmstudio_resolver::{
     MemoryRequirement,
 };
 use dmstudio_worker::backend::Backend;
-use dmstudio_worker::supervisor::{GenerationRequest, WorkerConfig, WorkerError, WorkerSupervisor};
+use dmstudio_worker::protocol::{Sampler, SamplingOptions};
+use dmstudio_worker::supervisor::{
+    GenerationRequest, GenerationUpdate, WorkerConfig, WorkerError, WorkerSupervisor,
+};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -53,6 +56,8 @@ fn request() -> GenerationRequest {
         height: 64,
         steps: 2,
         seed: 42,
+        sampling: SamplingOptions::default(),
+        preview_path: None,
         hardware_key: Some("test-device".to_owned()),
         fit_query: FitQuery {
             recipe_id: "sd15".to_owned(),
@@ -121,7 +126,8 @@ fn verifies_actual_checkpoint_bridge_and_settings_before_using_measured_identity
     assert_eq!(std::fs::read_to_string(&starts).unwrap().lines().count(), 2,
         "verified identity must replace an unmeasured resident worker, then reuse the matching worker");
     for field in [
-        "model", "bridge", "policy", "backend", "steps", "prompt", "width", "height",
+        "model", "bridge", "policy", "backend", "steps", "prompt", "width", "height", "sampling",
+        "preview",
     ] {
         let mut invalid = measured.clone();
         let identity = invalid.fit_query.workload.as_mut().unwrap();
@@ -134,6 +140,8 @@ fn verifies_actual_checkpoint_bridge_and_settings_before_using_measured_identity
             "prompt" => invalid.prompt.push('!'),
             "width" => invalid.width += 1,
             "height" => invalid.height += 1,
+            "sampling" => invalid.sampling.negative_prompt = Some("blurry".to_owned()),
+            "preview" => invalid.preview_path = Some("/outputs/test.preview.ppm".to_owned()),
             _ => unreachable!(),
         }
         std::fs::write(&model, b"changed model fixture").unwrap();
@@ -385,4 +393,84 @@ fn unloads_idle_workers_and_starts_a_fresh_process_for_the_next_job() {
         .unwrap();
     assert_eq!(std::fs::read_to_string(&marker).unwrap().lines().count(), 2);
     std::fs::remove_file(marker).unwrap();
+}
+
+#[test]
+fn forwards_preview_updates_only_for_requests_that_ask_for_previews() {
+    let supervisor = WorkerSupervisor::new(config("normal", None));
+    let preview = test_marker().with_extension("preview.ppm");
+    let mut with_preview = request();
+    with_preview.preview_path = Some(preview.to_string_lossy().into_owned());
+    with_preview.sampling = SamplingOptions {
+        negative_prompt: Some("blurry".to_owned()),
+        cfg_scale: Some(6.0),
+        sampler: Some(Sampler::Euler),
+        scheduler: None,
+    };
+    let mut updates = Vec::new();
+    supervisor
+        .generate_with_updates(&with_preview, &AtomicBool::new(false), |update| {
+            updates.push(update)
+        })
+        .unwrap();
+    assert_eq!(
+        updates,
+        [
+            GenerationUpdate::Progress {
+                step: 1,
+                total_steps: 2
+            },
+            GenerationUpdate::Preview {
+                step: 1,
+                total_steps: 2
+            }
+        ]
+    );
+    assert!(
+        preview.is_file(),
+        "fake worker writes the requested preview"
+    );
+    std::fs::remove_file(preview).unwrap();
+
+    let mut updates = Vec::new();
+    supervisor
+        .generate_with_updates(&request(), &AtomicBool::new(false), |update| {
+            updates.push(update)
+        })
+        .unwrap();
+    assert!(updates
+        .iter()
+        .all(|update| matches!(update, GenerationUpdate::Progress { .. })));
+}
+
+#[test]
+fn treats_unrequested_preview_events_as_protocol_errors() {
+    let supervisor = WorkerSupervisor::new(config("unrequested-preview", None));
+    assert!(matches!(
+        supervisor.generate(&request(), &AtomicBool::new(false), |_, _| {}),
+        Err(WorkerError::Protocol(_))
+    ));
+}
+
+#[test]
+fn rejects_invalid_guidance_scales_and_preview_paths_before_starting_a_worker() {
+    let marker = test_marker();
+    let supervisor = WorkerSupervisor::new(config("normal", Some(marker.clone())));
+    for cfg in [f32::NAN, f32::INFINITY, -1.0, 100.5] {
+        let mut invalid = request();
+        invalid.sampling.cfg_scale = Some(cfg);
+        assert!(matches!(
+            supervisor.generate(&invalid, &AtomicBool::new(false), |_, _| {}),
+            Err(WorkerError::Configuration(_))
+        ));
+    }
+    for path in ["", "/outputs/test.ppm"] {
+        let mut invalid = request();
+        invalid.preview_path = Some(path.to_owned());
+        assert!(matches!(
+            supervisor.generate(&invalid, &AtomicBool::new(false), |_, _| {}),
+            Err(WorkerError::Configuration(_))
+        ));
+    }
+    assert!(!marker.exists(), "invalid requests must not start a worker");
 }

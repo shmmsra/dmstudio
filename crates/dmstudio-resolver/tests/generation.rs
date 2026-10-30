@@ -1,0 +1,134 @@
+use dmstudio_resolver::{
+    generation_options, parse_recipe, validate_generation_settings, AllowedCategory,
+    GenerationSettings, Recipe, ResolutionPreset, DIMENSION_MULTIPLE,
+};
+
+const BUNDLED_SD15: &str = include_str!("../../../recipes/stable-diffusion-1-5.yaml");
+
+fn bundled() -> Recipe {
+    parse_recipe(BUNDLED_SD15).expect("bundled recipe is valid")
+}
+
+type Change = fn(&mut GenerationSettings);
+
+fn defaults() -> GenerationSettings {
+    GenerationSettings {
+        width: 512,
+        height: 512,
+        steps: 20,
+        cfg_scale: 7.0,
+        sampler: AllowedCategory::EulerA,
+        scheduler: AllowedCategory::Normal,
+    }
+}
+
+#[test]
+fn bundled_sd15_exposes_verified_runtime_defaults_and_bounded_options() {
+    let recipe = bundled();
+    assert_eq!(recipe.revision, 2);
+    let options = generation_options(&recipe).unwrap();
+    assert_eq!(options.defaults, defaults());
+    assert_eq!(options.dimension_multiple, DIMENSION_MULTIPLE);
+    assert_eq!(
+        options.presets,
+        [
+            ResolutionPreset {
+                label: "Square".to_owned(),
+                width: 512,
+                height: 512
+            },
+            ResolutionPreset {
+                label: "Portrait".to_owned(),
+                width: 512,
+                height: 768
+            },
+            ResolutionPreset {
+                label: "Landscape".to_owned(),
+                width: 768,
+                height: 512
+            },
+        ]
+    );
+    assert_eq!(
+        options.samplers,
+        [
+            AllowedCategory::EulerA,
+            AllowedCategory::Euler,
+            AllowedCategory::Heun,
+            AllowedCategory::Dpmpp2m
+        ]
+    );
+    assert_eq!((options.steps.minimum, options.steps.maximum), (1.0, 100.0));
+    assert_eq!(
+        (options.cfg_scale.minimum, options.cfg_scale.maximum),
+        (1.0, 20.0)
+    );
+}
+
+#[test]
+fn accepts_in_range_overrides_and_rejects_out_of_bounds_settings() {
+    let recipe = bundled();
+    let mut custom = defaults();
+    custom.width = 768;
+    custom.steps = 30;
+    custom.cfg_scale = 5.5;
+    custom.sampler = AllowedCategory::Dpmpp2m;
+    custom.scheduler = AllowedCategory::Karras;
+    validate_generation_settings(&recipe, &custom).unwrap();
+
+    let cases: [(&str, Change); 9] = [
+        ("unaligned width", |s| s.width = 500),
+        ("too tall", |s| s.height = 1088),
+        ("too small", |s| s.width = 192),
+        ("zero steps", |s| s.steps = 0),
+        ("too many steps", |s| s.steps = 101),
+        ("low cfg", |s| s.cfg_scale = 0.5),
+        ("nan cfg", |s| s.cfg_scale = f64::NAN),
+        ("scheduler as sampler", |s| {
+            s.sampler = AllowedCategory::Karras
+        }),
+        ("sampler as scheduler", |s| {
+            s.scheduler = AllowedCategory::Euler
+        }),
+    ];
+    for (name, change) in cases {
+        let mut settings = defaults();
+        change(&mut settings);
+        assert!(
+            validate_generation_settings(&recipe, &settings).is_err(),
+            "{name} must be rejected"
+        );
+    }
+}
+
+#[test]
+fn recipes_without_verified_complete_defaults_offer_no_generation_options() {
+    let unknown = BUNDLED_SD15
+        .replace("status: verified", "status: unknown")
+        .replace(
+            "  defaults:\n    sampler: euler_a\n    scheduler: normal\n    steps: 20\n    cfg_scale: 7\n    width: 512\n    height: 512\n    flow_shift: null",
+            "  defaults: null",
+        );
+    let error = generation_options(&parse_recipe(&unknown).unwrap()).unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("no verified generation defaults"));
+
+    let missing_sampler = BUNDLED_SD15.replace("    sampler: euler_a\n", "    sampler: null\n");
+    assert!(generation_options(&parse_recipe(&missing_sampler).unwrap()).is_err());
+}
+
+#[test]
+fn adds_the_recipe_default_size_when_no_preset_matches_it() {
+    let custom = BUNDLED_SD15.replace(
+        "    width: 512\n    height: 512\n    flow_shift",
+        "    width: 640\n    height: 640\n    flow_shift",
+    );
+    let options = generation_options(&parse_recipe(&custom).unwrap()).unwrap();
+    assert_eq!(options.presets[0].label, "Recipe default");
+    assert_eq!(
+        (options.presets[0].width, options.presets[0].height),
+        (640, 640)
+    );
+    assert_eq!(options.presets.len(), 4);
+}

@@ -22,10 +22,10 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
-**Current test counts**: 11 tests for the disposable DMS-021 spike, 37
-product UI tests, and 131 product Rust tests on macOS (23 Tauri-core, 39
-local-data, 48 resolver, 18 worker protocol/supervisor, and 3 native-sampler tests),
-plus seven ignored integration tests on macOS. The live Hub integration was
+**Current test counts**: 11 tests for the disposable DMS-021 spike, 49
+product UI tests, and 157 product Rust tests on macOS (30 Tauri-core, 39
+local-data, 52 resolver, 33 worker protocol/supervisor/queue, and 3
+native-sampler tests), plus eight ignored integration tests on macOS. The live Hub integration was
 additionally rerun successfully after the DMS-038 header-inspection changes. The full-size download
 verification test additionally passed when explicitly enabled. The last pre-DMS-025
 Windows gate passed 76 product Rust tests, including nine Windows-only
@@ -54,6 +54,26 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 ## What's next
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
+
+**DMS-026 complete (2026-10-30) — Generation UI.** Create is now a prompt-and-result workspace: ready bundled
+setups only, recipe defaults and size presets, collapsed Advanced overrides
+(negative prompt, seed, steps, CFG, sampler, scheduler), a single-active
+in-memory job queue with live step progress, latent previews, cancel, retry,
+and actionable worker-error messages; finished PNGs are saved under app data
+`outputs/`. The SD 1.5 recipe is revision 2 with verified runtime defaults
+(still experimental pending DMS-028). The bridge gained `dms_sd_generate_ex`,
+so the macOS reference profile was re-measured: 36/36 calibration jobs, the
+unchanged rule now gives an **8 GiB** budget, and the separate rated run passed
+60/60 with zero OOMs ([ADR-017](../decisions/0017-generation-queue-and-previews.md),
+[research](../research/dms-010-hardware-fit.md#dms-026-bridge-rebuild-re-measurement-2026-10-30)).
+`make check` passes (157 Rust, 49 UI). The owner generated images natively
+and approved closure; cancellation, crash, missing-runtime, and fit checks
+were not separately reported. Recommended next: DMS-027 gallery (embedded metadata, browse, re-run). More setups are filed as
+DMS-039 (SDXL single checkpoint) and DMS-040 (FLUX.1 multi-file pipeline). DMS-041 moves the native runtime
+source/bridge dev build out of `tmp/`. Remaining gaps: jobs do
+not persist across restarts, cancel restarts the worker, user-imported
+checkpoints cannot be used for generation, and Windows CUDA native
+verification of the new bridge is pending.
 
 **DMS-038 complete (2026-10-30) — Model library and download manager.**
 Downloads run from a persistent single-active queue with cancel, retry, and
@@ -354,6 +374,7 @@ The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.
 
 | Date       | Ticket  | Summary                                                                                                                                      | Commit  |
 | ---------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-10-30 | DMS-026 | Generation UI and job queue with previews, cancel/retry, and actionable errors; reference fit re-measured (8 GiB, 60/60); owner generated natively | pending |
 | 2026-10-29 | DMS-012 | Recipe dependency planning and bundled pinned SD 1.5 download/verify flow; owner native verification passed                                  | 8f4ca5a |
 | 2026-10-29 | DMS-025 | SQLite registry and migrations, typed settings, app data/cache layout, and OS credentials; owner native macOS checks passed                  | 222d150 |
 | 2026-10-29 | DMS-010 | Hardware fit: scoped macOS baseline passed (7 GiB shared budget, 0/60 observed rated OOMs); Windows CUDA fit split to DMS-035                | c6ec40c |

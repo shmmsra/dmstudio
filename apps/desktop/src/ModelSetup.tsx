@@ -88,10 +88,12 @@ export default function ModelSetup({
   hardwareFit,
   catalogCredentialAvailable,
   onOpenSettings,
+  onCreate,
 }: {
   hardwareFit: HardwareFitResponse | null;
   catalogCredentialAvailable: boolean | null;
   onOpenSettings: () => void;
+  onCreate: (recipeId: string) => void;
 }) {
   const [mode, setMode] = useState<Mode>("library");
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -868,6 +870,7 @@ export default function ModelSetup({
             hardwareFit={hardwareFit}
             key={selectedRecipe.id}
             onClose={() => setSelection(null)}
+            onCreate={() => onCreate(selectedRecipe.id)}
             onQueued={(job) => onQueued([job])}
             onRefreshPlan={() => void refreshPlan(selectedRecipe.id)}
             plan={plans[selectedRecipe.id]}

@@ -10,8 +10,8 @@
       "height": 512,
       "workload": {
         "modelSha256": "6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa",
-        "bridgeSha256": "ba39c0e0e1baef8f542e55d886f5654306fc79c36c4b001789d3ca19f37db522",
-        "executionPolicy": "sdcpp-worker-v1-batch1-defaults-batched-cfg-off-auto-fit",
+        "bridgeSha256": "29422be8f84ba4340c2ff0ebbdcefc0c7918de7b8bca2e488ef4c2f8ad52a43f",
+        "executionPolicy": "sdcpp-worker-v2-batch1-runtime-defaults-no-preview-batched-cfg-off-auto-fit",
         "backend": "metal",
         "steps": 20,
         "prompt": "a red paper kite in a blue sky"
@@ -19,14 +19,14 @@
       "standard": {
         "gpuBytes": 0,
         "systemBytes": 0,
-        "sharedBudgetBytes": 7516192768
+        "sharedBudgetBytes": 8589934592
       },
       "offload": null,
       "evidence": [
         "SD 1.5 exact-checkpoint reference only; not a claim for arbitrary SD 1.5 files or other Macs.",
-        "Native macOS calibration: 3 fresh workers, 9 jobs; maximum worker physical footprint 5112058248 bytes.",
-        "Shared budget: round up (calibration maximum * 1.25 + 1 GiB) to whole GiB = 7 GiB. Policy headroom, not measured GPU allocation.",
-        "Frozen candidate passed 60/60 new standard-mode Fits jobs across 12 fresh workers (12 cold, 48 resident), zero reported OOMs or other failures; observed rate only, not a population guarantee. See docs/research/dms-010-hardware-fit.md."
+        "DMS-026 re-measurement with the rebuilt bridge (dms_sd_generate_ex) and execution policy v2: 3 fresh workers, 9 calibration jobs; maximum worker physical footprint 5210673664 bytes.",
+        "Shared budget: round up (calibration maximum * 1.25 + 1 GiB) to whole GiB = 8 GiB, using the unchanged DMS-010 rule. Policy headroom, not measured GPU allocation.",
+        "Frozen candidate passed 60/60 new standard-mode Fits jobs across 12 fresh workers (12 cold, 48 resident), zero reported OOMs or other failures; maximum worker footprint 5295772232 bytes. Observed rate only, not a population guarantee. See docs/research/dms-010-hardware-fit.md."
       ]
     }
   ]

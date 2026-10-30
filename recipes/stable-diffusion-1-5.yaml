@@ -1,6 +1,6 @@
 schema_version: 2
 id: stable-diffusion-1-5
-revision: 1
+revision: 2
 display_name: Stable Diffusion 1.5
 status: experimental
 architecture: stable-diffusion-1.5
@@ -9,7 +9,8 @@ resolver_compatibility:
   max: 0.1.0
 runtime_compatibility:
   runtime: stable-diffusion-cpp
-  versions: []
+  versions:
+    - e41fbcf455e0fbb45e08bd535b00d6cba865e921
 sources:
   - kind: hugging_face
     repo_id: stable-diffusion-v1-5/stable-diffusion-v1-5
@@ -30,9 +31,16 @@ provenance:
   basis: >-
     Single-file checkpoint pinned from the Hugging Face model API (commit,
     LFS SHA-256, and size) on 2026-10-29; DMS-006 detection signatures.
-    Generation output is not yet validated against references (DMS-028).
+    Revision 2 (DMS-026) declares the pinned runtime's SD 1.5 defaults
+    (512x512, 20 steps, CFG 7, euler_a, discrete/normal schedule) as verified
+    generation defaults: these exact settings completed natively on the macOS
+    Metal and Windows CUDA baselines (DMS-024) and in the DMS-010 fit
+    evaluations. Parameter ranges bound the UI; they do not claim quality or
+    support for every value. Output is not yet validated against references
+    (DMS-028), so the recipe stays experimental.
   references:
     - https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/tree/451f4fe16113bff5a5d2269ed5ad43b0592e9a14
+    - docs/research/dms-010-hardware-fit.md
 license_hint: creativeml-openrail-m
 deprecation: null
 detection:
@@ -53,10 +61,31 @@ detection:
           axis: 1
           value: 768
 parameters:
-  numeric: {}
-  categorical: {}
+  numeric:
+    steps:
+      minimum: 1
+      maximum: 100
+    cfg_scale:
+      minimum: 1
+      maximum: 20
+    width:
+      minimum: 256
+      maximum: 1024
+    height:
+      minimum: 256
+      maximum: 1024
+  categorical:
+    sampler: [euler_a, euler, heun, dpmpp2m]
+    scheduler: [normal, karras, exponential, sgm_uniform]
 generation:
-  status: unknown
-  defaults: null
+  status: verified
+  defaults:
+    sampler: euler_a
+    scheduler: normal
+    steps: 20
+    cfg_scale: 7
+    width: 512
+    height: 512
+    flow_shift: null
 runtime_flags: []
 validation: null

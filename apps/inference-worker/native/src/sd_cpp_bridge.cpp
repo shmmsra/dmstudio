@@ -7,6 +7,7 @@
 #include <cctype>
 #include <exception>
 #include <fstream>
+#include <string>
 #ifdef __APPLE__
 #include <libproc.h>
 #include <sys/resource.h>
@@ -24,6 +25,12 @@ std::atomic<bool> generation_out_of_memory{false};
 struct ProgressContext {
     dms_sd_progress_callback callback;
     void* user_data;
+};
+
+struct PreviewContext {
+    dms_sd_preview_callback callback;
+    void* user_data;
+    const char* path;
 };
 
 bool contains_case_insensitive(const char* text, const char* phrase) {
@@ -93,6 +100,43 @@ bool write_ppm(const sd_image_t& image, const char* output_path) {
         output.write(reinterpret_cast<const char*>(source), 3);
     }
     return output.good();
+}
+
+// Writes beside the destination and renames so readers never see a partial file.
+bool write_ppm_atomically(const sd_image_t& image, const char* path) {
+    std::string temporary = std::string(path) + ".partial";
+    if (!write_ppm(image, temporary.c_str())) {
+        std::remove(temporary.c_str());
+        return false;
+    }
+    std::remove(path);
+    return std::rename(temporary.c_str(), path) == 0;
+}
+
+void preview_callback(int step, int frame_count, sd_image_t* frames, bool, void* user_data) {
+    auto* context = static_cast<PreviewContext*>(user_data);
+    if (context == nullptr || context->callback == nullptr || frames == nullptr || frame_count < 1) {
+        return;
+    }
+    if (write_ppm_atomically(frames[0], context->path)) {
+        context->callback(step, sd_get_preview_info().total_steps, context->user_data);
+    }
+}
+
+bool parse_sample_method(const char* name, sample_method_t* method) {
+    if (name == nullptr) {
+        return true;
+    }
+    *method = str_to_sample_method(name);
+    return *method != SAMPLE_METHOD_COUNT;
+}
+
+bool parse_scheduler(const char* name, scheduler_t* scheduler) {
+    if (name == nullptr) {
+        return true;
+    }
+    *scheduler = str_to_scheduler(name);
+    return *scheduler != SCHEDULER_COUNT;
 }
 
 }  // namespace
@@ -200,6 +244,90 @@ extern "C" int dms_sd_generate(
         set_error(error, error_capacity, exception.what());
         return 1;
     } catch (...) {
+        set_error(error, error_capacity, "unknown exception during image generation");
+        return 1;
+    }
+}
+
+extern "C" int dms_sd_generate_ex(
+    dms_sd_context* context,
+    const dms_sd_generation_params* request,
+    dms_sd_progress_callback progress,
+    dms_sd_preview_callback preview,
+    void* user_data,
+    char* error,
+    size_t error_capacity) {
+    if (context == nullptr || context->runtime == nullptr || request == nullptr ||
+        request->prompt == nullptr || request->output_path == nullptr) {
+        set_error(error, error_capacity, "context, prompt, and output path are required");
+        return 1;
+    }
+    sample_method_t sample_method = SAMPLE_METHOD_COUNT;
+    scheduler_t scheduler = SCHEDULER_COUNT;
+    if (!parse_sample_method(request->sample_method, &sample_method)) {
+        set_error(error, error_capacity, "unsupported sample method");
+        return 1;
+    }
+    if (!parse_scheduler(request->scheduler, &scheduler)) {
+        set_error(error, error_capacity, "unsupported scheduler");
+        return 1;
+    }
+
+    try {
+        generation_out_of_memory.store(false);
+        ProgressContext progress_context{progress, user_data};
+        PreviewContext preview_context{preview, user_data, request->preview_path};
+        sd_set_progress_callback(progress_callback, &progress_context);
+        if (request->preview_path != nullptr && preview != nullptr) {
+            sd_set_preview_callback(preview_callback, PREVIEW_PROJ, 1, true, false, &preview_context);
+        } else {
+            sd_set_preview_callback(nullptr, PREVIEW_NONE, 0, false, false, nullptr);
+        }
+        sd_img_gen_params_t params;
+        sd_img_gen_params_init(&params);
+        params.prompt = request->prompt;
+        if (request->negative_prompt != nullptr) {
+            params.negative_prompt = request->negative_prompt;
+        }
+        params.width = request->width;
+        params.height = request->height;
+        params.seed = request->seed;
+        params.batch_count = 1;
+        params.sample_params.sample_steps = request->steps;
+        params.sample_params.sample_method = sample_method;
+        params.sample_params.scheduler = scheduler;
+        if (request->cfg_scale >= 0.0f) {
+            params.sample_params.guidance.txt_cfg = request->cfg_scale;
+        }
+
+        sd_image_generation_result_t* result = nullptr;
+        const bool generated = generate_image(context->runtime, &params, &result) && result != nullptr;
+        sd_set_preview_callback(nullptr, PREVIEW_NONE, 0, false, false, nullptr);
+        if (!generated) {
+            if (generation_out_of_memory.exchange(false)) {
+                set_error(error, error_capacity, "inference ran out of memory");
+                return 2;
+            }
+            set_error(error, error_capacity, "generate_image failed");
+            return 1;
+        }
+        const bool saved = result->count > 0 && write_ppm(result->items[0].image, request->output_path);
+        free_sd_image_generation_result(result);
+        if (!saved) {
+            set_error(error, error_capacity, "generation returned no image or the PPM could not be written");
+            return 1;
+        }
+        return 0;
+    } catch (const std::exception& exception) {
+        sd_set_preview_callback(nullptr, PREVIEW_NONE, 0, false, false, nullptr);
+        if (generation_out_of_memory.exchange(false) || is_memory_failure(exception.what())) {
+            set_error(error, error_capacity, "inference ran out of memory");
+            return 2;
+        }
+        set_error(error, error_capacity, exception.what());
+        return 1;
+    } catch (...) {
+        sd_set_preview_callback(nullptr, PREVIEW_NONE, 0, false, false, nullptr);
         set_error(error, error_capacity, "unknown exception during image generation");
         return 1;
     }

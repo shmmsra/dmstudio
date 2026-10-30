@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod dependency;
 pub mod fit;
+mod generation;
 mod header;
 mod recipe;
 
@@ -13,6 +14,10 @@ pub use dependency::{
 pub use fit::{
     estimate_fit, parse_measured_profiles, FitProfile, FitQuery, FitResult, FitStatus, GpuMemory,
     GpuMemoryKind, HardwareSnapshot, MemoryRequirement, ValidatedOffloadProfile, WorkloadIdentity,
+};
+pub use generation::{
+    generation_options, validate_generation_settings, GenerationOptions, GenerationSettings,
+    GenerationSettingsError, NumericBounds, ResolutionPreset, DIMENSION_MULTIPLE,
 };
 use header::{parse_gguf_header, parse_safetensors_header};
 pub use recipe::{

@@ -300,6 +300,7 @@ namespace {
 struct Bridge {
     decltype(&dms_sd_create) create = nullptr;
     decltype(&dms_sd_generate) generate = nullptr;
+    decltype(&dms_sd_generate_ex) generate_ex = nullptr;
     decltype(&dms_sd_cancel) cancel = nullptr;
     decltype(&dms_sd_destroy) destroy = nullptr;
     bool ready = false;
@@ -330,9 +331,10 @@ void load_bridge() {
     }
     bridge.create = reinterpret_cast<decltype(bridge.create)>(GetProcAddress(library, "dms_sd_create"));
     bridge.generate = reinterpret_cast<decltype(bridge.generate)>(GetProcAddress(library, "dms_sd_generate"));
+    bridge.generate_ex = reinterpret_cast<decltype(bridge.generate_ex)>(GetProcAddress(library, "dms_sd_generate_ex"));
     bridge.cancel = reinterpret_cast<decltype(bridge.cancel)>(GetProcAddress(library, "dms_sd_cancel"));
     bridge.destroy = reinterpret_cast<decltype(bridge.destroy)>(GetProcAddress(library, "dms_sd_destroy"));
-    bridge.ready = bridge.create && bridge.generate && bridge.cancel && bridge.destroy;
+    bridge.ready = bridge.create && bridge.generate && bridge.generate_ex && bridge.cancel && bridge.destroy;
     if (!bridge.ready) {
         emit("error", "proxy", "missing_bridge_exports", 0, 0);
     }
@@ -367,6 +369,18 @@ extern "C" int dms_sd_generate(
         return 1;
     }
     return bridge.generate(context, prompt, output, width, height, steps, seed, progress, user, error, capacity);
+}
+
+extern "C" int dms_sd_generate_ex(
+    dms_sd_context* context, const dms_sd_generation_params* params, dms_sd_progress_callback progress,
+    dms_sd_preview_callback preview, void* user, char* error, size_t capacity) {
+    if (!bridge.ready) {
+        if (error != nullptr && capacity > 0) {
+            std::snprintf(error, capacity, "test-only CUDA tracing proxy is not initialized");
+        }
+        return 1;
+    }
+    return bridge.generate_ex(context, params, progress, preview, user, error, capacity);
 }
 
 extern "C" void dms_sd_cancel(dms_sd_context* context) {

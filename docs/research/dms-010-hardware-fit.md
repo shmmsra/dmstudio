@@ -238,6 +238,54 @@ budget, and generation-unavailable guidance. Both retained unified-memory
 labels and current hardware readings. The scoped macOS baseline is complete;
 Windows native verification was pending at that checkpoint and is recorded below.
 
+## DMS-026 bridge rebuild re-measurement (2026-10-30)
+
+DMS-026 added `dms_sd_generate_ex` (negative prompt, CFG, sampler, scheduler,
+previews) to the native bridge, changing its digest, and bumped the execution
+policy to
+`sdcpp-worker-v2-batch1-runtime-defaults-no-preview-batched-cfg-off-auto-fit`
+(a measured workload now also requires no sampling overrides and no preview).
+The owner chose to re-measure within DMS-026 rather than leave the reference
+check `Unknown`. The procedure, hardware, checkpoint, prompt, seeds, and
+budget rule were unchanged; the worker still sends no sampling overrides for
+the reference workload. The native smoke test confirmed that explicit SD 1.5
+defaults (CFG 7, `euler_a`, `discrete`) reproduce the implicit-default image
+byte for byte.
+
+**Calibration/verification** (fresh bridge built in `tmp/dms026-build-mac`,
+SHA-256 `29422be8f84ba4340c2ff0ebbdcefc0c7918de7b8bca2e488ef4c2f8ad52a43f`):
+36/36 jobs completed, zero OOMs or other failures
+(`tmp/dms010-repeatability/1793375115-31519/`, console
+`tmp/dms026-repeatability-run.log`).
+
+| Series | Mode | Jobs | Worker lifetime maximum range (bytes) |
+|---|---|---:|---:|
+| Calibration | Standard | 9 | 5,059,580,296–5,210,673,664 |
+| Calibration | CPU parameter offload | 9 | 6,686,102,928–6,925,063,832 |
+| Verification | Standard | 9 | 5,030,220,072–5,207,872,024 |
+| Verification | CPU parameter offload | 9 | 6,623,794,600–6,861,117,008 |
+
+The calibration standard maximum rose from 5,112,058,248 to 5,210,673,664
+bytes. Applying the unchanged rule (×1.25 + 1 GiB, rounded up to whole GiB)
+gives **8 GiB (8,589,934,592 bytes)**, up from 7 GiB; the rule was not tuned.
+No offload entry is activated.
+
+**Frozen candidate and rated evaluation**: The candidate was frozen in
+`measured-v1.json` before the first rated job (snapshot SHA-256
+`9a33a0ce9b9cc044fb8150e329004e4c5938f45628cde86009bf09c5e044ac9f`). The
+separate evaluation passed **60/60 `Fits` jobs** across 12 fresh workers
+(12 cold, 48 resident), seeds 1000–1059, with zero reported OOMs and zero other
+failures; inputs were unchanged afterwards. Maximum worker lifetime footprint
+was **5,295,772,232 bytes**, below the 8 GiB budget. Pre-job available system
+memory ranged from 29,776,674,816 to 35,762,438,144 bytes; this was not a
+memory-pressure study. Artifacts:
+`tmp/dms010-rated-evaluation/1793376287-40200/`, console
+`tmp/dms026-rated-evaluation-run.log`. After the run only the profile's
+evidence text was updated; requirements and identity match the frozen
+snapshot. As before, 0/60 is an observed rate for this exact workload, not a
+statistical guarantee. Earlier DMS-010 evidence remains valid for the previous
+bridge only.
+
 ## Native Windows handoff validation (2026-10-28)
 
 Agent validation ran directly on Windows with NVIDIA RTX A1000 Laptop GPU,

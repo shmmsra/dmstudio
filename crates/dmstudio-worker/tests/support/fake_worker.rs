@@ -64,6 +64,8 @@ fn main() {
                 job_id,
                 output_path,
                 offload_to_cpu,
+                steps,
+                preview_path,
                 ..
             } => {
                 if mode == "hang" {
@@ -102,16 +104,68 @@ fn main() {
                     let _ = write_frame(&mut stdout, &failed);
                     continue;
                 }
-                let progress = WorkerEvent {
-                    protocol_version: PROTOCOL_VERSION.to_owned(),
-                    request_id: request.request_id,
-                    event: WorkerEventKind::Progress {
-                        job_id: job_id.clone(),
-                        step: 1,
-                        total_steps: 2,
-                    },
+                if mode == "crash-mid-job-once" && !had_marker {
+                    let progress = WorkerEvent {
+                        protocol_version: PROTOCOL_VERSION.to_owned(),
+                        request_id: request.request_id,
+                        event: WorkerEventKind::Progress {
+                            job_id: job_id.clone(),
+                            step: 1,
+                            total_steps: steps,
+                        },
+                    };
+                    let _ = write_frame(&mut stdout, &progress);
+                    eprintln!("fake worker crashed mid-generation");
+                    let _ = io::stderr().flush();
+                    std::process::exit(86);
+                }
+                if mode == "unrequested-preview" {
+                    let preview = WorkerEvent {
+                        protocol_version: PROTOCOL_VERSION.to_owned(),
+                        request_id: request.request_id,
+                        event: WorkerEventKind::Preview {
+                            job_id: job_id.clone(),
+                            step: 1,
+                            total_steps: 2,
+                        },
+                    };
+                    let _ = write_frame(&mut stdout, &preview);
+                }
+                // "slow" streams one step per 40 ms so callers can cancel mid-run.
+                let (reported_steps, delay) = if mode == "slow" {
+                    (steps.max(1), Duration::from_millis(40))
+                } else {
+                    (1, Duration::ZERO)
                 };
-                let _ = write_frame(&mut stdout, &progress);
+                for step in 1..=reported_steps {
+                    thread::sleep(delay);
+                    let progress = WorkerEvent {
+                        protocol_version: PROTOCOL_VERSION.to_owned(),
+                        request_id: request.request_id,
+                        event: WorkerEventKind::Progress {
+                            job_id: job_id.clone(),
+                            step,
+                            total_steps: if mode == "slow" { steps } else { 2 },
+                        },
+                    };
+                    let _ = write_frame(&mut stdout, &progress);
+                    if let Some(path) = &preview_path {
+                        if std::fs::write(path, b"P6\n1 1\n255\n\x10\x20\x30").is_ok() {
+                            let preview = WorkerEvent {
+                                protocol_version: PROTOCOL_VERSION.to_owned(),
+                                request_id: request.request_id,
+                                event: WorkerEventKind::Preview {
+                                    job_id: job_id.clone(),
+                                    step,
+                                    total_steps: if mode == "slow" { steps } else { 2 },
+                                },
+                            };
+                            let _ = write_frame(&mut stdout, &preview);
+                        }
+                    }
+                }
+                // Best effort: tests may use output paths that cannot be created.
+                let _ = std::fs::write(&output_path, b"P6\n1 1\n255\n\x40\x50\x60");
                 let complete = WorkerEvent {
                     protocol_version: PROTOCOL_VERSION.to_owned(),
                     request_id: request.request_id,

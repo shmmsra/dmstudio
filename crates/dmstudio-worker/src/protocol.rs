@@ -5,7 +5,69 @@ use std::io::{self, Read, Write};
 pub const PROTOCOL_VERSION: &str = "1.0";
 pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Sampling methods the worker accepts; names match the pinned runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sampler {
+    Euler,
+    EulerA,
+    Heun,
+    Dpmpp2m,
+}
+
+impl Sampler {
+    pub fn runtime_name(self) -> &'static str {
+        match self {
+            Self::Euler => "euler",
+            Self::EulerA => "euler_a",
+            Self::Heun => "heun",
+            Self::Dpmpp2m => "dpm++2m",
+        }
+    }
+}
+
+/// Noise schedules the worker accepts; names match the pinned runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scheduler {
+    Discrete,
+    Karras,
+    Exponential,
+    SgmUniform,
+}
+
+impl Scheduler {
+    pub fn runtime_name(self) -> &'static str {
+        match self {
+            Self::Discrete => "discrete",
+            Self::Karras => "karras",
+            Self::Exponential => "exponential",
+            Self::SgmUniform => "sgm_uniform",
+        }
+    }
+}
+
+/// Optional sampling overrides. Absent values use the runtime's defaults,
+/// which keeps older v1 requests valid.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SamplingOptions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub negative_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cfg_scale: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sampler: Option<Sampler>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduler: Option<Scheduler>,
+}
+
+impl SamplingOptions {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WorkerCommand {
     Generate {
@@ -19,11 +81,17 @@ pub enum WorkerCommand {
         seed: i64,
         #[serde(default)]
         offload_to_cpu: bool,
+        #[serde(default, flatten)]
+        sampling: SamplingOptions,
+        /// When present, the worker writes in-progress previews to this path
+        /// and sends `preview` events.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preview_path: Option<String>,
     },
     Shutdown,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorkerRequest {
     pub protocol_version: String,
     pub request_id: u64,
@@ -37,6 +105,12 @@ pub enum WorkerEventKind {
         backend: String,
     },
     Progress {
+        job_id: String,
+        step: u32,
+        total_steps: u32,
+    },
+    /// A new preview image was written to the request's `preview_path`.
+    Preview {
         job_id: String,
         step: u32,
         total_steps: u32,

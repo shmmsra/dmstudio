@@ -1,7 +1,8 @@
 use dmstudio_worker::backend::Backend;
 #[cfg(target_os = "macos")]
 use dmstudio_worker::protocol::{
-    read_frame, write_frame, WorkerCommand, WorkerEventKind, WorkerRequest, PROTOCOL_VERSION,
+    read_frame, write_frame, SamplingOptions, WorkerCommand, WorkerEventKind, WorkerRequest,
+    PROTOCOL_VERSION,
 };
 use dmstudio_worker::supervisor::{GenerationRequest, WorkerConfig, WorkerSupervisor};
 #[cfg(target_os = "macos")]
@@ -228,6 +229,8 @@ fn records_repeatable_cold_and_resident_memory_evidence() {
                             steps: 20,
                             seed,
                             offload_to_cpu: offload,
+                            sampling: SamplingOptions::default(),
+                            preview_path: None,
                         },
                     };
                     // Persist the attempt before sending so interruptions cannot erase its denominator.
@@ -435,6 +438,8 @@ fn evaluates_frozen_fit_profile_on_sixty_native_jobs() {
                         steps: identity.steps,
                         seed: seed.into(),
                         offload_to_cpu: false,
+                        sampling: SamplingOptions::default(),
+                        preview_path: None,
                     },
                 })
                 .and_then(|()| {
@@ -508,6 +513,105 @@ fn evaluates_frozen_fit_profile_on_sixty_native_jobs() {
 
 #[test]
 #[ignore = "requires a locally built native bridge and licensed SD 1.5 model"]
+fn applies_sampling_overrides_and_streams_previews_through_the_native_worker() {
+    use dmstudio_worker::protocol::{Sampler, Scheduler};
+    use dmstudio_worker::supervisor::GenerationUpdate;
+    let bridge = PathBuf::from(std::env::var_os("DMS_SD_BRIDGE").expect("set DMS_SD_BRIDGE"));
+    let model = PathBuf::from(std::env::var_os("DMS_SD_MODEL").expect("set DMS_SD_MODEL"));
+    let artifacts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp/dms026-native-smoke");
+    std::fs::create_dir_all(&artifacts).expect("create repository-local test artifacts");
+    let supervisor = WorkerSupervisor::new(WorkerConfig {
+        executable: PathBuf::from(env!("CARGO_BIN_EXE_dmstudio-inference-worker")),
+        arguments: Vec::new(),
+        environment: Vec::new(),
+        bridge_library: Some(bridge),
+        backend: Backend::for_current_platform().expect("supported native backend"),
+        startup_timeout: Duration::from_secs(10),
+        request_timeout: Duration::from_secs(30 * 60),
+        idle_ttl: Duration::from_secs(10 * 60),
+    });
+    let generate = |name: &str, sampling: SamplingOptions, preview: bool| {
+        let output = artifacts.join(format!("{name}-{}.ppm", std::process::id()));
+        let preview_path = artifacts.join(format!("{name}-{}.preview.ppm", std::process::id()));
+        let mut updates = Vec::new();
+        supervisor
+            .generate_with_updates(
+                &GenerationRequest {
+                    job_id: format!("{name}-{}", std::process::id()),
+                    model_path: model.to_string_lossy().into_owned(),
+                    output_path: output.to_string_lossy().into_owned(),
+                    prompt: "a red paper kite in a blue sky".to_owned(),
+                    width: 512,
+                    height: 512,
+                    steps: 12,
+                    seed: 7,
+                    sampling,
+                    preview_path: preview.then(|| preview_path.to_string_lossy().into_owned()),
+                    hardware_key: None,
+                    fit_query: dmstudio_resolver::FitQuery {
+                        recipe_id: "stable-diffusion-1-5".to_owned(),
+                        quantization: None,
+                        width: 512,
+                        height: 512,
+                        workload: None,
+                    },
+                    offload_retry_profile: None,
+                },
+                &AtomicBool::new(false),
+                |update| updates.push(update),
+            )
+            .expect("native generation succeeds");
+        let image = std::fs::read(&output).unwrap();
+        assert!(
+            valid_reference_image(&image),
+            "{name} produced a valid image"
+        );
+        (image, updates, preview_path)
+    };
+    let (defaults, default_updates, _) = generate("defaults", SamplingOptions::default(), false);
+    assert!(default_updates
+        .iter()
+        .all(|update| matches!(update, GenerationUpdate::Progress { .. })));
+    let (explicit_defaults, _, _) = generate(
+        "explicit-defaults",
+        SamplingOptions {
+            negative_prompt: None,
+            cfg_scale: Some(7.0),
+            sampler: Some(Sampler::EulerA),
+            scheduler: Some(Scheduler::Discrete),
+        },
+        false,
+    );
+    assert_eq!(
+        defaults, explicit_defaults,
+        "explicit SD 1.5 defaults reproduce the runtime defaults"
+    );
+    let (overridden, updates, preview_path) = generate(
+        "overrides",
+        SamplingOptions {
+            negative_prompt: Some("clouds".to_owned()),
+            cfg_scale: Some(4.0),
+            sampler: Some(Sampler::Dpmpp2m),
+            scheduler: Some(Scheduler::Karras),
+        },
+        true,
+    );
+    assert_ne!(defaults, overridden, "overrides change the generated image");
+    assert!(
+        updates
+            .iter()
+            .any(|update| matches!(update, GenerationUpdate::Preview { .. })),
+        "previews were streamed: {updates:?}"
+    );
+    let preview = std::fs::read(preview_path).expect("latest preview remains on disk");
+    assert!(
+        preview.starts_with(b"P6\n64 64\n255\n"),
+        "SD 1.5 latent preview is 64x64"
+    );
+}
+
+#[test]
+#[ignore = "requires a locally built native bridge and licensed SD 1.5 model"]
 fn generates_an_image_through_the_supervisor_and_native_worker() {
     let bridge = PathBuf::from(std::env::var_os("DMS_SD_BRIDGE").expect("set DMS_SD_BRIDGE"));
     let model = PathBuf::from(std::env::var_os("DMS_SD_MODEL").expect("set DMS_SD_MODEL"));
@@ -544,6 +648,8 @@ fn generates_an_image_through_the_supervisor_and_native_worker() {
                 height: 512,
                 steps: 20,
                 seed: 42,
+                sampling: SamplingOptions::default(),
+                preview_path: None,
                 hardware_key: None,
                 fit_query: dmstudio_resolver::FitQuery {
                     recipe_id: "stable-diffusion-1-5".to_owned(),
@@ -630,6 +736,8 @@ fn records_native_memory_profiles_for_standard_and_cpu_offload_runs() {
                                 steps: 20,
                                 seed: 42 + i64::try_from(sample).expect("sample index fits in i64"),
                                 offload_to_cpu,
+                                sampling: SamplingOptions::default(),
+                                preview_path: None,
                             },
                         },
                     )

@@ -6,6 +6,47 @@
 
 ---
 
+## 2026-10-30 — DMS-026 generation UI
+
+**What changed**: Create now generates images. The bundled SD 1.5 recipe is
+revision 2 with parameter ranges and verified defaults (the pinned runtime's
+own 512×512, 20 steps, CFG 7, Euler a, normal schedule). The worker protocol
+gained optional negative prompt, CFG, sampler, scheduler, and preview fields
+(still v1.0) and a `preview` event; the bridge gained `dms_sd_generate_ex`
+with latent-projection previews. `dmstudio-worker` has an in-memory
+single-active queue with cancel/retry and stable, actionable failure codes. The
+desktop core exposes readiness, enqueue/cancel/retry/list, and PNG output and
+preview images; Models shows **Ready to generate** with **Create with this
+model**.
+
+**Why**: DMS-026 acceptance (FR-11, FR-13, FR-14). The owner chose verified
+runtime defaults in a new recipe revision, live previews, and re-measuring the
+macOS reference profile within this ticket because the bridge digest changed.
+
+**Measurement**: 36/36 calibration/verification jobs; the unchanged budget
+rule moved the reference budget from 7 to 8 GiB; the frozen candidate passed a
+separate 60/60 rated run with zero OOMs (max footprint 5,295,772,232 bytes).
+
+**Rejected**: Unverified app-level defaults, leaving the bridge unchanged,
+inline base64 preview frames, graceful in-process cancel, and persisting jobs
+across restarts ([ADR-017](decisions/0017-generation-queue-and-previews.md)).
+Holding the model-inventory lock for a whole job was dropped because it would
+block download-cancel cleanup.
+
+**Validation**: `make check` passed (157 Rust, 49 UI). Native smoke tests show
+explicit defaults reproduce the runtime-default image byte for byte, that
+overrides change output, and that 64×64 previews stream. Chromium checks with
+simulated IPC covered the Create layout at 1360, 700, and 400 px with no
+horizontal overflow (`tmp/dms026-ui/`). Windows CUDA was not rebuilt or run.
+
+**Closure**: The owner generated images natively with the `dms026` bridge and
+approved the commit; cancellation, crash, missing-runtime, and fit checks were
+not separately reported. Filed DMS-039 (SDXL setup), DMS-040 (FLUX.1
+multi-file setup), and DMS-041 (move the native runtime dev build out of
+`tmp/`).
+
+**Next**: DMS-027 gallery.
+
 ## 2026-10-30 — DMS-038 closed
 
 **What changed**: Closed DMS-038 after the owner reported "the manual tests

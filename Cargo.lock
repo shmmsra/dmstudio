@@ -981,6 +981,7 @@ dependencies = [
  "dmstudio-resolver",
  "dmstudio-worker",
  "metal",
+ "png",
  "serde",
  "serde_json",
  "sysinfo",

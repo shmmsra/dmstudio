@@ -128,6 +128,7 @@ export function RecipeSetup({
   onRefreshPlan,
   onQueued,
   onClose,
+  onCreate,
 }: {
   recipe: CatalogRecipe;
   plan: DependencyPlan | null | undefined;
@@ -136,6 +137,7 @@ export function RecipeSetup({
   onRefreshPlan: () => void;
   onQueued: (job: DownloadJob) => void;
   onClose: () => void;
+  onCreate: () => void;
 }) {
   const [confirmed, setConfirmed] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -185,10 +187,16 @@ export function RecipeSetup({
         </div>
       </dl>
       <p className="muted-copy">
-        Review the license and its use restrictions before downloading. Image
-        generation arrives in a later version; downloading now prepares the
-        files.
+        Review the license and its use restrictions before downloading. Once its
+        files are on this device, you can create images with it.
       </p>
+      {plan?.status === "complete" && (
+        <div className="detail-actions">
+          <button className="button-primary" onClick={onCreate} type="button">
+            Create with this model <span aria-hidden="true">→</span>
+          </button>
+        </div>
+      )}
 
       <section aria-label="Required files" className="dependency-plan">
         <div className="section-heading">
@@ -815,7 +823,7 @@ export function LocalFileDetail({
       />
       <p className="detail-lead" data-tone={state}>
         {state === "used" &&
-          `Part of the ${usedBy.map((recipe) => recipe.displayName).join(", ")} setup. Image generation arrives in a later version of DM Studio.`}
+          `Part of the ${usedBy.map((recipe) => recipe.displayName).join(", ")} setup. Create images with it from that setup or the Create page.`}
         {state === "recognized" &&
           `DM Studio recognized this as a ${describeModelKind(item.architecture, item.role)}. It isn't part of a bundled setup, and using your own files for generation isn't available in this version.`}
         {state === "unsupported" &&

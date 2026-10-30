@@ -162,7 +162,7 @@ export function planStatusLabel(
   if (plan === null) return "Couldn't check files";
   switch (plan.status) {
     case "complete":
-      return "Files ready · generation coming soon";
+      return "Ready to generate";
     case "ready_to_download":
       return `Needs ${formatBytes(planDownloadBytes(plan))} download`;
     case "needs_resolution":
