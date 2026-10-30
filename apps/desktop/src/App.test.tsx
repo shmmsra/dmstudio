@@ -505,11 +505,21 @@ describe("application shell", () => {
     expect(
       screen.getByText("Not a model file DM Studio can use"),
     ).toBeInTheDocument();
+    expect(screen.getByText("Compatibility not checked")).toBeVisible();
+    expect(
+      invokeMock.mock.calls.some(
+        ([command]) => command === "check_hugging_face_files",
+      ),
+    ).toBe(false);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Check compatibility" }),
+    );
     expect(
       await screen.findByText(
         "Compatible · Stable Diffusion XL diffusion model",
       ),
     ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Check again" })).toBeEnabled();
     expect(invokeMock).toHaveBeenCalledWith("check_hugging_face_files", {
       repoId: "owner/sdxl-model",
       revision: "b".repeat(40),
@@ -616,16 +626,24 @@ describe("application shell", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: /owner\/sdxl-model/ }),
     );
+    fireEvent.click(
+      await screen.findByRole("checkbox", {
+        name: "Select model.safetensors for download",
+      }),
+    );
+    expect(
+      screen.getByText(
+        "Check compatibility to see whether DM Studio can use the selected files.",
+      ),
+    ).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Check compatibility" }),
+    );
     expect(
       await screen.findByText(
         "Not supported · It isn't an image model type DM Studio supports.",
       ),
     ).toBeVisible();
-    fireEvent.click(
-      screen.getByRole("checkbox", {
-        name: "Select model.safetensors for download",
-      }),
-    );
     expect(
       screen.getByText(
         "1 selected file isn't supported by DM Studio and won't be usable after download.",

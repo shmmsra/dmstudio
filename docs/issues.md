@@ -420,7 +420,7 @@ local imports appear together in **My models**; "Downloaded" stays distinct from
 - [x] Search, inspection, and new download requests stay usable while transfers run.
 - [x] Owner UI revision (2026-10-30): one list/detail Models layout where setups, files, and search results open in the same right-hand pane; aligned, grouped My models rows without duplicate completed jobs; plain-language usability status for every file; close button on wide layouts and Back only when narrow; generation runtime details moved to Settings → Advanced diagnostics.
 - [x] Native **Import files…** / **Import folder…** pickers (Rust-side `tauri-plugin-dialog`) that ask keep-in-place vs copy after selection; drag-and-drop uses the same prompt.
-- [x] Pre-download compatibility: header-only range reads at the pinned revision run resolver detection and label Hub files compatible, unsupported (with reason), or unknown before download ([ADR-016](decisions/0016-download-queue-and-header-checks.md)).
+- [x] Pre-download compatibility: an explicit **Check compatibility** action reads only file headers at the pinned revision, runs resolver detection, and labels Hub files compatible, unsupported (with reason), or unknown before download ([ADR-016](decisions/0016-download-queue-and-header-checks.md)).
 - [x] Rust and UI regression coverage; update the manual-testing runbook.
 - [ ] Obtain owner native verification; keep DMS-038 open until the native layout, import pickers, compatibility labels, queue, cancellation, retry, and restart flow are confirmed.
 

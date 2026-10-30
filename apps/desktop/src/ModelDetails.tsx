@@ -400,6 +400,14 @@ export function HuggingFaceDetail({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const accessAvailable = catalogCredentialAvailable ?? credentialAvailable;
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -408,45 +416,6 @@ export function HuggingFaceDetail({
         if (!active) return;
         setModel(response.model);
         setCredentialAvailable(response.credentialAvailable);
-        const candidates = response.model.files
-          .filter(
-            (file) =>
-              hasResolverDownloadFormat(file.path) && file.sha256 !== null,
-          )
-          .slice(0, MAX_COMPATIBILITY_CHECKS)
-          .map((file) => file.path);
-        if (!response.model.revision || candidates.length === 0) return;
-        setChecking(true);
-        return checkHuggingFaceFiles(response.model, candidates)
-          .then((results) => {
-            if (active)
-              setChecks(
-                Object.fromEntries(
-                  results.map((check) => [check.filePath, check]),
-                ),
-              );
-          })
-          .catch((failure: unknown) => {
-            if (active)
-              setChecks(
-                Object.fromEntries(
-                  candidates.map((path) => [
-                    path,
-                    {
-                      filePath: path,
-                      status: "unchecked" as const,
-                      architecture: null,
-                      role: null,
-                      code: null,
-                      reason: errorMessage(failure),
-                    },
-                  ]),
-                ),
-              );
-          })
-          .finally(() => {
-            if (active) setChecking(false);
-          });
       })
       .catch((failure: unknown) => {
         if (active) setLoadError(errorMessage(failure));
@@ -455,6 +424,54 @@ export function HuggingFaceDetail({
       active = false;
     };
   }, [modelId]);
+
+  const eligiblePaths = model?.revision
+    ? model.files
+        .filter(
+          (file) =>
+            hasResolverDownloadFormat(file.path) && file.sha256 !== null,
+        )
+        .map((file) => file.path)
+    : [];
+
+  const checkCompatibility = async () => {
+    if (!model || checking || eligiblePaths.length === 0) return;
+    const candidates = [
+      ...new Set([
+        ...selectedPaths.filter((path) => eligiblePaths.includes(path)),
+        ...eligiblePaths,
+      ]),
+    ].slice(0, MAX_COMPATIBILITY_CHECKS);
+    setChecking(true);
+    try {
+      const results = await checkHuggingFaceFiles(model, candidates);
+      if (!mounted.current) return;
+      setChecks((current) => ({
+        ...current,
+        ...Object.fromEntries(results.map((check) => [check.filePath, check])),
+      }));
+    } catch (failure: unknown) {
+      if (!mounted.current) return;
+      setChecks((current) => ({
+        ...current,
+        ...Object.fromEntries(
+          candidates.map((path) => [
+            path,
+            {
+              filePath: path,
+              status: "unchecked" as const,
+              architecture: null,
+              role: null,
+              code: null,
+              reason: errorMessage(failure),
+            },
+          ]),
+        ),
+      }));
+    } finally {
+      if (mounted.current) setChecking(false);
+    }
+  };
 
   const localFile = (sha256: string | null) =>
     sha256
@@ -569,11 +586,30 @@ export function HuggingFaceDetail({
               </button>
             </div>
           )}
-          <h3>Files</h3>
+          <div className="section-heading">
+            <h3>Files</h3>
+            {eligiblePaths.length > 0 && (
+              <button
+                className="button-secondary button-small"
+                disabled={checking}
+                onClick={() => void checkCompatibility()}
+                type="button"
+              >
+                {checking
+                  ? "Checking…"
+                  : Object.keys(checks).length > 0
+                    ? "Check again"
+                    : "Check compatibility"}
+              </button>
+            )}
+          </div>
           <p className="muted-copy">
-            DM Studio reads only each file's header to check compatibility
-            before you download. Hardware fit stays unknown until a model is
-            measured on this device.
+            Check compatibility reads only each file's header at the pinned
+            revision to see whether DM Studio can use it
+            {eligiblePaths.length > MAX_COMPATIBILITY_CHECKS &&
+              ` (up to ${MAX_COMPATIBILITY_CHECKS} files at a time, selected files first)`}
+            . Hardware fit stays unknown until a model is measured on this
+            device.
           </p>
           {model.files.length === 0 && (
             <p>No files were listed for this model.</p>
@@ -655,6 +691,12 @@ export function HuggingFaceDetail({
                 {selectedFiles.length === 1 ? "file" : "files"} selected ·{" "}
                 {formatBytes(selectedBytes)}
               </p>
+              {selectedFiles.some((file) => !checks[file.path]) && (
+                <p role="status">
+                  Check compatibility to see whether DM Studio can use the
+                  selected files.
+                </p>
+              )}
               {unsupportedSelected > 0 && (
                 <p className="license-warning" role="status">
                   {unsupportedSelected} selected{" "}

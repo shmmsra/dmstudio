@@ -6,6 +6,17 @@
 
 ---
 
+## 2026-10-30 — DMS-038 on-demand compatibility checks
+
+**What changed**: Hugging Face model details no longer check file headers
+automatically. A **Check compatibility** button beside the Files heading runs
+the header-only check (selected files first, up to 24) and becomes **Check
+again** afterwards; selected unchecked files show a reminder to check.
+
+**Why**: Owner feedback after native review of af08784 preferred an explicit
+action. **Rejected**: checking on **Add to queue**, because the warning would
+arrive after the decision and slow confirmation.
+
 ## 2026-10-30 — DMS-038 Models UI revision and pre-download compatibility
 
 **What changed**: The Models page is now one list/detail view. **My models** /

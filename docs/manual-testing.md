@@ -393,10 +393,13 @@ cancellation or deletion.
    storage, **Show in Finder**, and **Delete file** / **Remove from list** live
    here. Removal is disabled while a transfer is active.
 5. **Compatibility before download.** In **Find a model**, open the TRELLIS
-   repository. Weight rows first show **Checking compatibility…**, then **Not
-   supported · It isn't an image model type DM Studio supports.** Selecting one
-   shows a warning that it won't be usable, but download remains possible after
-   license confirmation. A recognized file shows **Compatible · …**.
+   repository. Weight rows show **Compatibility not checked** and no check runs
+   until you choose **Check compatibility** beside the Files heading. Selecting
+   a file first adds a reminder to check. After checking, rows show **Not
+   supported · It isn't an image model type DM Studio supports.**, the button
+   becomes **Check again**, and a selected unsupported file shows a warning;
+   download remains possible after license confirmation. A recognized file
+   shows **Compatible · …**.
 6. **Native import.** In My models choose **Import files…** and then **Import
    folder…**. Native pickers must open. After choosing, an inline prompt lists
    the items and asks **Keep files where they are** or **Copy into DM Studio

@@ -26,9 +26,10 @@ DM Studio cannot use), and that local import relied only on drag-and-drop.
    client reads bounded byte ranges at the pinned revision and runs the same
    resolver detection used for local files: SafeTensors reads the 8-byte length
    prefix and the declared JSON header (at most 16 MiB); GGUF reads 1 MiB and
-   expands once to 16 MiB only when metadata is truncated. At most 24 files are
-   checked per model view. Results are advisory: unsupported files are labeled
-   and warned about, not blocked.
+   expands once to 16 MiB only when metadata is truncated. Checks run only when
+   the user chooses **Check compatibility** (owner decision), covering at most
+   24 files per request with selected files first. Results are advisory:
+   unsupported files are labeled and warned about, not blocked.
 3. **Native pickers from Rust.** `tauri-plugin-dialog` is invoked from a Rust
    command that returns selected paths; the webview receives no dialog
    permissions. The UI asks whether to keep originals in place or copy
@@ -53,6 +54,10 @@ surface to one narrow command, consistent with how the opener plugin is used.
   credential store.
 - **Trusting Hugging Face tags/pipeline metadata for compatibility**: tags are
   author-supplied and do not identify tensor layouts.
+- **Checking automatically when details open**: the owner preferred an explicit
+  action so viewing a model sends no file requests.
+- **Checking when "Add to queue" is clicked**: the warning would arrive after
+  the decision and slow the confirm action.
 - **Blocking downloads of unsupported files**: users may download for other
   tools; DM Studio warns instead of refusing.
 - **Granting the webview dialog/fs plugin permissions**: broader IPC surface
@@ -63,8 +68,8 @@ surface to one narrow command, consistent with how the opener plugin is used.
 - Interrupted, failed, and cancelled jobs stay listed with Retry; there is no
   clear-history action yet. Completed jobs are represented by their registered
   file instead of a separate queue row.
-- Compatibility checks add a few small network requests when viewing a model and
-  may report "unknown" for gated files without a token or network failures.
+- Viewing a model makes no header requests until the user asks; checks may
+  report "unknown" for gated files without a token or network failures.
 - GGUF repositories with very large metadata can cost up to 16 MiB per checked
   file; the 24-file cap bounds worst-case reads.
 - `tauri-plugin-dialog` (and its `tauri-plugin-fs` dependency) is now part of the
