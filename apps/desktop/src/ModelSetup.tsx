@@ -4,95 +4,55 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type ReactNode,
 } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
-  confirmDependencyDownload,
-  DependencyRequestError,
-  downloadHuggingFaceFile,
-  getHuggingFaceModel,
+  cancelDownloadJob,
   getDependencyPlan,
   importLocalModels,
+  listCatalogRecipes,
+  listDownloadJobs,
   listLocalImports,
   listPartialDownloads,
-  listCatalogRecipes,
-  onDependencyDownloadProgress,
-  openHuggingFaceModelPage,
-  revealLocalModelFile,
-  reviewLocalFileRemoval,
-  removeLocalFile,
+  onDownloadQueueChanged,
+  pickLocalModelPaths,
   removePartialDownload,
+  retryDownloadJob,
   searchHuggingFaceModels,
   type CatalogRecipe,
-  type DependencyDownloadProgress,
   type DependencyPlan,
-  type DependencyRole,
-  type DependencyStatus,
+  type DownloadJob,
   type HardwareFitResponse,
   type HuggingFaceModel,
   type LocalImport,
   type PartialDownload,
-  type FileRemovalReview,
 } from "./core";
+import {
+  HuggingFaceDetail,
+  LocalFileDetail,
+  RecipeSetup,
+} from "./ModelDetails";
+import {
+  activeJobStatuses,
+  downloadStatusLabel,
+  errorMessage,
+  fileState,
+  fileStatusLabel,
+  formatBytes,
+  isDownloadedFile,
+  planStatusLabel,
+  planTotalBytes,
+  recipesUsingFile,
+  retryableJobStatuses,
+} from "./modelLabels";
 
-function formatBytes(bytes: number | null): string {
-  if (bytes === null) {
-    return "Unknown size";
-  }
-  if (bytes >= 1024 ** 3) {
-    return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
-  }
-  return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
-}
-
-function formatMemory(bytes: number): string {
-  return `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
-}
-
-const roleLabels: Record<DependencyRole, string> = {
-  checkpoint: "Full checkpoint",
-  "diffusion-model": "Diffusion model",
-  "text-encoder": "Text encoder",
-  vae: "VAE",
-};
-
-const statusLabels: Record<DependencyStatus, string> = {
-  cached: "Stored locally",
-  downloadable: "Needs download",
-  uncertain: "Compatibility uncertain",
-  ambiguous: "Ambiguous",
-  unresolved: "Unresolved",
-};
-
-function fitStatusLabel(status: HardwareFitResponse["fit"]["status"]): string {
-  switch (status) {
-    case "fits":
-      return "Fits";
-    case "fits_with_offload":
-      return "Fits with offload";
-    case "wont_fit":
-      return "Won't fit";
-    case "unknown":
-      return "Unknown";
-  }
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof DependencyRequestError || error instanceof Error
-    ? error.message
-    : "The dependency request failed.";
-}
-
-function formatImportStatus(item: LocalImport): string {
-  if (item.status === "detected") {
-    return `Detected ${item.architecture ?? "supported model"}`;
-  }
-  if (item.status === "ambiguous") {
-    return "Could not identify model confidently";
-  }
-  return "Unsupported or unrecognized file";
-}
+type Mode = "library" | "search";
+type Selection =
+  | { kind: "recipe"; id: string }
+  | { kind: "file"; sourcePath: string }
+  | { kind: "hf"; modelId: string };
 
 function isNonCommercialLicense(license: string | null): boolean {
   return (
@@ -101,1373 +61,27 @@ function isNonCommercialLicense(license: string | null): boolean {
   );
 }
 
-function hasResolverDownloadFormat(filePath: string): boolean {
-  return /\.(safetensors|gguf)$/i.test(filePath);
+function formatProgress(received: number, total: number): string {
+  const [unit, divisor] =
+    total >= 1024 ** 3 ? ["GiB", 1024 ** 3] : ["MiB", 1024 ** 2];
+  const digits = unit === "GiB" ? 2 : 1;
+  return `${(received / divisor).toFixed(digits)} / ${(total / divisor).toFixed(digits)} ${unit}`;
 }
 
-function ModelDiscovery({
-  recipes,
-  onSelectRecipe,
-  catalogCredentialAvailable,
-  onOpenSettings,
-  onFilesChanged,
-}: {
-  recipes: CatalogRecipe[] | null;
-  onSelectRecipe: (recipeId: string) => void;
-  catalogCredentialAvailable: boolean | null;
-  onOpenSettings: () => void;
-  onFilesChanged: () => void;
-}) {
-  const [imports, setImports] = useState<LocalImport[] | null>(null);
-  const [importing, setImporting] = useState(false);
-  const [copyIntoStore, setCopyIntoStore] = useState(false);
-  const [importError, setImportError] = useState<string | null>(null);
-  const [libraryError, setLibraryError] = useState<string | null>(null);
-  const [partials, setPartials] = useState<PartialDownload[] | null>(null);
-  const [partialError, setPartialError] = useState<string | null>(null);
-  const [removal, setRemoval] = useState<
-    | { kind: "partial"; item: PartialDownload }
-    | { kind: "file"; review: FileRemovalReview }
-    | null
-  >(null);
-  const [removalBusy, setRemovalBusy] = useState(false);
-  const [removalNotice, setRemovalNotice] = useState<string | null>(null);
-  const [cancelRequested, setCancelRequested] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [models, setModels] = useState<HuggingFaceModel[] | null>(null);
-  const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
-  const [selectedModel, setSelectedModel] = useState<HuggingFaceModel | null>(
-    null,
-  );
-  const [credentialAvailable, setCredentialAvailable] = useState(false);
-  const [loadingDetails, setLoadingDetails] = useState(false);
-  const [searching, setSearching] = useState(false);
-  const [catalogError, setCatalogError] = useState<string | null>(null);
-  const [selectedFilePaths, setSelectedFilePaths] = useState<string[]>([]);
-  const [confirmedFile, setConfirmedFile] = useState(false);
-  const [downloadingFile, setDownloadingFile] = useState(false);
-  const [fileProgress, setFileProgress] =
-    useState<DependencyDownloadProgress | null>(null);
-  const [downloadNotices, setDownloadNotices] = useState<string[]>([]);
-  const [activeFilePath, setActiveFilePath] = useState<string | null>(null);
-  const [batchProgress, setBatchProgress] = useState({
-    completed: 0,
-    total: 0,
-  });
-  const accessAvailable = catalogCredentialAvailable ?? credentialAvailable;
-  const importDisclosure = useRef<HTMLDetailsElement>(null);
-  const selectedResult = useRef<HTMLButtonElement | null>(null);
-  const detailHeading = useRef<HTMLHeadingElement>(null);
-  const detailRequest = useRef(0);
-  const importsRequest = useRef(0);
-  const partialsRequest = useRef(0);
-  const removalHeading = useRef<HTMLHeadingElement>(null);
-
-  const refreshPartials = useCallback(() => {
-    const request = ++partialsRequest.current;
-    return listPartialDownloads()
-      .then((response) => {
-        if (request !== partialsRequest.current) return;
-        setPartials(response.downloads);
-        setPartialError(null);
-        if (cancelRequested) {
-          const remaining = response.downloads.find(
-            (item) => item.id === cancelRequested,
-          );
-          if (!remaining) {
-            setCancelRequested(null);
-            setRemovalNotice(
-              "The transfer stopped and its partial data was deleted.",
-            );
-            onFilesChanged();
-          } else if (remaining.state === "partial") {
-            setCancelRequested(null);
-            setRemovalNotice(null);
-            setLibraryError(
-              "The transfer stopped, but partial data remains. Delete the partial download to retry cleanup.",
-            );
-          }
-        }
-      })
-      .catch((error: unknown) => {
-        if (request === partialsRequest.current)
-          setPartialError(errorMessage(error));
-      });
-  }, [cancelRequested, onFilesChanged]);
-
-  useEffect(() => {
-    void refreshPartials();
-    const timer = window.setInterval(() => void refreshPartials(), 1000);
-    window.addEventListener("focus", refreshPartials);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", refreshPartials);
-      partialsRequest.current += 1;
-    };
-  }, [refreshPartials]);
-
-  useEffect(() => {
-    if (removal) removalHeading.current?.focus();
-  }, [removal]);
-
-  useEffect(() => {
-    if (importError && importDisclosure.current) {
-      importDisclosure.current.open = true;
-    }
-  }, [importError]);
-
-  useEffect(() => {
-    if (selectedModel) {
-      detailHeading.current?.focus();
-    }
-  }, [selectedModel]);
-
-  useEffect(() => {
-    if (selectedModelId === null) {
-      selectedResult.current?.focus();
-    }
-  }, [selectedModelId]);
-
-  const refreshImports = async () => {
-    const request = ++importsRequest.current;
-    try {
-      const response = await listLocalImports();
-      if (request === importsRequest.current) {
-        setImports(response.imports);
-        setLibraryError(null);
-      }
-    } catch (error: unknown) {
-      if (request === importsRequest.current) {
-        setLibraryError(errorMessage(error));
-      }
-    }
-  };
-
-  useEffect(() => {
-    let active = true;
-    const load = () => {
-      const request = ++importsRequest.current;
-      void listLocalImports()
-        .then((response) => {
-          if (active && request === importsRequest.current) {
-            setImports(response.imports);
-            setLibraryError(null);
-          }
-        })
-        .catch((error: unknown) => {
-          if (active && request === importsRequest.current) {
-            setLibraryError(errorMessage(error));
-          }
-        });
-    };
-    load();
-    window.addEventListener("focus", load);
-    return () => {
-      active = false;
-      window.removeEventListener("focus", load);
-      importsRequest.current += 1;
-      detailRequest.current += 1;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isTauri()) {
-      return;
-    }
-    let active = true;
-    let unlisten: (() => void) | undefined;
-    void getCurrentWebview()
-      .onDragDropEvent((event) => {
-        if (event.payload.type !== "drop") {
-          return;
-        }
-        if (importDisclosure.current) {
-          importDisclosure.current.open = true;
-        }
-        setImporting(true);
-        setImportError(null);
-        void importLocalModels(event.payload.paths, copyIntoStore)
-          .then((response) => {
-            setImports(response.imports);
-            onFilesChanged();
-          })
-          .catch((error: unknown) => setImportError(errorMessage(error)))
-          .finally(() => setImporting(false));
-      })
-      .then((stopListening) => {
-        if (active) {
-          unlisten = stopListening;
-        } else {
-          stopListening();
-        }
-      })
-      .catch((error: unknown) => {
-        if (active) {
-          setImportError(errorMessage(error));
-        }
-      });
-    return () => {
-      active = false;
-      unlisten?.();
-    };
-  }, [copyIntoStore, onFilesChanged]);
-
-  const reviewRemoval = async (item: LocalImport) => {
-    setRemovalBusy(true);
-    setLibraryError(null);
-    setRemovalNotice(null);
-    try {
-      setRemoval({
-        kind: "file",
-        review: await reviewLocalFileRemoval(item.sourcePath),
-      });
-    } catch (error: unknown) {
-      setLibraryError(errorMessage(error));
-    } finally {
-      setRemovalBusy(false);
-    }
-  };
-
-  const confirmRemoval = async () => {
-    if (!removal || removalBusy) return;
-    setRemovalBusy(true);
-    setLibraryError(null);
-    try {
-      if (removal.kind === "partial") {
-        await removePartialDownload(removal.item.id);
-        if (removal.item.state !== "partial") {
-          setCancelRequested(removal.item.id);
-          setRemovalNotice(
-            "Cancellation requested. Waiting for the transfer to stop and discard partial data.",
-          );
-        } else {
-          setRemovalNotice("Partial download deleted.");
-        }
-      } else {
-        await removeLocalFile(removal.review);
-        setRemovalNotice(
-          removal.review.managed
-            ? "Downloaded file deleted. Affected setups will need the file again."
-            : "Removed from the list. The original file was not deleted.",
-        );
-        onFilesChanged();
-      }
-      setRemoval(null);
-      await Promise.all([refreshImports(), refreshPartials()]);
-    } catch (error: unknown) {
-      setLibraryError(errorMessage(error));
-    } finally {
-      setRemovalBusy(false);
-    }
-  };
-
-  const search = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (searching || downloadingFile) {
-      return;
-    }
-    selectedResult.current = null;
-    setSearching(true);
-    setCatalogError(null);
-    detailRequest.current += 1;
-    setSelectedModelId(null);
-    setSelectedModel(null);
-    setLoadingDetails(false);
-    try {
-      setModels((await searchHuggingFaceModels(query)).models);
-    } catch (error: unknown) {
-      setModels(null);
-      setCatalogError(errorMessage(error));
-    } finally {
-      setSearching(false);
-    }
-  };
-
-  const showModel = async (model: HuggingFaceModel) => {
-    const request = ++detailRequest.current;
-    setSelectedModelId(model.id);
-    setSelectedModel(null);
-    setCredentialAvailable(false);
-    setSelectedFilePaths([]);
-    setConfirmedFile(false);
-    setDownloadNotices([]);
-    setCatalogError(null);
-    setLoadingDetails(true);
-    try {
-      const response = await getHuggingFaceModel(model.id);
-      if (request !== detailRequest.current) {
-        return;
-      }
-      setSelectedModel(response.model);
-      setCredentialAvailable(response.credentialAvailable);
-    } catch (error: unknown) {
-      if (request === detailRequest.current) {
-        setCatalogError(errorMessage(error));
-      }
-    } finally {
-      if (request === detailRequest.current) {
-        setLoadingDetails(false);
-      }
-    }
-  };
-
-  const localFileForChecksum = (sha256: string | null) =>
-    sha256
-      ? imports?.find((item) => item.available && item.sha256 === sha256)
-      : undefined;
-  const selectedFiles =
-    selectedModel?.files.filter(
-      (file) =>
-        selectedFilePaths.includes(file.path) &&
-        !localFileForChecksum(file.sha256),
-    ) ?? [];
-  const selectedBytes = selectedFiles.reduce<number | null>(
-    (total, file) =>
-      total === null || file.sizeBytes === null ? null : total + file.sizeBytes,
-    0,
-  );
-
-  const downloadSelectedFiles = async () => {
-    if (
-      !selectedModel ||
-      !selectedFiles.length ||
-      !confirmedFile ||
-      downloadingFile ||
-      (selectedModel.gated && !accessAvailable)
-    ) {
-      return;
-    }
-    setDownloadingFile(true);
-    setFileProgress(null);
-    setCatalogError(null);
-    setDownloadNotices([]);
-    setBatchProgress({ completed: 0, total: selectedFiles.length });
-    let activePath: string | null = null;
-    let unlisten:
-      Awaited<ReturnType<typeof onDependencyDownloadProgress>> | undefined;
-    try {
-      unlisten = await onDependencyDownloadProgress((progress) => {
-        if (progress.requirementId === activePath) {
-          setFileProgress(progress);
-        }
-      });
-      for (const file of selectedFiles) {
-        activePath = file.path;
-        setActiveFilePath(file.path);
-        setFileProgress(null);
-        let imported: LocalImport;
-        try {
-          ({ imported } = await downloadHuggingFaceFile(selectedModel, file));
-        } catch (error: unknown) {
-          throw new DependencyRequestError(
-            `${file.path}: ${errorMessage(error)}`,
-          );
-        }
-        setImports((existing) => {
-          const importsWithoutDuplicate = (existing ?? []).filter(
-            (item) => item.sourcePath !== imported.sourcePath,
-          );
-          return [...importsWithoutDuplicate, imported];
-        });
-        setDownloadNotices((existing) => [
-          ...existing,
-          `Downloaded and inspected ${imported.displayName}. ${formatImportStatus(imported)}.`,
-        ]);
-        setSelectedFilePaths((existing) =>
-          existing.filter((path) => path !== file.path),
-        );
-        setBatchProgress((existing) => ({
-          ...existing,
-          completed: existing.completed + 1,
-        }));
-      }
-    } catch (error: unknown) {
-      setCatalogError(errorMessage(error));
-    } finally {
-      unlisten?.();
-      await refreshImports();
-      setDownloadingFile(false);
-      setConfirmedFile(false);
-      setActiveFilePath(null);
-      await refreshPartials();
-      onFilesChanged();
-    }
-  };
-
-  return (
-    <section
-      aria-labelledby="model-discovery-title"
-      className="model-discovery"
-    >
-      <div className="section-heading">
-        <h2 id="model-discovery-title">Find a model</h2>
-        <span className="model-count">Connected source: Hugging Face</span>
-      </div>
-      <details className="local-import-disclosure" ref={importDisclosure}>
-        <summary>Import local models</summary>
-        <section aria-label="Local import" className="discovery-card">
-          <h3>Use models already on your computer</h3>
-          <p>
-            Already have a model? Drop its files or folder anywhere in this
-            window to identify it and add it to your local library. Originals
-            stay where they are; unsupported and ambiguous files are listed with
-            their status.
-          </p>
-          <label className="copy-import-option" htmlFor="local-import-mode">
-            File storage
-            <select
-              id="local-import-mode"
-              onChange={(event) =>
-                setCopyIntoStore(event.target.value === "copy")
-              }
-              value={copyIntoStore ? "copy" : "original"}
-            >
-              <option value="original">Keep the original file in place</option>
-              <option value="copy">
-                Also copy detected files into managed storage
-              </option>
-            </select>
-          </label>
-          {importing && <p role="status">Inspecting local model files…</p>}
-          {importError && (
-            <p className="dependency-error" role="alert">
-              {importError}
-            </p>
-          )}
-        </section>
-      </details>
-
-      <div
-        className="model-browser"
-        data-detail-open={selectedModelId !== null}
-      >
-        <section aria-label="Search results" className="model-browser-results">
-          <form
-            className="model-search"
-            onSubmit={(event) => void search(event)}
-          >
-            <label htmlFor="hugging-face-query">Search models</label>
-            <input
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="off"
-              spellCheck={false}
-              aria-describedby="model-search-source"
-              placeholder="Search by model name or creator"
-              id="hugging-face-query"
-              onChange={(event) => setQuery(event.target.value)}
-              value={query}
-            />
-            <button
-              className="button-primary"
-              disabled={searching || downloadingFile}
-              type="submit"
-            >
-              {searching ? "Searching…" : "Search"}
-            </button>
-          </form>
-          <p className="model-search-hint" id="model-search-source">
-            Search connected catalogs in one place. Currently searching Hugging
-            Face.
-          </p>
-          {catalogError && !selectedModelId && (
-            <p className="dependency-error" role="alert">
-              {catalogError}
-            </p>
-          )}
-          {models === null && !searching && (
-            <p className="catalog-empty">
-              Find a model, then choose a result to review its files and
-              download options.
-            </p>
-          )}
-          {models && (
-            <>
-              <p className="model-count" role="status">
-                {models.length} results returned
-              </p>
-              <ul className="model-search-results">
-                {models.map((model) => (
-                  <li key={model.id}>
-                    <button
-                      aria-pressed={selectedModelId === model.id}
-                      className="model-search-result"
-                      disabled={downloadingFile || searching}
-                      onClick={(event) => {
-                        selectedResult.current = event.currentTarget;
-                        void showModel(model);
-                      }}
-                      type="button"
-                    >
-                      <div>
-                        <strong>{model.id}</strong>
-                        <span className="model-source">Hugging Face</span>
-                        <span>{model.license ?? "License not declared"}</span>
-                        {isNonCommercialLicense(model.license) && (
-                          <span className="license-warning">
-                            Non-commercial license terms
-                          </span>
-                        )}
-                        {model.gated && <span>Gated access</span>}
-                      </div>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          {models?.length === 0 && (
-            <p className="catalog-empty">
-              No models matched. Try a different name or creator.
-            </p>
-          )}
-        </section>
-        <section
-          aria-label="Model details"
-          className="model-browser-detail"
-          aria-busy={loadingDetails}
-        >
-          {selectedModelId ? (
-            <div className="section-heading">
-              <button
-                className="button-secondary"
-                disabled={downloadingFile}
-                type="button"
-                onClick={() => {
-                  detailRequest.current += 1;
-                  setSelectedModelId(null);
-                  setSelectedModel(null);
-                  setLoadingDetails(false);
-                  setCatalogError(null);
-                }}
-              >
-                Back to results
-              </button>
-              <span className="model-count">Hugging Face</span>
-            </div>
-          ) : (
-            <div className="model-detail-empty">
-              <h3>Choose a model</h3>
-              <p>
-                Files, license terms, and download options appear here. Catalog
-                metadata alone does not confirm model support or hardware fit.
-              </p>
-            </div>
-          )}
-          {loadingDetails && <p role="status">Loading model details…</p>}
-          {catalogError && selectedModelId && (
-            <p className="dependency-error" role="alert">
-              {catalogError}
-            </p>
-          )}
-          {selectedModel && (
-            <div className="hugging-face-detail" aria-live="polite">
-              <h3 ref={detailHeading} tabIndex={-1}>
-                {selectedModel.id}
-              </h3>
-              <a
-                className="model-platform-link"
-                href={`https://huggingface.co/${selectedModel.id}`}
-                onClick={(event) => {
-                  event.preventDefault();
-                  void openHuggingFaceModelPage(selectedModel.id).catch(
-                    (error: unknown) => setCatalogError(errorMessage(error)),
-                  );
-                }}
-              >
-                View on Hugging Face
-              </a>
-              <p>
-                License: {selectedModel.license ?? "Not declared"}
-                {isNonCommercialLicense(selectedModel.license) &&
-                  " — non-commercial terms"}
-              </p>
-              {selectedModel.gated && (
-                <p>
-                  Access is gated. Sign in with an account approved for this
-                  model.
-                </p>
-              )}
-              {selectedModel.gated && !accessAvailable && (
-                <div className="catalog-access-required">
-                  <p role="status">
-                    Save a Hugging Face token authorized for this gated model
-                    before selecting a file.
-                  </p>
-                  <button
-                    className="button-secondary"
-                    type="button"
-                    onClick={onOpenSettings}
-                  >
-                    Manage access in Settings
-                  </button>
-                </div>
-              )}
-              <p>
-                Fit: Unknown. Repository metadata is not a hardware measurement.
-              </p>
-              <h4>Download options</h4>
-              {selectedModel.files.length === 0 && (
-                <p>No files were listed for this model.</p>
-              )}
-              <ul className="model-file-list">
-                {[...selectedModel.files]
-                  .sort(
-                    (left, right) =>
-                      Number(hasResolverDownloadFormat(right.path)) -
-                      Number(hasResolverDownloadFormat(left.path)),
-                  )
-                  .map((file) => (
-                    <li key={file.path}>
-                      <label
-                        className="model-file-row"
-                        data-selected={selectedFilePaths.includes(file.path)}
-                        data-disabled={
-                          !!localFileForChecksum(file.sha256) ||
-                          !selectedModel.revision ||
-                          !file.sha256 ||
-                          !hasResolverDownloadFormat(file.path) ||
-                          (selectedModel.gated && !accessAvailable)
-                        }
-                      >
-                        <input
-                          type="checkbox"
-                          aria-label={`Select ${file.path} for download`}
-                          checked={
-                            selectedFilePaths.includes(file.path) &&
-                            !localFileForChecksum(file.sha256)
-                          }
-                          disabled={
-                            downloadingFile ||
-                            !!localFileForChecksum(file.sha256) ||
-                            imports === null ||
-                            !selectedModel.revision ||
-                            !file.sha256 ||
-                            !hasResolverDownloadFormat(file.path) ||
-                            (selectedModel.gated && !accessAvailable)
-                          }
-                          onChange={(event) => {
-                            const checked = event.target.checked;
-                            setSelectedFilePaths((existing) =>
-                              checked
-                                ? [...existing, file.path]
-                                : existing.filter((path) => path !== file.path),
-                            );
-                            setConfirmedFile(false);
-                            setCatalogError(null);
-                            setDownloadNotices([]);
-                          }}
-                        />
-                        <span className="model-file-info">
-                          <span className="model-file-name">{file.path}</span>
-                          <span className="model-file-metadata">
-                            {localFileForChecksum(file.sha256)
-                              ? localFileForChecksum(file.sha256)?.relativePath
-                                ? "Downloaded"
-                                : "Available locally"
-                              : imports === null
-                                ? "Refresh files to check local availability"
-                                : !hasResolverDownloadFormat(file.path)
-                                  ? "Only SafeTensors and GGUF downloads are supported."
-                                  : !selectedModel.revision || !file.sha256
-                                    ? "Verified revision and checksum unavailable"
-                                    : `SHA-256 ${file.sha256.slice(0, 12)}`}
-                          </span>
-                        </span>
-                        <span className="model-file-size">
-                          {formatBytes(file.sizeBytes)}
-                        </span>
-                      </label>
-                    </li>
-                  ))}
-              </ul>
-              {selectedModel.files.some((file) =>
-                localFileForChecksum(file.sha256),
-              ) && (
-                <a className="model-platform-link" href="#local-library-title">
-                  View local files and locations
-                </a>
-              )}
-              {(selectedFiles.length > 0 || downloadingFile) && (
-                <div className="hugging-face-confirm">
-                  <p>
-                    {selectedFiles.length}{" "}
-                    {selectedFiles.length === 1 ? "file" : "files"} selected ·{" "}
-                    {formatBytes(selectedBytes)}
-                  </p>
-                  <p>
-                    Review the repository license above. Selected files will be
-                    pinned to revision{" "}
-                    {selectedModel.revision?.slice(0, 12) ?? "unavailable"} and
-                    each listed SHA-256 will be verified before local
-                    registration.
-                  </p>
-                  <label>
-                    <input
-                      checked={confirmedFile}
-                      disabled={downloadingFile}
-                      onChange={(event) =>
-                        setConfirmedFile(event.target.checked)
-                      }
-                      type="checkbox"
-                    />{" "}
-                    I reviewed the license and want to download the selected
-                    files.
-                  </label>
-                  <button
-                    className="button-primary"
-                    disabled={
-                      !confirmedFile ||
-                      !selectedFiles.length ||
-                      downloadingFile ||
-                      (selectedModel.gated && !accessAvailable)
-                    }
-                    onClick={() => void downloadSelectedFiles()}
-                    type="button"
-                  >
-                    {downloadingFile
-                      ? fileProgress?.phase === "verifying"
-                        ? "Verifying…"
-                        : fileProgress?.phase === "saving"
-                          ? "Saving…"
-                          : "Downloading…"
-                      : `Download ${selectedFiles.length} ${selectedFiles.length === 1 ? "file" : "files"}`}
-                  </button>
-                  {downloadingFile && (
-                    <div className="dependency-progress">
-                      <p role="status">
-                        {batchProgress.completed} of {batchProgress.total} files
-                        completed · {activeFilePath}
-                      </p>
-                      <progress
-                        aria-label={
-                          fileProgress?.phase === "verifying"
-                            ? "Hugging Face file verification progress"
-                            : fileProgress?.phase === "saving"
-                              ? "Hugging Face file saving progress"
-                              : "Hugging Face file download progress"
-                        }
-                        max={100}
-                        value={
-                          fileProgress?.phase === "saving"
-                            ? undefined
-                            : fileProgress?.totalBytes
-                              ? Math.min(
-                                  100,
-                                  (fileProgress.receivedBytes /
-                                    fileProgress.totalBytes) *
-                                    100,
-                                )
-                              : undefined
-                        }
-                      />
-                      <span>
-                        {fileProgress
-                          ? `${formatBytes(fileProgress.receivedBytes)} of ${formatBytes(fileProgress.totalBytes)}`
-                          : "Starting download…"}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              )}
-              {downloadNotices.map((notice) => (
-                <p className="dependency-notice" role="status" key={notice}>
-                  {notice}
-                </p>
-              ))}
-            </div>
-          )}
-        </section>
-      </div>
-      <section
-        aria-labelledby="local-library-title"
-        className="discovery-card local-model-library"
-      >
-        <div className="section-heading">
-          <h2 id="local-library-title" tabIndex={-1}>
-            Downloaded &amp; imported files
-          </h2>
-          <button
-            className="button-secondary"
-            disabled={importing || downloadingFile}
-            onClick={() =>
-              void Promise.all([refreshImports(), refreshPartials()])
-            }
-            type="button"
-          >
-            Refresh files
-          </button>
-        </div>
-        <p>
-          Files saved on this computer. Downloaded files are not necessarily
-          ready to generate; review their model setup separately.
-        </p>
-        {libraryError && (
-          <p className="dependency-error" role="alert">
-            {libraryError}
-          </p>
-        )}
-        {partialError && (
-          <p className="dependency-error" role="alert">
-            {partialError}
-          </p>
-        )}
-        {removalNotice && (
-          <p className="dependency-notice" role="status">
-            {removalNotice}
-          </p>
-        )}
-        {removal && (
-          <section
-            aria-label="Confirm file removal"
-            className="file-removal-confirmation"
-          >
-            <h3 ref={removalHeading} tabIndex={-1}>
-              {removal.kind === "partial"
-                ? removal.item.state === "partial"
-                  ? "Delete partial download?"
-                  : "Cancel and delete partial data?"
-                : removal.review.managed
-                  ? "Delete this downloaded file?"
-                  : "Remove this file from the list?"}
-            </h3>
-            <p className="local-model-path">
-              {removal.kind === "partial"
-                ? removal.item.filePath
-                : removal.review.filePath}
-            </p>
-            <p>
-              {formatBytes(
-                removal.kind === "partial"
-                  ? removal.item.receivedBytes
-                  : removal.review.sizeBytes,
-              )}
-              {removal.kind === "file" && !removal.review.managed
-                ? " — The original file will not be deleted."
-                : " of managed data will be permanently deleted."}
-            </p>
-            {removal.kind === "file" && (
-              <>
-                <p>
-                  Affected library entries:{" "}
-                  {removal.review.affectedModels.join(", ") || "None"}
-                </p>
-                {removal.review.affectedRecipes.length > 0 && (
-                  <ul aria-label="Affected model setups">
-                    {removal.review.affectedRecipes.map((name) => (
-                      <li key={name}>{name}</li>
-                    ))}
-                  </ul>
-                )}
-                {removal.review.managed && (
-                  <p>
-                    Shared library entries will be removed and affected setups
-                    will need to download the file again. Original files outside
-                    managed storage are not deleted.
-                  </p>
-                )}
-              </>
-            )}
-            {removal.kind === "partial" && removal.item.state !== "partial" && (
-              <p>
-                Cleanup waits for the current network operation to return and
-                the writer to stop.
-              </p>
-            )}
-            <button
-              type="button"
-              className="button-secondary"
-              disabled={removalBusy}
-              onClick={() => setRemoval(null)}
-            >
-              Keep file
-            </button>
-            <button
-              type="button"
-              className="button-secondary button-destructive"
-              disabled={removalBusy}
-              onClick={() => void confirmRemoval()}
-            >
-              {removalBusy
-                ? "Removing…"
-                : removal.kind === "file" && !removal.review.managed
-                  ? "Confirm removal"
-                  : "Confirm deletion"}
-            </button>
-          </section>
-        )}
-        {imports === null && !libraryError && (
-          <p role="status">Loading local files…</p>
-        )}
-        {imports?.length === 0 && partials?.length === 0 && (
-          <p>No downloaded or imported model files yet.</p>
-        )}
-        {partials && partials.length > 0 && (
-          <ul
-            className="imported-model-list"
-            aria-label="Partial and active downloads"
-          >
-            {partials.map((item) => (
-              <li key={item.id}>
-                <strong>{item.displayName}</strong>
-                <span>
-                  {
-                    {
-                      partial: "Partial / interrupted",
-                      downloading: "Downloading",
-                      verifying: "Verifying",
-                      saving: "Finishing download",
-                      cancelling: "Cancelling…",
-                    }[item.state]
-                  }
-                </span>
-                <span>
-                  {formatBytes(item.receivedBytes)} of{" "}
-                  {formatBytes(item.totalBytes)}
-                </span>
-                <span className="local-model-path">{item.filePath}</span>
-                {item.state !== "partial" && (
-                  <progress
-                    aria-label={`${item.displayName} download progress`}
-                    max={item.totalBytes ?? 1}
-                    value={
-                      item.totalBytes === null
-                        ? undefined
-                        : Math.min(item.receivedBytes, item.totalBytes)
-                    }
-                  />
-                )}
-                {item.warning && (
-                  <p className="dependency-error">{item.warning}</p>
-                )}
-                <button
-                  type="button"
-                  className="button-secondary button-destructive"
-                  disabled={
-                    removalBusy ||
-                    item.state === "saving" ||
-                    item.state === "cancelling" ||
-                    cancelRequested === item.id ||
-                    (item.state === "partial" && (downloadingFile || importing))
-                  }
-                  onClick={() => {
-                    setLibraryError(null);
-                    setRemovalNotice(null);
-                    setRemoval({ kind: "partial", item });
-                  }}
-                >
-                  {item.state === "partial"
-                    ? "Delete partial download"
-                    : "Cancel and delete"}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        {imports && imports.length > 0 && (
-          <ul className="imported-model-list">
-            {imports.map((item) => (
-              <li key={item.sourcePath}>
-                <strong>{item.displayName}</strong>
-                <span>
-                  {item.available
-                    ? formatImportStatus(item)
-                    : "File missing or size changed"}
-                </span>
-                <span>{formatBytes(item.sizeBytes)}</span>
-                <span>
-                  {item.relativePath ? "Managed storage" : "Original file"}
-                </span>
-                <span className="local-model-path">{item.filePath}</span>
-                <button
-                  className="button-secondary"
-                  disabled={!item.available}
-                  onClick={() => {
-                    setLibraryError(null);
-                    void revealLocalModelFile(item.sourcePath).catch(
-                      (error: unknown) => setLibraryError(errorMessage(error)),
-                    );
-                  }}
-                  type="button"
-                >
-                  {navigator.userAgent.includes("Mac")
-                    ? "Show in Finder"
-                    : "Show in file manager"}
-                </button>
-                <button
-                  type="button"
-                  className="button-secondary button-destructive"
-                  disabled={
-                    removalBusy ||
-                    importing ||
-                    downloadingFile ||
-                    !!partials?.some((partial) => partial.state !== "partial")
-                  }
-                  onClick={() => void reviewRemoval(item)}
-                >
-                  {item.relativePath
-                    ? "Delete downloaded file"
-                    : "Remove from list"}
-                </button>
-                {item.available &&
-                  item.status === "detected" &&
-                  recipes
-                    ?.filter(
-                      (recipe) => recipe.architecture === item.architecture,
-                    )
-                    .map((recipe) => (
-                      <button
-                        className="button-secondary"
-                        key={recipe.id}
-                        onClick={() => onSelectRecipe(recipe.id)}
-                        type="button"
-                      >
-                        Review {recipe.displayName} files
-                      </button>
-                    ))}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-    </section>
-  );
+function baseName(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 }
 
-function RecipeSetup({
-  recipe,
-  hardwareFit,
-  selected,
-  onBack,
-}: {
-  recipe: CatalogRecipe;
-  hardwareFit: HardwareFitResponse | null;
-  selected: boolean;
-  onBack: () => void;
-}) {
-  const [plan, setPlan] = useState<DependencyPlan | null>(null);
-  const [planVisible, setPlanVisible] = useState(false);
-  const [reviewing, setReviewing] = useState(false);
-  const [confirmed, setConfirmed] = useState(false);
-  const [downloading, setDownloading] = useState(false);
-  const [progress, setProgress] = useState<DependencyDownloadProgress | null>(
-    null,
-  );
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-
-  const review = async () => {
-    setReviewing(true);
-    setPlanVisible(true);
-    setError(null);
-    setConfirmed(false);
-    try {
-      setPlan((await getDependencyPlan(recipe.id)).plan);
-    } catch (reviewError: unknown) {
-      setPlan(null);
-      setError(errorMessage(reviewError));
-    } finally {
-      setReviewing(false);
-    }
-  };
-
-  const download = async (approvedPlan: DependencyPlan) => {
-    setDownloading(true);
-    setError(null);
-    setNotice(null);
-    setProgress(null);
-    let unlisten:
-      Awaited<ReturnType<typeof onDependencyDownloadProgress>> | undefined;
-    try {
-      unlisten = await onDependencyDownloadProgress(setProgress);
-      const result = await confirmDependencyDownload(recipe.id, approvedPlan);
-      setNotice(
-        `Downloaded and verified ${result.downloaded.length} component${
-          result.downloaded.length === 1 ? "" : "s"
-        }.`,
-      );
-      setPlan((await getDependencyPlan(recipe.id)).plan);
-    } catch (downloadError: unknown) {
-      setError(errorMessage(downloadError));
-    } finally {
-      unlisten?.();
-      setDownloading(false);
-      setConfirmed(false);
-    }
-  };
-
-  const downloadBytes =
-    plan?.components
-      .filter((component) => component.status === "downloadable")
-      .reduce<number | null>(
-        (total, component) =>
-          total === null || component.sizeBytes === null
-            ? null
-            : total + component.sizeBytes,
-        0,
-      ) ?? null;
-  const percent =
-    progress?.totalBytes && progress.totalBytes > 0
-      ? Math.min(100, (progress.receivedBytes / progress.totalBytes) * 100)
-      : null;
-  const phase = progress?.phase ?? "downloading";
-  const phaseLabel = {
-    downloading: "Downloading…",
-    verifying: "Verifying…",
-    saving: "Saving…",
-  }[phase];
-
-  return (
-    <article
-      aria-labelledby={`recipe-${recipe.id}`}
-      className="recipe-setup"
-      hidden={!selected}
-    >
-      <button className="back-to-models" onClick={onBack} type="button">
-        <span aria-hidden="true">←</span> Back to models
-      </button>
-      <div className="recipe-overview">
-        <div className="model-art" aria-hidden="true">
-          <span />
-          <span />
-          <span />
-        </div>
-        <div className="recipe-identity">
-          <div className="recipe-heading">
-            <h2 id={`recipe-${recipe.id}`}>{recipe.displayName}</h2>
-            <span className="recipe-status">{recipe.status}</span>
-          </div>
-          <p>{recipe.architecture} · Image generation</p>
-          <p className="recipe-description">
-            Start with the model's required files. We'll check what's already on
-            your device before you download.
-          </p>
-        </div>
-      </div>
-      {hardwareFit?.reference.recipeId === recipe.id && (
-        <section
-          aria-labelledby={`reference-fit-${recipe.id}`}
-          className="reference-fit-summary"
-        >
-          <div className="section-heading">
-            <h3 id={`reference-fit-${recipe.id}`}>
-              Reference fit for {recipe.displayName}
-            </h3>
-            <span className={`fit-badge fit-${hardwareFit.fit.status}`}>
-              {fitStatusLabel(hardwareFit.fit.status)}
-            </span>
-          </div>
-          <p>
-            Reference workload: {hardwareFit.reference.width} ×{" "}
-            {hardwareFit.reference.height}; quantization{" "}
-            {hardwareFit.reference.quantization ?? "bound to checkpoint"}.
-          </p>
-          <p>
-            This estimate is for the reference workload on this device. It does
-            not indicate that model files are installed or generation is ready.
-          </p>
-          <details className="fit-details">
-            <summary>Reference fit details</summary>
-            <p>
-              Reference: {recipe.displayName} at {hardwareFit.reference.width} ×{" "}
-              {hardwareFit.reference.height}; quantization{" "}
-              {hardwareFit.reference.quantization ?? "bound to checkpoint"}.
-            </p>
-            {hardwareFit.reference.workload && (
-              <details>
-                <summary>Exact reference workload</summary>
-                <p>
-                  Backend: {hardwareFit.reference.workload.backend}; steps:{" "}
-                  {hardwareFit.reference.workload.steps}; batch: 1.
-                </p>
-                <p>Prompt: {hardwareFit.reference.workload.prompt}</p>
-                <p>
-                  Checkpoint SHA-256:{" "}
-                  <code>{hardwareFit.reference.workload.modelSha256}</code>
-                </p>
-                <p>
-                  Native bridge SHA-256:{" "}
-                  <code>{hardwareFit.reference.workload.bridgeSha256}</code>
-                </p>
-                <p>
-                  Execution policy:{" "}
-                  <code>{hardwareFit.reference.workload.executionPolicy}</code>
-                </p>
-              </details>
-            )}
-            {hardwareFit.fit.peakMemory && (
-              <p>
-                {hardwareFit.fit.peakMemory.sharedBudgetBytes !== null ? (
-                  <>
-                    Conservative shared-memory budget:{" "}
-                    {formatMemory(hardwareFit.fit.peakMemory.sharedBudgetBytes)}{" "}
-                    (includes headroom; not measured GPU allocation).
-                  </>
-                ) : (
-                  <>
-                    Measured peak: GPU{" "}
-                    {formatMemory(hardwareFit.fit.peakMemory.gpuBytes)}, system{" "}
-                    {formatMemory(hardwareFit.fit.peakMemory.systemBytes)}
-                  </>
-                )}
-              </p>
-            )}
-            {hardwareFit.fit.evidence.length > 0 && (
-              <div>
-                <p>Evidence</p>
-                <ul>
-                  {hardwareFit.fit.evidence.map((item) => (
-                    <li key={item}>{item}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {hardwareFit.fit.limitations.map((limitation) => (
-              <p key={limitation}>{limitation}</p>
-            ))}
-          </details>
-        </section>
-      )}
-      <div className="recipe-action">
-        <p>Nothing downloads without your confirmation.</p>
-        <div className="recipe-action-buttons">
-          {plan && (
-            <button
-              aria-expanded={planVisible}
-              className="button-secondary"
-              onClick={() => setPlanVisible((visible) => !visible)}
-              type="button"
-            >
-              {planVisible ? "Hide required files" : "Show required files"}
-            </button>
-          )}
-          <button
-            className={plan ? "button-secondary" : "button-primary"}
-            disabled={reviewing || downloading}
-            onClick={() => void review()}
-            type="button"
-          >
-            {reviewing ? "Reviewing…" : plan ? "Review again" : "Review files"}
-            {!plan && !reviewing && <span aria-hidden="true"> →</span>}
-          </button>
-        </div>
-      </div>
-      <p className="recipe-license">
-        <strong>License:</strong> {recipe.licenseHint ?? "Not declared"}. Review
-        the license and its use restrictions before downloading.
-      </p>
-
-      {plan && planVisible && (
-        <div className="dependency-plan">
-          <h4>Required files</h4>
-          <p role="status">
-            {plan.status === "complete" &&
-              "All required components are stored locally."}
-            {plan.status === "ready_to_download" &&
-              "Some required components need to be downloaded."}
-            {plan.status === "needs_resolution" &&
-              "This plan cannot be downloaded until the items below are resolved."}
-          </p>
-          <ul className="dependency-components">
-            {plan.components.map((component) => (
-              <li key={component.requirementId}>
-                <div className="component-heading">
-                  <strong>{roleLabels[component.role]}</strong>
-                  <span>{statusLabels[component.status]}</span>
-                  <span className="component-size">
-                    {formatBytes(component.sizeBytes)}
-                  </span>
-                </div>
-                {component.source && (
-                  <p className="dependency-source">
-                    Source: Hugging Face {component.source.repo_id}/
-                    {component.source.file}
-                    {component.source.revision &&
-                      ` @ ${component.source.revision.slice(0, 12)}`}
-                    {component.source.sha256 && " (SHA-256 pinned)"}
-                  </p>
-                )}
-                <p>{component.explanation}</p>
-              </li>
-            ))}
-          </ul>
-          {plan.unresolved.length > 0 && (
-            <ul className="dependency-unresolved">
-              {plan.unresolved.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ul>
-          )}
-          {plan.status === "ready_to_download" && (
-            <div className="dependency-confirm">
-              <label>
-                <input
-                  checked={confirmed}
-                  disabled={downloading}
-                  onChange={(event) => setConfirmed(event.target.checked)}
-                  type="checkbox"
-                />{" "}
-                I reviewed these components and the license, and want to
-                download {formatBytes(downloadBytes)}.
-              </label>
-              <button
-                className="button-primary"
-                disabled={!confirmed || downloading}
-                onClick={() => void download(plan)}
-                type="button"
-              >
-                {downloading ? phaseLabel : "Download"}
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {downloading && (
-        <div className="dependency-progress">
-          <progress
-            aria-label={
-              phase === "verifying"
-                ? "Verification progress"
-                : phase === "saving"
-                  ? "Saving progress"
-                  : "Download progress"
-            }
-            max={100}
-            value={phase === "saving" ? undefined : (percent ?? undefined)}
-          />
-          {phase === "verifying" && (
-            <p role="status">
-              Download complete. Checking SHA-256 before marking this component
-              as stored locally.
-            </p>
-          )}
-          {phase === "saving" && (
-            <p role="status">
-              Checksum verified. Saving the component and its registry record.
-            </p>
-          )}
-          <span>
-            {progress
-              ? `${formatBytes(progress.receivedBytes)} of ${formatBytes(
-                  progress.totalBytes,
-                )}`
-              : "Starting download…"}
-          </span>
-        </div>
-      )}
-      {notice && (
-        <p className="dependency-notice" role="status">
-          {notice}
-        </p>
-      )}
-      {error && (
-        <p className="dependency-error" role="alert">
-          {error}
-        </p>
-      )}
-    </article>
-  );
+function sameSelection(left: Selection | null, right: Selection): boolean {
+  if (!left || left.kind !== right.kind) return false;
+  switch (right.kind) {
+    case "recipe":
+      return left.kind === "recipe" && left.id === right.id;
+    case "file":
+      return left.kind === "file" && left.sourcePath === right.sourcePath;
+    case "hf":
+      return left.kind === "hf" && left.modelId === right.modelId;
+  }
 }
 
 export default function ModelSetup({
@@ -1479,127 +93,888 @@ export default function ModelSetup({
   catalogCredentialAvailable: boolean | null;
   onOpenSettings: () => void;
 }) {
+  const [mode, setMode] = useState<Mode>("library");
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const lastTrigger = useRef<HTMLButtonElement | null>(null);
+
   const [recipes, setRecipes] = useState<CatalogRecipe[] | null>(null);
-  const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
+  const [recipesError, setRecipesError] = useState<string | null>(null);
+  const [recipeAttempt, setRecipeAttempt] = useState(0);
+  const [plans, setPlans] = useState<Record<string, DependencyPlan | null>>({});
+  const [planErrors, setPlanErrors] = useState<Record<string, string>>({});
   const [inventoryRevision, setInventoryRevision] = useState(0);
   const onFilesChanged = useCallback(
     () => setInventoryRevision((value) => value + 1),
     [],
   );
 
+  const [imports, setImports] = useState<LocalImport[] | null>(null);
+  const [libraryError, setLibraryError] = useState<string | null>(null);
+  const [libraryNotice, setLibraryNotice] = useState<string | null>(null);
+  const [partials, setPartials] = useState<PartialDownload[] | null>(null);
+  const [partialError, setPartialError] = useState<string | null>(null);
+  const [confirmPartialId, setConfirmPartialId] = useState<string | null>(null);
+  const [jobs, setJobs] = useState<DownloadJob[] | null>(null);
+  const [queueError, setQueueError] = useState<string | null>(null);
+  const [queueListenerError, setQueueListenerError] = useState<string | null>(
+    null,
+  );
+  const [jobActionId, setJobActionId] = useState<string | null>(null);
+
+  const [pendingImport, setPendingImport] = useState<string[] | null>(null);
+  const [copyIntoStore, setCopyIntoStore] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+
+  const [query, setQuery] = useState("");
+  const [models, setModels] = useState<HuggingFaceModel[] | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+
+  const importsRequest = useRef(0);
+  const queueRequest = useRef(0);
+
   useEffect(() => {
     let active = true;
     void listCatalogRecipes()
       .then((response) => {
-        if (active) {
-          setRecipes(response.recipes);
-        }
+        if (active) setRecipes(response.recipes);
       })
-      .catch((listError: unknown) => {
-        if (active) {
-          setError(errorMessage(listError));
-        }
+      .catch((failure: unknown) => {
+        if (active) setRecipesError(errorMessage(failure));
       });
     return () => {
       active = false;
     };
-  }, [attempt]);
+  }, [recipeAttempt]);
+
+  const refreshPlan = useCallback((recipeId: string) => {
+    setPlans((current) => {
+      const next = { ...current };
+      delete next[recipeId];
+      return next;
+    });
+    return getDependencyPlan(recipeId)
+      .then((response) => {
+        setPlans((current) => ({ ...current, [recipeId]: response.plan }));
+        setPlanErrors((current) => {
+          const next = { ...current };
+          delete next[recipeId];
+          return next;
+        });
+      })
+      .catch((failure: unknown) => {
+        setPlans((current) => ({ ...current, [recipeId]: null }));
+        setPlanErrors((current) => ({
+          ...current,
+          [recipeId]: errorMessage(failure),
+        }));
+      });
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    for (const recipe of recipes ?? []) {
+      void getDependencyPlan(recipe.id)
+        .then((response) => {
+          if (active)
+            setPlans((current) => ({ ...current, [recipe.id]: response.plan }));
+        })
+        .catch((failure: unknown) => {
+          if (!active) return;
+          setPlans((current) => ({ ...current, [recipe.id]: null }));
+          setPlanErrors((current) => ({
+            ...current,
+            [recipe.id]: errorMessage(failure),
+          }));
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [recipes, inventoryRevision]);
+
+  const refreshImports = useCallback(async () => {
+    const request = ++importsRequest.current;
+    try {
+      const response = await listLocalImports();
+      if (request === importsRequest.current) {
+        setImports(response.imports);
+        setLibraryError(null);
+      }
+    } catch (failure: unknown) {
+      if (request === importsRequest.current)
+        setLibraryError(errorMessage(failure));
+    }
+  }, []);
+
+  const refreshQueue = useCallback(async () => {
+    const request = ++queueRequest.current;
+    const [jobResult, partialResult] = await Promise.allSettled([
+      listDownloadJobs(),
+      listPartialDownloads(),
+    ]);
+    if (request !== queueRequest.current) return;
+    if (jobResult.status === "fulfilled") {
+      setJobs(jobResult.value.jobs);
+      setQueueError(null);
+    } else {
+      setQueueError(errorMessage(jobResult.reason));
+    }
+    if (partialResult.status === "fulfilled") {
+      setPartials(partialResult.value.downloads);
+      setPartialError(null);
+    } else {
+      setPartialError(errorMessage(partialResult.reason));
+    }
+  }, []);
+
+  useEffect(() => {
+    const load = () => void refreshImports();
+    load();
+    window.addEventListener("focus", load);
+    return () => {
+      window.removeEventListener("focus", load);
+      importsRequest.current += 1;
+    };
+  }, [refreshImports]);
+
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    const load = () => void refreshQueue();
+    load();
+    const timer = window.setInterval(load, 1000);
+    window.addEventListener("focus", load);
+    void onDownloadQueueChanged((job) => {
+      setJobs((current) => [
+        job,
+        ...(current ?? []).filter((item) => item.id !== job.id),
+      ]);
+      if (job.status === "completed") {
+        void refreshImports();
+        onFilesChanged();
+      }
+    })
+      .then((stopListening) => {
+        if (active) unlisten = stopListening;
+        else stopListening();
+      })
+      .catch((failure: unknown) => {
+        if (active) setQueueListenerError(errorMessage(failure));
+      });
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", load);
+      unlisten?.();
+      queueRequest.current += 1;
+    };
+  }, [onFilesChanged, refreshImports, refreshQueue]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        if (event.payload.type !== "drop") return;
+        setMode("library");
+        setImportError(null);
+        setPendingImport(event.payload.paths);
+      })
+      .then((stopListening) => {
+        if (active) unlisten = stopListening;
+        else stopListening();
+      })
+      .catch((failure: unknown) => {
+        if (active) setImportError(errorMessage(failure));
+      });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (selection === null) lastTrigger.current?.focus();
+  }, [selection]);
+
+  const select = (next: Selection, trigger: HTMLButtonElement | null) => {
+    lastTrigger.current = trigger;
+    setSelection(next);
+  };
+
+  const pickImport = async (folder: boolean) => {
+    setImportError(null);
+    setLibraryNotice(null);
+    try {
+      const paths = await pickLocalModelPaths(folder);
+      if (paths.length > 0) setPendingImport(paths);
+    } catch (failure: unknown) {
+      setImportError(errorMessage(failure));
+    }
+  };
+
+  const runImport = async () => {
+    if (!pendingImport || importing) return;
+    setImporting(true);
+    setImportError(null);
+    const before = new Set(imports?.map((item) => item.sourcePath));
+    try {
+      const response = await importLocalModels(pendingImport, copyIntoStore);
+      const added = response.imports.filter(
+        (item) => !before.has(item.sourcePath),
+      );
+      const recognized = added.filter(
+        (item) => item.status === "detected",
+      ).length;
+      setImports(response.imports);
+      setPendingImport(null);
+      setLibraryNotice(
+        added.length === 0
+          ? "Those files were already in My models."
+          : `Added ${added.length} ${added.length === 1 ? "file" : "files"}: ${recognized} recognized, ${added.length - recognized} not supported. Select a file to see details.`,
+      );
+      onFilesChanged();
+    } catch (failure: unknown) {
+      setImportError(errorMessage(failure));
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const search = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (searching) return;
+    setSearching(true);
+    setSearchError(null);
+    try {
+      setModels((await searchHuggingFaceModels(query)).models);
+    } catch (failure: unknown) {
+      setModels(null);
+      setSearchError(errorMessage(failure));
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const onQueued = (queued: DownloadJob[]) => {
+    setJobs((current) => [
+      ...queued,
+      ...(current ?? []).filter(
+        (job) => !queued.some((item) => item.id === job.id),
+      ),
+    ]);
+    void refreshQueue();
+  };
+
+  const runJobAction = (job: DownloadJob, action: "cancel" | "retry") => {
+    setJobActionId(job.id);
+    setQueueError(null);
+    void (
+      action === "cancel" ? cancelDownloadJob(job.id) : retryDownloadJob(job.id)
+    )
+      .then((response) =>
+        setJobs(
+          (current) =>
+            current?.map((item) =>
+              item.id === job.id ? response.job : item,
+            ) ?? [response.job],
+        ),
+      )
+      .catch((failure: unknown) => setQueueError(errorMessage(failure)))
+      .finally(() => setJobActionId(null));
+  };
+
+  const deletePartial = (item: PartialDownload) => {
+    setPartialError(null);
+    void removePartialDownload(item.id)
+      .then(() => {
+        setConfirmPartialId(null);
+        setLibraryNotice("Partial download deleted.");
+        return refreshQueue();
+      })
+      .catch((failure: unknown) => setPartialError(errorMessage(failure)));
+  };
+
+  const visibleJobs = jobs?.filter((job) => job.status !== "completed") ?? [];
+  const retainedPartials =
+    partials?.filter((item) => item.state === "partial") ?? [];
+  const transferActive =
+    importing ||
+    (jobs ?? []).some((job) =>
+      ["downloading", "verifying", "saving", "cancelling"].includes(job.status),
+    );
+  const selectedRecipe =
+    selection?.kind === "recipe"
+      ? recipes?.find((recipe) => recipe.id === selection.id)
+      : undefined;
+  const selectedFile =
+    selection?.kind === "file"
+      ? imports?.find((item) => item.sourcePath === selection.sourcePath)
+      : undefined;
 
   return (
-    <>
-      <ModelDiscovery
-        recipes={recipes}
-        onSelectRecipe={setSelectedRecipeId}
-        catalogCredentialAvailable={catalogCredentialAvailable}
-        onOpenSettings={onOpenSettings}
-        onFilesChanged={onFilesChanged}
-      />
-      <section
-        aria-labelledby="dependency-planning-title"
-        className="dependency-planning"
-      >
-        <div hidden={selectedRecipeId !== null}>
-          <div className="section-heading">
-            <h2 id="dependency-planning-title">Available models</h2>
-            {recipes && (
-              <span className="model-count">{recipes.length} bundled</span>
-            )}
-          </div>
-          <p>Choose a model to review its files before downloading.</p>
-          {!recipes && !error && (
-            <p className="loading-state" role="status">
-              Loading models…
-            </p>
-          )}
-          {error && (
-            <div className="catalog-error">
-              <p className="dependency-error" role="alert">
-                {error}
-              </p>
+    <div className="model-browser" data-detail-open={selection !== null}>
+      <section aria-label="Model list" className="model-browser-results">
+        <div aria-label="Model sources" className="mode-switch" role="group">
+          <button
+            aria-pressed={mode === "library"}
+            onClick={() => setMode("library")}
+            type="button"
+          >
+            My models
+          </button>
+          <button
+            aria-pressed={mode === "search"}
+            onClick={() => setMode("search")}
+            type="button"
+          >
+            Find a model
+          </button>
+        </div>
+
+        {mode === "library" && (
+          <section aria-label="My models" className="library">
+            <div className="library-toolbar">
               <button
                 className="button-secondary"
+                disabled={importing}
+                onClick={() => void pickImport(false)}
                 type="button"
-                onClick={() => {
-                  setError(null);
-                  setRecipes(null);
-                  setAttempt((value) => value + 1);
-                }}
               >
-                Retry model list
+                Import files…
+              </button>
+              <button
+                className="button-secondary"
+                disabled={importing}
+                onClick={() => void pickImport(true)}
+                type="button"
+              >
+                Import folder…
+              </button>
+              <button
+                className="button-secondary"
+                onClick={() => {
+                  void refreshImports();
+                  void refreshQueue();
+                  onFilesChanged();
+                }}
+                type="button"
+              >
+                Refresh
               </button>
             </div>
-          )}
-          {recipes?.length === 0 && (
-            <div className="catalog-empty">
-              <h3>No bundled models are available.</h3>
-              <p>
-                There are no bundled recipes to review. You can still import a
-                local model or search connected catalogs above.
-              </p>
-            </div>
-          )}
-          {recipes && recipes.length > 0 && (
-            <ul className="model-list">
-              {recipes.map((recipe) => (
-                <li className="model-list-item" key={recipe.id}>
-                  <div>
-                    <div className="recipe-heading">
-                      <h3>{recipe.displayName}</h3>
-                      <span className="recipe-status">{recipe.status}</span>
-                    </div>
-                    <p>{recipe.architecture} · Image generation</p>
-                    <p>{recipe.licenseHint ?? "License not declared"}</p>
-                  </div>
+            <p className="muted-copy library-intro">
+              Setups are curated models DM Studio knows how to run. Files you
+              download or import are checked to see whether DM Studio can use
+              them. You can also drop model files onto this window.
+            </p>
+
+            {pendingImport && (
+              <section
+                aria-label="Import local models"
+                className="import-prompt"
+              >
+                <h3>
+                  Import {pendingImport.length}{" "}
+                  {pendingImport.length === 1 ? "item" : "items"}
+                </h3>
+                <ul className="import-paths">
+                  {pendingImport.slice(0, 5).map((path) => (
+                    <li key={path} title={path}>
+                      {baseName(path)}
+                    </li>
+                  ))}
+                  {pendingImport.length > 5 && (
+                    <li>and {pendingImport.length - 5} more</li>
+                  )}
+                </ul>
+                <fieldset disabled={importing}>
+                  <legend>Where should recognized models live?</legend>
+                  <label>
+                    <input
+                      checked={!copyIntoStore}
+                      name="import-storage"
+                      onChange={() => setCopyIntoStore(false)}
+                      type="radio"
+                    />{" "}
+                    Keep files where they are
+                    <span className="option-hint">
+                      No extra disk space. Moving or deleting the original makes
+                      it unavailable.
+                    </span>
+                  </label>
+                  <label>
+                    <input
+                      checked={copyIntoStore}
+                      name="import-storage"
+                      onChange={() => setCopyIntoStore(true)}
+                      type="radio"
+                    />{" "}
+                    Copy into DM Studio storage
+                    <span className="option-hint">
+                      Uses extra disk space. Originals are never moved or
+                      changed.
+                    </span>
+                  </label>
+                </fieldset>
+                <div className="detail-actions">
                   <button
-                    className="button-secondary"
-                    onClick={() => setSelectedRecipeId(recipe.id)}
+                    className="button-primary"
+                    disabled={importing}
+                    onClick={() => void runImport()}
                     type="button"
                   >
-                    View {recipe.displayName}
+                    {importing ? "Importing…" : "Import"}
+                  </button>
+                  <button
+                    className="button-secondary"
+                    disabled={importing}
+                    onClick={() => setPendingImport(null)}
+                    type="button"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </section>
+            )}
+
+            {[
+              ...new Set(
+                [
+                  importError,
+                  libraryError,
+                  queueError,
+                  queueListenerError,
+                  partialError,
+                ].filter((message): message is string => Boolean(message)),
+              ),
+            ].map((message) => (
+              <p className="dependency-error" key={message} role="alert">
+                {message}
+              </p>
+            ))}
+            {libraryNotice && (
+              <p className="dependency-notice" role="status">
+                {libraryNotice}
+              </p>
+            )}
+
+            {(visibleJobs.length > 0 || retainedPartials.length > 0) && (
+              <LibraryGroup title="Downloads">
+                {visibleJobs.map((job) => {
+                  const active = activeJobStatuses.includes(job.status);
+                  const retryable = retryableJobStatuses.includes(job.status);
+                  return (
+                    <li className="library-row" key={job.id}>
+                      <span className="library-main">
+                        <span className="library-name" title={job.displayName}>
+                          {job.displayName}
+                        </span>
+                        <span className="library-meta">
+                          <span className="type-badge">Download</span>
+                          <span
+                            className="library-status"
+                            data-tone={job.status}
+                          >
+                            {downloadStatusLabel(job)}
+                          </span>
+                        </span>
+                        {active && job.status !== "queued" && (
+                          <progress
+                            aria-label={`${job.displayName} progress`}
+                            max={job.totalBytes ?? 1}
+                            value={
+                              job.totalBytes === null
+                                ? undefined
+                                : Math.min(job.receivedBytes, job.totalBytes)
+                            }
+                          />
+                        )}
+                        {job.error && (
+                          <span className="library-error">{job.error}</span>
+                        )}
+                      </span>
+                      <span className="library-size">
+                        {job.status === "queued" || job.totalBytes === null
+                          ? formatBytes(job.totalBytes)
+                          : formatProgress(job.receivedBytes, job.totalBytes)}
+                      </span>
+                      <span className="library-actions">
+                        {active && job.status !== "cancelling" && (
+                          <button
+                            aria-label={
+                              job.status === "queued"
+                                ? "Remove from queue"
+                                : "Cancel"
+                            }
+                            className="button-secondary button-small"
+                            disabled={jobActionId === job.id}
+                            onClick={() => runJobAction(job, "cancel")}
+                            type="button"
+                          >
+                            {job.status === "queued" ? "Remove" : "Cancel"}
+                          </button>
+                        )}
+                        {retryable && (
+                          <button
+                            className="button-secondary button-small"
+                            disabled={jobActionId === job.id}
+                            onClick={() => runJobAction(job, "retry")}
+                            type="button"
+                          >
+                            Retry
+                          </button>
+                        )}
+                      </span>
+                    </li>
+                  );
+                })}
+                {retainedPartials.map((item) => (
+                  <li className="library-row" key={item.id}>
+                    <span className="library-main">
+                      <span className="library-name" title={item.filePath}>
+                        {item.displayName}
+                      </span>
+                      <span className="library-meta">
+                        <span className="type-badge">Partial</span>
+                        <span
+                          className="library-status"
+                          data-tone="interrupted"
+                        >
+                          Incomplete data kept
+                        </span>
+                      </span>
+                      {item.warning && (
+                        <span className="library-error">{item.warning}</span>
+                      )}
+                    </span>
+                    <span className="library-size">
+                      {formatBytes(item.receivedBytes)}
+                    </span>
+                    <span className="library-actions">
+                      {confirmPartialId === item.id ? (
+                        <>
+                          <button
+                            className="button-secondary button-small button-destructive"
+                            disabled={transferActive}
+                            onClick={() => deletePartial(item)}
+                            type="button"
+                          >
+                            Confirm delete
+                          </button>
+                          <button
+                            className="button-secondary button-small"
+                            onClick={() => setConfirmPartialId(null)}
+                            type="button"
+                          >
+                            Keep
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          aria-label="Delete partial download"
+                          className="button-secondary button-small"
+                          disabled={transferActive}
+                          onClick={() => setConfirmPartialId(item.id)}
+                          type="button"
+                        >
+                          Delete
+                        </button>
+                      )}
+                    </span>
+                  </li>
+                ))}
+              </LibraryGroup>
+            )}
+
+            <LibraryGroup title="Setups">
+              {recipesError && (
+                <li className="library-message">
+                  <p className="dependency-error" role="alert">
+                    {recipesError}
+                  </p>
+                  <button
+                    className="button-secondary"
+                    onClick={() => {
+                      setRecipesError(null);
+                      setRecipes(null);
+                      setRecipeAttempt((value) => value + 1);
+                    }}
+                    type="button"
+                  >
+                    Retry model list
                   </button>
                 </li>
-              ))}
-            </ul>
-          )}
-        </div>
-        <section
-          aria-label="Model detail"
-          className="model-details"
-          hidden={selectedRecipeId === null}
-        >
-          {recipes?.map((recipe) => (
-            <RecipeSetup
-              hardwareFit={hardwareFit}
-              key={`${recipe.id}:${inventoryRevision}`}
-              onBack={() => setSelectedRecipeId(null)}
-              recipe={recipe}
-              selected={selectedRecipeId === recipe.id}
-            />
-          ))}
-        </section>
+              )}
+              {!recipes && !recipesError && (
+                <li className="library-message">
+                  <p className="loading-state" role="status">
+                    Loading bundled models…
+                  </p>
+                </li>
+              )}
+              {recipes?.length === 0 && (
+                <li className="library-message">
+                  No bundled models are available. You can still import or find
+                  one.
+                </li>
+              )}
+              {recipes?.map((recipe) => {
+                const next: Selection = { kind: "recipe", id: recipe.id };
+                return (
+                  <SelectableRow
+                    badge="Setup"
+                    key={recipe.id}
+                    name={recipe.displayName}
+                    onSelect={(trigger) => select(next, trigger)}
+                    selected={sameSelection(selection, next)}
+                    size={formatBytes(planTotalBytes(plans[recipe.id]))}
+                    status={planStatusLabel(plans[recipe.id])}
+                    tone={plans[recipe.id]?.status ?? "muted"}
+                  />
+                );
+              })}
+            </LibraryGroup>
+
+            <LibraryGroup title="Files">
+              {imports === null && !libraryError && (
+                <li className="library-message">
+                  <p role="status">Loading local files…</p>
+                </li>
+              )}
+              {imports?.length === 0 && (
+                <li className="library-message">
+                  No files yet. Import files from this computer or find a model
+                  to download.
+                </li>
+              )}
+              {imports?.map((item) => {
+                const usedBy = recipesUsingFile(item, recipes, plans);
+                const next: Selection = {
+                  kind: "file",
+                  sourcePath: item.sourcePath,
+                };
+                return (
+                  <SelectableRow
+                    badge={isDownloadedFile(item) ? "Downloaded" : "Imported"}
+                    key={item.sourcePath}
+                    name={item.displayName}
+                    onSelect={(trigger) => select(next, trigger)}
+                    selected={sameSelection(selection, next)}
+                    size={formatBytes(item.sizeBytes)}
+                    status={fileStatusLabel(item, usedBy)}
+                    tone={fileState(item, usedBy)}
+                  />
+                );
+              })}
+            </LibraryGroup>
+          </section>
+        )}
+
+        {mode === "search" && (
+          <section aria-label="Find a model" className="search-panel">
+            <form
+              className="model-search"
+              onSubmit={(event) => void search(event)}
+            >
+              <label htmlFor="hugging-face-query">Search models</label>
+              <input
+                autoCapitalize="off"
+                autoComplete="off"
+                autoCorrect="off"
+                aria-describedby="model-search-source"
+                id="hugging-face-query"
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search by model name or creator"
+                spellCheck={false}
+                value={query}
+              />
+              <button
+                className="button-primary"
+                disabled={searching}
+                type="submit"
+              >
+                {searching ? "Searching…" : "Search"}
+              </button>
+            </form>
+            <p className="model-search-hint" id="model-search-source">
+              Searching Hugging Face. Choose a result to check which files DM
+              Studio can use before downloading.
+            </p>
+            {searchError && (
+              <p className="dependency-error" role="alert">
+                {searchError}
+              </p>
+            )}
+            {models && (
+              <p className="model-count" role="status">
+                {models.length} results returned
+              </p>
+            )}
+            {models?.length === 0 && (
+              <p className="catalog-empty">
+                No models matched. Try a different name or creator.
+              </p>
+            )}
+            {models && models.length > 0 && (
+              <ul className="model-search-results">
+                {models.map((model) => {
+                  const next: Selection = { kind: "hf", modelId: model.id };
+                  return (
+                    <li key={model.id}>
+                      <button
+                        aria-pressed={sameSelection(selection, next)}
+                        className="model-search-result"
+                        disabled={searching}
+                        onClick={(event) => select(next, event.currentTarget)}
+                        type="button"
+                      >
+                        <div>
+                          <strong>{model.id}</strong>
+                          <span className="model-source">Hugging Face</span>
+                          <span>{model.license ?? "License not declared"}</span>
+                          {isNonCommercialLicense(model.license) && (
+                            <span className="license-warning">
+                              Non-commercial license terms
+                            </span>
+                          )}
+                          {model.gated && <span>Gated access</span>}
+                        </div>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        )}
       </section>
-    </>
+
+      <section aria-label="Model details" className="model-browser-detail">
+        {selection === null && (
+          <div className="model-detail-empty">
+            <h3>Choose a model or file</h3>
+            <p>
+              Details, required files, and actions appear here. Catalog metadata
+              alone does not confirm model support or hardware fit.
+            </p>
+          </div>
+        )}
+        {selectedRecipe && (
+          <RecipeSetup
+            hardwareFit={hardwareFit}
+            key={selectedRecipe.id}
+            onClose={() => setSelection(null)}
+            onQueued={(job) => onQueued([job])}
+            onRefreshPlan={() => void refreshPlan(selectedRecipe.id)}
+            plan={plans[selectedRecipe.id]}
+            planError={planErrors[selectedRecipe.id] ?? null}
+            recipe={selectedRecipe}
+          />
+        )}
+        {selectedFile && (
+          <LocalFileDetail
+            item={selectedFile}
+            key={selectedFile.sourcePath}
+            matchingRecipes={
+              selectedFile.status === "detected"
+                ? (recipes ?? []).filter(
+                    (recipe) =>
+                      recipe.architecture === selectedFile.architecture,
+                  )
+                : []
+            }
+            onClose={() => setSelection(null)}
+            onOpenRecipe={(id) => setSelection({ kind: "recipe", id })}
+            onRemoved={(message) => {
+              setSelection(null);
+              setLibraryNotice(message);
+              void refreshImports();
+              onFilesChanged();
+            }}
+            removalBlocked={transferActive}
+            usedBy={recipesUsingFile(selectedFile, recipes, plans)}
+          />
+        )}
+        {selection?.kind === "file" && imports && !selectedFile && (
+          <p className="muted-copy">This file is no longer in My models.</p>
+        )}
+        {selection?.kind === "hf" && (
+          <HuggingFaceDetail
+            catalogCredentialAvailable={catalogCredentialAvailable}
+            imports={imports}
+            key={selection.modelId}
+            modelId={selection.modelId}
+            onClose={() => setSelection(null)}
+            onOpenSettings={onOpenSettings}
+            onQueued={onQueued}
+          />
+        )}
+      </section>
+    </div>
+  );
+}
+
+function LibraryGroup({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <section aria-label={title} className="library-group">
+      <h3>{title}</h3>
+      <ul className="library-list">{children}</ul>
+    </section>
+  );
+}
+
+function SelectableRow({
+  name,
+  badge,
+  status,
+  tone,
+  size,
+  selected,
+  onSelect,
+}: {
+  name: string;
+  badge: string;
+  status: string;
+  tone: string;
+  size: string;
+  selected: boolean;
+  onSelect: (trigger: HTMLButtonElement) => void;
+}) {
+  return (
+    <li>
+      <button
+        aria-label={`${name}, ${badge}, ${status}, ${size}`}
+        aria-pressed={selected}
+        className="library-row library-row-button"
+        onClick={(event) => onSelect(event.currentTarget)}
+        type="button"
+      >
+        <span className="library-main">
+          <span className="library-name" title={name}>
+            {name}
+          </span>
+          <span className="library-meta">
+            <span className="type-badge">{badge}</span>
+            <span className="library-status" data-tone={tone}>
+              {status}
+            </span>
+          </span>
+        </span>
+        <span className="library-size">{size}</span>
+        <span aria-hidden="true" className="library-actions library-chevron">
+          ›
+        </span>
+      </button>
+    </li>
   );
 }

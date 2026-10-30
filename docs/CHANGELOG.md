@@ -6,6 +6,52 @@
 
 ---
 
+## 2026-10-30 — DMS-038 Models UI revision and pre-download compatibility
+
+**What changed**: The Models page is now one list/detail view. **My models** /
+**Find a model** switch the left list; bundled setups, downloaded or imported
+files, and Hugging Face results all open in the right-hand pane with a close
+button (Back only on narrow windows). My models rows are grouped (Downloads,
+Setups, Files) and aligned, completed downloads no longer appear twice, and each
+file states whether DM Studio can use it and why. **Import files…** / **Import
+folder…** open native pickers and ask whether to keep originals in place or copy
+them only after selection. Hugging Face file rows show header-based
+compatibility before download. Generation runtime details moved to Settings →
+Advanced diagnostics. The active-cancel message now states that partial data
+was deleted, matching store behavior.
+
+**Why**: Owner review found the file-storage dropdown ineffective without a
+drop, **Back to results** redundant, My models unstructured, the setup section
+disconnected at the page bottom, the difference between setups and downloaded
+files unclear, and runtime details confusing on the Models page.
+
+**Rejected**: Trusting Hub tags for compatibility, blocking unsupported
+downloads, granting the webview dialog permissions, and filing the header check
+as a follow-up instead of doing it now (owner decision). See
+[ADR-016](decisions/0016-download-queue-and-header-checks.md).
+
+**Validation**: `make check` passed (37 UI tests; registry/desktop Rust suites
+including range-read and remote-detection tests). The live Hub test confirmed
+header-only detection matches full-file detection. Native verification pending.
+
+## 2026-10-30 — DMS-038 download queue and My models (native verification pending)
+
+**What changed**: Downloads now enter a registry-backed FIFO queue with one
+active transfer, persisted progress/status, explicit cancellation, retry, and
+startup recovery. Jobs active at shutdown become **Interrupted** and need an
+explicit Retry; queued jobs remain queued and are processed after launch.
+Retries re-evaluate recipe dependencies and accept only approved downloadable
+components that are now verified cached. **My models** brings bundled setups,
+registered imports, and download jobs together with progress, errors, Cancel,
+and Retry; catalog search remains available during transfers.
+
+**Why**: DMS-013 downloads blocked discovery until completion and did not retain
+user-facing job state across app restarts.
+
+**Validation**: `make check` passed with 36 UI tests and the registry/desktop
+Rust test suites passing. The native manual runbook was added; owner
+verification in the Tauri app remains pending, so DMS-038 stays open.
+
 ## 2026-10-30 — DMS-037 recorded (debug browser bridge)
 
 **What changed**: Added P3 ticket DMS-037 for a debug-only, token-protected

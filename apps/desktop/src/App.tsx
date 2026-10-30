@@ -54,35 +54,32 @@ function SectionIcon({ section }: { section: SectionId }) {
   );
 }
 
-function GenerationSetup({ worker }: { worker: CoreStatus["worker"] }) {
+function GenerationRuntime({ worker }: { worker: CoreStatus["worker"] }) {
   return (
-    <details className="setup-details">
-      <summary>
-        Generation setup details
+    <div className="runtime-diagnostics">
+      <h3>
+        Generation runtime{" "}
         <span className="runtime-state">
           {worker.state === "unavailable" ? "Not configured" : "Configured"}
         </span>
-      </summary>
+      </h3>
+      <p>
+        DM Studio creates images with a separate local runtime (the inference
+        worker and its native bridge). It is not needed to browse, download, or
+        import models.
+      </p>
       {worker.state === "unavailable" ? (
-        <div>
-          <p>
-            Generation needs a local runtime. Model review and downloads are
-            still available.
-          </p>
+        <>
           <p>{worker.message}</p>
           <p>{worker.recovery}</p>
-          <p>
-            Guided runtime installation is not available in this version.
-            Runtime configuration alone does not enable the Create screen yet.
-          </p>
-        </div>
+        </>
       ) : (
         <p>
-          The local generation runtime is configured. Image creation is not
-          implemented in this version yet.
+          The runtime is configured. Image creation is not available in this
+          version yet.
         </p>
       )}
-    </details>
+    </div>
   );
 }
 
@@ -486,9 +483,6 @@ export default function App() {
               }}
             />
           )}
-          {coreStatus && !requestError && (
-            <GenerationSetup worker={coreStatus.worker} />
-          )}
         </section>
 
         {activeSection === "generation" && (
@@ -515,9 +509,6 @@ export default function App() {
             >
               Explore models <span aria-hidden="true">→</span>
             </button>
-            {coreStatus && !requestError && (
-              <GenerationSetup worker={coreStatus.worker} />
-            )}
           </section>
         )}
 
@@ -547,11 +538,11 @@ export default function App() {
             {hardwareFit && !requestError && (
               <DeviceProfile hardware={hardwareFit.hardware} />
             )}
-            {coreStatus && !requestError && (
-              <GenerationSetup worker={coreStatus.worker} />
-            )}
             <details className="diagnostics">
               <summary>Advanced diagnostics</summary>
+              {coreStatus && !requestError && (
+                <GenerationRuntime worker={coreStatus.worker} />
+              )}
               <div className="connection-details">
                 <span>
                   Core:{" "}

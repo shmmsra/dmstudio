@@ -19,7 +19,7 @@ pub use download::{
 };
 pub use hugging_face::{HuggingFaceClient, HuggingFaceFile, HuggingFaceModel};
 
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 const CREDENTIAL_SERVICE: &str = "com.dmstudio.catalog";
 const SETTINGS_KEY: &str = "user_preferences";
 
@@ -199,6 +199,184 @@ impl Registry {
             (SETTINGS_KEY, &json),
         )?;
         Ok(())
+    }
+
+    pub fn enqueue_download_job(
+        &self,
+        display_name: &str,
+        kind: DownloadJobKind,
+        payload_json: &str,
+    ) -> Result<DownloadJob, DataError> {
+        static NEXT_JOB_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        if display_name.trim().is_empty() || display_name.len() > 1024 {
+            return Err(DataError::new(
+                "Download jobs require a display name of at most 1024 bytes.",
+            ));
+        }
+        let payload: serde_json::Value = serde_json::from_str(payload_json)
+            .map_err(|error| DataError::new(format!("Invalid download job payload: {error}")))?;
+        if !payload.is_object() {
+            return Err(DataError::new(
+                "Download job payload must be a JSON object.",
+            ));
+        }
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|error| DataError::new(format!("System clock is before Unix epoch: {error}")))?
+            .as_nanos();
+        let id = format!(
+            "{:x}",
+            Sha256::digest(format!(
+                "{timestamp}-{}-{display_name}",
+                NEXT_JOB_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ))
+        );
+        let connection = self.connection()?;
+        connection.execute(
+            "INSERT INTO download_jobs \
+             (id, display_name, kind, payload_json, status, received_bytes, total_bytes, error) \
+             VALUES (?1, ?2, ?3, ?4, 'queued', 0, NULL, NULL)",
+            (&id, display_name, kind.as_str(), payload_json),
+        )?;
+        self.download_job(&id)
+    }
+
+    pub fn list_download_jobs(&self) -> Result<Vec<DownloadJob>, DataError> {
+        let connection = self.connection()?;
+        let mut statement = connection.prepare(
+            "SELECT id, display_name, kind, payload_json, status, received_bytes, \
+                    total_bytes, error \
+             FROM download_jobs ORDER BY rowid",
+        )?;
+        let rows = statement.query_map([], download_job_from_row)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(DataError::from)
+    }
+
+    pub fn next_queued_download_job(&self) -> Result<Option<DownloadJob>, DataError> {
+        let connection = self.connection()?;
+        connection
+            .query_row(
+                "SELECT id, display_name, kind, payload_json, status, received_bytes, \
+                        total_bytes, error \
+                 FROM download_jobs WHERE status = 'queued' ORDER BY rowid LIMIT 1",
+                [],
+                download_job_from_row,
+            )
+            .optional()
+            .map_err(DataError::from)
+    }
+
+    pub fn claim_next_queued_download_job(&self) -> Result<Option<DownloadJob>, DataError> {
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let job = transaction
+            .query_row(
+                "SELECT id, display_name, kind, payload_json, status, received_bytes, \
+                        total_bytes, error \
+                 FROM download_jobs WHERE status = 'queued' ORDER BY rowid LIMIT 1",
+                [],
+                download_job_from_row,
+            )
+            .optional()?;
+        if let Some(job) = job {
+            transaction.execute(
+                "UPDATE download_jobs SET status = 'downloading', \
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+                 WHERE id = ?1 AND status = 'queued'",
+                [&job.id],
+            )?;
+            transaction.commit()?;
+            Ok(Some(DownloadJob {
+                status: DownloadJobStatus::Downloading,
+                ..job
+            }))
+        } else {
+            transaction.commit()?;
+            Ok(None)
+        }
+    }
+
+    pub fn set_download_job_progress(
+        &self,
+        id: &str,
+        status: DownloadJobStatus,
+        received_bytes: u64,
+        total_bytes: Option<u64>,
+        error: Option<&str>,
+    ) -> Result<(), DataError> {
+        let received_bytes = i64::try_from(received_bytes)
+            .map_err(|_| DataError::new("Download progress exceeds registry limits."))?;
+        let total_bytes = total_bytes
+            .map(i64::try_from)
+            .transpose()
+            .map_err(|_| DataError::new("Download size exceeds registry limits."))?;
+        let connection = self.connection()?;
+        let changed = connection.execute(
+            "UPDATE download_jobs SET status = ?2, received_bytes = ?3, total_bytes = ?4, \
+             error = ?5, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+             WHERE id = ?1",
+            (id, status.as_str(), received_bytes, total_bytes, error),
+        )?;
+        if changed != 1 {
+            return Err(DataError::new("Download job no longer exists."));
+        }
+        Ok(())
+    }
+
+    pub fn retry_download_job(&self, id: &str) -> Result<(), DataError> {
+        let connection = self.connection()?;
+        let changed = connection.execute(
+            "UPDATE download_jobs SET status = 'queued', received_bytes = 0, total_bytes = NULL, \
+             error = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+             WHERE id = ?1 AND status IN ('interrupted', 'failed', 'cancelled')",
+            [id],
+        )?;
+        if changed != 1 {
+            return Err(DataError::new(
+                "Only interrupted, failed, or cancelled download jobs can be retried.",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn cancel_queued_download_job(&self, id: &str) -> Result<(), DataError> {
+        let connection = self.connection()?;
+        let changed = connection.execute(
+            "UPDATE download_jobs SET status = 'cancelled', \
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+             WHERE id = ?1 AND status = 'queued'",
+            [id],
+        )?;
+        if changed != 1 {
+            return Err(DataError::new(
+                "The download job is no longer waiting in the queue.",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn mark_running_download_jobs_interrupted(&self) -> Result<(), DataError> {
+        let connection = self.connection()?;
+        connection.execute(
+            "UPDATE download_jobs SET status = 'interrupted', \
+             error = 'The app closed before this download completed.', \
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+             WHERE status IN ('downloading', 'verifying', 'saving', 'cancelling')",
+            [],
+        )?;
+        Ok(())
+    }
+
+    fn download_job(&self, id: &str) -> Result<DownloadJob, DataError> {
+        let connection = self.connection()?;
+        connection
+            .query_row(
+                "SELECT id, display_name, kind, payload_json, status, received_bytes, \
+                        total_bytes, error FROM download_jobs WHERE id = ?1",
+                [id],
+                download_job_from_row,
+            )
+            .map_err(DataError::from)
     }
 
     pub fn list_components(&self) -> Result<Vec<RegisteredComponent>, DataError> {
@@ -525,6 +703,128 @@ pub struct RegisteredComponent {
     pub source_license: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DownloadJobKind {
+    HuggingFaceFile,
+    Recipe,
+}
+
+impl DownloadJobKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::HuggingFaceFile => "hugging_face_file",
+            Self::Recipe => "recipe",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DownloadJobStatus {
+    Queued,
+    Downloading,
+    Verifying,
+    Saving,
+    Cancelling,
+    Interrupted,
+    Failed,
+    Cancelled,
+    Completed,
+}
+
+impl DownloadJobStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Downloading => "downloading",
+            Self::Verifying => "verifying",
+            Self::Saving => "saving",
+            Self::Cancelling => "cancelling",
+            Self::Interrupted => "interrupted",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::Completed => "completed",
+        }
+    }
+
+    fn parse(value: &str) -> Result<Self, rusqlite::Error> {
+        match value {
+            "queued" => Ok(Self::Queued),
+            "downloading" => Ok(Self::Downloading),
+            "verifying" => Ok(Self::Verifying),
+            "saving" => Ok(Self::Saving),
+            "cancelling" => Ok(Self::Cancelling),
+            "interrupted" => Ok(Self::Interrupted),
+            "failed" => Ok(Self::Failed),
+            "cancelled" => Ok(Self::Cancelled),
+            "completed" => Ok(Self::Completed),
+            _ => Err(rusqlite::Error::InvalidColumnType(
+                4,
+                "status".to_owned(),
+                rusqlite::types::Type::Text,
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadJob {
+    pub id: String,
+    pub display_name: String,
+    pub kind: DownloadJobKind,
+    #[serde(skip_serializing)]
+    pub payload_json: String,
+    pub status: DownloadJobStatus,
+    pub received_bytes: u64,
+    pub total_bytes: Option<u64>,
+    pub error: Option<String>,
+}
+
+fn download_job_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DownloadJob> {
+    let received_bytes = row.get::<_, i64>(5)?;
+    let received_bytes = u64::try_from(received_bytes).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(
+            5,
+            rusqlite::types::Type::Integer,
+            Box::new(error),
+        )
+    })?;
+    let total_bytes = row
+        .get::<_, Option<i64>>(6)?
+        .map(u64::try_from)
+        .transpose()
+        .map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                6,
+                rusqlite::types::Type::Integer,
+                Box::new(error),
+            )
+        })?;
+    let kind = match row.get::<_, String>(2)?.as_str() {
+        "hugging_face_file" => DownloadJobKind::HuggingFaceFile,
+        "recipe" => DownloadJobKind::Recipe,
+        _ => {
+            return Err(rusqlite::Error::InvalidColumnType(
+                2,
+                "kind".to_owned(),
+                rusqlite::types::Type::Text,
+            ));
+        }
+    };
+    Ok(DownloadJob {
+        id: row.get(0)?,
+        display_name: row.get(1)?,
+        kind,
+        payload_json: row.get(3)?,
+        status: DownloadJobStatus::parse(&row.get::<_, String>(4)?)?,
+        received_bytes,
+        total_bytes,
+        error: row.get(7)?,
+    })
+}
+
 fn open_and_migrate(path: &Path) -> Result<(), DataError> {
     let mut connection = Connection::open(path)?;
     connection.busy_timeout(Duration::from_secs(5))?;
@@ -672,6 +972,29 @@ fn open_and_migrate(path: &Path) -> Result<(), DataError> {
             );
             CREATE INDEX IF NOT EXISTS local_imports_source_path ON local_imports(source_path);
             PRAGMA user_version = 5;",
+        )?;
+        transaction.commit()?;
+    }
+
+    if version < 6 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute_batch(
+            "CREATE TABLE IF NOT EXISTS download_jobs (
+                id TEXT PRIMARY KEY NOT NULL,
+                display_name TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK (kind IN ('hugging_face_file', 'recipe')),
+                payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
+                status TEXT NOT NULL CHECK (
+                    status IN ('queued', 'downloading', 'verifying', 'saving', 'cancelling',
+                               'interrupted', 'failed', 'cancelled', 'completed')
+                ),
+                received_bytes INTEGER NOT NULL DEFAULT 0 CHECK (received_bytes >= 0),
+                total_bytes INTEGER CHECK (total_bytes IS NULL OR total_bytes >= 0),
+                error TEXT,
+                created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+            );
+            PRAGMA user_version = 6;",
         )?;
         transaction.commit()?;
     }
@@ -840,8 +1163,8 @@ impl OsCredentialStore {
 #[cfg(test)]
 mod tests {
     use super::{
-        AppDataPaths, CatalogProvider, ColorScheme, LocalImportRecord, OsCredentialStore, Registry,
-        UserSettings, SCHEMA_VERSION,
+        AppDataPaths, CatalogProvider, ColorScheme, DownloadJobKind, DownloadJobStatus,
+        LocalImportRecord, OsCredentialStore, Registry, UserSettings, SCHEMA_VERSION,
     };
     use rusqlite::Connection;
     use std::fs;
@@ -944,6 +1267,101 @@ mod tests {
     }
 
     #[test]
+    fn persists_download_jobs_in_fifo_order_and_retries_without_losing_payload() {
+        let directory = temp_dir();
+        let database_path = directory.join("registry.sqlite3");
+        let registry = Registry::open(&database_path).unwrap();
+        let first = registry
+            .enqueue_download_job(
+                "first.safetensors",
+                DownloadJobKind::HuggingFaceFile,
+                r#"{"repoId":"owner/model","filePath":"first.safetensors"}"#,
+            )
+            .unwrap();
+        let second = registry
+            .enqueue_download_job(
+                "second.safetensors",
+                DownloadJobKind::HuggingFaceFile,
+                r#"{"repoId":"owner/model","filePath":"second.safetensors"}"#,
+            )
+            .unwrap();
+
+        assert_eq!(
+            registry.next_queued_download_job().unwrap().unwrap().id,
+            first.id
+        );
+        registry
+            .set_download_job_progress(
+                &first.id,
+                DownloadJobStatus::Downloading,
+                17,
+                Some(100),
+                None,
+            )
+            .unwrap();
+        registry
+            .set_download_job_progress(
+                &first.id,
+                DownloadJobStatus::Failed,
+                17,
+                Some(100),
+                Some("Network unavailable"),
+            )
+            .unwrap();
+        registry.retry_download_job(&first.id).unwrap();
+        drop(registry);
+
+        let reopened = Registry::open(&database_path).unwrap();
+        let jobs = reopened.list_download_jobs().unwrap();
+        assert_eq!(jobs.len(), 2);
+        assert_eq!(jobs[0].id, first.id);
+        assert_eq!(jobs[0].status, DownloadJobStatus::Queued);
+        assert_eq!(jobs[0].received_bytes, 0);
+        assert_eq!(jobs[0].total_bytes, None);
+        assert_eq!(jobs[0].error, None);
+        assert_eq!(jobs[0].payload_json, first.payload_json);
+        assert_eq!(jobs[1].id, second.id);
+        assert_eq!(
+            reopened.next_queued_download_job().unwrap().unwrap().id,
+            first.id
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn marks_interrupted_download_jobs_for_explicit_retry() {
+        let directory = temp_dir();
+        let registry = Registry::open(directory.join("registry.sqlite3")).unwrap();
+        let job = registry
+            .enqueue_download_job(
+                "model.gguf",
+                DownloadJobKind::HuggingFaceFile,
+                r#"{"repoId":"owner/model","filePath":"model.gguf"}"#,
+            )
+            .unwrap();
+        registry
+            .set_download_job_progress(&job.id, DownloadJobStatus::Downloading, 12, Some(50), None)
+            .unwrap();
+
+        registry.mark_running_download_jobs_interrupted().unwrap();
+
+        let interrupted = registry.list_download_jobs().unwrap().remove(0);
+        assert_eq!(interrupted.status, DownloadJobStatus::Interrupted);
+        assert_eq!(interrupted.received_bytes, 12);
+        assert_eq!(
+            registry.next_queued_download_job().unwrap(),
+            None,
+            "interrupted work must not resume until the user retries it"
+        );
+        registry.retry_download_job(&job.id).unwrap();
+        assert_eq!(
+            registry.next_queued_download_job().unwrap().unwrap().id,
+            job.id
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn migration_creates_the_registry_entities() {
         let directory = temp_dir();
         let database_path = directory.join("registry.sqlite3");
@@ -972,6 +1390,7 @@ mod tests {
             "recipe_components",
             "detection_evidence",
             "local_imports",
+            "download_jobs",
             "settings",
         ] {
             assert!(tables.iter().any(|table| table == expected));

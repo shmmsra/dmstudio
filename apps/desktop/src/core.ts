@@ -7,6 +7,46 @@ export interface ServiceHealth {
   recovery: string | null;
 }
 
+function isDownloadJob(value: unknown): value is DownloadJob {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    /^[a-f0-9]{64}$/.test(value.id) &&
+    typeof value.displayName === "string" &&
+    (value.kind === "hugging_face_file" || value.kind === "recipe") &&
+    [
+      "queued",
+      "downloading",
+      "verifying",
+      "saving",
+      "cancelling",
+      "interrupted",
+      "failed",
+      "cancelled",
+      "completed",
+    ].includes(String(value.status)) &&
+    isOptionalByteCount(value.receivedBytes) &&
+    isOptionalByteCount(value.totalBytes) &&
+    (value.error === null || typeof value.error === "string")
+  );
+}
+
+function isDownloadJobsResponse(value: unknown): value is DownloadJobsResponse {
+  return (
+    supportsContractVersion(value) &&
+    Array.isArray(value.jobs) &&
+    value.jobs.every(isDownloadJob)
+  );
+}
+
+function isDownloadJobResponse(value: unknown): value is DownloadJobResponse {
+  return (
+    supportsContractVersion(value) &&
+    isRecord(value.job) &&
+    isDownloadJob(value.job)
+  );
+}
+
 export interface CoreStatus {
   apiVersion: string;
   core: ServiceHealth;
@@ -156,10 +196,39 @@ export interface HuggingFaceModelResponse {
   credentialAvailable: boolean;
 }
 
-export interface HuggingFaceDownloadResponse {
-  apiVersion: string;
-  imported: LocalImport;
+export type DownloadJobKind = "hugging_face_file" | "recipe";
+export type DownloadJobStatus =
+  | "queued"
+  | "downloading"
+  | "verifying"
+  | "saving"
+  | "cancelling"
+  | "interrupted"
+  | "failed"
+  | "cancelled"
+  | "completed";
+
+export interface DownloadJob {
+  id: string;
+  displayName: string;
+  kind: DownloadJobKind;
+  status: DownloadJobStatus;
+  receivedBytes: number;
+  totalBytes: number | null;
+  error: string | null;
 }
+
+export interface DownloadJobsResponse {
+  apiVersion: string;
+  jobs: DownloadJob[];
+}
+
+export interface DownloadJobResponse {
+  apiVersion: string;
+  job: DownloadJob;
+}
+
+export type DownloadQueueProgress = DownloadJob;
 
 export interface LocalImport {
   displayName: string;
@@ -249,22 +318,6 @@ function isFileRemovalResponse(
     Array.isArray(review.affectedRecipes) &&
     review.affectedRecipes.every((name: unknown) => typeof name === "string")
   );
-}
-
-export interface DependencyDownloadProgress {
-  requirementId: string;
-  phase: "downloading" | "verifying" | "saving";
-  receivedBytes: number;
-  totalBytes: number | null;
-}
-
-export interface DependencyDownloadResponse {
-  apiVersion: string;
-  downloaded: {
-    sha256: string;
-    sizeBytes: number;
-    path: string;
-  }[];
 }
 
 export type DetectionOutcome =
@@ -543,16 +596,6 @@ function isLocalImport(value: unknown): value is LocalImport {
   );
 }
 
-function isHuggingFaceDownloadResponse(
-  value: unknown,
-): value is HuggingFaceDownloadResponse {
-  return (
-    supportsContractVersion(value) &&
-    isRecord(value.imported) &&
-    isLocalImport(value.imported)
-  );
-}
-
 function isHuggingFaceModelsResponse(
   value: unknown,
 ): value is HuggingFaceModelsResponse {
@@ -579,39 +622,6 @@ function isLocalImportsResponse(value: unknown): value is LocalImportsResponse {
     supportsContractVersion(value) &&
     Array.isArray(value.imports) &&
     value.imports.every(isLocalImport)
-  );
-}
-
-function isDependencyDownloadProgress(
-  value: unknown,
-): value is DependencyDownloadProgress {
-  return (
-    isRecord(value) &&
-    typeof value.requirementId === "string" &&
-    ["downloading", "verifying", "saving"].includes(String(value.phase)) &&
-    typeof value.receivedBytes === "number" &&
-    Number.isSafeInteger(value.receivedBytes) &&
-    value.receivedBytes >= 0 &&
-    isOptionalByteCount(value.totalBytes)
-  );
-}
-
-function isDependencyDownloadResponse(
-  value: unknown,
-): value is DependencyDownloadResponse {
-  return (
-    supportsContractVersion(value) &&
-    Array.isArray(value.downloaded) &&
-    value.downloaded.every(
-      (component) =>
-        isRecord(component) &&
-        typeof component.sha256 === "string" &&
-        /^[a-f0-9]{64}$/.test(component.sha256) &&
-        typeof component.sizeBytes === "number" &&
-        Number.isSafeInteger(component.sizeBytes) &&
-        component.sizeBytes >= 0 &&
-        typeof component.path === "string",
-    )
   );
 }
 
@@ -758,10 +768,10 @@ export function getHuggingFaceModel(
   );
 }
 
-export function downloadHuggingFaceFile(
+export function enqueueHuggingFaceDownload(
   model: HuggingFaceModel,
   file: HuggingFaceFile,
-): Promise<HuggingFaceDownloadResponse> {
+): Promise<DownloadJobResponse> {
   if (!model.revision || !file.sha256) {
     return Promise.reject(
       new DependencyRequestError(
@@ -770,7 +780,7 @@ export function downloadHuggingFaceFile(
     );
   }
   return requestDependency(
-    "download_hugging_face_file",
+    "enqueue_hugging_face_download",
     {
       repoId: model.id,
       filePath: file.path,
@@ -778,8 +788,34 @@ export function downloadHuggingFaceFile(
       sha256: file.sha256,
       confirmed: true,
     },
-    isHuggingFaceDownloadResponse,
+    isDownloadJobResponse,
   );
+}
+
+export function listDownloadJobs(): Promise<DownloadJobsResponse> {
+  return requestDependency("list_download_jobs", {}, isDownloadJobsResponse);
+}
+
+export function retryDownloadJob(id: string): Promise<DownloadJobResponse> {
+  return requestDependency("retry_download_job", { id }, isDownloadJobResponse);
+}
+
+export function cancelDownloadJob(id: string): Promise<DownloadJobResponse> {
+  return requestDependency(
+    "cancel_download_job",
+    { id },
+    isDownloadJobResponse,
+  );
+}
+
+export function onDownloadQueueChanged(
+  handler: (progress: DownloadQueueProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<unknown>("download-queue-changed", (event) => {
+    if (isDownloadJob(event.payload)) {
+      handler(event.payload);
+    }
+  });
 }
 
 export function listLocalImports(): Promise<LocalImportsResponse> {
@@ -848,6 +884,63 @@ export function importLocalModels(
     { paths, copyIntoStore },
     isLocalImportsResponse,
   );
+}
+
+export function pickLocalModelPaths(folder: boolean): Promise<string[]> {
+  return requestDependency(
+    "pick_local_model_paths",
+    { folder },
+    (value): value is string[] =>
+      Array.isArray(value) &&
+      value.every((path: unknown) => typeof path === "string"),
+  );
+}
+
+export type RemoteFileStatus =
+  "detected" | "ambiguous" | "unsupported" | "unchecked";
+
+export interface RemoteFileCompatibility {
+  filePath: string;
+  status: RemoteFileStatus;
+  architecture: string | null;
+  role: string | null;
+  code: string | null;
+  reason: string | null;
+}
+
+function isRemoteFileChecksResponse(
+  value: unknown,
+): value is { apiVersion: string; checks: RemoteFileCompatibility[] } {
+  return (
+    supportsContractVersion(value) &&
+    Array.isArray(value.checks) &&
+    value.checks.every(
+      (check: unknown) =>
+        isRecord(check) &&
+        typeof check.filePath === "string" &&
+        ["detected", "ambiguous", "unsupported", "unchecked"].includes(
+          String(check.status),
+        ) &&
+        [check.architecture, check.role, check.code, check.reason].every(
+          (field) => field === null || typeof field === "string",
+        ),
+    )
+  );
+}
+
+/** Reads only file headers at the pinned revision to predict compatibility. */
+export async function checkHuggingFaceFiles(
+  model: HuggingFaceModel,
+  filePaths: string[],
+): Promise<RemoteFileCompatibility[]> {
+  if (!model.revision || filePaths.length === 0) return [];
+  return (
+    await requestDependency(
+      "check_hugging_face_files",
+      { repoId: model.id, revision: model.revision, filePaths },
+      isRemoteFileChecksResponse,
+    )
+  ).checks;
 }
 
 export async function storeHuggingFaceCredential(token: string): Promise<void> {
@@ -924,20 +1017,10 @@ export function confirmDependencyDownload(
   recipeId: string,
   approvedPlan: DependencyPlan,
   detection: DetectionOutcome | null = null,
-): Promise<DependencyDownloadResponse> {
+): Promise<DownloadJobResponse> {
   return requestDependency(
     "confirm_dependency_download",
     { recipeId, detection, approvedPlan, confirmed: true },
-    isDependencyDownloadResponse,
+    isDownloadJobResponse,
   );
-}
-
-export function onDependencyDownloadProgress(
-  handler: (progress: DependencyDownloadProgress) => void,
-): Promise<UnlistenFn> {
-  return listen<unknown>("dependency-download-progress", (event) => {
-    if (isDependencyDownloadProgress(event.payload)) {
-      handler(event.payload);
-    }
-  });
 }

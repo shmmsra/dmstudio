@@ -1,0 +1,899 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  checkHuggingFaceFiles,
+  confirmDependencyDownload,
+  enqueueHuggingFaceDownload,
+  getHuggingFaceModel,
+  openHuggingFaceModelPage,
+  removeLocalFile,
+  revealLocalModelFile,
+  reviewLocalFileRemoval,
+  type CatalogRecipe,
+  type DependencyPlan,
+  type DependencyRole,
+  type DependencyStatus,
+  type DownloadJob,
+  type FileRemovalReview,
+  type HardwareFitResponse,
+  type HuggingFaceModel,
+  type LocalImport,
+  type RemoteFileCompatibility,
+} from "./core";
+import {
+  describeModelKind,
+  errorMessage,
+  fileState,
+  formatBytes,
+  isDownloadedFile,
+  planDownloadBytes,
+  remoteStatusLabel,
+  storedDetection,
+  unsupportedExplanation,
+} from "./modelLabels";
+
+const MAX_COMPATIBILITY_CHECKS = 24;
+
+function formatMemory(bytes: number): string {
+  return `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+}
+
+const roleLabels: Record<DependencyRole, string> = {
+  checkpoint: "Full checkpoint",
+  "diffusion-model": "Diffusion model",
+  "text-encoder": "Text encoder",
+  vae: "VAE",
+};
+
+const statusLabels: Record<DependencyStatus, string> = {
+  cached: "Stored locally",
+  downloadable: "Needs download",
+  uncertain: "Compatibility uncertain",
+  ambiguous: "Ambiguous",
+  unresolved: "Unresolved",
+};
+
+function fitStatusLabel(status: HardwareFitResponse["fit"]["status"]): string {
+  switch (status) {
+    case "fits":
+      return "Fits";
+    case "fits_with_offload":
+      return "Fits with offload";
+    case "wont_fit":
+      return "Won't fit";
+    case "unknown":
+      return "Unknown";
+  }
+}
+
+function isNonCommercialLicense(license: string | null): boolean {
+  return (
+    license !== null &&
+    (/non[- ]commercial/i.test(license) || /(^|[-_])nc([-_.]|$)/i.test(license))
+  );
+}
+
+export function hasResolverDownloadFormat(filePath: string): boolean {
+  return /\.(safetensors|gguf)$/i.test(filePath);
+}
+
+export function CloseDetails({ onClose }: { onClose: () => void }) {
+  return (
+    <button
+      aria-label="Close details"
+      className="detail-close"
+      onClick={onClose}
+      type="button"
+    >
+      <span aria-hidden="true" className="detail-close-icon">
+        ×
+      </span>
+      <span aria-hidden="true" className="detail-back-label">
+        ← Back
+      </span>
+    </button>
+  );
+}
+
+function DetailHeading({
+  id,
+  title,
+  badge,
+  onClose,
+}: {
+  id: string;
+  title: string;
+  badge: string;
+  onClose: () => void;
+}) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), []);
+  return (
+    <div className="detail-heading">
+      <div>
+        <span className="type-badge">{badge}</span>
+        <h2 id={id} ref={heading} tabIndex={-1}>
+          {title}
+        </h2>
+      </div>
+      <CloseDetails onClose={onClose} />
+    </div>
+  );
+}
+
+export function RecipeSetup({
+  recipe,
+  plan,
+  planError,
+  hardwareFit,
+  onRefreshPlan,
+  onQueued,
+  onClose,
+}: {
+  recipe: CatalogRecipe;
+  plan: DependencyPlan | null | undefined;
+  planError: string | null;
+  hardwareFit: HardwareFitResponse | null;
+  onRefreshPlan: () => void;
+  onQueued: (job: DownloadJob) => void;
+  onClose: () => void;
+}) {
+  const [confirmed, setConfirmed] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const download = async (approvedPlan: DependencyPlan) => {
+    setDownloading(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await confirmDependencyDownload(recipe.id, approvedPlan);
+      setNotice(
+        `Added ${result.job.displayName} to the download queue. Track it in My models.`,
+      );
+      onQueued(result.job);
+    } catch (downloadError: unknown) {
+      setError(errorMessage(downloadError));
+    } finally {
+      setDownloading(false);
+      setConfirmed(false);
+    }
+  };
+
+  const downloadBytes = plan ? planDownloadBytes(plan) : null;
+  const titleId = `recipe-${recipe.id}`;
+  return (
+    <article aria-labelledby={titleId} className="detail-card">
+      <DetailHeading
+        badge="Setup"
+        id={titleId}
+        onClose={onClose}
+        title={recipe.displayName}
+      />
+      <p className="detail-lead">
+        A curated {describeModelKind(recipe.architecture, null)} setup that DM
+        Studio knows how to run. Its files are pinned and verified by checksum.
+      </p>
+      <dl className="detail-facts">
+        <div>
+          <dt>Status</dt>
+          <dd>{recipe.status}</dd>
+        </div>
+        <div>
+          <dt>License</dt>
+          <dd>{recipe.licenseHint ?? "Not declared"}</dd>
+        </div>
+      </dl>
+      <p className="muted-copy">
+        Review the license and its use restrictions before downloading. Image
+        generation arrives in a later version; downloading now prepares the
+        files.
+      </p>
+
+      <section aria-label="Required files" className="dependency-plan">
+        <div className="section-heading">
+          <h3>Required files</h3>
+          <button
+            className="button-secondary"
+            disabled={downloading || plan === undefined}
+            onClick={onRefreshPlan}
+            type="button"
+          >
+            Check again
+          </button>
+        </div>
+        {plan === undefined && !planError && (
+          <p role="status">Checking which files are already on this device…</p>
+        )}
+        {planError && (
+          <p className="dependency-error" role="alert">
+            {planError}
+          </p>
+        )}
+        {plan && (
+          <>
+            <p role="status">
+              {plan.status === "complete" &&
+                "All required files are stored on this device."}
+              {plan.status === "ready_to_download" &&
+                "Some required files need to be downloaded."}
+              {plan.status === "needs_resolution" &&
+                "This setup can't be downloaded until the items below are resolved."}
+            </p>
+            <ul className="dependency-components">
+              {plan.components.map((component) => (
+                <li key={component.requirementId}>
+                  <div className="component-heading">
+                    <strong>{roleLabels[component.role]}</strong>
+                    <span>{statusLabels[component.status]}</span>
+                    <span className="component-size">
+                      {formatBytes(component.sizeBytes)}
+                    </span>
+                  </div>
+                  {component.source && (
+                    <p className="dependency-source">
+                      Hugging Face {component.source.repo_id}/
+                      {component.source.file}
+                      {component.source.revision &&
+                        ` @ ${component.source.revision.slice(0, 12)}`}
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {plan.unresolved.length > 0 && (
+              <ul className="dependency-unresolved">
+                {plan.unresolved.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            )}
+            {plan.status === "ready_to_download" && (
+              <div className="dependency-confirm">
+                <label>
+                  <input
+                    checked={confirmed}
+                    disabled={downloading}
+                    onChange={(event) => setConfirmed(event.target.checked)}
+                    type="checkbox"
+                  />{" "}
+                  I reviewed these files and the license, and want to download{" "}
+                  {formatBytes(downloadBytes)}.
+                </label>
+                <button
+                  className="button-primary"
+                  disabled={!confirmed || downloading}
+                  onClick={() => void download(plan)}
+                  type="button"
+                >
+                  {downloading ? "Adding to queue…" : "Add to download queue"}
+                </button>
+              </div>
+            )}
+          </>
+        )}
+        {notice && (
+          <p className="dependency-notice" role="status">
+            {notice}
+          </p>
+        )}
+        {error && (
+          <p className="dependency-error" role="alert">
+            {error}
+          </p>
+        )}
+      </section>
+
+      {hardwareFit?.reference.recipeId === recipe.id && (
+        <section
+          aria-labelledby={`reference-fit-${recipe.id}`}
+          className="reference-fit-summary"
+        >
+          <div className="section-heading">
+            <h3 id={`reference-fit-${recipe.id}`}>
+              Reference fit for {recipe.displayName}
+            </h3>
+            <span className={`fit-badge fit-${hardwareFit.fit.status}`}>
+              {fitStatusLabel(hardwareFit.fit.status)}
+            </span>
+          </div>
+          <p>
+            Reference workload: {hardwareFit.reference.width} ×{" "}
+            {hardwareFit.reference.height}; quantization{" "}
+            {hardwareFit.reference.quantization ?? "bound to checkpoint"}.
+          </p>
+          <p>
+            This estimate is for the reference workload on this device. It does
+            not indicate that model files are installed or generation is ready.
+          </p>
+          <details className="fit-details">
+            <summary>Reference fit details</summary>
+            <p>
+              Reference: {recipe.displayName} at {hardwareFit.reference.width} ×{" "}
+              {hardwareFit.reference.height}; quantization{" "}
+              {hardwareFit.reference.quantization ?? "bound to checkpoint"}.
+            </p>
+            {hardwareFit.reference.workload && (
+              <details>
+                <summary>Exact reference workload</summary>
+                <p>
+                  Backend: {hardwareFit.reference.workload.backend}; steps:{" "}
+                  {hardwareFit.reference.workload.steps}; batch: 1.
+                </p>
+                <p>Prompt: {hardwareFit.reference.workload.prompt}</p>
+                <p>
+                  Checkpoint SHA-256:{" "}
+                  <code>{hardwareFit.reference.workload.modelSha256}</code>
+                </p>
+                <p>
+                  Native bridge SHA-256:{" "}
+                  <code>{hardwareFit.reference.workload.bridgeSha256}</code>
+                </p>
+                <p>
+                  Execution policy:{" "}
+                  <code>{hardwareFit.reference.workload.executionPolicy}</code>
+                </p>
+              </details>
+            )}
+            {hardwareFit.fit.peakMemory && (
+              <p>
+                {hardwareFit.fit.peakMemory.sharedBudgetBytes !== null ? (
+                  <>
+                    Conservative shared-memory budget:{" "}
+                    {formatMemory(hardwareFit.fit.peakMemory.sharedBudgetBytes)}{" "}
+                    (includes headroom; not measured GPU allocation).
+                  </>
+                ) : (
+                  <>
+                    Measured peak: GPU{" "}
+                    {formatMemory(hardwareFit.fit.peakMemory.gpuBytes)}, system{" "}
+                    {formatMemory(hardwareFit.fit.peakMemory.systemBytes)}
+                  </>
+                )}
+              </p>
+            )}
+            {hardwareFit.fit.evidence.length > 0 && (
+              <div>
+                <p>Evidence</p>
+                <ul>
+                  {hardwareFit.fit.evidence.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {hardwareFit.fit.limitations.map((limitation) => (
+              <p key={limitation}>{limitation}</p>
+            ))}
+          </details>
+        </section>
+      )}
+    </article>
+  );
+}
+
+export function HuggingFaceDetail({
+  modelId,
+  imports,
+  catalogCredentialAvailable,
+  onOpenSettings,
+  onQueued,
+  onClose,
+}: {
+  modelId: string;
+  imports: LocalImport[] | null;
+  catalogCredentialAvailable: boolean | null;
+  onOpenSettings: () => void;
+  onQueued: (jobs: DownloadJob[]) => void;
+  onClose: () => void;
+}) {
+  const [model, setModel] = useState<HuggingFaceModel | null>(null);
+  const [credentialAvailable, setCredentialAvailable] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [checks, setChecks] = useState<Record<string, RemoteFileCompatibility>>(
+    {},
+  );
+  const [checking, setChecking] = useState(false);
+  const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
+  const [confirmed, setConfirmed] = useState(false);
+  const [queueing, setQueueing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const accessAvailable = catalogCredentialAvailable ?? credentialAvailable;
+
+  useEffect(() => {
+    let active = true;
+    void getHuggingFaceModel(modelId)
+      .then((response) => {
+        if (!active) return;
+        setModel(response.model);
+        setCredentialAvailable(response.credentialAvailable);
+        const candidates = response.model.files
+          .filter(
+            (file) =>
+              hasResolverDownloadFormat(file.path) && file.sha256 !== null,
+          )
+          .slice(0, MAX_COMPATIBILITY_CHECKS)
+          .map((file) => file.path);
+        if (!response.model.revision || candidates.length === 0) return;
+        setChecking(true);
+        return checkHuggingFaceFiles(response.model, candidates)
+          .then((results) => {
+            if (active)
+              setChecks(
+                Object.fromEntries(
+                  results.map((check) => [check.filePath, check]),
+                ),
+              );
+          })
+          .catch((failure: unknown) => {
+            if (active)
+              setChecks(
+                Object.fromEntries(
+                  candidates.map((path) => [
+                    path,
+                    {
+                      filePath: path,
+                      status: "unchecked" as const,
+                      architecture: null,
+                      role: null,
+                      code: null,
+                      reason: errorMessage(failure),
+                    },
+                  ]),
+                ),
+              );
+          })
+          .finally(() => {
+            if (active) setChecking(false);
+          });
+      })
+      .catch((failure: unknown) => {
+        if (active) setLoadError(errorMessage(failure));
+      });
+    return () => {
+      active = false;
+    };
+  }, [modelId]);
+
+  const localFile = (sha256: string | null) =>
+    sha256
+      ? imports?.find((item) => item.available && item.sha256 === sha256)
+      : undefined;
+  const selectedFiles =
+    model?.files.filter(
+      (file) => selectedPaths.includes(file.path) && !localFile(file.sha256),
+    ) ?? [];
+  const selectedBytes = selectedFiles.reduce<number | null>(
+    (total, file) =>
+      total === null || file.sizeBytes === null ? null : total + file.sizeBytes,
+    0,
+  );
+  const unsupportedSelected = selectedFiles.filter((file) =>
+    ["unsupported", "ambiguous"].includes(checks[file.path]?.status ?? ""),
+  ).length;
+
+  const queueSelected = async () => {
+    if (!model || !selectedFiles.length || !confirmed || queueing) return;
+    setQueueing(true);
+    setError(null);
+    setNotice(null);
+    const queued: DownloadJob[] = [];
+    const failures: string[] = [];
+    for (const file of selectedFiles) {
+      try {
+        queued.push((await enqueueHuggingFaceDownload(model, file)).job);
+        setSelectedPaths((paths) => paths.filter((path) => path !== file.path));
+      } catch (failure: unknown) {
+        failures.push(`${file.path}: ${errorMessage(failure)}`);
+      }
+    }
+    if (queued.length > 0) {
+      onQueued(queued);
+      setNotice(
+        `Added ${queued.length} ${queued.length === 1 ? "file" : "files"} to the download queue. Track progress in My models; you can keep searching.`,
+      );
+    }
+    if (failures.length > 0) setError(failures.join("\n"));
+    setConfirmed(false);
+    setQueueing(false);
+  };
+
+  const sortedFiles = model
+    ? [...model.files].sort(
+        (left, right) =>
+          Number(hasResolverDownloadFormat(right.path)) -
+          Number(hasResolverDownloadFormat(left.path)),
+      )
+    : [];
+
+  return (
+    <article aria-labelledby="hugging-face-title" className="detail-card">
+      <DetailHeading
+        badge="Hugging Face"
+        id="hugging-face-title"
+        onClose={onClose}
+        title={modelId}
+      />
+      {!model && !loadError && <p role="status">Loading model details…</p>}
+      {loadError && (
+        <p className="dependency-error" role="alert">
+          {loadError}
+        </p>
+      )}
+      {model && (
+        <div className="hugging-face-detail">
+          <a
+            className="model-platform-link"
+            href={`https://huggingface.co/${model.id}`}
+            onClick={(event) => {
+              event.preventDefault();
+              void openHuggingFaceModelPage(model.id).catch(
+                (failure: unknown) => setError(errorMessage(failure)),
+              );
+            }}
+          >
+            View on Hugging Face
+          </a>
+          <dl className="detail-facts">
+            <div>
+              <dt>License</dt>
+              <dd>
+                {model.license ?? "Not declared"}
+                {isNonCommercialLicense(model.license) &&
+                  " — non-commercial terms"}
+              </dd>
+            </div>
+            <div>
+              <dt>Access</dt>
+              <dd>{model.gated ? "Gated" : "Public"}</dd>
+            </div>
+          </dl>
+          {model.gated && (
+            <p>
+              Access is gated. Sign in with an account approved for this model.
+            </p>
+          )}
+          {model.gated && !accessAvailable && (
+            <div className="catalog-access-required">
+              <p role="status">
+                Save a Hugging Face token authorized for this gated model before
+                selecting a file.
+              </p>
+              <button
+                className="button-secondary"
+                type="button"
+                onClick={onOpenSettings}
+              >
+                Manage access in Settings
+              </button>
+            </div>
+          )}
+          <h3>Files</h3>
+          <p className="muted-copy">
+            DM Studio reads only each file's header to check compatibility
+            before you download. Hardware fit stays unknown until a model is
+            measured on this device.
+          </p>
+          {model.files.length === 0 && (
+            <p>No files were listed for this model.</p>
+          )}
+          <ul className="model-file-list">
+            {sortedFiles.map((file) => {
+              const local = localFile(file.sha256);
+              const eligible =
+                hasResolverDownloadFormat(file.path) &&
+                Boolean(model.revision) &&
+                Boolean(file.sha256);
+              const disabled =
+                queueing ||
+                Boolean(local) ||
+                imports === null ||
+                !eligible ||
+                (model.gated && !accessAvailable);
+              const compatibility = remoteStatusLabel(
+                checks[file.path],
+                checking,
+              );
+              return (
+                <li key={file.path}>
+                  <label
+                    className="model-file-row"
+                    data-selected={selectedPaths.includes(file.path)}
+                    data-disabled={disabled}
+                  >
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${file.path} for download`}
+                      checked={selectedPaths.includes(file.path) && !local}
+                      disabled={disabled}
+                      onChange={(event) => {
+                        const checked = event.target.checked;
+                        setSelectedPaths((paths) =>
+                          checked
+                            ? [...paths, file.path]
+                            : paths.filter((path) => path !== file.path),
+                        );
+                        setConfirmed(false);
+                        setError(null);
+                        setNotice(null);
+                      }}
+                    />
+                    <span className="model-file-info">
+                      <span className="model-file-name">{file.path}</span>
+                      <span
+                        className="model-file-metadata"
+                        data-tone={
+                          local || !eligible ? "muted" : compatibility.tone
+                        }
+                      >
+                        {local
+                          ? local.relativePath
+                            ? "Downloaded"
+                            : "Available locally"
+                          : imports === null
+                            ? "Refresh files to check local availability"
+                            : !hasResolverDownloadFormat(file.path)
+                              ? "Not a model file DM Studio can use"
+                              : !eligible
+                                ? "Verified revision and checksum unavailable"
+                                : compatibility.text}
+                      </span>
+                    </span>
+                    <span className="model-file-size">
+                      {formatBytes(file.sizeBytes)}
+                    </span>
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+          {(selectedFiles.length > 0 || queueing) && (
+            <div className="hugging-face-confirm">
+              <p>
+                {selectedFiles.length}{" "}
+                {selectedFiles.length === 1 ? "file" : "files"} selected ·{" "}
+                {formatBytes(selectedBytes)}
+              </p>
+              {unsupportedSelected > 0 && (
+                <p className="license-warning" role="status">
+                  {unsupportedSelected} selected{" "}
+                  {unsupportedSelected === 1 ? "file isn't" : "files aren't"}{" "}
+                  supported by DM Studio and won't be usable after download.
+                </p>
+              )}
+              <p>
+                Files are pinned to revision{" "}
+                {model.revision?.slice(0, 12) ?? "unavailable"} and verified by
+                SHA-256 before they are saved.
+              </p>
+              <label>
+                <input
+                  checked={confirmed}
+                  disabled={queueing}
+                  onChange={(event) => setConfirmed(event.target.checked)}
+                  type="checkbox"
+                />{" "}
+                I reviewed the license and want to download the selected files.
+              </label>
+              <button
+                className="button-primary"
+                disabled={
+                  !confirmed ||
+                  !selectedFiles.length ||
+                  queueing ||
+                  (model.gated && !accessAvailable)
+                }
+                onClick={() => void queueSelected()}
+                type="button"
+              >
+                {queueing
+                  ? "Adding to queue…"
+                  : `Add ${selectedFiles.length} ${selectedFiles.length === 1 ? "file" : "files"} to queue`}
+              </button>
+            </div>
+          )}
+          {notice && (
+            <p className="dependency-notice" role="status">
+              {notice}
+            </p>
+          )}
+          {error && (
+            <p className="dependency-error" role="alert">
+              {error}
+            </p>
+          )}
+        </div>
+      )}
+    </article>
+  );
+}
+
+export function LocalFileDetail({
+  item,
+  usedBy,
+  matchingRecipes,
+  removalBlocked,
+  onOpenRecipe,
+  onRemoved,
+  onClose,
+}: {
+  item: LocalImport;
+  usedBy: CatalogRecipe[];
+  matchingRecipes: CatalogRecipe[];
+  removalBlocked: boolean;
+  onOpenRecipe: (recipeId: string) => void;
+  onRemoved: (message: string) => void;
+  onClose: () => void;
+}) {
+  const [review, setReview] = useState<FileRemovalReview | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const downloaded = isDownloadedFile(item);
+  const state = fileState(item, usedBy);
+  const detection = storedDetection(item);
+  const managed = item.relativePath !== null;
+
+  const startRemoval = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setReview(await reviewLocalFileRemoval(item.sourcePath));
+    } catch (failure: unknown) {
+      setError(errorMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmRemoval = async () => {
+    if (!review) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await removeLocalFile(review);
+      onRemoved(
+        review.managed
+          ? "Downloaded file deleted. Setups that used it will need it again."
+          : "Removed from the list. The original file was not deleted.",
+      );
+    } catch (failure: unknown) {
+      setError(errorMessage(failure));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <article aria-labelledby="local-file-title" className="detail-card">
+      <DetailHeading
+        badge={downloaded ? "Downloaded" : "Imported"}
+        id="local-file-title"
+        onClose={onClose}
+        title={item.displayName}
+      />
+      <p className="detail-lead" data-tone={state}>
+        {state === "used" &&
+          `Part of the ${usedBy.map((recipe) => recipe.displayName).join(", ")} setup. Image generation arrives in a later version of DM Studio.`}
+        {state === "recognized" &&
+          `DM Studio recognized this as a ${describeModelKind(item.architecture, item.role)}. It isn't part of a bundled setup, and using your own files for generation isn't available in this version.`}
+        {state === "unsupported" &&
+          `DM Studio can't use this file. ${unsupportedExplanation(detection.code, detection.reason)}`}
+        {state === "missing" &&
+          "The file was moved, deleted, or changed since it was added. Download or import it again."}
+      </p>
+      <dl className="detail-facts">
+        <div>
+          <dt>Size</dt>
+          <dd>{formatBytes(item.sizeBytes)}</dd>
+        </div>
+        <div>
+          <dt>Storage</dt>
+          <dd>
+            {managed ? "DM Studio storage" : "Original location (not copied)"}
+          </dd>
+        </div>
+        <div className="detail-fact-wide">
+          <dt>Location</dt>
+          <dd className="local-model-path">{item.filePath}</dd>
+        </div>
+      </dl>
+      <div className="detail-actions">
+        {(usedBy.length > 0 ? usedBy : matchingRecipes).map((recipe) => (
+          <button
+            className="button-secondary"
+            key={recipe.id}
+            onClick={() => onOpenRecipe(recipe.id)}
+            type="button"
+          >
+            Open {recipe.displayName} setup
+          </button>
+        ))}
+        <button
+          className="button-secondary"
+          disabled={!item.available}
+          onClick={() => {
+            setError(null);
+            void revealLocalModelFile(item.sourcePath).catch(
+              (failure: unknown) => setError(errorMessage(failure)),
+            );
+          }}
+          type="button"
+        >
+          {navigator.userAgent.includes("Mac")
+            ? "Show in Finder"
+            : "Show in file manager"}
+        </button>
+        {!review && (
+          <button
+            className="button-secondary button-destructive"
+            disabled={busy || removalBlocked}
+            onClick={() => void startRemoval()}
+            type="button"
+          >
+            {managed ? "Delete file" : "Remove from list"}
+          </button>
+        )}
+      </div>
+      {removalBlocked && !review && (
+        <p className="muted-copy">
+          Files can't be removed while a download is in progress.
+        </p>
+      )}
+      {review && (
+        <section
+          aria-label="Confirm file removal"
+          className="file-removal-confirmation"
+        >
+          <h3>
+            {review.managed
+              ? "Delete this file from DM Studio storage?"
+              : "Remove this file from the list?"}
+          </h3>
+          <p>
+            {formatBytes(review.sizeBytes)}
+            {review.managed
+              ? " will be permanently deleted."
+              : ". The original file will not be deleted."}
+          </p>
+          {review.affectedRecipes.length > 0 && (
+            <>
+              <p>Setups that will need this file again:</p>
+              <ul aria-label="Affected model setups">
+                {review.affectedRecipes.map((name) => (
+                  <li key={name}>{name}</li>
+                ))}
+              </ul>
+            </>
+          )}
+          <div className="detail-actions">
+            <button
+              className="button-secondary"
+              disabled={busy}
+              onClick={() => setReview(null)}
+              type="button"
+            >
+              Keep file
+            </button>
+            <button
+              className="button-secondary button-destructive"
+              disabled={busy}
+              onClick={() => void confirmRemoval()}
+              type="button"
+            >
+              {busy
+                ? "Removing…"
+                : review.managed
+                  ? "Confirm deletion"
+                  : "Confirm removal"}
+            </button>
+          </div>
+        </section>
+      )}
+      {error && (
+        <p className="dependency-error" role="alert">
+          {error}
+        </p>
+      )}
+    </article>
+  );
+}

@@ -103,8 +103,18 @@ for confirmed disappearance rather than claiming success on request acceptance.
 The full gate, real small Hub download, and Chromium fixture lifecycle checks
 pass; the owner then closed DMS-013 without a separate native lifecycle report.
 
-DMS-038 separately owns the approved background download queue/library redesign;
-it has not started and also owns the owner-requested UI improvements.
+DMS-038 implementation is in progress: a schema-backed single-active queue,
+retryable persisted jobs, and startup recovery are implemented. After owner UI
+feedback, the Models page now uses one list/detail layout (My models / Find a
+model on the left, every selection in the right-hand pane), grouped and aligned
+rows with plain-language usability status, native import pickers that ask about
+storage after selection, header-only pre-download compatibility checks
+([ADR-016](../decisions/0016-download-queue-and-header-checks.md)), and runtime
+details moved to Settings diagnostics. `make check` passes with 37 UI tests; the
+live header-inspection test passes. The owner reviewed the revised UI natively
+("much better now") and approved committing; full runbook verification is still pending;
+DMS-038 remains open. Next in the planned sequence are DMS-026 generation UI and
+DMS-027 gallery; DMS-035 remains the P2 Windows-only fit follow-up.
 
 **DMS-037 recorded (2026-10-30; P3, deferred by owner)**: A debug-only
 HTTP/WebSocket bridge will let Chromium-based agent tooling drive the real Rust

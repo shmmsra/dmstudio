@@ -57,7 +57,7 @@
 - [x] Implement catalog credential management in Settings, compact multi-select file rows with confirmed sequential downloads/retry, and source-platform browser links (DMS-013 follow-up; closed with DMS-013)
 - [x] Expose downloaded/imported files and their actual paths outside import controls, support system-file-manager reveal, mark present checksum-matched files as local across restarts, and reuse verified stored bytes on repeat download requests (DMS-013 completion fix)
 - [x] Surface active/interrupted partials and support confirmed partial cancellation/deletion and managed-file deletion with affected-setup review; unregister originals without deleting their bytes and recover interrupted managed removals (DMS-013 lifecycle fix)
-- [ ] Decouple downloads from discovery with a persistent backend queue and unified My models library (DMS-038; separate from the DMS-013 completion fix)
+- [ ] Decouple downloads from discovery with a persistent backend queue and unified My models library, with native import pickers and header-only pre-download compatibility checks (DMS-038; implementation, owner-requested UI revision, Rust/UI regressions, and manual runbook are complete; native owner verification is pending; see [ADR-016](decisions/0016-download-queue-and-header-checks.md))
 - [ ] Build the text-to-image screen and job queue (DMS-026)
 - [ ] Save outputs with reproducibility metadata and support re-runs (DMS-027)
 - [ ] Validate recipes against fixed-seed reference outputs (DMS-028)

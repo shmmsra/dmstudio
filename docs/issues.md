@@ -413,12 +413,16 @@ local imports appear together in **My models**; "Downloaded" stays distinct from
 
 **Acceptance criteria**:
 
-- [ ] Backend-owned download queue: one active transfer, queued jobs, persisted job records (registry schema bump), and progress events.
-- [ ] Integrate DMS-013 transfer cancellation/partial cleanup into persisted queued jobs; retry skips already-verified files.
-- [ ] Jobs interrupted by an app restart show as interrupted with Retry (no automatic resume).
-- [ ] **My models** merges bundled recipes, download jobs, and registered imports, with per-entry progress, Cancel, Retry, and errors.
-- [ ] Search, inspection, and new download requests stay usable while transfers run.
-- [ ] Rust and UI regression coverage; update the manual-testing runbook and obtain owner native verification.
+- [x] Backend-owned download queue: one active transfer, queued jobs, persisted job records (registry schema bump), and progress events.
+- [x] Integrate DMS-013 transfer cancellation/partial cleanup into persisted queued jobs; retry skips already-verified files.
+- [x] Jobs interrupted by an app restart show as interrupted with Retry (no automatic resume); already-queued work remains eligible to start at launch.
+- [x] **My models** merges bundled recipes, download jobs, and registered imports, with per-entry progress, Cancel, Retry, and errors.
+- [x] Search, inspection, and new download requests stay usable while transfers run.
+- [x] Owner UI revision (2026-10-30): one list/detail Models layout where setups, files, and search results open in the same right-hand pane; aligned, grouped My models rows without duplicate completed jobs; plain-language usability status for every file; close button on wide layouts and Back only when narrow; generation runtime details moved to Settings → Advanced diagnostics.
+- [x] Native **Import files…** / **Import folder…** pickers (Rust-side `tauri-plugin-dialog`) that ask keep-in-place vs copy after selection; drag-and-drop uses the same prompt.
+- [x] Pre-download compatibility: header-only range reads at the pinned revision run resolver detection and label Hub files compatible, unsupported (with reason), or unknown before download ([ADR-016](decisions/0016-download-queue-and-header-checks.md)).
+- [x] Rust and UI regression coverage; update the manual-testing runbook.
+- [ ] Obtain owner native verification; keep DMS-038 open until the native layout, import pickers, compatibility labels, queue, cancellation, retry, and restart flow are confirmed.
 
 Owner closure of DMS-013 (2026-10-30) noted the model-library UI is acceptable
 only for now; include a revised library/download UI in this ticket.

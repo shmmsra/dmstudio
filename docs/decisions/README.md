@@ -74,6 +74,7 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0013](0013-recipe-component-requirements.md) | Recipe component requirements and dependency planning | Accepted |
 | [0014](0014-creative-first-desktop-experience.md) | Creative-first desktop experience | Accepted |
 | [0015](0015-model-file-lifecycle.md) | Reviewed model file removal and cooperative cancellation | Accepted |
+| [0016](0016-download-queue-and-header-checks.md) | Persistent download queue and header-only compatibility checks | Accepted |
 
 *Add new rows as ADRs accumulate.*
 

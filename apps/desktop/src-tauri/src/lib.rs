@@ -1,8 +1,8 @@
 use dmstudio_data::{
-    AppDataPaths, CatalogProvider, ComponentStore, DownloadCancellation, DownloadPhase,
-    DownloadProgress, DownloadSpec, FileRemovalReview, HuggingFaceClient, HuggingFaceModel,
-    LocalImportRecord, OsCredentialStore, PartialDownload, RegisteredComponent, Registry,
-    StoredComponent, UserSettings,
+    AppDataPaths, CatalogProvider, ComponentStore, DownloadCancellation, DownloadJob,
+    DownloadJobKind, DownloadJobStatus, DownloadPhase, DownloadProgress, DownloadSpec,
+    FileRemovalReview, HuggingFaceClient, HuggingFaceModel, LocalImportRecord, OsCredentialStore,
+    PartialDownload, RegisteredComponent, Registry, StoredComponent, UserSettings,
 };
 use dmstudio_resolver::{
     detect_gguf_header, detect_safetensors_header, estimate_fit, parse_measured_profiles,
@@ -13,7 +13,7 @@ use dmstudio_resolver::{
 };
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::supervisor::{file_sha256, WorkerConfig, WorkerSupervisor};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -26,7 +26,7 @@ use tauri_plugin_opener::OpenerExt;
 mod hardware;
 
 const API_VERSION: &str = "1.0";
-const DEPENDENCY_PROGRESS_EVENT: &str = "dependency-download-progress";
+const DOWNLOAD_QUEUE_EVENT: &str = "download-queue-changed";
 const PROGRESS_EVENT_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Recipes compiled into the app. Remote recipe updates stay gated until
@@ -107,6 +107,7 @@ fn core_capabilities() -> CoreCapabilities {
             "model.catalog.list",
             "model.catalog.huggingface.search",
             "model.catalog.huggingface.details",
+            "model.catalog.huggingface.inspect",
             "model.catalog.huggingface.download",
             "model.local.import",
             "model.dependencies.plan",
@@ -138,9 +139,28 @@ struct DependencyPlanResponse {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct DependencyDownloadResponse {
+struct DownloadJobResponse {
     api_version: &'static str,
-    downloaded: Vec<StoredComponent>,
+    job: DownloadJob,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DownloadJobsResponse {
+    api_version: &'static str,
+    jobs: Vec<DownloadJob>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DownloadQueueProgress {
+    id: String,
+    display_name: String,
+    kind: DownloadJobKind,
+    status: DownloadJobStatus,
+    received_bytes: u64,
+    total_bytes: Option<u64>,
+    error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -178,7 +198,7 @@ struct DownloadGate {
 
 struct ActiveTransfer {
     partial: PartialDownload,
-    cancellation: DownloadCancellation,
+    cancellation: Arc<DownloadCancellation>,
     received: AtomicU64,
     total: AtomicU64,
     phase: AtomicU8,
@@ -203,10 +223,14 @@ impl DownloadGate {
             })
     }
 
-    fn track(&self, partial: PartialDownload) -> Result<Arc<ActiveTransfer>, String> {
+    fn track(
+        &self,
+        partial: PartialDownload,
+        cancellation: Arc<DownloadCancellation>,
+    ) -> Result<Arc<ActiveTransfer>, String> {
         let active = Arc::new(ActiveTransfer {
             partial,
-            cancellation: DownloadCancellation::default(),
+            cancellation,
             received: AtomicU64::new(0),
             total: AtomicU64::new(0),
             phase: AtomicU8::new(0),
@@ -232,6 +256,20 @@ impl DownloadGate {
         }
         Ok(false)
     }
+}
+
+#[derive(Default, Clone)]
+struct DownloadQueueState(Arc<DownloadQueueInner>);
+
+#[derive(Default)]
+struct DownloadQueueInner {
+    running: AtomicBool,
+    active: Mutex<Option<ActiveQueueJob>>,
+}
+
+struct ActiveQueueJob {
+    id: String,
+    cancellation: Arc<DownloadCancellation>,
 }
 
 impl Drop for DownloadPermit<'_> {
@@ -276,12 +314,14 @@ impl DownloadSession<'_> {
     fn download(
         &self,
         spec: &DownloadSpec,
+        cancellation: Arc<DownloadCancellation>,
         mut report: impl FnMut(DownloadProgress),
     ) -> Result<StoredComponent, String> {
         let active = self.gate.track(
             self.store
                 .partial_download(spec)
                 .map_err(|error| error.to_string())?,
+            cancellation.clone(),
         )?;
         self.store
             .download_cancellable(spec, self.credential, &active.cancellation, |progress| {
@@ -302,6 +342,392 @@ impl DownloadSession<'_> {
                 report(progress);
             })
             .map_err(|error| error.to_string())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+enum DownloadJobPayload {
+    HuggingFaceFile {
+        repo_id: String,
+        file_path: String,
+        revision: String,
+        sha256: String,
+    },
+    Recipe {
+        recipe_id: String,
+        detection: Option<DetectionOutcome>,
+        approved_plan: DependencyPlan,
+    },
+}
+
+fn emit_download_job(app: &AppHandle, job: &DownloadJob) {
+    let _ = app.emit(
+        DOWNLOAD_QUEUE_EVENT,
+        DownloadQueueProgress {
+            id: job.id.clone(),
+            display_name: job.display_name.clone(),
+            kind: job.kind,
+            status: job.status,
+            received_bytes: job.received_bytes,
+            total_bytes: job.total_bytes,
+            error: job.error.clone(),
+        },
+    );
+}
+
+fn update_download_job(
+    app: &AppHandle,
+    registry: &Registry,
+    job: &mut DownloadJob,
+    status: DownloadJobStatus,
+    received_bytes: u64,
+    total_bytes: Option<u64>,
+    error: Option<String>,
+) -> Result<(), String> {
+    registry
+        .set_download_job_progress(
+            &job.id,
+            status,
+            received_bytes,
+            total_bytes,
+            error.as_deref(),
+        )
+        .map_err(|failure| failure.to_string())?;
+    job.status = status;
+    job.received_bytes = received_bytes;
+    job.total_bytes = total_bytes;
+    job.error = error;
+    emit_download_job(app, job);
+    Ok(())
+}
+
+fn start_download_queue(app: AppHandle) {
+    let queue = app.state::<DownloadQueueState>().0.clone();
+    if queue
+        .running
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    tauri::async_runtime::spawn_blocking(move || run_download_queue(app, queue));
+}
+
+fn run_download_queue(app: AppHandle, queue: Arc<DownloadQueueInner>) {
+    let storage = app.state::<StorageState>();
+    let registry = storage.registry.clone();
+    let component_store = storage.component_store.clone();
+    let credentials = storage.credentials.clone();
+    let gate = app.state::<DownloadGate>();
+
+    loop {
+        let permit = loop {
+            match gate.acquire() {
+                Ok(permit) => break permit,
+                Err(_) => std::thread::sleep(Duration::from_millis(100)),
+            }
+        };
+        let claimed = {
+            let mut active = match queue.active.lock() {
+                Ok(active) => active,
+                Err(error) => {
+                    eprintln!("Download queue state is unavailable: {error}");
+                    queue.running.store(false, Ordering::Release);
+                    return;
+                }
+            };
+            match registry.claim_next_queued_download_job() {
+                Ok(Some(job)) => {
+                    let cancellation = Arc::new(DownloadCancellation::default());
+                    *active = Some(ActiveQueueJob {
+                        id: job.id.clone(),
+                        cancellation: cancellation.clone(),
+                    });
+                    Some((job, cancellation))
+                }
+                Ok(None) => None,
+                Err(error) => {
+                    eprintln!("Cannot claim the next download job: {error}");
+                    queue.running.store(false, Ordering::Release);
+                    return;
+                }
+            }
+        };
+
+        let Some((mut job, cancellation)) = claimed else {
+            drop(permit);
+            queue.running.store(false, Ordering::Release);
+            if registry
+                .next_queued_download_job()
+                .is_ok_and(|pending| pending.is_some())
+            {
+                start_download_queue(app.clone());
+            }
+            return;
+        };
+        emit_download_job(&app, &job);
+
+        let result = execute_download_job(
+            &app,
+            &registry,
+            &component_store,
+            &credentials,
+            &gate,
+            &job,
+            cancellation.clone(),
+        );
+        match registry
+            .list_download_jobs()
+            .map_err(|error| error.to_string())
+        {
+            Ok(jobs) => {
+                if let Some(latest) = jobs.into_iter().find(|candidate| candidate.id == job.id) {
+                    job = latest;
+                }
+            }
+            Err(error) => eprintln!("Cannot read final download progress: {error}"),
+        }
+        match queue.active.lock() {
+            Ok(mut active) => *active = None,
+            Err(error) => eprintln!("Cannot clear active download job: {error}"),
+        }
+        let terminal = match result {
+            Ok(()) => (DownloadJobStatus::Completed, None),
+            Err(_) if cancellation.is_cancelled() => (
+                DownloadJobStatus::Cancelled,
+                Some("Download cancelled. Its partial data was deleted.".to_owned()),
+            ),
+            Err(error) => (DownloadJobStatus::Failed, Some(error)),
+        };
+        if let Err(error) = registry.set_download_job_progress(
+            &job.id,
+            terminal.0,
+            job.received_bytes,
+            job.total_bytes,
+            terminal.1.as_deref(),
+        ) {
+            eprintln!("Cannot save download job result: {error}");
+        } else {
+            job.status = terminal.0;
+            job.error = terminal.1;
+            emit_download_job(&app, &job);
+        }
+        drop(permit);
+    }
+}
+
+fn execute_download_job(
+    app: &AppHandle,
+    registry: &Registry,
+    component_store: &ComponentStore,
+    credentials: &OsCredentialStore,
+    gate: &DownloadGate,
+    job: &DownloadJob,
+    cancellation: Arc<DownloadCancellation>,
+) -> Result<(), String> {
+    let payload: DownloadJobPayload = serde_json::from_str(&job.payload_json)
+        .map_err(|error| format!("The saved download job is invalid: {error}"))?;
+    match (job.kind, payload) {
+        (
+            DownloadJobKind::HuggingFaceFile,
+            DownloadJobPayload::HuggingFaceFile {
+                repo_id,
+                file_path,
+                revision,
+                sha256,
+            },
+        ) => {
+            let token = credentials
+                .get_optional(CatalogProvider::HuggingFace)
+                .map_err(|error| error.to_string())?;
+            let model = HuggingFaceClient::new()
+                .and_then(|client| client.get_model(&repo_id, token.as_deref()))
+                .map_err(|error| error.to_string())?;
+            if model.gated && token.is_none() {
+                return Err(
+                    "This model is gated. Save an authorized Hugging Face token, then retry."
+                        .to_owned(),
+                );
+            }
+            if model.revision.as_deref() != Some(revision.as_str()) {
+                return Err(
+                    "The Hugging Face model revision changed. Inspect the model again before retrying."
+                        .to_owned(),
+                );
+            }
+            let file = model
+                .files
+                .iter()
+                .find(|file| file.path == file_path)
+                .ok_or_else(|| {
+                    "The selected file is no longer listed by Hugging Face. Inspect it again."
+                        .to_owned()
+                })?;
+            let expected_sha256 = sha256.to_ascii_lowercase();
+            if file.sha256.as_deref() != Some(expected_sha256.as_str()) {
+                return Err(
+                    "The selected file checksum changed or is unavailable. Inspect it again."
+                        .to_owned(),
+                );
+            }
+            let spec = DownloadSpec {
+                source_uri: hugging_face_resolve_url(&repo_id, &revision, &file_path),
+                source_type: "huggingface".to_owned(),
+                revision: Some(revision),
+                license: model.license,
+                expected_sha256: Some(expected_sha256),
+                format: file_path.rsplit('.').next().map(str::to_ascii_lowercase),
+            };
+            let recipes = bundled_recipes()?
+                .into_iter()
+                .map(|bundled| bundled.recipe)
+                .collect::<Vec<_>>();
+            let session = DownloadSession {
+                gate,
+                store: component_store,
+                credential: token.as_deref(),
+            };
+            let mut last_report: Option<Instant> = None;
+            let mut last_phase = None;
+            let component = session.download(&spec, cancellation.clone(), |progress| {
+                let finished = progress.total_bytes == Some(progress.received_bytes);
+                if last_phase != Some(progress.phase)
+                    || finished
+                    || last_report.is_none_or(|last| last.elapsed() >= PROGRESS_EVENT_INTERVAL)
+                {
+                    last_phase = Some(progress.phase);
+                    last_report = Some(Instant::now());
+                    update_job_from_progress(app, registry, job, progress, &cancellation);
+                }
+            })?;
+            register_downloaded_file(registry, component_store, &component, &file_path, &recipes)?;
+            Ok(())
+        }
+        (
+            DownloadJobKind::Recipe,
+            DownloadJobPayload::Recipe {
+                recipe_id,
+                detection,
+                approved_plan,
+            },
+        ) => {
+            let bundled = bundled_recipe(&recipe_id)?;
+            let records = registry
+                .list_components()
+                .map_err(|error| error.to_string())?;
+            let current_plan = plan_for(
+                &bundled.recipe,
+                detection.as_ref(),
+                &local_components(records)?,
+            );
+            validate_dependency_retry(&current_plan, &approved_plan)?;
+            let token = credentials
+                .get_optional(CatalogProvider::HuggingFace)
+                .map_err(|error| error.to_string())?;
+            let session = DownloadSession {
+                gate,
+                store: component_store,
+                credential: token.as_deref(),
+            };
+            download_planned_components(
+                bundled.yaml,
+                &bundled.recipe,
+                &current_plan,
+                registry,
+                &session,
+                cancellation.clone(),
+                |progress| {
+                    update_job_from_recipe_progress(app, registry, job, progress, &cancellation)
+                },
+            )?;
+            Ok(())
+        }
+        _ => Err("The saved download job type does not match its payload.".to_owned()),
+    }
+}
+
+fn update_job_from_progress(
+    app: &AppHandle,
+    registry: &Registry,
+    original: &DownloadJob,
+    progress: DownloadProgress,
+    cancellation: &DownloadCancellation,
+) {
+    let status = if cancellation.is_cancelled() {
+        DownloadJobStatus::Cancelling
+    } else {
+        match progress.phase {
+            DownloadPhase::Downloading => DownloadJobStatus::Downloading,
+            DownloadPhase::Verifying => DownloadJobStatus::Verifying,
+            DownloadPhase::Saving => DownloadJobStatus::Saving,
+        }
+    };
+    update_job_progress_event(
+        app,
+        registry,
+        original,
+        status,
+        progress.received_bytes,
+        progress.total_bytes,
+        cancellation,
+    );
+}
+
+fn update_job_from_recipe_progress(
+    app: &AppHandle,
+    registry: &Registry,
+    original: &DownloadJob,
+    progress: DependencyDownloadProgress,
+    cancellation: &DownloadCancellation,
+) {
+    update_job_progress_event(
+        app,
+        registry,
+        original,
+        if cancellation.is_cancelled() {
+            DownloadJobStatus::Cancelling
+        } else {
+            match progress.phase {
+                DownloadPhase::Downloading => DownloadJobStatus::Downloading,
+                DownloadPhase::Verifying => DownloadJobStatus::Verifying,
+                DownloadPhase::Saving => DownloadJobStatus::Saving,
+            }
+        },
+        progress.received_bytes,
+        progress.total_bytes,
+        cancellation,
+    );
+}
+
+fn update_job_progress_event(
+    app: &AppHandle,
+    registry: &Registry,
+    original: &DownloadJob,
+    status: DownloadJobStatus,
+    received_bytes: u64,
+    total_bytes: Option<u64>,
+    cancellation: &DownloadCancellation,
+) {
+    let mut job = original.clone();
+    if let Err(error) = update_download_job(
+        app,
+        registry,
+        &mut job,
+        if cancellation.is_cancelled() {
+            DownloadJobStatus::Cancelling
+        } else {
+            status
+        },
+        received_bytes,
+        total_bytes,
+        None,
+    ) {
+        eprintln!("Cannot persist download progress: {error}");
     }
 }
 
@@ -515,15 +941,8 @@ struct HuggingFaceModelResponse {
     credential_available: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct HuggingFaceDownloadResponse {
-    api_version: &'static str,
-    imported: LocalImportFile,
-}
-
 #[tauri::command]
-async fn download_hugging_face_file(
+fn enqueue_hugging_face_download(
     app: AppHandle,
     repo_id: String,
     file_path: String,
@@ -531,7 +950,7 @@ async fn download_hugging_face_file(
     sha256: String,
     confirmed: bool,
     storage: State<'_, StorageState>,
-) -> Result<HuggingFaceDownloadResponse, String> {
+) -> Result<DownloadJobResponse, String> {
     if !confirmed {
         return Err(
             "Explicit confirmation is required before downloading a model file.".to_owned(),
@@ -540,89 +959,23 @@ async fn download_hugging_face_file(
     validate_hugging_face_file_path(&file_path)?;
     validate_hugging_face_download_identity(&revision, &sha256)?;
 
-    let token = storage
-        .credentials
-        .get_optional(CatalogProvider::HuggingFace)
-        .map_err(|error| error.to_string())?;
-    let registry = storage.registry.clone();
-    let component_store = storage.component_store.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let model = HuggingFaceClient::new()
-            .and_then(|client| client.get_model(&repo_id, token.as_deref()))
-            .map_err(|error| error.to_string())?;
-        if model.gated && token.is_none() {
-            return Err(
-                "This model is gated. Save an authorized Hugging Face token, then try again."
-                    .to_owned(),
-            );
-        }
-        if model.revision.as_deref() != Some(revision.as_str()) {
-            return Err(
-                "The Hugging Face model revision changed. Inspect the model again before downloading."
-                    .to_owned(),
-            );
-        }
-        let file = model
-            .files
-            .iter()
-            .find(|file| file.path == file_path)
-            .ok_or_else(|| {
-                "The selected file is no longer listed by Hugging Face. Inspect the model again."
-                    .to_owned()
-            })?;
-        let expected_sha256 = sha256.to_ascii_lowercase();
-        if file.sha256.as_deref() != Some(expected_sha256.as_str()) {
-            return Err(
-                "The selected file checksum changed or is unavailable. Inspect the model again."
-                    .to_owned(),
-            );
-        }
-        let spec = DownloadSpec {
-            source_uri: hugging_face_resolve_url(&repo_id, &revision, &file_path),
-            source_type: "huggingface".to_owned(),
-            revision: Some(revision),
-            license: model.license,
-            expected_sha256: Some(expected_sha256),
-            format: file_path.rsplit('.').next().map(str::to_ascii_lowercase),
-        };
-        let recipes = bundled_recipes()?
-            .into_iter()
-            .map(|bundled| bundled.recipe)
-            .collect::<Vec<_>>();
-        let gate = app.state::<DownloadGate>();
-        let _permit = gate.acquire()?;
-        let mut last_report: Option<Instant> = None;
-        let mut last_phase = None;
-        let mut report_progress = |progress: DownloadProgress| {
-            let finished = progress.total_bytes == Some(progress.received_bytes);
-            if last_phase != Some(progress.phase)
-                || finished
-                || last_report.is_none_or(|last| last.elapsed() >= PROGRESS_EVENT_INTERVAL)
-            {
-                last_phase = Some(progress.phase);
-                last_report = Some(Instant::now());
-                let _ = app.emit(
-                    DEPENDENCY_PROGRESS_EVENT,
-                    DependencyDownloadProgress {
-                        requirement_id: file_path.clone(),
-                        phase: progress.phase,
-                        received_bytes: progress.received_bytes,
-                        total_bytes: progress.total_bytes,
-                    },
-                );
-            }
-        };
-        let component = DownloadSession {
-            gate: &gate, store: &component_store, credential: token.as_deref(),
-        }.download(&spec, &mut report_progress)?;
-        let imported = register_downloaded_file(&registry, &component_store, &component, &file_path, &recipes)?;
-        Ok(HuggingFaceDownloadResponse {
-            api_version: API_VERSION,
-            imported: inspect_import_file(imported, &component_store)?,
-        })
+    let payload = serde_json::to_string(&DownloadJobPayload::HuggingFaceFile {
+        repo_id,
+        file_path: file_path.clone(),
+        revision,
+        sha256,
     })
-    .await
-    .map_err(|error| format!("Hugging Face download task failed: {error}"))?
+    .map_err(|error| format!("Cannot save download request: {error}"))?;
+    let display_name = file_path.rsplit('/').next().unwrap_or(&file_path);
+    let job = storage
+        .registry
+        .enqueue_download_job(display_name, DownloadJobKind::HuggingFaceFile, &payload)
+        .map_err(|error| error.to_string())?;
+    start_download_queue(app);
+    Ok(DownloadJobResponse {
+        api_version: API_VERSION,
+        job,
+    })
 }
 
 fn register_downloaded_file(
@@ -892,6 +1245,99 @@ async fn list_local_imports(
         .map_err(|error| format!("Local file inspection task failed: {error}"))?
 }
 
+#[tauri::command]
+fn list_download_jobs(storage: State<'_, StorageState>) -> Result<DownloadJobsResponse, String> {
+    Ok(DownloadJobsResponse {
+        api_version: API_VERSION,
+        jobs: storage
+            .registry
+            .list_download_jobs()
+            .map_err(|error| error.to_string())?,
+    })
+}
+
+#[tauri::command]
+fn retry_download_job(
+    app: AppHandle,
+    id: String,
+    storage: State<'_, StorageState>,
+) -> Result<DownloadJobResponse, String> {
+    storage
+        .registry
+        .retry_download_job(&id)
+        .map_err(|error| error.to_string())?;
+    let job = storage
+        .registry
+        .list_download_jobs()
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .find(|job| job.id == id)
+        .ok_or_else(|| "Download job no longer exists.".to_owned())?;
+    emit_download_job(&app, &job);
+    start_download_queue(app);
+    Ok(DownloadJobResponse {
+        api_version: API_VERSION,
+        job,
+    })
+}
+
+#[tauri::command]
+fn cancel_download_job(
+    app: AppHandle,
+    id: String,
+    storage: State<'_, StorageState>,
+) -> Result<DownloadJobResponse, String> {
+    let queue = app.state::<DownloadQueueState>();
+    let active = queue
+        .0
+        .active
+        .lock()
+        .map_err(|_| "Download queue state is unavailable.".to_owned())?;
+    let job = if let Some(active_job) = active.as_ref().filter(|job| job.id == id) {
+        active_job
+            .cancellation
+            .cancel()
+            .map_err(|error| error.to_string())?;
+        let mut job = storage
+            .registry
+            .list_download_jobs()
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .find(|job| job.id == id)
+            .ok_or_else(|| "Download job no longer exists.".to_owned())?;
+        storage
+            .registry
+            .set_download_job_progress(
+                &id,
+                DownloadJobStatus::Cancelling,
+                job.received_bytes,
+                job.total_bytes,
+                Some("Waiting for the current network operation to stop."),
+            )
+            .map_err(|error| error.to_string())?;
+        job.status = DownloadJobStatus::Cancelling;
+        job.error = Some("Waiting for the current network operation to stop.".to_owned());
+        job
+    } else {
+        storage
+            .registry
+            .cancel_queued_download_job(&id)
+            .map_err(|error| error.to_string())?;
+        storage
+            .registry
+            .list_download_jobs()
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .find(|job| job.id == id)
+            .ok_or_else(|| "Download job no longer exists.".to_owned())?
+    };
+    emit_download_job(&app, &job);
+    Ok(DownloadJobResponse {
+        api_version: API_VERSION,
+        job,
+    })
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PartialDownloadsResponse {
@@ -1124,6 +1570,42 @@ async fn import_local_models(
     .map_err(|error| format!("Local model import task failed: {error}"))?
 }
 
+#[tauri::command]
+async fn pick_local_model_paths(app: AppHandle, folder: bool) -> Result<Vec<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        let dialog = app.dialog().file();
+        let picked = if folder {
+            dialog
+                .set_title("Import a model folder")
+                .blocking_pick_folder()
+                .map(|path| vec![path])
+        } else {
+            dialog
+                .set_title("Import model files")
+                .add_filter("Model files", &["safetensors", "gguf", "ckpt", "pt", "bin"])
+                .blocking_pick_files()
+        };
+        picked
+            .unwrap_or_default()
+            .into_iter()
+            .map(|path| {
+                let path = path
+                    .into_path()
+                    .map_err(|error| format!("Cannot use the selected path: {error}"))?;
+                path.to_str().map(str::to_owned).ok_or_else(|| {
+                    format!(
+                        "Selected path cannot be represented as Unicode: {}",
+                        path.display()
+                    )
+                })
+            })
+            .collect()
+    })
+    .await
+    .map_err(|error| format!("File picker failed: {error}"))?
+}
+
 const MAX_IMPORT_DEPTH: usize = 8;
 const MAX_IMPORT_FILES: usize = 128;
 const MAX_MODEL_HEADER_BYTES: u64 = 16 * 1024 * 1024 + 8;
@@ -1254,6 +1736,177 @@ fn detect_model_file_named(
     }
 }
 
+const GGUF_INITIAL_HEADER_BYTES: u64 = 1024 * 1024;
+const MAX_GGUF_HEADER_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_REMOTE_CHECKS: usize = 24;
+
+/// Detects a remote model from header bytes only. `fetch(start, length)` must
+/// return at most `length` bytes beginning at `start`.
+fn detect_remote_model_file(
+    file_name: &str,
+    recipes: &[Recipe],
+    mut fetch: impl FnMut(u64, u64) -> Result<Vec<u8>, String>,
+) -> Result<DetectionOutcome, String> {
+    let extension = Path::new(file_name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "safetensors" => {
+            let mut header = fetch(0, 8)?;
+            let Some(length) = header
+                .get(..8)
+                .and_then(|prefix| <[u8; 8]>::try_from(prefix).ok())
+                .map(u64::from_le_bytes)
+            else {
+                return Ok(detect_safetensors_header(file_name, &header, recipes));
+            };
+            header.truncate(8);
+            if length > 0 && length <= MAX_MODEL_HEADER_BYTES - 8 {
+                header.extend(fetch(8, length)?);
+            }
+            Ok(detect_safetensors_header(file_name, &header, recipes))
+        }
+        "gguf" => {
+            let header = fetch(0, GGUF_INITIAL_HEADER_BYTES)?;
+            let outcome = detect_gguf_header(file_name, &header, recipes);
+            let truncated = header.len() as u64 == GGUF_INITIAL_HEADER_BYTES
+                && matches!(&outcome, DetectionOutcome::Unsupported(reason) if reason.code == "invalid_header");
+            if !truncated {
+                return Ok(outcome);
+            }
+            let header = fetch(0, MAX_GGUF_HEADER_BYTES)?;
+            Ok(detect_gguf_header(file_name, &header, recipes))
+        }
+        _ => Ok(
+            detect_model_file_named(Path::new(file_name), file_name, recipes).unwrap_or_else(
+                |_| {
+                    DetectionOutcome::Unsupported(dmstudio_resolver::UnsupportedReason {
+                        code: "unsupported_file_format".to_owned(),
+                        reason: "Supported model file formats are SafeTensors and GGUF.".to_owned(),
+                    })
+                },
+            ),
+        ),
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoteFileCompatibility {
+    file_path: String,
+    status: &'static str,
+    architecture: Option<String>,
+    role: Option<String>,
+    code: Option<String>,
+    reason: Option<String>,
+}
+
+fn remote_compatibility(
+    file_path: String,
+    outcome: Result<DetectionOutcome, String>,
+) -> RemoteFileCompatibility {
+    let outcome = match outcome {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            return RemoteFileCompatibility {
+                file_path,
+                status: "unchecked",
+                architecture: None,
+                role: None,
+                code: None,
+                reason: Some(error),
+            };
+        }
+    };
+    let (status, architecture, role, _, _) = local_detection_fields(&outcome);
+    let (code, reason) = match &outcome {
+        DetectionOutcome::Detected(_) if status == "detected" => (None, None),
+        DetectionOutcome::Detected(detection) => (
+            Some("unsupported_component_role".to_owned()),
+            Some(format!(
+                "Recognized as {}, but this kind of component is not supported yet.",
+                detection.architecture.as_str()
+            )),
+        ),
+        DetectionOutcome::Ambiguous(ambiguity) => {
+            (Some("ambiguous".to_owned()), Some(ambiguity.reason.clone()))
+        }
+        DetectionOutcome::Unsupported(reason) => {
+            (Some(reason.code.clone()), Some(reason.reason.clone()))
+        }
+    };
+    RemoteFileCompatibility {
+        file_path,
+        status,
+        architecture,
+        role,
+        code,
+        reason,
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoteFileChecksResponse {
+    api_version: &'static str,
+    checks: Vec<RemoteFileCompatibility>,
+}
+
+#[tauri::command]
+async fn check_hugging_face_files(
+    repo_id: String,
+    revision: String,
+    file_paths: Vec<String>,
+    storage: State<'_, StorageState>,
+) -> Result<RemoteFileChecksResponse, String> {
+    if file_paths.is_empty() || file_paths.len() > MAX_REMOTE_CHECKS {
+        return Err(format!(
+            "Check between 1 and {MAX_REMOTE_CHECKS} files at a time."
+        ));
+    }
+    for path in &file_paths {
+        validate_hugging_face_file_path(path)?;
+    }
+    let token = storage
+        .credentials
+        .get_optional(CatalogProvider::HuggingFace)
+        .map_err(|error| error.to_string())?;
+    let recipes = bundled_recipes()?
+        .into_iter()
+        .map(|bundled| bundled.recipe)
+        .collect::<Vec<_>>();
+    tauri::async_runtime::spawn_blocking(move || {
+        let client = HuggingFaceClient::new().map_err(|error| error.to_string())?;
+        let checks = file_paths
+            .into_iter()
+            .map(|path| {
+                let file_name = path.rsplit('/').next().unwrap_or(&path).to_owned();
+                let outcome = detect_remote_model_file(&file_name, &recipes, |start, length| {
+                    client
+                        .read_file_range(
+                            &repo_id,
+                            &revision,
+                            &path,
+                            start,
+                            length,
+                            token.as_deref(),
+                        )
+                        .map_err(|error| error.to_string())
+                });
+                remote_compatibility(path, outcome)
+            })
+            .collect();
+        Ok(RemoteFileChecksResponse {
+            api_version: API_VERSION,
+            checks,
+        })
+    })
+    .await
+    .map_err(|error| format!("Hugging Face file check task failed: {error}"))?
+}
+
 fn local_detection_fields(
     outcome: &DetectionOutcome,
 ) -> (
@@ -1321,7 +1974,7 @@ async fn confirm_dependency_download(
     approved_plan: DependencyPlan,
     confirmed: bool,
     storage: State<'_, StorageState>,
-) -> Result<DependencyDownloadResponse, String> {
+) -> Result<DownloadJobResponse, String> {
     if !confirmed {
         return Err("Explicit confirmation is required before downloading components.".to_owned());
     }
@@ -1338,45 +1991,25 @@ async fn confirm_dependency_download(
     );
     validate_dependency_approval(&current_plan, &approved_plan, confirmed)?;
 
-    let registry = storage.registry.clone();
-    let component_store = storage.component_store.clone();
-    let credential = storage
-        .credentials
-        .get_optional(CatalogProvider::HuggingFace)
-        .map_err(|error| error.to_string())?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let gate = app.state::<DownloadGate>();
-        let _permit = gate.acquire()?;
-        let latest_components = registry
-            .list_components()
-            .map_err(|error| error.to_string())?;
-        let latest_plan = plan_for(
-            &bundled.recipe,
-            detection.as_ref(),
-            &local_components(latest_components)?,
-        );
-        validate_dependency_approval(&latest_plan, &approved_plan, true)?;
-        let downloaded = download_planned_components(
-            bundled.yaml,
-            &bundled.recipe,
-            &latest_plan,
-            &registry,
-            &DownloadSession {
-                gate: &gate,
-                store: &component_store,
-                credential: credential.as_deref(),
-            },
-            |progress| {
-                let _ = app.emit(DEPENDENCY_PROGRESS_EVENT, progress);
-            },
-        )?;
-        Ok(DependencyDownloadResponse {
-            api_version: API_VERSION,
-            downloaded,
-        })
+    let payload = serde_json::to_string(&DownloadJobPayload::Recipe {
+        recipe_id: recipe_id.clone(),
+        detection,
+        approved_plan,
     })
-    .await
-    .map_err(|error| format!("Dependency download task failed: {error}"))?
+    .map_err(|error| format!("Cannot save download request: {error}"))?;
+    let job = storage
+        .registry
+        .enqueue_download_job(
+            &bundled.recipe.display_name,
+            DownloadJobKind::Recipe,
+            &payload,
+        )
+        .map_err(|error| error.to_string())?;
+    start_download_queue(app);
+    Ok(DownloadJobResponse {
+        api_version: API_VERSION,
+        job,
+    })
 }
 
 fn validate_dependency_approval(
@@ -1390,6 +2023,45 @@ fn validate_dependency_approval(
     if current != approved {
         return Err(
             "The dependency plan changed; review the current plan before confirming downloads."
+                .to_owned(),
+        );
+    }
+    if current.status == DependencyPlanStatus::NeedsResolution {
+        return Err(format!(
+            "Cannot download unresolved dependencies: {}",
+            current.unresolved.join("; ")
+        ));
+    }
+    Ok(())
+}
+
+fn validate_dependency_retry(
+    current: &DependencyPlan,
+    approved: &DependencyPlan,
+) -> Result<(), String> {
+    let mut expected = approved.clone();
+    for (current_component, expected_component) in
+        current.components.iter().zip(&mut expected.components)
+    {
+        let safely_cached = expected_component.status == DependencyStatus::Downloadable
+            && current_component.status == DependencyStatus::Cached
+            && current_component.requirement_id == expected_component.requirement_id
+            && current_component.role == expected_component.role
+            && current_component.source == expected_component.source
+            && current_component.size_bytes == expected_component.size_bytes
+            && current_component.local_sha256.is_some();
+        if safely_cached {
+            expected_component.status = DependencyStatus::Cached;
+            expected_component.local_sha256 = current_component.local_sha256.clone();
+            expected_component.explanation = current_component.explanation.clone();
+        }
+    }
+    if current.components.len() == expected.components.len() {
+        expected.status = current.status.clone();
+    }
+    if current != &expected {
+        return Err(
+            "The dependency plan changed; review the current plan before retrying downloads."
                 .to_owned(),
         );
     }
@@ -1465,6 +2137,7 @@ fn download_planned_components(
     plan: &DependencyPlan,
     registry: &Registry,
     session: &DownloadSession<'_>,
+    cancellation: Arc<DownloadCancellation>,
     mut report: impl FnMut(DependencyDownloadProgress),
 ) -> Result<Vec<StoredComponent>, String> {
     let recipe_revision = registry
@@ -1525,7 +2198,7 @@ fn download_planned_components(
             }
         };
         let stored = session
-            .download(&spec, &mut report_progress)
+            .download(&spec, cancellation.clone(), &mut report_progress)
             .map_err(|error| format!("{}: {error}", requirement.id))?;
         let compatibility = if sha256.is_some() || revision.is_some() {
             "verified"
@@ -1664,14 +2337,17 @@ fn measured_fit_profiles() -> Result<Vec<FitProfile>, String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let paths =
                 AppDataPaths::create(app.path().app_data_dir()?, app.path().app_cache_dir()?)?;
             let registry = Registry::open(paths.registry_path())?;
+            registry.mark_running_download_jobs_interrupted()?;
             let recovery_backup = registry
                 .recovery_backup()
                 .map(|path| path.to_string_lossy().into_owned());
             app.manage(DownloadGate::default());
+            app.manage(DownloadQueueState::default());
             app.manage(StorageState {
                 component_store: ComponentStore::open(&paths, registry.clone())?,
                 registry,
@@ -1714,6 +2390,7 @@ pub fn run() {
                 request_timeout: Duration::from_secs(60 * 60),
                 idle_ttl: Duration::from_secs(10 * 60),
             }));
+            start_download_queue(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1730,14 +2407,19 @@ pub fn run() {
             list_catalog_recipes,
             search_hugging_face_models,
             get_hugging_face_model,
-            download_hugging_face_file,
+            check_hugging_face_files,
+            enqueue_hugging_face_download,
             list_local_imports,
+            list_download_jobs,
+            retry_download_job,
+            cancel_download_job,
             reveal_local_model_file,
             list_partial_downloads,
             remove_partial_download,
             review_local_file_removal,
             remove_local_file,
             import_local_models,
+            pick_local_model_paths,
             get_dependency_plan,
             confirm_dependency_download
         ])
@@ -1750,13 +2432,20 @@ mod tests {
     use super::{
         bundled_recipe, bundled_recipes, collect_local_model_files, core_capabilities, core_status,
         detect_local_model_file, hugging_face_model_page_url, hugging_face_resolve_url, plan_for,
-        validate_dependency_approval, validate_hugging_face_download_identity,
-        validate_hugging_face_file_path, DetectionOutcome, DownloadGate, ServiceState, API_VERSION,
+        validate_dependency_approval, validate_dependency_retry,
+        validate_hugging_face_download_identity, validate_hugging_face_file_path, DetectionOutcome,
+        DownloadGate, ServiceState, API_VERSION,
     };
-    use dmstudio_data::{AppDataPaths, ComponentStore, LocalImportRecord, Registry};
-    use dmstudio_resolver::{Architecture, DependencyPlan, DependencyPlanStatus};
+    use dmstudio_data::{
+        AppDataPaths, ComponentStore, DownloadCancellation, LocalImportRecord, Registry,
+    };
+    use dmstudio_resolver::{
+        Architecture, DependencyPlan, DependencyPlanStatus, DependencyRole, DependencyStatus,
+        PlannedComponent, SourceReference,
+    };
     use std::fs;
     use std::path::{Path, PathBuf};
+    use std::sync::Arc;
 
     #[test]
     fn model_page_links_only_open_valid_hugging_face_repository_pages() {
@@ -1843,6 +2532,77 @@ mod tests {
         );
         assert_eq!(registry.list_local_imports().unwrap()[0].status, "detected");
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn remote_header_checks_fetch_only_the_safetensors_header() {
+        let recipes = bundled_recipes()
+            .unwrap()
+            .into_iter()
+            .map(|bundled| bundled.recipe)
+            .collect::<Vec<_>>();
+        let json =
+            include_bytes!("../../../../crates/dmstudio-resolver/tests/fixtures/sd15.header.json");
+        let mut file = (json.len() as u64).to_le_bytes().to_vec();
+        file.extend_from_slice(json);
+        file.extend_from_slice(&[0; 4096]);
+        let mut reads = Vec::new();
+        let outcome =
+            super::detect_remote_model_file("model.safetensors", &recipes, |start, length| {
+                reads.push((start, length));
+                let start = usize::try_from(start).unwrap();
+                let end = (start + usize::try_from(length).unwrap()).min(file.len());
+                Ok(file[start..end].to_vec())
+            })
+            .unwrap();
+        assert!(matches!(outcome, DetectionOutcome::Detected(_)));
+        assert_eq!(reads, vec![(0, 8), (8, json.len() as u64)]);
+
+        let summary = super::remote_compatibility("model.safetensors".to_owned(), Ok(outcome));
+        assert_eq!(summary.status, "detected");
+        assert_eq!(
+            summary.architecture.as_deref(),
+            Some("stable-diffusion-1.5")
+        );
+
+        let mut reads = 0;
+        let outcome = super::detect_remote_model_file("model.bin", &recipes, |_, _| {
+            reads += 1;
+            Ok(Vec::new())
+        })
+        .unwrap();
+        assert_eq!(reads, 0, "unsupported formats never touch the network");
+        let summary = super::remote_compatibility("model.bin".to_owned(), Ok(outcome));
+        assert_eq!(summary.status, "unsupported");
+        assert!(summary.reason.is_some());
+
+        let summary = super::remote_compatibility("x.gguf".to_owned(), Err("offline".to_owned()));
+        assert_eq!(summary.status, "unchecked");
+        assert_eq!(summary.reason.as_deref(), Some("offline"));
+    }
+
+    #[test]
+    fn remote_gguf_checks_expand_the_read_only_when_metadata_is_truncated() {
+        let mut reads = Vec::new();
+        let outcome = super::detect_remote_model_file("model.gguf", &[], |start, length| {
+            reads.push((start, length));
+            Ok(vec![0; usize::try_from(length).unwrap()])
+        })
+        .unwrap();
+        assert!(matches!(outcome, DetectionOutcome::Unsupported(_)));
+        assert_eq!(
+            reads,
+            vec![(0, 1024 * 1024), (0, 16 * 1024 * 1024)],
+            "a full first read retries once with the 16 MiB metadata cap"
+        );
+
+        let mut reads = 0;
+        super::detect_remote_model_file("small.gguf", &[], |_, _| {
+            reads += 1;
+            Ok(b"GGUF".to_vec())
+        })
+        .unwrap();
+        assert_eq!(reads, 1, "a short file is not read again");
     }
 
     #[test]
@@ -1958,6 +2718,7 @@ mod tests {
                 "model.catalog.list",
                 "model.catalog.huggingface.search",
                 "model.catalog.huggingface.details",
+                "model.catalog.huggingface.inspect",
                 "model.catalog.huggingface.download",
                 "model.local.import",
                 "model.dependencies.plan",
@@ -1996,6 +2757,49 @@ mod tests {
     }
 
     #[test]
+    fn dependency_retry_accepts_only_downloaded_components_becoming_verified_cached() {
+        let source = SourceReference::HuggingFace {
+            repo_id: "owner/model".to_owned(),
+            file: "model.safetensors".to_owned(),
+            revision: Some("revision".to_owned()),
+            sha256: Some("a".repeat(64)),
+        };
+        let approved = DependencyPlan {
+            recipe_id: "sd15".to_owned(),
+            recipe_revision: 1,
+            architecture: Architecture::StableDiffusion15,
+            status: DependencyPlanStatus::ReadyToDownload,
+            components: vec![PlannedComponent {
+                requirement_id: "checkpoint".to_owned(),
+                role: DependencyRole::Checkpoint,
+                status: DependencyStatus::Downloadable,
+                source: Some(source.clone()),
+                size_bytes: Some(100),
+                local_sha256: None,
+                explanation: "Needs download.".to_owned(),
+            }],
+            unresolved: Vec::new(),
+        };
+        let mut current = approved.clone();
+        current.status = DependencyPlanStatus::Complete;
+        current.components[0].status = DependencyStatus::Cached;
+        current.components[0].local_sha256 = Some("a".repeat(64));
+        current.components[0].explanation = "Verified local component.".to_owned();
+
+        assert!(validate_dependency_retry(&current, &approved).is_ok());
+
+        current.components[0].source = Some(SourceReference::HuggingFace {
+            repo_id: "different/model".to_owned(),
+            file: "model.safetensors".to_owned(),
+            revision: Some("revision".to_owned()),
+            sha256: Some("a".repeat(64)),
+        });
+        assert!(validate_dependency_retry(&current, &approved)
+            .unwrap_err()
+            .contains("plan changed"));
+    }
+
+    #[test]
     fn bundled_catalog_recipes_parse_and_plan_without_a_detected_model() {
         let recipes = bundled_recipes().unwrap();
         assert!(recipes
@@ -2015,15 +2819,18 @@ mod tests {
         let gate = DownloadGate::default();
         let permit = gate.acquire().unwrap();
         let active = gate
-            .track(super::PartialDownload {
-                id: "a".repeat(64),
-                display_name: "test.safetensors".to_owned(),
-                file_path: PathBuf::from("test.part"),
-                received_bytes: 0,
-                total_bytes: None,
-                state: "downloading".to_owned(),
-                warning: None,
-            })
+            .track(
+                super::PartialDownload {
+                    id: "a".repeat(64),
+                    display_name: "test.safetensors".to_owned(),
+                    file_path: PathBuf::from("test.part"),
+                    received_bytes: 0,
+                    total_bytes: None,
+                    state: "downloading".to_owned(),
+                    warning: None,
+                },
+                Arc::new(DownloadCancellation::default()),
+            )
             .unwrap();
         assert!(!gate.cancel(&"b".repeat(64)).unwrap());
         assert!(!active.cancellation.is_cancelled());
@@ -2268,6 +3075,16 @@ mod tests {
             .map(|bundled| bundled.recipe)
             .collect::<Vec<_>>();
         let outcome = super::detect_model_file_named(&component.path, FILE, &recipes).unwrap();
+        let remote = super::detect_remote_model_file(FILE, &recipes, |start, length| {
+            client
+                .read_file_range(REPO, &revision, FILE, start, length, None)
+                .map_err(|error| error.to_string())
+        })
+        .unwrap();
+        assert_eq!(
+            remote, outcome,
+            "header-only inspection must match full-file detection"
+        );
         let (status, architecture, role, confident, format) =
             super::local_detection_fields(&outcome);
         assert_ne!(

@@ -1,5 +1,6 @@
 use crate::DataError;
 use reqwest::blocking::{Client, Response};
+use reqwest::header::{ACCEPT_ENCODING, RANGE};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -9,6 +10,7 @@ use std::time::Duration;
 const HUB_API: &str = "https://huggingface.co/api/";
 const MAX_SEARCH_RESULTS: usize = 20;
 const MAX_API_RESPONSE_BYTES: u64 = 32 * 1024 * 1024;
+pub const MAX_RANGE_BYTES: u64 = 16 * 1024 * 1024 + 8;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -103,6 +105,92 @@ impl HuggingFaceClient {
             .send()
             .map_err(|error| api_request_error("model details", error))?;
         parse_response::<ApiModel>(response, "model details")?.into_public_with_files()
+    }
+
+    /// Reads a bounded byte range of a file at a pinned revision, for header
+    /// inspection before a full download. Redirects to other hosts drop the
+    /// Authorization header (reqwest's default redirect policy).
+    pub fn read_file_range(
+        &self,
+        repo_id: &str,
+        revision: &str,
+        file_path: &str,
+        start: u64,
+        length: u64,
+        token: Option<&str>,
+    ) -> Result<Vec<u8>, DataError> {
+        validate_repo_id(repo_id)?;
+        if revision.len() != 40 || !revision.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(DataError::new(
+                "File inspection requires a pinned Hugging Face revision.",
+            ));
+        }
+        if length == 0 || length > MAX_RANGE_BYTES {
+            return Err(DataError::new(
+                "File inspection reads between 1 byte and 16 MiB.",
+            ));
+        }
+        if file_path.is_empty()
+            || file_path.len() > 1024
+            || file_path.contains('\\')
+            || file_path.bytes().any(|byte| byte.is_ascii_control())
+            || file_path
+                .split('/')
+                .any(|segment| segment.is_empty() || matches!(segment, "." | ".."))
+        {
+            return Err(DataError::new("Hugging Face file path is invalid."));
+        }
+        let end = start
+            .checked_add(length - 1)
+            .ok_or_else(|| DataError::new("File inspection range is invalid."))?;
+        let mut url = self.base_url.join("../").map_err(|error| {
+            DataError::new(format!("Cannot construct Hugging Face file URL: {error}"))
+        })?;
+        url.path_segments_mut()
+            .map_err(|_| DataError::new("Cannot construct Hugging Face file URL."))?
+            .pop_if_empty()
+            .extend(repo_id.split('/'))
+            .push("resolve")
+            .push(revision)
+            .extend(file_path.split('/'));
+        let mut request = self
+            .client
+            .get(url)
+            .header(RANGE, format!("bytes={start}-{end}"))
+            .header(ACCEPT_ENCODING, "identity");
+        if let Some(token) = token.filter(|token| !token.is_empty()) {
+            request = request.bearer_auth(token);
+        }
+        let response = request
+            .send()
+            .map_err(|error| api_request_error("file inspection", error))?;
+        let status = response.status();
+        let skip = match status {
+            reqwest::StatusCode::PARTIAL_CONTENT => 0,
+            reqwest::StatusCode::OK => start,
+            reqwest::StatusCode::RANGE_NOT_SATISFIABLE => return Ok(Vec::new()),
+            reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN => {
+                return Err(DataError::new(
+                    "This file is gated. Save an authorized Hugging Face token in Settings to inspect it.",
+                ));
+            }
+            reqwest::StatusCode::NOT_FOUND => {
+                return Err(DataError::new(
+                    "This file is no longer available at the pinned revision.",
+                ));
+            }
+            _ => {
+                return Err(DataError::new(format!(
+                    "Hugging Face file inspection failed with HTTP {status}."
+                )));
+            }
+        };
+        let mut body = Vec::new();
+        response
+            .take(skip + length)
+            .read_to_end(&mut body)
+            .map_err(|error| DataError::new(format!("Could not read file header: {error}.")))?;
+        Ok(body.split_off(usize::try_from(skip).unwrap_or(usize::MAX).min(body.len())))
     }
 }
 
@@ -358,6 +446,64 @@ mod tests {
             .to_string()
             .contains("not found"));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn reads_pinned_file_ranges_without_downloading_the_whole_file() {
+        let revision = "b".repeat(40);
+        let (base, server) = serve_once("206 Partial Content", "abcd", None);
+        let client = HuggingFaceClient::with_base_url(&base).unwrap();
+        let bytes = client
+            .read_file_range(
+                "owner/model",
+                &revision,
+                "dir/model file.safetensors",
+                8,
+                4,
+                None,
+            )
+            .unwrap();
+        let request = server.join().unwrap();
+        assert!(request.starts_with(&format!(
+            "GET /owner/model/resolve/{revision}/dir/model%20file.safetensors "
+        )));
+        assert!(request
+            .lines()
+            .any(|line| line.eq_ignore_ascii_case("range: bytes=8-11")));
+        assert_eq!(bytes, b"abcd");
+
+        let (base, server) = serve_once("200 OK", "0123456789abcdef", None);
+        let client = HuggingFaceClient::with_base_url(&base).unwrap();
+        let bytes = client
+            .read_file_range("owner/model", &revision, "model.gguf", 8, 4, None)
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(bytes, b"89ab", "servers ignoring Range are trimmed locally");
+    }
+
+    #[test]
+    fn rejects_unsafe_file_ranges_before_network_access() {
+        let client = HuggingFaceClient::new().unwrap();
+        let revision = "b".repeat(40);
+        assert!(client
+            .read_file_range("owner/model", "main", "model.gguf", 0, 8, None)
+            .is_err());
+        assert!(client
+            .read_file_range("owner/model", &revision, "../model.gguf", 0, 8, None)
+            .is_err());
+        assert!(client
+            .read_file_range("owner/model", &revision, "model.gguf", 0, 0, None)
+            .is_err());
+        assert!(client
+            .read_file_range(
+                "owner/model",
+                &revision,
+                "model.gguf",
+                0,
+                64 * 1024 * 1024,
+                None
+            )
+            .is_err());
     }
 
     #[test]

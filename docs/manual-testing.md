@@ -350,6 +350,103 @@ not claim attachment to the native macOS webview. Logs are retained under
 **Recorded result (2026-10-29, owner native macOS)**: The owner confirmed the
 download verifies to the stored state and is remembered across app launches.
 
+## DMS-038 persistent download queue and My models
+
+**Test command(s)** (from the repository root):
+
+```bash
+make check
+cargo test -p dmstudio --lib live_hugging_face -- --ignored
+npm run tauri dev
+```
+
+**Setup**: Follow [dev setup](dev-setup.md) and launch the native Tauri app.
+Use a public Hugging Face model with a small SafeTensors or GGUF file and a
+published checksum (for example `peft-internal-testing/tiny-random-gpt2`), and
+a repository with unsupported weights (for example
+`microsoft/TRELLIS-image-large`). For gated sources, configure an authorized
+token in Settings first. The bundled Stable Diffusion 1.5 setup downloads about
+4 GiB; check the displayed size before confirming. Keep a disposable local
+`.safetensors` file for import checks. Do not use valuable models to test
+cancellation or deletion.
+
+**What to observe**:
+
+1. **Layout.** The Models page shows one bordered list/detail view. The left
+   side switches between **My models** and **Find a model**; selecting any row
+   or search result opens it in the right-hand pane. There is no separate setup
+   section below the page and no Generation setup panel on Models or Create.
+   On wide windows the detail pane has a × close button; below 800 px the list
+   hides while details are open and the button reads **← Back**.
+2. **My models structure.** Rows are grouped as Downloads (only active, queued,
+   failed, interrupted, or cancelled jobs and retained partials), Setups, and
+   Files. Each row shows the name, a type badge (Download, Partial, Setup,
+   Downloaded, or Imported), a one-line plain-language status, and an aligned
+   size. A completed download appears once, as a Files row, not also as a job.
+3. **Setup detail.** Select **Stable Diffusion 1.5**. The pane explains it is a
+   curated setup, shows required files immediately, and offers **Check
+   again**. Confirm the license checkbox and **Add to download queue**; the job
+   appears in Downloads at once while **Find a model** stays usable.
+4. **File detail.** Select a downloaded or imported file. The pane explains
+   whether DM Studio can use it: **Used by** a setup, **Recognized** but not
+   part of a setup, **Not supported** with a plain reason, or missing. Path,
+   storage, **Show in Finder**, and **Delete file** / **Remove from list** live
+   here. Removal is disabled while a transfer is active.
+5. **Compatibility before download.** In **Find a model**, open the TRELLIS
+   repository. Weight rows first show **Checking compatibility…**, then **Not
+   supported · It isn't an image model type DM Studio supports.** Selecting one
+   shows a warning that it won't be usable, but download remains possible after
+   license confirmation. A recognized file shows **Compatible · …**.
+6. **Native import.** In My models choose **Import files…** and then **Import
+   folder…**. Native pickers must open. After choosing, an inline prompt lists
+   the items and asks **Keep files where they are** or **Copy into DM Studio
+   storage** before anything is imported; **Cancel** imports nothing. Import a
+   disposable file with each option: kept files show their original path,
+   copied recognized files show DM Studio storage, and the original is never
+   modified. Drag-and-drop onto the window opens the same prompt.
+7. **Queue controls.** Queue a second file while another transfer runs. Use
+   **Remove** on the waiting job and verify **Cancelled** without starting.
+   **Cancel** an active job; wait until it shows **Cancelled** and its partial
+   data is deleted. Cause a disposable failure (for example, a gated source
+   without a token), fix the cause, and **Retry**.
+8. **Restart.** Quit the native app during a transfer and relaunch. The former
+   active job shows **Interrupted** with **Retry** and does not resume on its
+   own; still-queued jobs may start. Retry and confirm it completes.
+9. **Diagnostics.** Settings → **Advanced diagnostics** explains the
+   generation runtime status in plain language.
+
+**Pass criteria**: Automated checks and the live header-inspection test pass;
+the Models page uses one list/detail layout; rows are aligned and grouped
+without duplicates; each file states whether DM Studio can use it and why;
+remote compatibility is checked from headers before download; native pickers
+work and ask about storage before importing; queue order is FIFO with one
+active transfer; cancellation, failure, retry, and interruption are explicit;
+search remains usable during transfers. DMS-038 remains open until the owner
+reports these checks passing natively.
+
+**Fail indicators**: A detail opens outside the right-hand pane; rows misalign
+or a completed download appears twice; an unsupported file is presented as
+usable or a downloaded file as ready to generate; compatibility is claimed
+from repository tags instead of file headers; a picker imports without asking
+about storage or modifies an original; a download blocks discovery; more than
+one transfer runs; an interrupted job resumes without Retry; or cancellation
+claims cleanup before the writer stops.
+
+**Recorded result**: `make check` passed with 37 UI tests and the registry and
+desktop Rust suites (header-range reader, remote SafeTensors/GGUF inspection,
+queue persistence, interruption/retry, and safe recipe-plan retry). The ignored
+live test confirmed header-only inspection of a real Hub file matches
+full-file detection (`tmp/dms038-remote-header-live.log`). Chromium checks with
+simulated IPC covered the library, setup, file, import, and search panes at
+1360 px and 700 px without horizontal overflow
+(`tmp/dms038-ui-*.png`). These do not exercise native pickers, Finder,
+WKWebView drag-and-drop, or real transfers.
+
+**Owner feedback (2026-10-30)**: After reviewing the revised UI natively, the
+owner said "its much better now, worth commiting!" and suggested an explicit
+compatibility-check action. A step-by-step result for this runbook was not
+reported, so DMS-038 remains open pending full native verification.
+
 ## DMS-013 local import and Hugging Face discovery
 
 **Test command(s)**:
