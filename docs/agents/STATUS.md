@@ -374,7 +374,7 @@ The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.
 
 | Date       | Ticket  | Summary                                                                                                                                      | Commit  |
 | ---------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| 2026-10-30 | DMS-026 | Generation UI and job queue with previews, cancel/retry, and actionable errors; reference fit re-measured (8 GiB, 60/60); owner generated natively | pending |
+| 2026-10-30 | DMS-026 | Generation UI and job queue with previews, cancel/retry, and actionable errors; reference fit re-measured (8 GiB, 60/60); owner generated natively | d1a682e |
 | 2026-10-29 | DMS-012 | Recipe dependency planning and bundled pinned SD 1.5 download/verify flow; owner native verification passed                                  | 8f4ca5a |
 | 2026-10-29 | DMS-025 | SQLite registry and migrations, typed settings, app data/cache layout, and OS credentials; owner native macOS checks passed                  | 222d150 |
 | 2026-10-29 | DMS-010 | Hardware fit: scoped macOS baseline passed (7 GiB shared budget, 0/60 observed rated OOMs); Windows CUDA fit split to DMS-035                | c6ec40c |
