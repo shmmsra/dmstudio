@@ -6,6 +6,19 @@
 
 ---
 
+## 2026-10-30 — DMS-037 recorded (debug browser bridge)
+
+**What changed**: Added P3 ticket DMS-037 for a debug-only, token-protected
+HTTP/WebSocket bridge so Chrome DevTools MCP/Playwright agents can test the
+real Rust core end to end.
+
+**Why**: Tauri IPC exists only inside the native WKWebView, so the Vite URL in a
+browser cannot reach the core.
+
+**Rejected**: Migrating all IPC to HTTP—it would add a localhost attack surface
+to release builds and still need Tauri for native actions. A public local API
+remains DMS-018. **Next**: deferred by owner; DMS-038 remains next.
+
 ## 2026-10-30 — DMS-013 closed
 
 **What changed**: Closed DMS-013 on the owner's instruction: "i dont like the UI

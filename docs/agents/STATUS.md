@@ -106,6 +106,11 @@ pass; the owner then closed DMS-013 without a separate native lifecycle report.
 DMS-038 separately owns the approved background download queue/library redesign;
 it has not started and also owns the owner-requested UI improvements.
 
+**DMS-037 recorded (2026-10-30; P3, deferred by owner)**: A debug-only
+HTTP/WebSocket bridge will let Chromium-based agent tooling drive the real Rust
+core; release builds keep Tauri IPC only. Until then, the Vite URL in a normal
+browser shows the core-connection error by design.
+
 **DMS-036 complete (2026-10-29)**: Owner-requested UI/UX audit, competitor
 comparison (LM Studio, Zig-AI, StabilityMatrix, Draw Things, DiffusionBee,
 and ComfyUI front ends), and a hybrid creative-first direction (ADR-014).

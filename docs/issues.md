@@ -286,6 +286,41 @@ style, navigation structure, or UI library.
 **Dependencies**: DMS-008 and DMS-012 (both complete). Complete before the
 feature UI work in DMS-013, DMS-026, and DMS-027.
 
+#### DMS-037 · P3 · OPEN · Debug browser bridge for agent end-to-end testing
+
+**Let a normal browser drive the real Rust core during development**
+
+Owner-requested on 2026-10-30; deliberately low priority. Opening the Vite dev
+server (`http://127.0.0.1:1420`) in a browser shows "The desktop core could not
+be reached" because Tauri IPC is injected only into the native WKWebView.
+Chromium-based agent tooling (Chrome DevTools MCP, Playwright) therefore cannot
+exercise the real core; WebKit's inspector in `npm run tauri dev` is the only
+current option for the native window.
+
+**Decision (2026-10-30)**: Add a debug-only HTTP/WebSocket bridge alongside
+Tauri IPC rather than migrating all IPC to HTTP. A full migration would place a
+localhost server in release builds that can delete files, store credentials,
+and start downloads, which requires DNS-rebinding/CSRF/origin hardening, CORS
+and CSP changes, and a superseding ADR for ADR-005, while native actions (open
+browser, reveal file, future dialogs/windowing) still need Tauri. A production
+local API remains DMS-018's scope.
+
+**Acceptance criteria**:
+
+- [ ] Write an ADR recording the debug bridge, its threat model, and why release builds keep Tauri IPC only.
+- [ ] Extract the 23 Tauri command bodies into plain Rust functions shared by thin Tauri and HTTP adapters, with no behavior change to the native path.
+- [ ] Serve commands over HTTP and fan out both progress event streams over WebSocket, only in debug builds and only when explicitly enabled by an environment variable; never compile the server into release builds.
+- [ ] Bind to `127.0.0.1` only, require a random per-launch token, validate Host/Origin headers, and reject cross-origin requests other than the Vite dev origin.
+- [ ] Make `apps/desktop/src/core.ts` select Tauri IPC when present and the bridge only in Vite dev mode; components remain unchanged.
+- [ ] Add tests for routing parity, token/host/origin rejection, event delivery, and release-build exclusion.
+- [ ] Document startup and agent usage (Chrome DevTools MCP/Playwright) in `docs/dev-setup.md` and `docs/manual-testing.md`, including that system-browser opening and file reveal still act natively and WKWebView-specific rendering needs the native window.
+
+**Out of scope**: Replacing Tauri IPC in release builds; a public or
+OpenAI-compatible local API (DMS-018); headless mode.
+
+**Dependencies**: DMS-008 (complete). Estimated medium change (~600–900 lines)
+plus an HTTP server dependency in the desktop crate.
+
 ### Phase 3 — Curated image workflow
 
 #### DMS-012 · P1 · DONE · Dependency resolution
@@ -604,7 +639,7 @@ Use the approved DMS-036 design foundation and gallery screen/state guidance.
 
 ---
 
-_Add new tickets to their phase section using the next sequential ID (next: DMS-037). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
+_Add new tickets to their phase section using the next sequential ID (next: DMS-039). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
 
 ---
 
