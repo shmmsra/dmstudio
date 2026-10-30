@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -16,10 +17,13 @@ import {
   getCoreStatus,
   getDependencyPlan,
   getHardwareFit,
+  type LocalImport,
+  type LocalImportsResponse,
 } from "./core";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
+  isTauri: vi.fn(() => false),
 }));
 
 const progressListeners: ((event: { payload: unknown }) => void)[] = [];
@@ -121,6 +125,64 @@ const catalog = {
   ],
 };
 
+const localImports: LocalImportsResponse = {
+  apiVersion: "1.0",
+  imports: [
+    {
+      displayName: "local-checkpoint.safetensors",
+      architecture: "stable-diffusion-1.5",
+      status: "detected",
+      sourcePath: "/models/local-checkpoint.safetensors",
+      sha256: "c".repeat(64),
+      format: "safetensors",
+      sizeBytes: 1200,
+      detectionJson: '{"status":"detected"}',
+      relativePath: null,
+      role: "checkpoint",
+      confident: true,
+      filePath: "/models/local-checkpoint.safetensors",
+      available: true,
+    },
+    {
+      displayName: "unknown.safetensors",
+      architecture: null,
+      status: "ambiguous",
+      sourcePath: "/models/unknown.safetensors",
+      sha256: null,
+      format: null,
+      sizeBytes: 100,
+      detectionJson: '{"status":"ambiguous"}',
+      relativePath: null,
+      role: null,
+      confident: false,
+      filePath: "/models/unknown.safetensors",
+      available: true,
+    },
+  ],
+};
+
+const huggingFaceModel = {
+  id: "owner/sdxl-model",
+  revision: "b".repeat(40),
+  downloads: 100,
+  likes: 4,
+  pipelineTag: "text-to-image",
+  gated: true,
+  license: "cc-by-nc-4.0",
+  files: [
+    {
+      path: "model.safetensors",
+      sizeBytes: 4096,
+      sha256: "d".repeat(64),
+    },
+    {
+      path: "README.md",
+      sizeBytes: 64,
+      sha256: "e".repeat(64),
+    },
+  ],
+};
+
 function checkpointPlan(status: "downloadable" | "cached") {
   return {
     recipeId: "stable-diffusion-1-5",
@@ -178,6 +240,49 @@ describe("application shell", () => {
         return catalog;
       }
 
+      if (command === "list_local_imports") {
+        return localImports;
+      }
+      if (command === "list_partial_downloads") {
+        return { apiVersion: "1.0", downloads: [] };
+      }
+
+      if (command === "search_hugging_face_models") {
+        return { apiVersion: "1.0", models: [huggingFaceModel] };
+      }
+
+      if (command === "get_hugging_face_model") {
+        return {
+          apiVersion: "1.0",
+          model: {
+            ...huggingFaceModel,
+            files: [...huggingFaceModel.files].reverse(),
+          },
+          credentialAvailable: false,
+        };
+      }
+
+      if (command === "get_dependency_plan") {
+        return { apiVersion: "1.0", plan: checkpointPlan("cached") };
+      }
+
+      if (command === "store_catalog_credential") {
+        return undefined;
+      }
+      if (command === "get_catalog_credential_status") {
+        return { apiVersion: "1.0", available: false };
+      }
+      if (
+        command === "remove_catalog_credential" ||
+        command === "open_hugging_face_model_page"
+      ) {
+        return undefined;
+      }
+
+      if (command === "download_hugging_face_file") {
+        return { apiVersion: "1.0", imported: localImports.imports[0] };
+      }
+
       throw new Error(`Unexpected command: ${command}`);
     });
   });
@@ -197,6 +302,658 @@ describe("application shell", () => {
     expect(
       screen.getByRole("link", { name: "Skip to content" }),
     ).toHaveAttribute("href", "#main-content");
+  });
+
+  it("shows imported file status and searches Hugging Face without claiming support", async () => {
+    render(<App />);
+
+    fireEvent.click(await screen.findByText("Import local models"));
+    expect(
+      await screen.findByText("Detected stable-diffusion-1.5"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Could not identify model confidently"),
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox", { name: "Search models" }), {
+      target: { value: "sdxl" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+
+    expect(await screen.findByText("owner/sdxl-model")).toBeInTheDocument();
+    expect(
+      screen.getByText("Non-commercial license terms"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /owner\/sdxl-model/ }));
+    expect(
+      await screen.findByText(
+        "Fit: Unknown. Repository metadata is not a hardware measurement.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Access is gated. Sign in with an account approved for this model.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("model.safetensors")).toBeInTheDocument();
+    expect(
+      screen.getByText("Only SafeTensors and GGUF downloads are supported."),
+    ).toBeInTheDocument();
+    const fileSelectionButtons = screen.getAllByRole("checkbox", {
+      name: /Select .* for download/,
+    });
+    expect(fileSelectionButtons).toHaveLength(2);
+    expect(fileSelectionButtons[0]).toBeDisabled();
+    expect(fileSelectionButtons[1]).toBeDisabled();
+    expect(
+      screen.queryByLabelText("Hugging Face access token"),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Manage access in Settings" }),
+    );
+    fireEvent.change(
+      screen.getByLabelText(
+        "Hugging Face access token for approved gated downloads",
+      ),
+      { target: { value: "test-secret" } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save token securely" }),
+    );
+    expect(
+      await screen.findByText(
+        "Hugging Face access was saved to the device credential store.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByLabelText(
+        "Hugging Face access token for approved gated downloads",
+      ),
+    ).toHaveValue("");
+    expect(invokeMock).toHaveBeenCalledWith("store_catalog_credential", {
+      provider: "huggingface",
+      credential: "test-secret",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Models" }));
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: "Select model.safetensors for download",
+      }),
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "Select README.md for download" }),
+    ).toBeDisabled();
+    const downloadButton = screen.getByRole("button", {
+      name: "Download 1 file",
+    });
+    expect(downloadButton).toBeDisabled();
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: /I reviewed the license and want to download the selected files/,
+      }),
+    );
+    fireEvent.click(downloadButton);
+    expect(
+      await screen.findByText(
+        "Downloaded and inspected local-checkpoint.safetensors. Detected stable-diffusion-1.5.",
+      ),
+    ).toBeInTheDocument();
+    expect(invokeMock).toHaveBeenCalledWith("download_hugging_face_file", {
+      repoId: "owner/sdxl-model",
+      filePath: "model.safetensors",
+      revision: "b".repeat(40),
+      sha256: "d".repeat(64),
+      confirmed: true,
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Review Stable Diffusion 1.5 files",
+      }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Review files" }),
+    );
+    expect(
+      await screen.findByText("All required components are stored locally."),
+    ).toBeInTheDocument();
+    expect(invokeMock).toHaveBeenCalledWith("get_dependency_plan", {
+      recipeId: "stable-diffusion-1-5",
+      detection: null,
+    });
+  });
+
+  it("opens the selected platform page in the system browser", async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Search" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /owner\/sdxl-model/ }),
+    );
+    const link = await screen.findByRole("link", {
+      name: "View on Hugging Face",
+    });
+    expect(link).toHaveAttribute(
+      "href",
+      "https://huggingface.co/owner/sdxl-model",
+    );
+    fireEvent.click(link);
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("open_hugging_face_model_page", {
+        repoId: "owner/sdxl-model",
+      }),
+    );
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "open_hugging_face_model_page") {
+        throw new Error("Could not open the model page.");
+      }
+      return defaultInvoke(command, args);
+    });
+    fireEvent.click(link);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not open the model page.",
+    );
+  });
+
+  it("prioritizes unified search and keeps local import behind a disclosure", async () => {
+    render(<App />);
+    const search = await screen.findByRole("textbox", {
+      name: "Search models",
+    });
+    expect(search).toHaveAttribute("autocomplete", "off");
+    expect(search).toHaveAttribute("autocorrect", "off");
+    expect(search).toHaveAttribute("autocapitalize", "off");
+    expect(search).toHaveAttribute("spellcheck", "false");
+    expect(screen.getByText("Connected source: Hugging Face")).toBeVisible();
+    const importAction = screen.getByText("Import local models");
+    expect(importAction.closest("details")).not.toHaveAttribute("open");
+    fireEvent.click(importAction);
+    expect(importAction.closest("details")).toHaveAttribute("open");
+    expect(
+      await screen.findByText("Detected stable-diffusion-1.5"),
+    ).toBeVisible();
+  });
+
+  it("shows persisted downloads outside import controls and prevents selecting downloaded bytes", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const downloaded = {
+      ...localImports.imports[0],
+      displayName: "model.safetensors",
+      sha256: huggingFaceModel.files[0].sha256,
+      sourcePath: "/store/sha256/downloaded-model",
+      filePath: "/store/sha256/downloaded-model",
+      relativePath: "sha256/downloaded-model",
+    };
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_local_imports")
+        return { apiVersion: "1.0", imports: [downloaded] };
+      if (command === "get_hugging_face_model")
+        return {
+          apiVersion: "1.0",
+          model: { ...huggingFaceModel, gated: false },
+          credentialAvailable: false,
+        };
+      if (command === "reveal_local_model_file") return undefined;
+      return defaultInvoke(command, args);
+    });
+    const first = render(<App />);
+    const library = await screen.findByRole("region", {
+      name: "Downloaded & imported files",
+    });
+    expect(await within(library).findByText("model.safetensors")).toBeVisible();
+    expect(within(library).getByText(downloaded.filePath)).toBeVisible();
+    fireEvent.click(within(library).getByRole("button", { name: /Show in/ }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("reveal_local_model_file", {
+        sourcePath: downloaded.sourcePath,
+      }),
+    );
+    first.unmount();
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Search" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /owner\/sdxl-model/ }),
+    );
+    expect(
+      await screen.findByRole("checkbox", {
+        name: "Select model.safetensors for download",
+      }),
+    ).toBeDisabled();
+    expect(screen.getByText("Downloaded")).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: "View local files and locations" }),
+    ).toHaveAttribute("href", "#local-library-title");
+  });
+
+  it("marks completed downloads immediately and offers missing files for download again", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    let available = false;
+    const downloaded = {
+      ...localImports.imports[0],
+      displayName: "model.safetensors",
+      sha256: huggingFaceModel.files[0].sha256,
+      sourcePath: "/store/model",
+      filePath: "/store/model",
+      relativePath: "sha256/model",
+    };
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_local_imports")
+        return { apiVersion: "1.0", imports: [{ ...downloaded, available }] };
+      if (command === "get_hugging_face_model")
+        return {
+          apiVersion: "1.0",
+          model: { ...huggingFaceModel, gated: false },
+          credentialAvailable: false,
+        };
+      if (command === "download_hugging_face_file") {
+        available = true;
+        return {
+          apiVersion: "1.0",
+          imported: { ...downloaded, available },
+        };
+      }
+      if (command === "reveal_local_model_file")
+        throw new Error("Cannot open the system file manager.");
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    expect(
+      await screen.findByText("File missing or size changed"),
+    ).toBeVisible();
+    fireEvent.click(await screen.findByRole("button", { name: "Search" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /owner\/sdxl-model/ }),
+    );
+    const file = await screen.findByRole("checkbox", {
+      name: "Select model.safetensors for download",
+    });
+    expect(file).toBeEnabled();
+    fireEvent.click(file);
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: /I reviewed the license/ }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Download 1 file" }));
+    await waitFor(() => expect(file).toBeDisabled());
+    expect(await screen.findByText("Downloaded")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /Show in/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Cannot open the system file manager.",
+    );
+    available = false;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh files" }));
+    await waitFor(() => expect(file).toBeEnabled());
+    expect(screen.queryByText("Downloaded")).not.toBeInTheDocument();
+  });
+
+  it("shows retained partial downloads across remount and requires confirmation before discarding them", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    let downloads = [
+      {
+        id: "a".repeat(64),
+        displayName: "partial.safetensors",
+        filePath: "/store/.downloads/partial.part",
+        receivedBytes: 1024 ** 2,
+        totalBytes: 2 * 1024 ** 2,
+        state: "partial",
+        warning: null,
+      },
+    ];
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_partial_downloads")
+        return { apiVersion: "1.0", downloads: [...downloads] };
+      if (command === "remove_partial_download") {
+        downloads = [];
+        return undefined;
+      }
+      return defaultInvoke(command, args);
+    });
+    const first = render(<App />);
+    expect(await screen.findByText("partial.safetensors")).toBeVisible();
+    expect(screen.getByText("Partial / interrupted")).toBeVisible();
+    first.unmount();
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Delete partial download" }),
+    );
+    expect(
+      screen.getByRole("region", { name: "Confirm file removal" }),
+    ).toHaveTextContent("1.0 MiB");
+    expect(
+      invokeMock.mock.calls.some(
+        ([command]) => command === "remove_partial_download",
+      ),
+    ).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Keep file" }));
+    expect(
+      screen.queryByRole("region", { name: "Confirm file removal" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete partial download" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Confirm deletion" }));
+    await waitFor(() =>
+      expect(screen.queryByText("partial.safetensors")).not.toBeInTheDocument(),
+    );
+    expect(invokeMock).toHaveBeenCalledWith("remove_partial_download", {
+      id: "a".repeat(64),
+      confirmed: true,
+    });
+  });
+
+  it("confirms shared managed-file deletion and removes originals from the list without deleting their bytes", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    let imports = [...localImports.imports];
+    let managed = true;
+    const review = () => ({
+      sourcePath: imports[0].sourcePath,
+      filePath: imports[0].filePath,
+      sha256: imports[0].sha256,
+      sizeBytes: imports[0].sizeBytes,
+      managed,
+      affectedModels: ["Shared model"],
+      affectedRecipes: managed ? ["test-recipe@1"] : [],
+    });
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_local_imports")
+        return { apiVersion: "1.0", imports: [...imports] };
+      if (command === "review_local_file_removal")
+        return { apiVersion: "1.0", review: review() };
+      if (command === "remove_local_file") {
+        imports = imports.slice(1);
+        return undefined;
+      }
+      return defaultInvoke(command, args);
+    });
+    imports[0] = { ...imports[0], relativePath: "sha256/stored" };
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Delete downloaded file" }),
+    );
+    expect(await screen.findByText("test-recipe@1")).toBeVisible();
+    expect(
+      screen.getByText("Affected library entries: Shared model"),
+    ).toBeVisible();
+    const approved = review();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm deletion" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText("local-checkpoint.safetensors"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(invokeMock).toHaveBeenCalledWith("remove_local_file", {
+      approved,
+      confirmed: true,
+    });
+    managed = false;
+    fireEvent.click(screen.getByRole("button", { name: "Remove from list" }));
+    expect(
+      await screen.findByText(/The original file will not be deleted/),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm removal" }));
+    await waitFor(() =>
+      expect(screen.queryByText("unknown.safetensors")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("shows active downloads and surfaces cancellation or deletion failures without hiding files", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_partial_downloads")
+        return {
+          apiVersion: "1.0",
+          downloads: [
+            {
+              id: "b".repeat(64),
+              displayName: "active.gguf",
+              filePath: "/store/active.part",
+              receivedBytes: 1024,
+              totalBytes: null,
+              state: "downloading",
+              warning: null,
+            },
+          ],
+        };
+      if (command === "remove_partial_download")
+        throw new Error("Cannot stop this transfer.");
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    expect(await screen.findByText("active.gguf")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel and delete" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm deletion" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Cannot stop this transfer.",
+    );
+    expect(screen.getByText("active.gguf")).toBeVisible();
+  });
+
+  it("downloads selected files sequentially and retries only failed and unattempted files", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const files = ["model.safetensors", "second.gguf", "third.safetensors"].map(
+      (path, index) => ({
+        path,
+        sizeBytes: 1024 ** 2,
+        sha256: String(index + 1).repeat(64),
+      }),
+    );
+    const calls: string[] = [];
+    const completedImports: LocalImport[] = [];
+    let failSecond = true;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_local_imports")
+        return { apiVersion: "1.0", imports: [...completedImports] };
+      if (command === "get_hugging_face_model") {
+        return {
+          apiVersion: "1.0",
+          model: { ...huggingFaceModel, gated: false, files },
+          credentialAvailable: false,
+        };
+      }
+      if (command === "download_hugging_face_file") {
+        if (!args || !("filePath" in args) || typeof args.filePath !== "string")
+          throw new Error("Missing file path");
+        calls.push(args.filePath);
+        if (args.filePath === "second.gguf" && failSecond) {
+          failSecond = false;
+          throw new Error("Download interrupted.");
+        }
+        const imported: LocalImport = {
+          ...localImports.imports[0],
+          status: "detected",
+          displayName: args.filePath,
+          sourcePath: "/models/" + args.filePath,
+          filePath: "/models/" + args.filePath,
+          sha256: files.find((file) => file.path === args.filePath)!.sha256,
+          relativePath: "sha256/" + args.filePath,
+        };
+        completedImports.push(imported);
+        return { apiVersion: "1.0", imported };
+      }
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Search" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /owner\/sdxl-model/ }),
+    );
+    for (const file of files) {
+      fireEvent.click(
+        await screen.findByRole("checkbox", {
+          name: `Select ${file.path} for download`,
+        }),
+      );
+    }
+    expect(screen.getByText("3 files selected · 3.0 MiB")).toBeVisible();
+    const download = screen.getByRole("button", { name: "Download 3 files" });
+    expect(download).toBeDisabled();
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: /I reviewed the license/ }),
+    );
+    fireEvent.click(download);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "second.gguf: Download interrupted.",
+    );
+    expect(calls).toEqual(["model.safetensors", "second.gguf"]);
+    expect(
+      screen.getByRole("checkbox", {
+        name: "Select model.safetensors for download",
+      }),
+    ).not.toBeChecked();
+    expect(
+      screen.getByRole("checkbox", {
+        name: "Select model.safetensors for download",
+      }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("checkbox", { name: "Select second.gguf for download" }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", {
+        name: "Select third.safetensors for download",
+      }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("button", { name: "Download 2 files" }),
+    ).toBeDisabled();
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: /I reviewed the license/ }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Download 2 files" }));
+    await screen.findByText(
+      "Downloaded and inspected third.safetensors. Detected stable-diffusion-1.5.",
+    );
+    expect(calls).toEqual([
+      "model.safetensors",
+      "second.gguf",
+      "second.gguf",
+      "third.safetensors",
+    ]);
+    expect(
+      screen.queryByRole("button", { name: /Download \d files?/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("manages saved catalog access in Settings without displaying stored secrets", async () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(await screen.findByText("No token saved")).toBeVisible();
+    fireEvent.change(
+      screen.getByLabelText(
+        "Hugging Face access token for approved gated downloads",
+      ),
+      { target: { value: "test-secret" } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save token securely" }),
+    );
+    expect(await screen.findByText("Token saved on this device")).toBeVisible();
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "remove_catalog_credential") {
+        throw new Error("Credential store unavailable.");
+      }
+      return defaultInvoke(command, args);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Remove token" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Credential store unavailable.",
+    );
+    expect(screen.getByText("Token saved on this device")).toBeVisible();
+    invokeMock.mockImplementation(defaultInvoke);
+    fireEvent.click(screen.getByRole("button", { name: "Remove token" }));
+    expect(
+      await screen.findByText(
+        "Hugging Face access was removed from this device.",
+      ),
+    ).toBeVisible();
+    expect(invokeMock).toHaveBeenCalledWith("remove_catalog_credential", {
+      provider: "huggingface",
+    });
+    expect(screen.getByText("No token saved")).toBeVisible();
+  });
+
+  it("keeps selected model details beside the results with an explicit return action", async () => {
+    render(<App />);
+    fireEvent.change(
+      await screen.findByRole("textbox", { name: "Search models" }),
+      {
+        target: { value: "sdxl" },
+      },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    const result = await screen.findByRole("button", {
+      name: /owner\/sdxl-model/,
+    });
+    fireEvent.click(result);
+    const details = screen.getByRole("region", { name: "Model details" });
+    await within(details).findByText("model.safetensors");
+    expect(within(details).getAllByRole("listitem")[0]).toHaveTextContent(
+      "model.safetensors",
+    );
+    const results = screen.getByRole("region", { name: "Search results" });
+    expect(results.parentElement).toBe(details.parentElement);
+    expect(result).toHaveAttribute("aria-pressed", "true");
+    expect(
+      within(results).queryByText("model.safetensors"),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back to results" }));
+    expect(
+      within(details).queryByText("model.safetensors"),
+    ).not.toBeInTheDocument();
+    expect(result).toHaveAttribute("aria-pressed", "false");
+    expect(result).toHaveFocus();
+  });
+
+  it("does not reopen details when a request finishes after returning to results", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    let resolveDetails: (response: unknown) => void = () => {
+      throw new Error("Detail request was not initialized");
+    };
+    const response = new Promise((resolve) => {
+      resolveDetails = resolve;
+    });
+    invokeMock.mockImplementation(async (command, args) =>
+      command === "get_hugging_face_model"
+        ? response
+        : defaultInvoke(command, args),
+    );
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Search" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /owner\/sdxl-model/ }),
+    );
+    expect(screen.getByText("Loading model details…")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Back to results" }));
+    await act(async () => {
+      resolveDetails({
+        apiVersion: "1.0",
+        model: huggingFaceModel,
+        credentialAvailable: false,
+      });
+    });
+    expect(
+      screen.getByRole("heading", { name: "Choose a model" }),
+    ).toBeVisible();
+    expect(screen.queryByText("model.safetensors")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /owner\/sdxl-model/ }),
+    ).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("shows library loading errors outside the closed import disclosure", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_local_imports") {
+        throw new Error("Local import registry unavailable.");
+      }
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    const error = await screen.findByRole("alert");
+    expect(error).toHaveTextContent("Local import registry unavailable.");
+    expect(error).toBeVisible();
+    expect(
+      screen.getByText("Import local models").closest("details"),
+    ).not.toHaveAttribute("open");
   });
 
   it("explains download review without exposing roadmap tickets", async () => {
@@ -356,6 +1113,11 @@ describe("application shell", () => {
     finishCatalog({ apiVersion: "1.0", recipes: [] });
     expect(
       await screen.findByText("No bundled models are available."),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "There are no bundled recipes to review. You can still import a local model or search connected catalogs above.",
+      ),
     ).toBeVisible();
     cleanup();
 
@@ -706,6 +1468,10 @@ describe("application shell", () => {
           return hardwareFit;
         case "list_catalog_recipes":
           return catalog;
+        case "list_local_imports":
+          return localImports;
+        case "list_partial_downloads":
+          return { apiVersion: "1.0", downloads: [] };
         case "get_dependency_plan":
           expect(args).toEqual({
             recipeId: "stable-diffusion-1-5",
@@ -854,6 +1620,8 @@ describe("application shell", () => {
   it("shows explicit download failures such as gated sources", async () => {
     invokeMock.mockImplementation(async (command) => {
       switch (command) {
+        case "list_partial_downloads":
+          return { apiVersion: "1.0", downloads: [] };
         case "get_core_status":
           return coreStatus;
         case "get_capabilities":
@@ -862,6 +1630,8 @@ describe("application shell", () => {
           return hardwareFit;
         case "list_catalog_recipes":
           return catalog;
+        case "list_local_imports":
+          return localImports;
         case "get_dependency_plan":
           return { apiVersion: "1.0", plan: checkpointPlan("downloadable") };
         case "confirm_dependency_download":

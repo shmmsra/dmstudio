@@ -4,6 +4,9 @@ import {
   getCapabilities,
   getCoreStatus,
   getHardwareFit,
+  getHuggingFaceCredentialStatus,
+  storeHuggingFaceCredential,
+  removeHuggingFaceCredential,
   type CoreCapabilities,
   type CoreStatus,
   type HardwareReport,
@@ -158,6 +161,155 @@ function DeviceProfile({ hardware }: { hardware: HardwareReport }) {
   );
 }
 
+function CatalogAccess({
+  onCredentialChange,
+}: {
+  onCredentialChange: (available: boolean) => void;
+}) {
+  const [available, setAvailable] = useState<boolean | null>(null);
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const statusRequest = useRef(0);
+
+  useEffect(() => {
+    let active = true;
+    const request = ++statusRequest.current;
+    void getHuggingFaceCredentialStatus()
+      .then((status) => {
+        if (active && request === statusRequest.current) {
+          setAvailable(status.available);
+          onCredentialChange(status.available);
+        }
+      })
+      .catch((failure: unknown) => {
+        if (active && request === statusRequest.current)
+          setError(
+            failure instanceof Error
+              ? failure.message
+              : "Could not read catalog access status.",
+          );
+      });
+    return () => {
+      active = false;
+    };
+  }, [onCredentialChange, attempt]);
+
+  const updateAccess = async (remove: boolean) => {
+    statusRequest.current += 1;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      if (remove) {
+        await removeHuggingFaceCredential();
+      } else {
+        await storeHuggingFaceCredential(token.trim());
+      }
+      setToken("");
+      setAvailable(!remove);
+      onCredentialChange(!remove);
+      setNotice(
+        remove
+          ? "Hugging Face access was removed from this device."
+          : "Hugging Face access was saved to the device credential store.",
+      );
+    } catch (failure: unknown) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "Could not update catalog access.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="settings-card" aria-labelledby="catalog-access-title">
+      <h2 id="catalog-access-title">Connected catalogs</h2>
+      <h3>Hugging Face</h3>
+      <p>
+        Public search does not need a token. For gated downloads, use a token
+        from an account approved for the model. Tokens stay in this device's
+        credential store and are never displayed.
+      </p>
+      <p>
+        {available === null
+          ? error
+            ? "Saved access status unavailable"
+            : "Checking saved access…"
+          : available
+            ? "Token saved on this device"
+            : "No token saved"}
+      </p>
+      <form
+        className="catalog-credential"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!busy && token.trim()) void updateAccess(false);
+        }}
+      >
+        <label htmlFor="hugging-face-token">
+          Hugging Face access token for approved gated downloads
+        </label>
+        <input
+          id="hugging-face-token"
+          type="password"
+          autoComplete="new-password"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          value={token}
+          disabled={busy}
+          onChange={(event) => setToken(event.target.value)}
+        />
+        <button
+          className="button-secondary"
+          type="submit"
+          disabled={busy || !token.trim()}
+        >
+          Save token securely
+        </button>
+      </form>
+      {available && (
+        <button
+          className="button-secondary"
+          type="button"
+          disabled={busy}
+          onClick={() => void updateAccess(true)}
+        >
+          Remove token
+        </button>
+      )}
+      {busy && <p role="status">Updating catalog access…</p>}
+      {notice && <p role="status">{notice}</p>}
+      {error && (
+        <div>
+          <p role="alert" className="dependency-error">
+            {error}
+          </p>
+          {available === null && (
+            <button
+              type="button"
+              className="button-secondary"
+              disabled={busy}
+              onClick={() => {
+                setError(null);
+                setAttempt((value) => value + 1);
+              }}
+            >
+              Retry access status
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export default function App() {
   const mainRef = useRef<HTMLElement>(null);
   const [activeSection, setActiveSection] = useState<SectionId>("models");
@@ -171,6 +323,9 @@ export default function App() {
     null,
   );
   const [isLoading, setIsLoading] = useState(true);
+  const [catalogCredentialAvailable, setCatalogCredentialAvailable] = useState<
+    boolean | null
+  >(null);
 
   const requestCore = useCallback(
     () => Promise.all([getCoreStatus(), getCapabilities(), getHardwareFit()]),
@@ -322,7 +477,14 @@ export default function App() {
             </p>
           )}
           {coreStatus && !requestError && (
-            <ModelSetup hardwareFit={hardwareFit} />
+            <ModelSetup
+              hardwareFit={hardwareFit}
+              catalogCredentialAvailable={catalogCredentialAvailable}
+              onOpenSettings={() => {
+                setActiveSection("settings");
+                mainRef.current?.focus();
+              }}
+            />
           )}
           {coreStatus && !requestError && (
             <GenerationSetup worker={coreStatus.worker} />
@@ -377,6 +539,11 @@ export default function App() {
                 version.
               </p>
             </div>
+            {coreStatus && !requestError && (
+              <CatalogAccess
+                onCredentialChange={setCatalogCredentialAvailable}
+              />
+            )}
             {hardwareFit && !requestError && (
               <DeviceProfile hardware={hardwareFit.hardware} />
             )}

@@ -128,6 +128,129 @@ export interface CatalogRecipesResponse {
   recipes: CatalogRecipe[];
 }
 
+export interface HuggingFaceFile {
+  path: string;
+  sizeBytes: number | null;
+  sha256: string | null;
+}
+
+export interface HuggingFaceModel {
+  id: string;
+  revision: string | null;
+  downloads: number | null;
+  likes: number | null;
+  pipelineTag: string | null;
+  gated: boolean;
+  license: string | null;
+  files: HuggingFaceFile[];
+}
+
+export interface HuggingFaceModelsResponse {
+  apiVersion: string;
+  models: HuggingFaceModel[];
+}
+
+export interface HuggingFaceModelResponse {
+  apiVersion: string;
+  model: HuggingFaceModel;
+  credentialAvailable: boolean;
+}
+
+export interface HuggingFaceDownloadResponse {
+  apiVersion: string;
+  imported: LocalImport;
+}
+
+export interface LocalImport {
+  displayName: string;
+  architecture: string | null;
+  status: "detected" | "ambiguous" | "unsupported";
+  sourcePath: string;
+  sha256: string | null;
+  format: string | null;
+  sizeBytes: number;
+  detectionJson: string;
+  relativePath: string | null;
+  role: string | null;
+  confident: boolean;
+  filePath: string;
+  available: boolean;
+}
+
+export interface LocalImportsResponse {
+  apiVersion: string;
+  imports: LocalImport[];
+}
+
+export interface PartialDownload {
+  id: string;
+  displayName: string;
+  filePath: string;
+  receivedBytes: number;
+  totalBytes: number | null;
+  state: "partial" | "downloading" | "verifying" | "saving" | "cancelling";
+  warning: string | null;
+}
+
+export interface FileRemovalReview {
+  sourcePath: string;
+  filePath: string;
+  sha256: string | null;
+  sizeBytes: number;
+  managed: boolean;
+  affectedModels: string[];
+  affectedRecipes: string[];
+}
+
+function isPartialDownloadsResponse(
+  value: unknown,
+): value is { apiVersion: string; downloads: PartialDownload[] } {
+  return (
+    supportsContractVersion(value) &&
+    Array.isArray(value.downloads) &&
+    value.downloads.every(
+      (item: unknown) =>
+        isRecord(item) &&
+        typeof item.id === "string" &&
+        /^[a-f0-9]{64}$/.test(item.id) &&
+        typeof item.displayName === "string" &&
+        typeof item.filePath === "string" &&
+        typeof item.receivedBytes === "number" &&
+        isOptionalByteCount(item.receivedBytes) &&
+        isOptionalByteCount(item.totalBytes) &&
+        [
+          "partial",
+          "downloading",
+          "verifying",
+          "saving",
+          "cancelling",
+        ].includes(String(item.state)) &&
+        (item.warning === null || typeof item.warning === "string"),
+    )
+  );
+}
+
+function isFileRemovalResponse(
+  value: unknown,
+): value is { apiVersion: string; review: FileRemovalReview } {
+  if (!supportsContractVersion(value) || !isRecord(value.review)) return false;
+  const review = value.review;
+  return (
+    typeof review.sourcePath === "string" &&
+    typeof review.filePath === "string" &&
+    (review.sha256 === null ||
+      (typeof review.sha256 === "string" &&
+        /^[a-f0-9]{64}$/.test(review.sha256))) &&
+    typeof review.sizeBytes === "number" &&
+    isOptionalByteCount(review.sizeBytes) &&
+    typeof review.managed === "boolean" &&
+    Array.isArray(review.affectedModels) &&
+    review.affectedModels.every((name: unknown) => typeof name === "string") &&
+    Array.isArray(review.affectedRecipes) &&
+    review.affectedRecipes.every((name: unknown) => typeof name === "string")
+  );
+}
+
 export interface DependencyDownloadProgress {
   requirementId: string;
   phase: "downloading" | "verifying" | "saving";
@@ -368,6 +491,97 @@ function isCatalogRecipesResponse(
   );
 }
 
+function isHuggingFaceModel(value: unknown): value is HuggingFaceModel {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    (value.revision === null ||
+      (typeof value.revision === "string" &&
+        /^[a-f0-9]{40}$/i.test(value.revision))) &&
+    (value.downloads === null ||
+      (typeof value.downloads === "number" &&
+        Number.isSafeInteger(value.downloads) &&
+        value.downloads >= 0)) &&
+    (value.likes === null ||
+      (typeof value.likes === "number" &&
+        Number.isSafeInteger(value.likes) &&
+        value.likes >= 0)) &&
+    (value.pipelineTag === null || typeof value.pipelineTag === "string") &&
+    typeof value.gated === "boolean" &&
+    (value.license === null || typeof value.license === "string") &&
+    Array.isArray(value.files) &&
+    value.files.every(
+      (file) =>
+        isRecord(file) &&
+        typeof file.path === "string" &&
+        isOptionalByteCount(file.sizeBytes) &&
+        (file.sha256 === null ||
+          (typeof file.sha256 === "string" &&
+            /^[a-f0-9]{64}$/.test(file.sha256))),
+    )
+  );
+}
+
+function isLocalImport(value: unknown): value is LocalImport {
+  return (
+    isRecord(value) &&
+    typeof value.displayName === "string" &&
+    (value.architecture === null || typeof value.architecture === "string") &&
+    ["detected", "ambiguous", "unsupported"].includes(String(value.status)) &&
+    typeof value.sourcePath === "string" &&
+    (value.sha256 === null ||
+      (typeof value.sha256 === "string" &&
+        /^[a-f0-9]{64}$/.test(value.sha256))) &&
+    (value.format === null || typeof value.format === "string") &&
+    isOptionalByteCount(value.sizeBytes) &&
+    typeof value.detectionJson === "string" &&
+    (value.relativePath === null || typeof value.relativePath === "string") &&
+    (value.role === null || typeof value.role === "string") &&
+    typeof value.confident === "boolean" &&
+    typeof value.filePath === "string" &&
+    typeof value.available === "boolean"
+  );
+}
+
+function isHuggingFaceDownloadResponse(
+  value: unknown,
+): value is HuggingFaceDownloadResponse {
+  return (
+    supportsContractVersion(value) &&
+    isRecord(value.imported) &&
+    isLocalImport(value.imported)
+  );
+}
+
+function isHuggingFaceModelsResponse(
+  value: unknown,
+): value is HuggingFaceModelsResponse {
+  return (
+    supportsContractVersion(value) &&
+    Array.isArray(value.models) &&
+    value.models.every(isHuggingFaceModel)
+  );
+}
+
+function isHuggingFaceModelResponse(
+  value: unknown,
+): value is HuggingFaceModelResponse {
+  return (
+    supportsContractVersion(value) &&
+    typeof value.credentialAvailable === "boolean" &&
+    isRecord(value.model) &&
+    isHuggingFaceModel(value.model)
+  );
+}
+
+function isLocalImportsResponse(value: unknown): value is LocalImportsResponse {
+  return (
+    supportsContractVersion(value) &&
+    Array.isArray(value.imports) &&
+    value.imports.every(isLocalImport)
+  );
+}
+
 function isDependencyDownloadProgress(
   value: unknown,
 ): value is DependencyDownloadProgress {
@@ -522,6 +736,177 @@ export function listCatalogRecipes(): Promise<CatalogRecipesResponse> {
     {},
     isCatalogRecipesResponse,
   );
+}
+
+export function searchHuggingFaceModels(
+  query: string,
+): Promise<HuggingFaceModelsResponse> {
+  return requestDependency(
+    "search_hugging_face_models",
+    { query },
+    isHuggingFaceModelsResponse,
+  );
+}
+
+export function getHuggingFaceModel(
+  repoId: string,
+): Promise<HuggingFaceModelResponse> {
+  return requestDependency(
+    "get_hugging_face_model",
+    { repoId },
+    isHuggingFaceModelResponse,
+  );
+}
+
+export function downloadHuggingFaceFile(
+  model: HuggingFaceModel,
+  file: HuggingFaceFile,
+): Promise<HuggingFaceDownloadResponse> {
+  if (!model.revision || !file.sha256) {
+    return Promise.reject(
+      new DependencyRequestError(
+        "This model file has no pinned revision and checksum, so it cannot be downloaded safely.",
+      ),
+    );
+  }
+  return requestDependency(
+    "download_hugging_face_file",
+    {
+      repoId: model.id,
+      filePath: file.path,
+      revision: model.revision,
+      sha256: file.sha256,
+      confirmed: true,
+    },
+    isHuggingFaceDownloadResponse,
+  );
+}
+
+export function listLocalImports(): Promise<LocalImportsResponse> {
+  return requestDependency("list_local_imports", {}, isLocalImportsResponse);
+}
+
+export function listPartialDownloads() {
+  return requestDependency(
+    "list_partial_downloads",
+    {},
+    isPartialDownloadsResponse,
+  );
+}
+
+export async function reviewLocalFileRemoval(
+  sourcePath: string,
+): Promise<FileRemovalReview> {
+  return (
+    await requestDependency(
+      "review_local_file_removal",
+      { sourcePath },
+      isFileRemovalResponse,
+    )
+  ).review;
+}
+
+async function mutateLocalFiles(
+  command: string,
+  args: Record<string, unknown>,
+): Promise<void> {
+  await requestDependency(
+    command,
+    args,
+    (value): value is null | undefined => value === null || value === undefined,
+  );
+}
+
+export function removePartialDownload(id: string): Promise<void> {
+  return mutateLocalFiles("remove_partial_download", { id, confirmed: true });
+}
+
+export function removeLocalFile(approved: FileRemovalReview): Promise<void> {
+  return mutateLocalFiles("remove_local_file", { approved, confirmed: true });
+}
+
+export async function revealLocalModelFile(sourcePath: string): Promise<void> {
+  try {
+    await invoke("reveal_local_model_file", { sourcePath });
+  } catch (error: unknown) {
+    throw new DependencyRequestError(
+      typeof error === "string"
+        ? error
+        : error instanceof Error
+          ? error.message
+          : "Cannot reveal the local model file.",
+    );
+  }
+}
+
+export function importLocalModels(
+  paths: string[],
+  copyIntoStore: boolean,
+): Promise<LocalImportsResponse> {
+  return requestDependency(
+    "import_local_models",
+    { paths, copyIntoStore },
+    isLocalImportsResponse,
+  );
+}
+
+export async function storeHuggingFaceCredential(token: string): Promise<void> {
+  try {
+    await invoke("store_catalog_credential", {
+      provider: "huggingface",
+      credential: token,
+    });
+  } catch (error: unknown) {
+    const message =
+      typeof error === "string"
+        ? error
+        : error instanceof Error
+          ? error.message
+          : "Could not store the Hugging Face credential.";
+    throw new DependencyRequestError(message);
+  }
+}
+
+export function getHuggingFaceCredentialStatus(): Promise<{
+  apiVersion: string;
+  available: boolean;
+}> {
+  return requestDependency(
+    "get_catalog_credential_status",
+    { provider: "huggingface" },
+    (value): value is { apiVersion: string; available: boolean } =>
+      isRecord(value) &&
+      value.apiVersion === "1.0" &&
+      typeof value.available === "boolean",
+  );
+}
+
+export async function openHuggingFaceModelPage(repoId: string): Promise<void> {
+  try {
+    await invoke("open_hugging_face_model_page", { repoId });
+  } catch (error: unknown) {
+    throw new DependencyRequestError(
+      typeof error === "string"
+        ? error
+        : error instanceof Error
+          ? error.message
+          : "Could not open the model page.",
+    );
+  }
+}
+
+export async function removeHuggingFaceCredential(): Promise<void> {
+  try {
+    await invoke("remove_catalog_credential", { provider: "huggingface" });
+  } catch (error: unknown) {
+    const message =
+      typeof error === "string"
+        ? error
+        : error instanceof Error
+          ? error.message
+          : "Could not remove the Hugging Face credential.";
+    throw new DependencyRequestError(message);
+  }
 }
 
 export function getDependencyPlan(

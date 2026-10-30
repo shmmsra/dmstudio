@@ -37,6 +37,13 @@ existing `sha2` crate for content identity and integrity verification. These
 are ordinary Cargo dependencies; no additional tools, credentials, or model
 downloads are required for the local-server tests.
 
+DMS-013 uses the stable `tauri-plugin-opener` v2 Cargo dependency (resolved in
+`Cargo.lock`) to open a selected model's Hugging Face page in the system browser.
+The frontend calls a repository-ID-validating Rust command; no generic
+URL-opening frontend permission, JavaScript package, or additional system tool
+is required. Catalog tokens are managed in **Settings → Connected catalogs**
+and stored through the existing OS credential-store adapter.
+
 Keep local test artifacts in the repository's git-ignored `tmp/` directory. DMS-021
 uses `tmp/dms021-sdcpp` for upstream source, `tmp/dms021-build-mac` for the native
 Mac build, `tmp/dms021-cargo-target` for Rust output, and

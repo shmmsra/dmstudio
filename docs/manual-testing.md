@@ -350,6 +350,252 @@ not claim attachment to the native macOS webview. Logs are retained under
 **Recorded result (2026-10-29, owner native macOS)**: The owner confirmed the
 download verifies to the stored state and is remembered across app launches.
 
+## DMS-013 local import and Hugging Face discovery
+
+**Test command(s)**:
+
+```bash
+make check
+npm run tauri dev
+```
+
+**Setup**: Use the native macOS baseline. For local import, prepare a valid
+SafeTensors or GGUF file that the resolver can identify, an unsupported model
+file, and an ambiguous model file if available. For catalog download, use a
+Hugging Face repository/file whose license permits your intended use; prefer a
+small test file with published LFS SHA-256 metadata. A gated test requires a
+Hugging Face account already approved for that repository. Check available disk
+space before downloading. Do not paste credentials into logs, screenshots, or
+commands.
+Already downloaded files can be used for register-in-place import checks:
+use the file-list reveal action to locate one, copy it into a test folder with
+its original `.safetensors`/`.gguf` filename, then drag that copy into the app.
+Do not rename the hash-addressed file in managed storage.
+Managed-copy verification requires a resolver-detected supported file; a tiny
+unsupported test file is not evidence that the detected-model copy path works.
+
+**What to observe**:
+
+1. Open **Models**. Search is primary; **Import local models** is collapsed.
+   Expand it and confirm the explanation identifies files already on your
+   computer and distinguishes inspection from optional managed copies.
+   Nothing imports or downloads on startup. Drop the valid,
+   unsupported, and ambiguous local files/folders with **Keep the original
+   file in place** selected. Each result shows its detection status; the
+   original path and file bytes remain unchanged. Results appear in the visible
+   **Downloaded & imported files** list outside the import disclosure, including
+   their actual paths. Repeat with **Also copy
+   detected files into managed storage** and verify a detected file appears in
+   the managed store while its original remains unchanged. Refresh the list and
+   restart the app to confirm registrations persist. Dropping files while the
+   import disclosure is closed must open it and show the inspection result.
+2. Use **Search models**. Confirm that there is one search field, not separate
+   provider sections, and that Hugging Face is honestly labeled as the only
+   connected source. Type a model name and check that spelling correction,
+   automatic capitalization, and inline text suggestions do not interfere.
+   Select a result and confirm it is highlighted and its files appear in the
+   adjacent right pane, not below the results. Each pane scrolls independently;
+   model weight files precede ancillary files. Confirm the repository and file
+   names, declared license (or “Not declared”), gated status, and
+   **Fit: Unknown** are visible. A non-commercial license is flagged. Search
+   and inspection alone must not download a file or claim that repository
+   metadata proves resolver support or    hardware fit. In a narrow window, selection opens a dedicated detail view;
+   **Back to results** restores the list, query, and focus to the selected
+   result. Returning while details load must not reopen them later.
+   **View on Hugging Face** opens that repository page in the system browser,
+   not in the app WebView. A browser-launch error must appear in model details.
+3. For a gated repository, use **Manage access in Settings**. Under **Connected
+   catalogs → Hugging Face**, check saved/not-saved status and save only a token
+   authorized for that repository. No stored token is ever shown; the input clears
+   after saving. Return to Models: the query and model selection remain intact,
+   and gated file selection immediately becomes available. Removing the token in
+   Settings must disable gated selection again. Storage errors show an alert and
+   must not falsely change the saved status.
+4. Click compact file rows to select/deselect multiple weights; the entire row
+   is clickable and selected rows are highlighted. Tab/Space can toggle their
+   checkboxes. Non-weight files and files missing a revision/checksum remain
+   disabled with a reason. Check that selected count and combined size are shown
+   (unknown if any selected size is absent). Review the license and confirm the
+   checkbox before **Download N files** becomes available; changing selections
+   clears that acknowledgement.
+   Download the chosen files. Observe sequential transfer progress, checksum verification,
+   and saving/registration. Confirm the result appears immediately in
+   **Downloaded & imported files** with its filename, detection status, and
+   actual storage path. Its search file row must now say **Downloaded** and
+   cannot be selected again (an already registered original may say
+   **Available locally**). Search and result/back navigation must be disabled during
+   the transfer so its confirmation and progress cannot be displaced.
+   For a detected supported component, use the matching file-list
+   **Review … files** action and confirm it follows the existing dependency
+   planner. Restart and confirm the import remains registered.
+   The store's hash-only filename must not force a supported model to show
+   **Unsupported**: detection uses the original file's format name. Existing
+   downloads misclassified for this reason are corrected on list load/refresh.
+   Use **View local files and locations** in details to jump to the file list.
+5. Try an unavailable model/file or an unauthorized gated credential. The
+   operation must show a recoverable, explicit error, keep credentials out of
+   error text, and never register an unverified file. Files without a pinned
+   revision or SHA-256 must not be downloadable.
+   When a file in a batch fails, completed files remain registered and are
+   deselected; only failed/unattempted files stay selected. The error identifies
+   the failed filename. Reconfirming retries only the remaining files, rather
+   than re-downloading completed files. There is no background/concurrent queue.
+6. In **Downloaded & imported files**, click **Show in Finder** (or **Show in
+   file manager** on another OS). The system file manager must reveal that exact
+   file; a managed copy must reveal the stored copy, not its original.
+   Relaunch the app, search for the same file, and confirm the list, path,
+   downloaded marker, and disabled selection persist. A completed file must not
+   require another weight transfer. Availability checks read existence/type/size;
+   the backend rehashes cached bytes if a repeat download request reaches it.
+   For missing-file recovery, move a disposable test download out of its stored
+   location, return to the app (or use **Refresh files**), and check
+   **File missing or size changed**, disabled reveal, and enabled search-file
+   selection. Confirming a download should restore it. Do not remove valuable
+   files to exercise this check. A file-manager launch failure must show an alert.
+7. Start a disposable download and inspect the file list while it runs: an active
+   row must show bytes/path and **Cancel and delete**. Confirm that action.
+   The row stays visible as **Cancelling** until the writer stops and partial
+   cleanup is observed; cancellation acceptance alone must not show success.
+   A currently blocked network request/read can delay cleanup. Once saving has
+   begun, cancellation is disabled or explicitly refused; wait for completion
+   and use completed-file deletion instead.
+8. Use an existing retained partial, or quit during a disposable transfer and
+   relaunch. The row must reappear as **Partial / interrupted** with its retained
+   byte count/path. Choose **Delete partial download**, then **Keep file**:
+   neither bytes nor registration should change. Confirm deletion on a second
+   attempt and verify that the displayed `.part` file and its metadata sidecar
+   are gone. Persistent `.lock` files are intentional, not retained model data.
+   Missing/invalid sidecars show an explicit warning; orphan partial bytes
+   must still be visible and deletable.
+9. For a disposable completed managed download, use **Delete downloaded file**.
+   Review its exact path, size, affected library entries, and any affected recipe
+   setups before confirming. Shared content is removed for all listed setups,
+   not only the selected entry. Verify bytes are gone, entries disappear,
+   search selection becomes available again, and affected setup availability
+   refreshes instead of retaining a cached ready state. Restart and confirm
+   deletion persists. If the file or affected setups change after review, or
+   files are in use, deletion must fail explicitly and require retry/review.
+10. Register a disposable original in place, then use **Remove from list**.
+    Confirmation must state the original is kept; verify the registration
+    disappears but the original file and its contents remain unchanged.
+    Do not delete valuable existing models to perform any of these checks.
+
+**Coverage boundary**: Local scanning selects `.safetensors`, `.gguf`, `.ckpt`,
+`.pt`, and `.bin` files; the resolver inspects SafeTensors and GGUF headers and
+records the legacy checkpoint extensions as unsupported without deserializing
+them. Hugging Face downloads are limited to SafeTensors and GGUF files with a
+40-hex repository revision and a published 64-hex LFS SHA-256. File detection
+uses the same resolver as local imports. This is not a claim that every
+repository, file variant, architecture, or license is supported; fit remains
+Unknown unless existing measured evidence applies.
+Search currently calls only Hugging Face; a provider-neutral layout is not a
+claim of working CivitAI or other catalog integrations. The HTML input opt-outs
+are automated assertions; native macOS inline prediction behavior needs manual
+verification in WKWebView.
+
+**Pass criteria**: All automated checks pass; local originals are preserved;
+optional managed copies and registry entries persist; downloads require
+license acknowledgement and explicit confirmation, use the pinned revision
+and checksum, and report errors without leaking credentials. Resolver and fit
+claims remain limited to the inspected file and existing detection evidence.
+Completed files stay discoverable and unselectable for duplicate download
+across relaunch; missing files have an explicit recovery path.
+Active/retained partials are visible; cancellation waits for real cleanup.
+Confirmed managed deletion removes actual bytes and invalidates affected setups,
+while unregistering original imports preserves their source files.
+
+**Fail indicators**: A local import moves or modifies its source, an
+unsupported/ambiguous file is represented as detected, a download starts
+without consent or a verifiable checksum, gated credentials are sent to a
+non-Hugging-Face host, a failed download is registered as available, or
+repository metadata is presented as proof of model support or fit.
+Also fail if a completed file disappears from the list, has no usable location,
+can still be selected for download while present, or a missing file remains
+permanently marked downloaded.
+Also fail if a partial is hidden after restart, cancellation falsely reports
+cleanup before the writer stops, deletion silently hides a failed operation,
+shared setups remain marked available after removal, or an original is deleted.
+
+**Recorded result**: The full `make check` gate passed on 2026-10-29. Agent
+end-to-end checks on the same date:
+
+- Live backend (`cargo test -p dmstudio --lib live_hugging_face -- --ignored`):
+  real Hub search, model detail, pinned-revision download of
+  `peft-internal-testing/tiny-random-gpt2/model.safetensors` (454 KB) with
+  SHA-256 verification, resolver detection (correctly `unsupported`), registry
+  persistence, and an idempotent re-download all passed. This run found and
+  fixed a defect: the Hub reports LFS checksums as `lfs.sha256`, not
+  `lfs.oid`, so every file previously appeared without a checksum and could
+  not be downloaded.
+- UI (Chromium against the Vite build with a simulated Tauri IPC shim seeded
+  with the live Rust-serialized search/detail payloads): search, inspect,
+  non-weight files disabled, license confirmation gate, download/verify
+  progress, completion notice, import-list refresh, backend error alert, and
+  gated-model token gating all passed. This does not cover the native
+  WKWebView, drag-and-drop, or the OS keychain.
+
+The discovery UX follow-up additionally passed Chromium interactions at
+1280x900 and 640x850 with the same simulated IPC: collapsed import, search input
+opt-outs, adjacent pane geometry, selected-file confirmation, progress and
+completion, transfer navigation locking, narrow detail/Back navigation, focus
+restoration, import-list registration, and no horizontal page overflow.
+Additional dark-theme and 320-pixel checks passed: weight files first,
+gated-file selection/token save, visible credential confirmation, recoverable
+download errors, and a sticky Back action that remains reachable after scrolling.
+The final `make check` passed with 26 UI tests and 110 product Rust tests.
+Screenshots are retained in `tmp/dms013-ux-desktop.png` and
+`tmp/dms013-ux-narrow.png`. These are browser/fixture checks, not native
+WKWebView or live-download verification of the revised UI.
+
+The Settings/compact-file follow-up passed Chromium fixture interactions:
+Settings-only token controls, preserved model/query, save/remove re-gating,
+two highlighted selections, license confirmation, sequential stop on an injected
+second-file failure, and retry excluding the completed first file. A standard
+single-line weight row measured 50 CSS pixels in height. Platform links reached
+the validated opener IPC; this does not verify actual OS browser launch.
+The final gate now covers 29 UI tests and 111 product Rust tests.
+
+**Owner feedback (2026-10-30)**: The owner had no local models for import checks
+and reported the other flows "mostly fine". They found completed downloads
+could still be selected and had no discoverable location/downloaded status.
+This is not a full native acceptance result. The owner approved the scoped
+DMS-013 completion fix; background queue/library redesign remains DMS-038.
+
+The completion fix passes `make check` with 31 UI and 115 product Rust tests.
+New native-code tests cover registered-only reveal-path resolution, real file
+presence/size, managed-copy paths after the original is removed, registry
+reopening, no-network verified reuse, corrupt-cache errors, and missing-file
+re-download. Chromium fixture interactions cover immediate/persisted downloaded
+markers, the visible list/path, reveal IPC and errors, missing-file recovery,
+and 640-pixel overflow. Evidence: `tmp/dms013-completion-check.log`,
+`tmp/dms013-completion-desktop.png`, and `tmp/dms013-completion-narrow.png`.
+These browser checks simulate IPC; they do not prove native Finder launch,
+WKWebView drag-and-drop, or Keychain behavior. Owner confirmation of the
+completion fix and remaining native imports is pending; keep DMS-013 in progress.
+The live Hub integration was rerun successfully after the fix; its log is
+`tmp/dms013-completion-live.log`. The downloaded-format regression also covers
+correcting a persisted legacy unsupported-format record into a detected model.
+
+The partial/removal follow-up passes `make check` with 34 UI and 124 product Rust
+tests. New Rust coverage exercises retained/orphan partial inventory and scoped
+removal, cancellation during transfer/verification, active-transfer identity and
+release, managed shared-file removal, stale reviews/in-use locks, original-byte
+preservation, recipe-download indexing, and crash recovery on either side of the
+deletion transaction. The real small Hub integration passed again after these
+changes. Chromium simulated-IPC checks cover confirmation/dismissal, completed
+marker reset, partial persistence across reload, active cancellation waiting for
+cleanup, explicit deletion errors with rows retained, and desktop/narrow layouts.
+Evidence is retained in `tmp/dms013-removal-check.log`,
+`tmp/dms013-removal-live.log`, `tmp/dms013-removal-desktop.png`, and
+`tmp/dms013-removal-narrow.png`. These are not proof of native WKWebView,
+Finder, or live UI cancellation/deletion behavior.
+
+**Owner closure (2026-10-30)**: The owner said "i dont like the UI much, but lets
+commit and close it for now." DMS-013 is closed on that basis. This is not a
+record of every native step above passing: local import was not owner-tested
+(no local models available), and no separate native cancellation/deletion/reveal
+result was reported. UI improvements carry into DMS-038.
+
 ## DMS-008 desktop shell and core IPC
 
 **Test command(s)**:

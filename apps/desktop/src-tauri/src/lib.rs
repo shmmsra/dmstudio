@@ -1,20 +1,27 @@
 use dmstudio_data::{
-    AppDataPaths, CatalogProvider, ComponentStore, DownloadPhase, DownloadSpec, OsCredentialStore,
-    RegisteredComponent, Registry, StoredComponent, UserSettings,
+    AppDataPaths, CatalogProvider, ComponentStore, DownloadCancellation, DownloadPhase,
+    DownloadProgress, DownloadSpec, FileRemovalReview, HuggingFaceClient, HuggingFaceModel,
+    LocalImportRecord, OsCredentialStore, PartialDownload, RegisteredComponent, Registry,
+    StoredComponent, UserSettings,
 };
 use dmstudio_resolver::{
-    estimate_fit, parse_measured_profiles, parse_recipe, plan_catalog_dependencies,
-    plan_dependencies, Architecture, DependencyPlan, DependencyPlanStatus, DependencyStatus,
-    DetectionOutcome, FitProfile, FitQuery, FitResult, LocalCompatibility, LocalComponent, Recipe,
-    RecipeStatus, SourceReference,
+    detect_gguf_header, detect_safetensors_header, estimate_fit, parse_measured_profiles,
+    parse_recipe, plan_catalog_dependencies, plan_dependencies, Architecture, ComponentRole,
+    Confidence, DependencyPlan, DependencyPlanStatus, DependencyStatus, DetectionOutcome,
+    FitProfile, FitQuery, FitResult, LocalCompatibility, LocalComponent, Recipe, RecipeStatus,
+    SourceReference,
 };
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::supervisor::{file_sha256, WorkerConfig, WorkerSupervisor};
 use serde::Serialize;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_opener::OpenerExt;
 
 mod hardware;
 
@@ -98,6 +105,10 @@ fn core_capabilities() -> CoreCapabilities {
             "catalog.credentials",
             "data.recovery",
             "model.catalog.list",
+            "model.catalog.huggingface.search",
+            "model.catalog.huggingface.details",
+            "model.catalog.huggingface.download",
+            "model.local.import",
             "model.dependencies.plan",
             "model.dependencies.download",
         ],
@@ -160,22 +171,137 @@ struct DependencyDownloadProgress {
 }
 
 #[derive(Default)]
-struct DownloadGate(AtomicBool);
+struct DownloadGate {
+    busy: AtomicBool,
+    active: Mutex<Option<Arc<ActiveTransfer>>>,
+}
 
-struct DownloadPermit<'a>(&'a AtomicBool);
+struct ActiveTransfer {
+    partial: PartialDownload,
+    cancellation: DownloadCancellation,
+    received: AtomicU64,
+    total: AtomicU64,
+    phase: AtomicU8,
+}
+
+struct DownloadPermit<'a>(&'a DownloadGate);
 
 impl DownloadGate {
     fn acquire(&self) -> Result<DownloadPermit<'_>, String> {
-        self.0
+        self.busy
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .map(|_| DownloadPermit(&self.0))
-            .map_err(|_| "Another dependency download is already in progress.".to_owned())
+            .map(|_| DownloadPermit(self))
+            .map_err(|_| "Another model file operation is already in progress. Wait for it before changing files.".to_owned())
+    }
+
+    fn active(&self) -> Result<Option<Arc<ActiveTransfer>>, String> {
+        self.active
+            .lock()
+            .map(|active| active.clone())
+            .map_err(|_| {
+                "Download state is unavailable. Restart the app before changing files.".to_owned()
+            })
+    }
+
+    fn track(&self, partial: PartialDownload) -> Result<Arc<ActiveTransfer>, String> {
+        let active = Arc::new(ActiveTransfer {
+            partial,
+            cancellation: DownloadCancellation::default(),
+            received: AtomicU64::new(0),
+            total: AtomicU64::new(0),
+            phase: AtomicU8::new(0),
+        });
+        *self
+            .active
+            .lock()
+            .map_err(|_| "Download state is unavailable.".to_owned())? = Some(active.clone());
+        Ok(active)
+    }
+
+    fn cancel(&self, id: &str) -> Result<bool, String> {
+        let active = self
+            .active
+            .lock()
+            .map_err(|_| "Download state is unavailable.".to_owned())?;
+        if let Some(active) = active.as_ref().filter(|active| active.partial.id == id) {
+            active
+                .cancellation
+                .cancel()
+                .map_err(|error| error.to_string())?;
+            return Ok(true);
+        }
+        Ok(false)
     }
 }
 
 impl Drop for DownloadPermit<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        match self.0.active.lock() {
+            Ok(mut active) => *active = None,
+            Err(error) => eprintln!("Cannot clear download state: {error}"),
+        }
+        self.0.busy.store(false, Ordering::Release);
+    }
+}
+
+impl ActiveTransfer {
+    fn snapshot(&self) -> PartialDownload {
+        let mut partial = self.partial.clone();
+        partial.received_bytes = self.received.load(Ordering::Acquire);
+        partial.total_bytes = match self.total.load(Ordering::Acquire) {
+            0 => None,
+            total => Some(total),
+        };
+        partial.state = if self.cancellation.is_cancelled() {
+            "cancelling"
+        } else {
+            match self.phase.load(Ordering::Acquire) {
+                1 => "verifying",
+                2 => "saving",
+                _ => "downloading",
+            }
+        }
+        .to_owned();
+        partial
+    }
+}
+
+struct DownloadSession<'a> {
+    gate: &'a DownloadGate,
+    store: &'a ComponentStore,
+    credential: Option<&'a str>,
+}
+
+impl DownloadSession<'_> {
+    fn download(
+        &self,
+        spec: &DownloadSpec,
+        mut report: impl FnMut(DownloadProgress),
+    ) -> Result<StoredComponent, String> {
+        let active = self.gate.track(
+            self.store
+                .partial_download(spec)
+                .map_err(|error| error.to_string())?,
+        )?;
+        self.store
+            .download_cancellable(spec, self.credential, &active.cancellation, |progress| {
+                active
+                    .received
+                    .store(progress.received_bytes, Ordering::Release);
+                active
+                    .total
+                    .store(progress.total_bytes.unwrap_or(0), Ordering::Release);
+                active.phase.store(
+                    match progress.phase {
+                        DownloadPhase::Downloading => 0,
+                        DownloadPhase::Verifying => 1,
+                        DownloadPhase::Saving => 2,
+                    },
+                    Ordering::Release,
+                );
+                report(progress);
+            })
+            .map_err(|error| error.to_string())
     }
 }
 
@@ -249,6 +375,55 @@ fn store_catalog_credential(
 }
 
 #[tauri::command]
+fn get_catalog_credential_status(
+    provider: String,
+    storage: State<'_, StorageState>,
+) -> Result<CatalogCredentialStatus, String> {
+    let provider = CatalogProvider::parse(&provider).map_err(|error| error.to_string())?;
+    let available = storage
+        .credentials
+        .get_optional(provider)
+        .map_err(|error| error.to_string())?
+        .is_some();
+    Ok(CatalogCredentialStatus {
+        api_version: API_VERSION,
+        available,
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CatalogCredentialStatus {
+    api_version: &'static str,
+    available: bool,
+}
+
+fn hugging_face_model_page_url(repo_id: &str) -> Result<String, String> {
+    let parts: Vec<_> = repo_id.split('/').collect();
+    if parts.len() != 2
+        || parts.iter().any(|part| {
+            part.is_empty()
+                || *part == "."
+                || *part == ".."
+                || !part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+        })
+    {
+        return Err("Invalid Hugging Face repository ID.".to_owned());
+    }
+    Ok(format!("https://huggingface.co/{repo_id}"))
+}
+
+#[tauri::command]
+fn open_hugging_face_model_page(repo_id: String, app: AppHandle) -> Result<(), String> {
+    let url = hugging_face_model_page_url(&repo_id)?;
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|error| format!("Could not open the model page: {error}"))
+}
+
+#[tauri::command]
 fn remove_catalog_credential(
     provider: String,
     storage: State<'_, StorageState>,
@@ -284,6 +459,840 @@ fn list_catalog_recipes() -> Result<CatalogRecipesResponse, String> {
             })
             .collect(),
     })
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HuggingFaceModelsResponse {
+    api_version: &'static str,
+    models: Vec<HuggingFaceModel>,
+}
+
+#[tauri::command]
+async fn search_hugging_face_models(query: String) -> Result<HuggingFaceModelsResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let models = HuggingFaceClient::new()
+            .and_then(|client| client.search_models(&query))
+            .map_err(|error| error.to_string())?;
+        Ok(HuggingFaceModelsResponse {
+            api_version: API_VERSION,
+            models,
+        })
+    })
+    .await
+    .map_err(|error| format!("Hugging Face search task failed: {error}"))?
+}
+
+#[tauri::command]
+async fn get_hugging_face_model(
+    repo_id: String,
+    storage: State<'_, StorageState>,
+) -> Result<HuggingFaceModelResponse, String> {
+    let token = storage
+        .credentials
+        .get_optional(CatalogProvider::HuggingFace)
+        .map_err(|error| error.to_string())?;
+    let credential_available = token.is_some();
+    tauri::async_runtime::spawn_blocking(move || {
+        let model = HuggingFaceClient::new()
+            .and_then(|client| client.get_model(&repo_id, token.as_deref()))
+            .map_err(|error| error.to_string())?;
+        Ok(HuggingFaceModelResponse {
+            api_version: API_VERSION,
+            model,
+            credential_available,
+        })
+    })
+    .await
+    .map_err(|error| format!("Hugging Face model detail task failed: {error}"))?
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HuggingFaceModelResponse {
+    api_version: &'static str,
+    model: HuggingFaceModel,
+    credential_available: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HuggingFaceDownloadResponse {
+    api_version: &'static str,
+    imported: LocalImportFile,
+}
+
+#[tauri::command]
+async fn download_hugging_face_file(
+    app: AppHandle,
+    repo_id: String,
+    file_path: String,
+    revision: String,
+    sha256: String,
+    confirmed: bool,
+    storage: State<'_, StorageState>,
+) -> Result<HuggingFaceDownloadResponse, String> {
+    if !confirmed {
+        return Err(
+            "Explicit confirmation is required before downloading a model file.".to_owned(),
+        );
+    }
+    validate_hugging_face_file_path(&file_path)?;
+    validate_hugging_face_download_identity(&revision, &sha256)?;
+
+    let token = storage
+        .credentials
+        .get_optional(CatalogProvider::HuggingFace)
+        .map_err(|error| error.to_string())?;
+    let registry = storage.registry.clone();
+    let component_store = storage.component_store.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let model = HuggingFaceClient::new()
+            .and_then(|client| client.get_model(&repo_id, token.as_deref()))
+            .map_err(|error| error.to_string())?;
+        if model.gated && token.is_none() {
+            return Err(
+                "This model is gated. Save an authorized Hugging Face token, then try again."
+                    .to_owned(),
+            );
+        }
+        if model.revision.as_deref() != Some(revision.as_str()) {
+            return Err(
+                "The Hugging Face model revision changed. Inspect the model again before downloading."
+                    .to_owned(),
+            );
+        }
+        let file = model
+            .files
+            .iter()
+            .find(|file| file.path == file_path)
+            .ok_or_else(|| {
+                "The selected file is no longer listed by Hugging Face. Inspect the model again."
+                    .to_owned()
+            })?;
+        let expected_sha256 = sha256.to_ascii_lowercase();
+        if file.sha256.as_deref() != Some(expected_sha256.as_str()) {
+            return Err(
+                "The selected file checksum changed or is unavailable. Inspect the model again."
+                    .to_owned(),
+            );
+        }
+        let spec = DownloadSpec {
+            source_uri: hugging_face_resolve_url(&repo_id, &revision, &file_path),
+            source_type: "huggingface".to_owned(),
+            revision: Some(revision),
+            license: model.license,
+            expected_sha256: Some(expected_sha256),
+            format: file_path.rsplit('.').next().map(str::to_ascii_lowercase),
+        };
+        let recipes = bundled_recipes()?
+            .into_iter()
+            .map(|bundled| bundled.recipe)
+            .collect::<Vec<_>>();
+        let gate = app.state::<DownloadGate>();
+        let _permit = gate.acquire()?;
+        let mut last_report: Option<Instant> = None;
+        let mut last_phase = None;
+        let mut report_progress = |progress: DownloadProgress| {
+            let finished = progress.total_bytes == Some(progress.received_bytes);
+            if last_phase != Some(progress.phase)
+                || finished
+                || last_report.is_none_or(|last| last.elapsed() >= PROGRESS_EVENT_INTERVAL)
+            {
+                last_phase = Some(progress.phase);
+                last_report = Some(Instant::now());
+                let _ = app.emit(
+                    DEPENDENCY_PROGRESS_EVENT,
+                    DependencyDownloadProgress {
+                        requirement_id: file_path.clone(),
+                        phase: progress.phase,
+                        received_bytes: progress.received_bytes,
+                        total_bytes: progress.total_bytes,
+                    },
+                );
+            }
+        };
+        let component = DownloadSession {
+            gate: &gate, store: &component_store, credential: token.as_deref(),
+        }.download(&spec, &mut report_progress)?;
+        let imported = register_downloaded_file(&registry, &component_store, &component, &file_path, &recipes)?;
+        Ok(HuggingFaceDownloadResponse {
+            api_version: API_VERSION,
+            imported: inspect_import_file(imported, &component_store)?,
+        })
+    })
+    .await
+    .map_err(|error| format!("Hugging Face download task failed: {error}"))?
+}
+
+fn register_downloaded_file(
+    registry: &Registry,
+    store: &ComponentStore,
+    component: &StoredComponent,
+    file_name: &str,
+    recipes: &[Recipe],
+) -> Result<LocalImportRecord, String> {
+    let _inventory_lock = store.inventory_lock().map_err(|error| error.to_string())?;
+    if !registry
+        .list_components()
+        .map_err(|error| error.to_string())?
+        .iter()
+        .any(|record| record.sha256 == component.sha256)
+    {
+        return Err(
+            "The downloaded file was removed by another operation. Refresh files before retrying."
+                .to_owned(),
+        );
+    }
+    let outcome = if component
+        .path
+        .try_exists()
+        .map_err(|error| error.to_string())?
+    {
+        detect_model_file_named(&component.path, file_name, recipes)?
+    } else {
+        DetectionOutcome::Unsupported(dmstudio_resolver::UnsupportedReason {
+            code: "missing_local_file".to_owned(),
+            reason: "The stored model file is missing.".to_owned(),
+        })
+    };
+    let (status, architecture, role, confident, format) = local_detection_fields(&outcome);
+    let imported = LocalImportRecord {
+        display_name: file_name
+            .rsplit('/')
+            .next()
+            .unwrap_or("Model file")
+            .to_owned(),
+        architecture,
+        status: status.to_owned(),
+        source_path: component
+            .path
+            .to_str()
+            .ok_or_else(|| "Stored model path cannot be represented as Unicode.".to_owned())?
+            .to_owned(),
+        sha256: Some(component.sha256.clone()),
+        format,
+        size_bytes: component.size_bytes,
+        detection_json: serde_json::to_string(&outcome)
+            .map_err(|error| format!("Cannot serialize local detection result: {error}"))?,
+        relative_path: Some(
+            store
+                .relative_path(component)
+                .map_err(|error| error.to_string())?,
+        ),
+        role,
+        confident,
+    };
+    registry
+        .register_local_import(&imported)
+        .map_err(|error| error.to_string())?;
+    Ok(imported)
+}
+
+fn validate_hugging_face_file_path(file_path: &str) -> Result<(), String> {
+    if file_path.is_empty()
+        || file_path.len() > 1024
+        || file_path.starts_with('/')
+        || file_path.contains('\\')
+        || file_path.bytes().any(|byte| byte.is_ascii_control())
+        || file_path
+            .split('/')
+            .any(|segment| segment.is_empty() || matches!(segment, "." | ".."))
+    {
+        return Err("Hugging Face file path is invalid.".to_owned());
+    }
+    let extension = file_path
+        .rsplit('/')
+        .next()
+        .and_then(|name| name.rsplit_once('.').map(|(_, extension)| extension));
+    if !extension.is_some_and(|extension| {
+        matches!(
+            extension.to_ascii_lowercase().as_str(),
+            "safetensors" | "gguf"
+        )
+    }) {
+        return Err("Only SafeTensors and GGUF files can be downloaded.".to_owned());
+    }
+    Ok(())
+}
+
+fn validate_hugging_face_download_identity(revision: &str, sha256: &str) -> Result<(), String> {
+    if revision.len() != 40 || !revision.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("Model download requires a pinned Hugging Face revision.".to_owned());
+    }
+    if sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("Model download requires a verified SHA-256 from the model card.".to_owned());
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LocalImportsResponse {
+    api_version: &'static str,
+    imports: Vec<LocalImportFile>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LocalImportFile {
+    #[serde(flatten)]
+    imported: LocalImportRecord,
+    file_path: String,
+    available: bool,
+}
+
+fn inspect_import_file(
+    imported: LocalImportRecord,
+    store: &ComponentStore,
+) -> Result<LocalImportFile, String> {
+    let path = store
+        .local_import_path(&imported)
+        .map_err(|error| error.to_string())?;
+    let available = match fs::metadata(&path) {
+        Ok(metadata) => metadata.is_file() && metadata.len() == imported.size_bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => {
+            return Err(format!(
+                "Cannot inspect local file {}: {error}",
+                path.display()
+            ));
+        }
+    };
+    Ok(LocalImportFile {
+        file_path: path
+            .to_str()
+            .ok_or_else(|| "Stored model path cannot be represented as Unicode.".to_owned())?
+            .to_owned(),
+        imported,
+        available,
+    })
+}
+
+fn local_import_files(
+    registry: &Registry,
+    store: &ComponentStore,
+) -> Result<LocalImportsResponse, String> {
+    let _inventory_lock = store.inventory_lock().map_err(|error| error.to_string())?;
+    let mut known = registry
+        .list_local_imports()
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .filter_map(|imported| imported.sha256)
+        .collect::<std::collections::HashSet<_>>();
+    for record in registry
+        .list_components()
+        .map_err(|error| error.to_string())?
+    {
+        if record.status != "available"
+            || record.relative_path.is_none()
+            || !known.insert(record.sha256.clone())
+        {
+            continue;
+        }
+        let component = StoredComponent {
+            path: store
+                .stored_component_path(&record.sha256)
+                .map_err(|error| error.to_string())?,
+            sha256: record.sha256.clone(),
+            size_bytes: record.size_bytes.unwrap_or(0),
+        };
+        if record.relative_path.as_deref()
+            != Some(
+                store
+                    .relative_path(&component)
+                    .map_err(|error| error.to_string())?
+                    .as_str(),
+            )
+        {
+            return Err("Stored component has an invalid managed path.".to_owned());
+        }
+        let fallback = format!(
+            "{}.{}",
+            record.sha256,
+            record.format.as_deref().unwrap_or("model")
+        );
+        let file_name = record
+            .source_uri
+            .as_deref()
+            .and_then(|uri| uri.split('?').next())
+            .and_then(|uri| uri.rsplit('/').next())
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&fallback);
+        let recipes = bundled_recipes()?
+            .into_iter()
+            .map(|bundled| bundled.recipe)
+            .collect::<Vec<_>>();
+        register_downloaded_file(registry, store, &component, file_name, &recipes)?;
+    }
+    Ok(LocalImportsResponse {
+        api_version: API_VERSION,
+        imports: registry
+            .list_local_imports()
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .map(|imported| {
+                let mut file = inspect_import_file(imported, store)?;
+                repair_legacy_download_detection(&mut file, registry)?;
+                Ok(file)
+            })
+            .collect::<Result<Vec<_>, String>>()?,
+    })
+}
+
+fn repair_legacy_download_detection(
+    file: &mut LocalImportFile,
+    registry: &Registry,
+) -> Result<(), String> {
+    let imported = &mut file.imported;
+    if !file.available
+        || imported.relative_path.is_none()
+        || imported.status != "unsupported"
+        || imported.format.is_some()
+        || !is_model_candidate(Path::new(&imported.display_name))
+    {
+        return Ok(());
+    }
+    let previous: DetectionOutcome = serde_json::from_str(&imported.detection_json)
+        .map_err(|error| format!("Cannot read stored model detection: {error}"))?;
+    if !matches!(
+        previous,
+        DetectionOutcome::Unsupported(reason) if reason.code == "unsupported_file_format"
+    ) {
+        return Ok(());
+    }
+    let recipes = bundled_recipes()?
+        .into_iter()
+        .map(|bundled| bundled.recipe)
+        .collect::<Vec<_>>();
+    let outcome =
+        detect_model_file_named(Path::new(&file.file_path), &imported.display_name, &recipes)?;
+    let (status, architecture, role, confident, format) = local_detection_fields(&outcome);
+    imported.status = status.to_owned();
+    imported.architecture = architecture;
+    imported.role = role;
+    imported.confident = confident;
+    imported.format = format;
+    imported.detection_json = serde_json::to_string(&outcome)
+        .map_err(|error| format!("Cannot serialize local detection result: {error}"))?;
+    registry
+        .register_local_import(imported)
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn list_local_imports(
+    storage: State<'_, StorageState>,
+) -> Result<LocalImportsResponse, String> {
+    let registry = storage.registry.clone();
+    let store = storage.component_store.clone();
+    tauri::async_runtime::spawn_blocking(move || local_import_files(&registry, &store))
+        .await
+        .map_err(|error| format!("Local file inspection task failed: {error}"))?
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PartialDownloadsResponse {
+    api_version: &'static str,
+    downloads: Vec<PartialDownload>,
+}
+
+#[tauri::command]
+async fn list_partial_downloads(
+    app: AppHandle,
+    storage: State<'_, StorageState>,
+) -> Result<PartialDownloadsResponse, String> {
+    let store = storage.component_store.clone();
+    let mut downloads =
+        tauri::async_runtime::spawn_blocking(move || store.list_partial_downloads())
+            .await
+            .map_err(|error| format!("Cannot inspect partial downloads: {error}"))?
+            .map_err(|error| error.to_string())?;
+    if let Some(active) = app.state::<DownloadGate>().active()? {
+        downloads.retain(|partial| partial.id != active.partial.id);
+        downloads.push(active.snapshot());
+    }
+    Ok(PartialDownloadsResponse {
+        api_version: API_VERSION,
+        downloads,
+    })
+}
+
+#[tauri::command]
+async fn remove_partial_download(
+    app: AppHandle,
+    id: String,
+    confirmed: bool,
+    storage: State<'_, StorageState>,
+) -> Result<(), String> {
+    if !confirmed {
+        return Err("Confirm before deleting partial download data.".to_owned());
+    }
+    if app.state::<DownloadGate>().cancel(&id)? {
+        return Ok(());
+    }
+    let store = storage.component_store.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let gate = app.state::<DownloadGate>();
+        let _permit = gate.acquire()?;
+        store
+            .remove_partial_download(&id)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| format!("Partial download deletion failed: {error}"))?
+}
+
+#[tauri::command]
+async fn review_local_file_removal(
+    source_path: String,
+    storage: State<'_, StorageState>,
+) -> Result<FileRemovalResponse, String> {
+    let store = storage.component_store.clone();
+    let review =
+        tauri::async_runtime::spawn_blocking(move || store.review_import_removal(&source_path))
+            .await
+            .map_err(|error| format!("Cannot review file deletion: {error}"))?
+            .map_err(|error| error.to_string())?;
+    Ok(FileRemovalResponse {
+        api_version: API_VERSION,
+        review,
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileRemovalResponse {
+    api_version: &'static str,
+    review: FileRemovalReview,
+}
+
+#[tauri::command]
+async fn remove_local_file(
+    app: AppHandle,
+    approved: FileRemovalReview,
+    confirmed: bool,
+    storage: State<'_, StorageState>,
+) -> Result<(), String> {
+    if !confirmed {
+        return Err("Confirm before removing a local file.".to_owned());
+    }
+    let store = storage.component_store.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let gate = app.state::<DownloadGate>();
+        let _permit = gate.acquire()?;
+        store
+            .remove_import(&approved)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| format!("Local file removal failed: {error}"))?
+}
+
+fn registered_import_file(
+    source_path: &str,
+    registry: &Registry,
+    store: &ComponentStore,
+) -> Result<PathBuf, String> {
+    let imported = registry
+        .list_local_imports()
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .find(|imported| imported.source_path == source_path)
+        .ok_or_else(|| "This file is not registered in your local library.".to_owned())?;
+    let file = inspect_import_file(imported, store)?;
+    if !file.available {
+        return Err("The local file is missing or its size changed. Refresh files and download or import it again.".to_owned());
+    }
+    Ok(PathBuf::from(file.file_path))
+}
+
+#[tauri::command]
+fn reveal_local_model_file(
+    app: AppHandle,
+    source_path: String,
+    storage: State<'_, StorageState>,
+) -> Result<(), String> {
+    let path = registered_import_file(&source_path, &storage.registry, &storage.component_store)?;
+    app.opener()
+        .reveal_item_in_dir(path)
+        .map_err(|error| format!("Cannot reveal the local model file: {error}"))
+}
+
+#[tauri::command]
+async fn import_local_models(
+    app: AppHandle,
+    paths: Vec<String>,
+    copy_into_store: bool,
+    storage: State<'_, StorageState>,
+) -> Result<LocalImportsResponse, String> {
+    if paths.is_empty() || paths.len() > 64 {
+        return Err("Select between 1 and 64 local model files or folders.".to_owned());
+    }
+    let recipes = bundled_recipes()?
+        .into_iter()
+        .map(|bundled| bundled.recipe)
+        .collect::<Vec<_>>();
+    let registry = storage.registry.clone();
+    let component_store = storage.component_store.clone();
+    let paths = paths.into_iter().map(PathBuf::from).collect::<Vec<_>>();
+    tauri::async_runtime::spawn_blocking(move || {
+        let gate = app.state::<DownloadGate>();
+        let _permit = gate.acquire()?;
+        let _inventory_lock = component_store
+            .inventory_lock()
+            .map_err(|error| error.to_string())?;
+        let files = collect_local_model_files(&paths)?;
+        if files.is_empty() {
+            return Err("No supported model files were found in the selected folders.".to_owned());
+        }
+        for path in files {
+            let canonical = path.canonicalize().map_err(|error| {
+                format!("Cannot resolve selected file {}: {error}", path.display())
+            })?;
+            let metadata = fs::metadata(&canonical).map_err(|error| {
+                format!(
+                    "Cannot inspect selected file {}: {error}",
+                    canonical.display()
+                )
+            })?;
+            let detection = detect_local_model_file(&canonical, &recipes)?;
+            let (status, architecture, role, confident, format) =
+                local_detection_fields(&detection);
+            let is_detected = status == "detected";
+            let sha256 = if is_detected {
+                Some(
+                    file_sha256(&canonical)
+                        .map_err(|error| format!("Cannot hash {}: {error}", canonical.display()))?,
+                )
+            } else {
+                None
+            };
+            let relative_path = if copy_into_store && is_detected {
+                let component = component_store
+                    .import_local_copy(&canonical)
+                    .map_err(|error| error.to_string())?;
+                if sha256.as_deref() != Some(component.sha256.as_str()) {
+                    return Err(format!(
+                        "The selected file changed while it was being copied: {}. Import it again.",
+                        canonical.display()
+                    ));
+                }
+                Some(
+                    component_store
+                        .relative_path(&component)
+                        .map_err(|error| error.to_string())?,
+                )
+            } else {
+                None
+            };
+            let record = LocalImportRecord {
+                display_name: canonical
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("Local model file")
+                    .to_owned(),
+                architecture,
+                status: status.to_owned(),
+                source_path: canonical
+                    .to_str()
+                    .ok_or_else(|| {
+                        format!(
+                            "Selected path cannot be stored as Unicode: {}",
+                            canonical.display()
+                        )
+                    })?
+                    .to_owned(),
+                sha256,
+                format,
+                size_bytes: metadata.len(),
+                detection_json: serde_json::to_string(&detection)
+                    .map_err(|error| format!("Cannot serialize local detection result: {error}"))?,
+                relative_path,
+                role,
+                confident,
+            };
+            registry
+                .register_local_import(&record)
+                .map_err(|error| error.to_string())?;
+        }
+        local_import_files(&registry, &component_store)
+    })
+    .await
+    .map_err(|error| format!("Local model import task failed: {error}"))?
+}
+
+const MAX_IMPORT_DEPTH: usize = 8;
+const MAX_IMPORT_FILES: usize = 128;
+const MAX_MODEL_HEADER_BYTES: u64 = 16 * 1024 * 1024 + 8;
+
+fn collect_local_model_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    let mut files = Vec::new();
+    for path in paths {
+        let metadata = fs::symlink_metadata(path)
+            .map_err(|error| format!("Cannot access selected path {}: {error}", path.display()))?;
+        if metadata.file_type().is_symlink() {
+            return Err(format!(
+                "Symbolic links are not followed during model import: {}",
+                path.display()
+            ));
+        }
+        if metadata.is_dir() {
+            collect_directory_files(path, 0, &mut files)?;
+        } else if metadata.is_file() {
+            files.push(path.clone());
+        } else {
+            return Err(format!(
+                "Selected path is not a regular file or folder: {}",
+                path.display()
+            ));
+        }
+        if files.len() > MAX_IMPORT_FILES {
+            return Err(format!(
+                "Import is limited to {MAX_IMPORT_FILES} model files at a time."
+            ));
+        }
+    }
+    files.sort();
+    files.dedup();
+    Ok(files)
+}
+
+fn collect_directory_files(
+    directory: &Path,
+    depth: usize,
+    files: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    if depth > MAX_IMPORT_DEPTH {
+        return Err(format!(
+            "Model folder exceeds the {MAX_IMPORT_DEPTH}-level scan limit: {}",
+            directory.display()
+        ));
+    }
+    let mut entries = fs::read_dir(directory)
+        .map_err(|error| format!("Cannot scan model folder {}: {error}", directory.display()))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| format!("Cannot read model folder {}: {error}", directory.display()))?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let metadata = fs::symlink_metadata(&path)
+            .map_err(|error| format!("Cannot inspect {}: {error}", path.display()))?;
+        if metadata.file_type().is_symlink() {
+            return Err(format!(
+                "Symbolic links are not followed during model import: {}",
+                path.display()
+            ));
+        }
+        if metadata.is_dir() {
+            collect_directory_files(&path, depth + 1, files)?;
+        } else if metadata.is_file() && is_model_candidate(&path) {
+            files.push(path);
+            if files.len() > MAX_IMPORT_FILES {
+                return Err(format!(
+                    "Import is limited to {MAX_IMPORT_FILES} model files at a time."
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn is_model_candidate(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "safetensors" | "gguf" | "ckpt" | "pt" | "bin"
+            )
+        })
+}
+
+fn detect_local_model_file(path: &Path, recipes: &[Recipe]) -> Result<DetectionOutcome, String> {
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    detect_model_file_named(path, file_name, recipes)
+}
+
+fn detect_model_file_named(
+    path: &Path,
+    file_name: &str,
+    recipes: &[Recipe],
+) -> Result<DetectionOutcome, String> {
+    let extension = Path::new(file_name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if matches!(extension.as_str(), "ckpt" | "pt" | "bin") {
+        return Ok(detect_safetensors_header(file_name, &[], recipes));
+    }
+    if !matches!(extension.as_str(), "safetensors" | "gguf") {
+        return Ok(DetectionOutcome::Unsupported(
+            dmstudio_resolver::UnsupportedReason {
+                code: "unsupported_file_format".to_owned(),
+                reason: "Supported model file formats are SafeTensors and GGUF.".to_owned(),
+            },
+        ));
+    }
+    let mut file = fs::File::open(path)
+        .map_err(|error| format!("Cannot open model file {}: {error}", path.display()))?;
+    let mut header = Vec::new();
+    file.by_ref()
+        .take(MAX_MODEL_HEADER_BYTES)
+        .read_to_end(&mut header)
+        .map_err(|error| format!("Cannot read model header {}: {error}", path.display()))?;
+    if extension == "safetensors" {
+        Ok(detect_safetensors_header(file_name, &header, recipes))
+    } else {
+        Ok(detect_gguf_header(file_name, &header, recipes))
+    }
+}
+
+fn local_detection_fields(
+    outcome: &DetectionOutcome,
+) -> (
+    &'static str,
+    Option<String>,
+    Option<String>,
+    bool,
+    Option<String>,
+) {
+    match outcome {
+        DetectionOutcome::Detected(detection) => {
+            let role = match &detection.component_role {
+                ComponentRole::DiffusionModel => Some("diffusion-model"),
+                ComponentRole::TextEncoder => Some("text-encoder"),
+                ComponentRole::Vae => Some("vae"),
+                ComponentRole::Unknown | ComponentRole::Lora => None,
+            };
+            let status = if role.is_some() {
+                "detected"
+            } else {
+                "unsupported"
+            };
+            (
+                status,
+                Some(detection.architecture.as_str().to_owned()),
+                role.map(str::to_owned),
+                detection.confidence == Confidence::High,
+                Some(
+                    match &detection.format {
+                        dmstudio_resolver::FileFormat::SafeTensors => "safetensors",
+                        dmstudio_resolver::FileFormat::Gguf => "gguf",
+                    }
+                    .to_owned(),
+                ),
+            )
+        }
+        DetectionOutcome::Ambiguous(_) => ("ambiguous", None, None, false, None),
+        DetectionOutcome::Unsupported(_) => ("unsupported", None, None, false, None),
+    }
 }
 
 #[tauri::command]
@@ -331,6 +1340,10 @@ async fn confirm_dependency_download(
 
     let registry = storage.registry.clone();
     let component_store = storage.component_store.clone();
+    let credential = storage
+        .credentials
+        .get_optional(CatalogProvider::HuggingFace)
+        .map_err(|error| error.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
         let gate = app.state::<DownloadGate>();
         let _permit = gate.acquire()?;
@@ -348,7 +1361,11 @@ async fn confirm_dependency_download(
             &bundled.recipe,
             &latest_plan,
             &registry,
-            &component_store,
+            &DownloadSession {
+                gate: &gate,
+                store: &component_store,
+                credential: credential.as_deref(),
+            },
             |progress| {
                 let _ = app.emit(DEPENDENCY_PROGRESS_EVENT, progress);
             },
@@ -388,6 +1405,9 @@ fn validate_dependency_approval(
 fn local_components(records: Vec<RegisteredComponent>) -> Result<Vec<LocalComponent>, String> {
     let mut components = Vec::new();
     for record in records {
+        if record.status != "available" {
+            continue;
+        }
         let Some(role) = record.role.as_deref() else {
             continue;
         };
@@ -444,7 +1464,7 @@ fn download_planned_components(
     recipe: &Recipe,
     plan: &DependencyPlan,
     registry: &Registry,
-    component_store: &ComponentStore,
+    session: &DownloadSession<'_>,
     mut report: impl FnMut(DependencyDownloadProgress),
 ) -> Result<Vec<StoredComponent>, String> {
     let recipe_revision = registry
@@ -488,30 +1508,32 @@ fn download_planned_components(
         };
         let mut last_report: Option<Instant> = None;
         let mut last_phase = None;
-        let stored = component_store
-            .download(&spec, |progress| {
-                let finished = progress.total_bytes == Some(progress.received_bytes);
-                if last_phase != Some(progress.phase)
-                    || finished
-                    || last_report.is_none_or(|last| last.elapsed() >= PROGRESS_EVENT_INTERVAL)
-                {
-                    last_phase = Some(progress.phase);
-                    last_report = Some(Instant::now());
-                    report(DependencyDownloadProgress {
-                        requirement_id: requirement.id.clone(),
-                        phase: progress.phase,
-                        received_bytes: progress.received_bytes,
-                        total_bytes: progress.total_bytes.or(requirement.size_bytes),
-                    });
-                }
-            })
+        let mut report_progress = |progress: DownloadProgress| {
+            let finished = progress.total_bytes == Some(progress.received_bytes);
+            if last_phase != Some(progress.phase)
+                || finished
+                || last_report.is_none_or(|last| last.elapsed() >= PROGRESS_EVENT_INTERVAL)
+            {
+                last_phase = Some(progress.phase);
+                last_report = Some(Instant::now());
+                report(DependencyDownloadProgress {
+                    requirement_id: requirement.id.clone(),
+                    phase: progress.phase,
+                    received_bytes: progress.received_bytes,
+                    total_bytes: progress.total_bytes.or(requirement.size_bytes),
+                });
+            }
+        };
+        let stored = session
+            .download(&spec, &mut report_progress)
             .map_err(|error| format!("{}: {error}", requirement.id))?;
         let compatibility = if sha256.is_some() || revision.is_some() {
             "verified"
         } else {
             "uncertain"
         };
-        component_store
+        session
+            .store
             .associate_recipe_component(
                 &recipe_revision,
                 &stored,
@@ -641,6 +1663,7 @@ fn measured_fit_profiles() -> Result<Vec<FitProfile>, String> {
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let paths =
                 AppDataPaths::create(app.path().app_data_dir()?, app.path().app_cache_dir()?)?;
@@ -700,9 +1723,21 @@ pub fn run() {
             get_user_settings,
             set_user_settings,
             store_catalog_credential,
+            get_catalog_credential_status,
+            open_hugging_face_model_page,
             remove_catalog_credential,
             get_data_recovery_status,
             list_catalog_recipes,
+            search_hugging_face_models,
+            get_hugging_face_model,
+            download_hugging_face_file,
+            list_local_imports,
+            reveal_local_model_file,
+            list_partial_downloads,
+            remove_partial_download,
+            review_local_file_removal,
+            remove_local_file,
+            import_local_models,
             get_dependency_plan,
             confirm_dependency_download
         ])
@@ -713,10 +1748,174 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        bundled_recipe, bundled_recipes, core_capabilities, core_status, hugging_face_resolve_url,
-        plan_for, validate_dependency_approval, DownloadGate, ServiceState, API_VERSION,
+        bundled_recipe, bundled_recipes, collect_local_model_files, core_capabilities, core_status,
+        detect_local_model_file, hugging_face_model_page_url, hugging_face_resolve_url, plan_for,
+        validate_dependency_approval, validate_hugging_face_download_identity,
+        validate_hugging_face_file_path, DetectionOutcome, DownloadGate, ServiceState, API_VERSION,
     };
+    use dmstudio_data::{AppDataPaths, ComponentStore, LocalImportRecord, Registry};
     use dmstudio_resolver::{Architecture, DependencyPlan, DependencyPlanStatus};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn model_page_links_only_open_valid_hugging_face_repository_pages() {
+        assert_eq!(
+            hugging_face_model_page_url("owner/model.v1-GGUF").unwrap(),
+            "https://huggingface.co/owner/model.v1-GGUF"
+        );
+        for invalid in [
+            "",
+            "owner",
+            "../model",
+            "owner/..",
+            "owner/model/extra",
+            "owner/model?x=1",
+            "owner/model#x",
+            "https://evil.example/a",
+            "owner\\model/name",
+        ] {
+            assert!(hugging_face_model_page_url(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    fn temp_dir() -> PathBuf {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(3)
+            .unwrap();
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let directory = root.join("tmp").join(format!(
+            "dmstudio-import-test-{}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        directory
+    }
+
+    #[test]
+    fn downloaded_models_keep_their_format_when_stored_under_a_content_hash() {
+        let directory = temp_dir();
+        let paths = AppDataPaths::create(directory.join("data"), directory.join("cache")).unwrap();
+        let registry = Registry::open(paths.registry_path()).unwrap();
+        let store = ComponentStore::open(&paths, registry.clone()).unwrap();
+        let json =
+            include_bytes!("../../../../crates/dmstudio-resolver/tests/fixtures/sd15.header.json");
+        let mut bytes = (json.len() as u64).to_le_bytes().to_vec();
+        bytes.extend_from_slice(json);
+        let original = directory.join("checkpoint.safetensors");
+        fs::write(&original, bytes).unwrap();
+        let component = store.import_local_copy(&original).unwrap();
+        let recipes = bundled_recipes()
+            .unwrap()
+            .into_iter()
+            .map(|bundled| bundled.recipe)
+            .collect::<Vec<_>>();
+        let outcome =
+            super::detect_model_file_named(&component.path, "checkpoint.safetensors", &recipes)
+                .unwrap();
+        assert!(matches!(outcome, DetectionOutcome::Detected(_)));
+        let legacy = detect_local_model_file(&component.path, &recipes).unwrap();
+        let imported = LocalImportRecord {
+            display_name: "checkpoint.safetensors".to_owned(),
+            architecture: None,
+            status: "unsupported".to_owned(),
+            source_path: component.path.to_str().unwrap().to_owned(),
+            sha256: Some(component.sha256.clone()),
+            format: None,
+            size_bytes: component.size_bytes,
+            detection_json: serde_json::to_string(&legacy).unwrap(),
+            relative_path: Some(store.relative_path(&component).unwrap()),
+            role: None,
+            confident: false,
+        };
+        registry.register_local_import(&imported).unwrap();
+        let list = super::local_import_files(&registry, &store).unwrap();
+        assert_eq!(list.imports[0].imported.status, "detected");
+        assert_eq!(
+            list.imports[0].imported.format.as_deref(),
+            Some("safetensors")
+        );
+        assert_eq!(registry.list_local_imports().unwrap()[0].status, "detected");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn local_library_persists_locations_checks_presence_and_reveals_only_registered_files() {
+        let directory = temp_dir();
+        let paths = AppDataPaths::create(directory.join("data"), directory.join("cache")).unwrap();
+        let registry = Registry::open(paths.registry_path()).unwrap();
+        let store = ComponentStore::open(&paths, registry.clone()).unwrap();
+        let original = directory.join("original.safetensors");
+        fs::write(&original, b"local model bytes").unwrap();
+        let mut imported = LocalImportRecord {
+            display_name: "original.safetensors".to_owned(),
+            architecture: None,
+            status: "unsupported".to_owned(),
+            source_path: original.to_str().unwrap().to_owned(),
+            sha256: Some(super::file_sha256(&original).unwrap()),
+            format: Some("safetensors".to_owned()),
+            size_bytes: fs::metadata(&original).unwrap().len(),
+            detection_json: "{}".to_owned(),
+            relative_path: None,
+            role: None,
+            confident: false,
+        };
+        registry.register_local_import(&imported).unwrap();
+        let list = super::local_import_files(&registry, &store).unwrap();
+        assert!(list.imports[0].available);
+        assert_eq!(list.imports[0].file_path, imported.source_path);
+        assert_eq!(
+            super::registered_import_file(&imported.source_path, &registry, &store).unwrap(),
+            original
+        );
+        assert!(super::registered_import_file("unregistered", &registry, &store).is_err());
+        fs::write(&original, b"changed").unwrap();
+        assert!(
+            !super::local_import_files(&registry, &store)
+                .unwrap()
+                .imports[0]
+                .available
+        );
+        assert!(super::registered_import_file(&imported.source_path, &registry, &store).is_err());
+
+        fs::write(&original, b"local model bytes").unwrap();
+        let component = store.import_local_copy(&original).unwrap();
+        imported.relative_path = Some(store.relative_path(&component).unwrap());
+        registry.register_local_import(&imported).unwrap();
+        fs::remove_file(&original).unwrap();
+        let reopened = Registry::open(paths.registry_path()).unwrap();
+        let list = super::local_import_files(&reopened, &store).unwrap();
+        assert!(list.imports[0].available);
+        assert_eq!(Path::new(&list.imports[0].file_path), component.path);
+        assert_eq!(
+            super::registered_import_file(&imported.source_path, &reopened, &store).unwrap(),
+            component.path
+        );
+        let json = serde_json::to_value(&list).unwrap();
+        assert_eq!(json["imports"][0]["sourcePath"], imported.source_path);
+        assert_eq!(json["imports"][0]["available"], true);
+        assert_eq!(
+            json["imports"][0]["filePath"],
+            component.path.to_str().unwrap()
+        );
+        imported.relative_path = Some("../outside".to_owned());
+        assert!(super::inspect_import_file(imported.clone(), &store).is_err());
+        fs::remove_file(&component.path).unwrap();
+        assert!(
+            !super::local_import_files(&reopened, &store)
+                .unwrap()
+                .imports[0]
+                .available
+        );
+        assert!(super::registered_import_file(&imported.source_path, &reopened, &store).is_err());
+        fs::remove_dir_all(directory).unwrap();
+    }
 
     #[test]
     fn reports_core_health_and_unavailable_worker_with_recovery_guidance() {
@@ -757,6 +1956,10 @@ mod tests {
                 "catalog.credentials",
                 "data.recovery",
                 "model.catalog.list",
+                "model.catalog.huggingface.search",
+                "model.catalog.huggingface.details",
+                "model.catalog.huggingface.download",
+                "model.local.import",
                 "model.dependencies.plan",
                 "model.dependencies.download"
             ]
@@ -808,6 +2011,70 @@ mod tests {
     }
 
     #[test]
+    fn cancellation_targets_only_the_active_transfer_and_releases_state_after_exit() {
+        let gate = DownloadGate::default();
+        let permit = gate.acquire().unwrap();
+        let active = gate
+            .track(super::PartialDownload {
+                id: "a".repeat(64),
+                display_name: "test.safetensors".to_owned(),
+                file_path: PathBuf::from("test.part"),
+                received_bytes: 0,
+                total_bytes: None,
+                state: "downloading".to_owned(),
+                warning: None,
+            })
+            .unwrap();
+        assert!(!gate.cancel(&"b".repeat(64)).unwrap());
+        assert!(!active.cancellation.is_cancelled());
+        gate.cancel(&"a".repeat(64)).unwrap();
+        assert_eq!(
+            gate.active().unwrap().unwrap().snapshot().state,
+            "cancelling"
+        );
+        drop(permit);
+        assert!(gate.active().unwrap().is_none());
+        assert!(!gate.cancel(&"a".repeat(64)).unwrap());
+        assert!(gate.acquire().is_ok());
+    }
+
+    #[test]
+    fn recipe_downloads_are_visible_and_removable_in_the_local_file_library() {
+        let directory = temp_dir();
+        let paths = AppDataPaths::create(directory.join("data"), directory.join("cache")).unwrap();
+        let registry = Registry::open(paths.registry_path()).unwrap();
+        let store = ComponentStore::open(&paths, registry.clone()).unwrap();
+        let original = directory.join("checkpoint.safetensors");
+        fs::write(&original, b"model bytes").unwrap();
+        let component = store.import_local_copy(&original).unwrap();
+        let revision = registry
+            .register_recipe_revision("test-recipe", 1, "test", "bundled")
+            .unwrap();
+        store
+            .associate_recipe_component(&revision, &component, "checkpoint", "verified")
+            .unwrap();
+        assert!(registry.list_local_imports().unwrap().is_empty());
+        let listed = super::local_import_files(&registry, &store).unwrap();
+        assert_eq!(listed.imports.len(), 1);
+        assert_eq!(
+            listed.imports[0].imported.display_name,
+            "checkpoint.safetensors"
+        );
+        let review = store
+            .review_import_removal(&listed.imports[0].imported.source_path)
+            .unwrap();
+        assert_eq!(review.affected_recipes, vec!["test-recipe@1"]);
+        store.remove_import(&review).unwrap();
+        assert!(super::local_import_files(&registry, &store)
+            .unwrap()
+            .imports
+            .is_empty());
+        assert!(registry.list_components().unwrap().is_empty());
+        assert!(original.exists());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn allows_only_one_dependency_download_at_a_time() {
         let gate = DownloadGate::default();
         let permit = gate.acquire().unwrap();
@@ -826,6 +2093,69 @@ mod tests {
             hugging_face_resolve_url("owner/model", "revision", "sub dir/model#.safetensors"),
             "https://huggingface.co/owner/model/resolve/revision/sub%20dir/model%23.safetensors"
         );
+    }
+
+    #[test]
+    fn validates_hugging_face_file_paths_and_pinned_download_metadata() {
+        assert!(validate_hugging_face_file_path("sub dir/model.safetensors").is_ok());
+        for path in [
+            "",
+            "/model.safetensors",
+            "sub//model.safetensors",
+            "../model.safetensors",
+            "sub/../model.safetensors",
+            r"sub\model.safetensors",
+            "model.ckpt",
+            "README.md",
+        ] {
+            assert!(validate_hugging_face_file_path(path).is_err(), "{path:?}");
+        }
+
+        assert!(validate_hugging_face_download_identity(&"a".repeat(40), &"b".repeat(64)).is_ok());
+        assert!(validate_hugging_face_download_identity("main", &"b".repeat(64)).is_err());
+        assert!(validate_hugging_face_download_identity(&"a".repeat(40), "not-a-hash").is_err());
+    }
+
+    #[test]
+    fn local_folder_import_selects_model_files_without_indexing_unrelated_assets() {
+        let directory = temp_dir();
+        let models = directory.join("models");
+        fs::create_dir_all(models.join("nested")).unwrap();
+        fs::write(models.join("checkpoint.safetensors"), b"header").unwrap();
+        fs::write(models.join("nested/component.gguf"), b"header").unwrap();
+        fs::write(models.join("preview.png"), b"not a model").unwrap();
+
+        let files = collect_local_model_files(std::slice::from_ref(&models)).unwrap();
+
+        assert_eq!(
+            files,
+            [
+                models.join("checkpoint.safetensors"),
+                models.join("nested/component.gguf")
+            ]
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn unsupported_local_checkpoint_formats_are_registered_as_unsupported() {
+        let directory = temp_dir();
+        let path = directory.join("legacy.ckpt");
+        fs::write(&path, b"not deserialized").unwrap();
+        let recipes = bundled_recipes()
+            .unwrap()
+            .into_iter()
+            .map(|bundled| bundled.recipe)
+            .collect::<Vec<_>>();
+
+        let outcome = detect_local_model_file(&path, &recipes).unwrap();
+
+        assert!(matches!(
+            outcome,
+            DetectionOutcome::Unsupported(reason)
+                if reason.code == "unsupported_checkpoint_format"
+        ));
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
@@ -891,5 +2221,84 @@ mod tests {
             super::reference_fit(&query, &hardware, &profiles, Ok(digest)).status,
             FitStatus::Unknown
         );
+    }
+    #[test]
+    #[ignore = "live network: downloads a 454 KB public Hugging Face fixture"]
+    fn live_hugging_face_search_inspect_download_detect_and_register() {
+        use dmstudio_data::{
+            AppDataPaths, ComponentStore, DownloadSpec, HuggingFaceClient, LocalImportRecord,
+            Registry,
+        };
+
+        const REPO: &str = "peft-internal-testing/tiny-random-gpt2";
+        const FILE: &str = "model.safetensors";
+        let client = HuggingFaceClient::new().unwrap();
+        let results = client.search_models("tiny-random-gpt2").unwrap();
+        assert!(results.iter().any(|model| model.id == REPO));
+
+        let model = client.get_model(REPO, None).unwrap();
+        assert!(!model.gated);
+        let revision = model.revision.clone().unwrap();
+        let file = model.files.iter().find(|file| file.path == FILE).unwrap();
+        let sha256 = file.sha256.clone().unwrap();
+        validate_hugging_face_file_path(FILE).unwrap();
+        validate_hugging_face_download_identity(&revision, &sha256).unwrap();
+
+        let directory = temp_dir();
+        let paths = AppDataPaths::create(directory.join("data"), directory.join("cache")).unwrap();
+        let registry = Registry::open(paths.registry_path()).unwrap();
+        let store = ComponentStore::open(&paths, registry.clone()).unwrap();
+        let spec = DownloadSpec {
+            source_uri: hugging_face_resolve_url(REPO, &revision, FILE),
+            source_type: "huggingface".to_owned(),
+            revision: Some(revision.clone()),
+            license: model.license.clone(),
+            expected_sha256: Some(sha256.clone()),
+            format: Some("safetensors".to_owned()),
+        };
+        let mut progress_events = 0;
+        let component = store.download(&spec, |_| progress_events += 1).unwrap();
+        assert_eq!(component.sha256, sha256);
+        assert_eq!(Some(component.size_bytes), file.size_bytes);
+        assert!(progress_events > 0);
+
+        let recipes = bundled_recipes()
+            .unwrap()
+            .into_iter()
+            .map(|bundled| bundled.recipe)
+            .collect::<Vec<_>>();
+        let outcome = super::detect_model_file_named(&component.path, FILE, &recipes).unwrap();
+        let (status, architecture, role, confident, format) =
+            super::local_detection_fields(&outcome);
+        assert_ne!(
+            status, "detected",
+            "GPT-2 must not be claimed as a diffusion component"
+        );
+        let imported = LocalImportRecord {
+            display_name: FILE.to_owned(),
+            architecture,
+            status: status.to_owned(),
+            source_path: component.path.to_str().unwrap().to_owned(),
+            sha256: Some(component.sha256.clone()),
+            format,
+            size_bytes: component.size_bytes,
+            detection_json: serde_json::to_string(&outcome).unwrap(),
+            relative_path: Some(store.relative_path(&component).unwrap()),
+            role,
+            confident,
+        };
+        registry.register_local_import(&imported).unwrap();
+        let listed = registry.list_local_imports().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].sha256.as_deref(), Some(sha256.as_str()));
+        eprintln!(
+            "live import: status={} format={:?}",
+            listed[0].status, listed[0].format
+        );
+
+        // Re-downloading the same pinned file must be idempotent.
+        let again = store.download(&spec, |_| {}).unwrap();
+        assert_eq!(again.path, component.path);
+        fs::remove_dir_all(directory).unwrap();
     }
 }

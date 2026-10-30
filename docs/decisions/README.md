@@ -73,6 +73,7 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0012](0012-download-and-component-store.md) | Verified downloads and content-addressed component store | Accepted |
 | [0013](0013-recipe-component-requirements.md) | Recipe component requirements and dependency planning | Accepted |
 | [0014](0014-creative-first-desktop-experience.md) | Creative-first desktop experience | Accepted |
+| [0015](0015-model-file-lifecycle.md) | Reviewed model file removal and cooperative cancellation | Accepted |
 
 *Add new rows as ADRs accumulate.*
 

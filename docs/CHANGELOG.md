@@ -6,6 +6,140 @@
 
 ---
 
+## 2026-10-30 — DMS-013 closed
+
+**What changed**: Closed DMS-013 on the owner's instruction: "i dont like the UI
+much, but lets commit and close it for now."
+
+**Why/limits**: The functional ingestion scope and automated gates are complete.
+The owner did not test local import (no local models) and did not report separate
+native lifecycle checks. UI dissatisfaction is carried into DMS-038, the next
+recommended ticket, together with download/library decoupling.
+
+## 2026-10-30 — DMS-013 partial downloads and safe file removal
+
+**What changed**: The file list now includes active and retained partials with
+bytes, paths, and missing-metadata warnings, including staging files from earlier
+versions. Confirmed **Delete partial download** removes retained bytes;
+**Cancel and delete** requests writer cancellation and waits for observed cleanup.
+Completed managed files have a deletion review listing affected library entries
+and recipe setups; deletion clears shared associations and refreshes dependency
+availability. Original imports only offer **Remove from list**, never source-file
+deletion. Recipe downloads are also indexed into the visible file list. Shared
+inventory/transfer locks, stale-review validation, and recoverable deletion
+tombstones protect concurrent use and interrupted filesystem/registry updates
+([ADR-015](decisions/0015-model-file-lifecycle.md)).
+
+**Why**: Owner review found partial downloads invisible and both partial and
+completed downloads impossible to remove. The owner approved this scoped
+DMS-013 lifecycle repair.
+
+**Rejected/limits**: No persistent job queue, parallel transfers, or async HTTP
+rewrite. Cancellation checks surround blocking network reads and hashing;
+an in-flight network operation must return before cancellation can clean up.
+Final publication rejects late cancellation explicitly. DMS-038 still owns
+decoupling discovery from downloads and the unified My models experience.
+
+**Next/evidence**: `make check` passes 34 UI and 124 Rust tests. The real small
+Hub download passes again. Chromium simulated-IPC interactions cover completion
+regressions, confirmation/dismissal, marker reset, partial persistence/deletion,
+active cancellation cleanup, error retention, and narrow layouts. Native owner
+acceptance was not separately reported; see the closure entry above.
+
+## 2026-10-30 — DMS-013 download completion and file locations
+
+**What changed**: Downloaded and imported files now have a visible list outside
+the import disclosure, including actual storage paths, detection status, and a
+system-file-manager reveal action. Search file rows show **Downloaded** (or
+**Available locally** for original files) and cannot be selected again when
+matching checksum-registered bytes are present. Availability refreshes on app
+focus and manually; missing or size-changed files are labeled and downloadable
+again. Managed copies resolve to the store, not an original that may have moved.
+Backend repeat downloads rehash and reuse stored content before any weight
+transfer, retaining source provenance; corrupt stored content raises an explicit
+error. File reveal accepts registered entries only and reports launch failures.
+Download detection now retains the original format filename instead of using
+the extensionless content hash; previously misclassified managed downloads are
+re-inspected and corrected in the registry when the local list loads.
+
+**Why**: Owner native review found that completed downloads were hidden, had no
+discoverable location, and could be selected/downloaded again. This is a DMS-013
+completion defect, not a feature deferred to the download-manager ticket.
+
+**Limits/next**: Presence checks use file existence/type/size, not a full
+multi-gigabyte hash on every list refresh; repeat backend requests still verify
+SHA-256 before reuse. No queue, background transfer, or generation-ready claim
+was added. DMS-038 retains that separate library/manager redesign. The full gate
+passes with 31 UI and 115 Rust tests; Chromium fixture checks cover completion,
+reload, reveal IPC/error, and missing-file recovery. Native Finder/import
+verification remains pending. The owner reported other flows "mostly fine",
+not a blanket sign-off; DMS-013 stays in progress.
+
+## 2026-10-29 — DMS-013 catalog access and compact batch selection
+
+**What changed**: Moved Hugging Face token status/save/replace/removal into
+Settings → Connected catalogs. Gated model details link to Settings, preserving
+the current search/selection and immediately reflecting saved/removed access.
+Status IPC returns a boolean only, never a stored token. Compact checkbox-backed
+file rows replace tall cards and individual Select buttons; selected rows are
+highlighted and support multiple files. A single license confirmation lists
+the selected count/total size; transfers run sequentially with per-file progress.
+Failures stop the batch and preserve failed/unattempted selections, excluding
+completed files from retry. Added a model-page link through Tauri's official
+opener, with a Rust command restricted to validated Hugging Face repository IDs.
+
+**Why**: Owner feedback identified misplaced global credentials, oversized
+download options, redundant file-selection CTAs, and no path to the source page.
+
+**Limits/next**: There is no concurrent/background queue, new catalog provider,
+or broader model support. Browser fixtures cover batch failure/retry and Settings
+state; native Keychain and actual system-browser launch remain owner checks.
+The changes remain uncommitted and DMS-013 remains in progress.
+
+## 2026-10-29 — DMS-013 discovery UX follow-up
+
+**What changed**: Made provider-neutral model search the primary entry point,
+with selectable results on the left and model files/download options in an
+independently scrolling detail pane on the right. Narrow windows show one pane
+at a time with an explicit return action and restored selection focus. Model
+weight files appear before ancillary repository files. Local import is now a
+collapsed **Import local models** action with clearer guidance; dropping files
+opens it automatically. Search inputs opt out of autocomplete, autocorrect,
+capitalization, and spellcheck. Download navigation is locked during transfer,
+and stale detail requests cannot replace the current selection.
+
+**Why**: Owner feedback identified a confusing top-level local-files section,
+WebView text suggestions, and model inspection appearing below the result list.
+The approved direction follows the reference's list/detail interaction rather
+than creating separate provider search sections.
+
+**Limits/next**: Hugging Face is the only connected source, identified in the
+interface. Actual CivitAI integration remains DMS-016; no new catalog backend,
+dependency, or compatibility claim is introduced. Native macOS inline
+prediction behavior and owner acceptance of the revised layout remain pending.
+
+## 2026-10-29 — DMS-013 model ingestion in progress
+
+**What changed**: Added local file/folder inspection and optional managed-store
+copies, bounded Hugging Face model search/detail inspection, secure
+credential-backed downloads pinned to repository revision and SHA-256, explicit
+license/download confirmation, progress reporting, resolver detection, and
+registry persistence. Downloaded and local components use the existing
+dependency-planning flow.
+
+**Why**: DMS-013 is the next curated image-workflow ticket after the UI
+foundation. It adds discovery and import without implying that catalog
+metadata proves file compatibility or hardware fit.
+
+A live Hub end-to-end test (ignored by default) found that model details read
+the LFS checksum from the wrong field; it now reads `lfs.sha256`, matching the
+Hub API.
+
+**Limits/next**: The full `make check` gate passes. Owner native macOS
+verification remains pending; DMS-013 stays in progress. Coverage is limited
+to files with pinned revision/checksum metadata and the existing resolver
+evidence, not all Hugging Face repositories or model architectures.
+
 ## 2026-10-29 — DMS-036 closed
 
 **What changed**: The owner completed the remaining native DMS-036 runbook

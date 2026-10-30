@@ -11,12 +11,15 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod download;
+mod hugging_face;
 
 pub use download::{
-    ComponentStore, DownloadPhase, DownloadProgress, DownloadSpec, StoredComponent,
+    ComponentStore, DownloadCancellation, DownloadPhase, DownloadProgress, DownloadSpec,
+    FileRemovalReview, PartialDownload, StoredComponent,
 };
+pub use hugging_face::{HuggingFaceClient, HuggingFaceFile, HuggingFaceModel};
 
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 const CREDENTIAL_SERVICE: &str = "com.dmstudio.catalog";
 const SETTINGS_KEY: &str = "user_preferences";
 
@@ -201,20 +204,24 @@ impl Registry {
     pub fn list_components(&self) -> Result<Vec<RegisteredComponent>, DataError> {
         let connection = self.connection()?;
         let mut statement = connection.prepare(
-            "SELECT c.sha256, c.format, c.size_bytes, c.relative_path, c.status, rc.role, \
-                    CASE WHEN rc.role IS NULL THEN NULL \
-                         WHEN MAX(CASE WHEN rc.compatibility_status = 'verified' THEN 1 ELSE 0 END) > 0 \
+            "SELECT c.sha256, c.format, c.size_bytes, c.relative_path, c.status, roles.role, \
+                    CASE WHEN roles.role IS NULL THEN NULL \
+                         WHEN MAX(CASE WHEN roles.compatibility_status = 'verified' THEN 1 ELSE 0 END) > 0 \
                          THEN 'verified' ELSE 'uncertain' END, \
                     (SELECT s.source_uri FROM sources s WHERE s.component_id = c.id \
-                     ORDER BY s.id LIMIT 1), \
+                     ORDER BY CASE WHEN s.source_type = 'huggingface' THEN 0 ELSE 1 END, s.id LIMIT 1), \
                     (SELECT s.revision FROM sources s WHERE s.component_id = c.id \
-                     ORDER BY s.id LIMIT 1), \
+                     ORDER BY CASE WHEN s.source_type = 'huggingface' THEN 0 ELSE 1 END, s.id LIMIT 1), \
                     (SELECT s.license FROM sources s WHERE s.component_id = c.id \
-                     ORDER BY s.id LIMIT 1) \
+                     ORDER BY CASE WHEN s.source_type = 'huggingface' THEN 0 ELSE 1 END, s.id LIMIT 1) \
              FROM components c \
-             LEFT JOIN recipe_components rc ON rc.component_id = c.id \
-             GROUP BY c.id, rc.role \
-             ORDER BY c.sha256, rc.role",
+             LEFT JOIN ( \
+                 SELECT component_id, role, compatibility_status FROM recipe_components \
+                 UNION \
+                 SELECT component_id, role, compatibility_status FROM model_components \
+             ) roles ON roles.component_id = c.id \
+             GROUP BY c.id, roles.role \
+             ORDER BY c.sha256, roles.role",
         )?;
         let rows = statement.query_map([], |row| {
             let size_bytes = row
@@ -239,6 +246,165 @@ impl Registry {
                 source_uri: row.get(7)?,
                 source_revision: row.get(8)?,
                 source_license: row.get(9)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(DataError::from)
+    }
+
+    pub fn register_local_import(&self, import: &LocalImportRecord) -> Result<String, DataError> {
+        if import.source_path.trim().is_empty()
+            || import.display_name.trim().is_empty()
+            || !matches!(
+                import.status.as_str(),
+                "detected" | "ambiguous" | "unsupported"
+            )
+        {
+            return Err(DataError::new(
+                "Local import requires a path, display name, and supported detection status.",
+            ));
+        }
+        let detection: serde_json::Value = serde_json::from_str(&import.detection_json)
+            .map_err(|error| DataError::new(format!("Invalid local detection result: {error}")))?;
+        let size_bytes = i64::try_from(import.size_bytes)
+            .map_err(|_| DataError::new("Imported model file is too large for the registry."))?;
+        if import.role.as_deref().is_some_and(|role| {
+            !matches!(
+                role,
+                "checkpoint" | "diffusion-model" | "text-encoder" | "vae"
+            )
+        }) {
+            return Err(DataError::new(
+                "Local import has an unsupported component role.",
+            ));
+        }
+        if import.status == "detected" && import.sha256.is_none() {
+            return Err(DataError::new(
+                "A detected local component must have a content hash.",
+            ));
+        }
+
+        let model_id = format!("{:x}", Sha256::digest(import.source_path.as_bytes()));
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute(
+            "INSERT INTO models (id, display_name, architecture, status) \
+             VALUES (?1, ?2, ?3, ?4) \
+             ON CONFLICT(id) DO UPDATE SET display_name = excluded.display_name, \
+             architecture = excluded.architecture, status = excluded.status, \
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+            (
+                &model_id,
+                &import.display_name,
+                import.architecture.as_deref(),
+                &import.status,
+            ),
+        )?;
+        transaction.execute(
+            "DELETE FROM sources WHERE model_id = ?1 AND source_type = 'local'",
+            [&model_id],
+        )?;
+        let stored_path = import.relative_path.as_deref().map(str::to_owned);
+        if let Some(sha256) = import.sha256.as_deref() {
+            transaction.execute(
+                "INSERT INTO components (id, sha256, format, size_bytes, relative_path, status) \
+                 VALUES (?1, ?1, ?2, ?3, ?4, 'available') \
+                 ON CONFLICT(sha256) DO UPDATE SET \
+                 format = COALESCE(excluded.format, components.format), \
+                 size_bytes = excluded.size_bytes, \
+                 relative_path = COALESCE(excluded.relative_path, components.relative_path), \
+                 status = 'available'",
+                (sha256, import.format.as_deref(), size_bytes, stored_path),
+            )?;
+            let source_id = format!(
+                "{:x}",
+                Sha256::digest(format!("{model_id}\n{sha256}").as_bytes())
+            );
+            transaction.execute(
+                "INSERT INTO sources \
+                 (id, model_id, component_id, source_type, source_uri, checksum_sha256) \
+                 VALUES (?1, ?2, ?3, 'local', ?4, ?5) \
+                 ON CONFLICT(id) DO UPDATE SET source_uri = excluded.source_uri",
+                (source_id, &model_id, sha256, &import.source_path, sha256),
+            )?;
+            transaction.execute(
+                "DELETE FROM model_components WHERE model_id = ?1",
+                [&model_id],
+            )?;
+            if let Some(role) = import.role.as_deref() {
+                transaction.execute(
+                    "INSERT INTO model_components \
+                     (model_id, component_id, role, compatibility_status) \
+                     VALUES (?1, ?2, ?3, ?4)",
+                    (
+                        &model_id,
+                        sha256,
+                        role,
+                        if import.confident {
+                            "verified"
+                        } else {
+                            "uncertain"
+                        },
+                    ),
+                )?;
+            }
+        } else {
+            transaction.execute(
+                "DELETE FROM model_components WHERE model_id = ?1",
+                [&model_id],
+            )?;
+        }
+        transaction.execute(
+            "INSERT INTO local_imports \
+             (model_id, source_path, sha256, file_format, size_bytes, detection_json) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+             ON CONFLICT(model_id) DO UPDATE SET source_path = excluded.source_path, \
+             sha256 = excluded.sha256, file_format = excluded.file_format, \
+             size_bytes = excluded.size_bytes, detection_json = excluded.detection_json, \
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+            (
+                &model_id,
+                &import.source_path,
+                import.sha256.as_deref(),
+                import.format.as_deref(),
+                size_bytes,
+                detection.to_string(),
+            ),
+        )?;
+        transaction.commit()?;
+        Ok(model_id)
+    }
+
+    pub fn list_local_imports(&self) -> Result<Vec<LocalImportRecord>, DataError> {
+        let connection = self.connection()?;
+        let mut statement = connection.prepare(
+            "SELECT m.display_name, m.architecture, m.status, i.source_path, i.sha256, \
+                    i.file_format, i.size_bytes, i.detection_json, c.relative_path \
+             FROM local_imports i JOIN models m ON m.id = i.model_id \
+             LEFT JOIN components c ON c.sha256 = i.sha256 \
+             ORDER BY m.display_name COLLATE NOCASE",
+        )?;
+        let rows = statement.query_map([], |row| {
+            let size_bytes = row.get::<_, i64>(6).and_then(|value| {
+                u64::try_from(value).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        6,
+                        rusqlite::types::Type::Integer,
+                        Box::new(error),
+                    )
+                })
+            })?;
+            Ok(LocalImportRecord {
+                display_name: row.get(0)?,
+                architecture: row.get(1)?,
+                status: row.get(2)?,
+                source_path: row.get(3)?,
+                sha256: row.get(4)?,
+                format: row.get(5)?,
+                size_bytes,
+                detection_json: row.get(7)?,
+                relative_path: row.get(8)?,
+                role: None,
+                confident: false,
             })
         })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(DataError::from)
@@ -491,8 +657,43 @@ fn open_and_migrate(path: &Path) -> Result<(), DataError> {
         transaction.commit()?;
     }
 
+    if version < 5 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute_batch(
+            "CREATE TABLE IF NOT EXISTS local_imports (
+                model_id TEXT PRIMARY KEY NOT NULL REFERENCES models(id) ON DELETE CASCADE,
+                source_path TEXT NOT NULL,
+                sha256 TEXT,
+                file_format TEXT,
+                size_bytes INTEGER NOT NULL,
+                detection_json TEXT NOT NULL CHECK (json_valid(detection_json)),
+                created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+            );
+            CREATE INDEX IF NOT EXISTS local_imports_source_path ON local_imports(source_path);
+            PRAGMA user_version = 5;",
+        )?;
+        transaction.commit()?;
+    }
+
     connection.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
     Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalImportRecord {
+    pub display_name: String,
+    pub architecture: Option<String>,
+    pub status: String,
+    pub source_path: String,
+    pub sha256: Option<String>,
+    pub format: Option<String>,
+    pub size_bytes: u64,
+    pub detection_json: String,
+    pub relative_path: Option<String>,
+    pub role: Option<String>,
+    pub confident: bool,
 }
 
 fn preserve_corrupt_database(path: &Path) -> Result<PathBuf, DataError> {
@@ -614,6 +815,16 @@ impl OsCredentialStore {
             .map_err(|error| DataError::new(format!("Cannot retrieve catalog credential: {error}")))
     }
 
+    pub fn get_optional(&self, provider: CatalogProvider) -> Result<Option<String>, DataError> {
+        match self.entry(provider)?.get_password() {
+            Ok(secret) => Ok(Some(secret)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(error) => Err(DataError::new(format!(
+                "Cannot retrieve catalog credential: {error}"
+            ))),
+        }
+    }
+
     pub fn remove(&self, provider: CatalogProvider) -> Result<(), DataError> {
         self.entry(provider)?
             .delete_credential()
@@ -629,8 +840,8 @@ impl OsCredentialStore {
 #[cfg(test)]
 mod tests {
     use super::{
-        AppDataPaths, CatalogProvider, ColorScheme, OsCredentialStore, Registry, UserSettings,
-        SCHEMA_VERSION,
+        AppDataPaths, CatalogProvider, ColorScheme, LocalImportRecord, OsCredentialStore, Registry,
+        UserSettings, SCHEMA_VERSION,
     };
     use rusqlite::Connection;
     use std::fs;
@@ -677,6 +888,62 @@ mod tests {
     }
 
     #[test]
+    fn persists_local_import_status_and_exposes_detected_components_to_planning() {
+        let directory = temp_dir();
+        let registry = Registry::open(directory.join("registry.sqlite3")).unwrap();
+        let detected = LocalImportRecord {
+            display_name: "model.safetensors".to_owned(),
+            architecture: Some("stable-diffusion-1.5".to_owned()),
+            status: "detected".to_owned(),
+            source_path: directory
+                .join("model.safetensors")
+                .to_string_lossy()
+                .into_owned(),
+            sha256: Some("a".repeat(64)),
+            format: Some("safetensors".to_owned()),
+            size_bytes: 128,
+            detection_json: r#"{"status":"detected"}"#.to_owned(),
+            relative_path: None,
+            role: Some("checkpoint".to_owned()),
+            confident: true,
+        };
+        let model_id = registry.register_local_import(&detected).unwrap();
+        let unsupported = LocalImportRecord {
+            display_name: "unsupported.bin".to_owned(),
+            architecture: None,
+            status: "unsupported".to_owned(),
+            source_path: directory
+                .join("unsupported.bin")
+                .to_string_lossy()
+                .into_owned(),
+            sha256: None,
+            format: None,
+            size_bytes: 7,
+            detection_json: r#"{"status":"unsupported"}"#.to_owned(),
+            relative_path: None,
+            role: None,
+            confident: false,
+        };
+        registry.register_local_import(&unsupported).unwrap();
+
+        let imports = registry.list_local_imports().unwrap();
+        assert_eq!(imports.len(), 2);
+        assert!(imports.iter().any(|item| item.status == "unsupported"));
+        assert!(imports
+            .iter()
+            .any(|item| item.status == "detected" && item.sha256 == detected.sha256));
+        let components = registry.list_components().unwrap();
+        assert_eq!(components.len(), 1);
+        assert_eq!(components[0].role.as_deref(), Some("checkpoint"));
+        assert_eq!(
+            components[0].compatibility_status.as_deref(),
+            Some("verified")
+        );
+        assert_eq!(registry.register_local_import(&detected).unwrap(), model_id);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn migration_creates_the_registry_entities() {
         let directory = temp_dir();
         let database_path = directory.join("registry.sqlite3");
@@ -704,6 +971,7 @@ mod tests {
             "recipe_revisions",
             "recipe_components",
             "detection_evidence",
+            "local_imports",
             "settings",
         ] {
             assert!(tables.iter().any(|table| table == expected));

@@ -261,6 +261,286 @@ code {
   flex-wrap: wrap;
   gap: 8px;
 }
+.model-discovery {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 32px;
+}
+.discovery-card {
+  display: grid;
+  gap: 12px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.discovery-card > p {
+  color: var(--text-secondary);
+  font-size: 0.88rem;
+}
+.local-import-disclosure > summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: 0.88rem;
+}
+.local-import-disclosure[open] > summary {
+  margin-bottom: 12px;
+}
+.model-browser {
+  display: grid;
+  grid-template-columns: minmax(240px, 0.85fr) minmax(0, 1.15fr);
+  height: clamp(440px, 68vh, 760px);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.model-browser-results,
+.model-browser-detail {
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 20px;
+}
+.model-browser-results {
+  border-right: 1px solid var(--border);
+}
+.model-browser-detail > .section-heading {
+  position: sticky;
+  top: -20px;
+  z-index: 1;
+  margin-bottom: 16px;
+  padding-block: 12px;
+  background: var(--surface);
+}
+.model-search-hint {
+  margin: 10px 0 16px;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+.model-detail-empty {
+  display: grid;
+  align-content: center;
+  gap: 12px;
+  min-height: 100%;
+  padding: 24px;
+  text-align: center;
+  color: var(--text-secondary);
+}
+.model-search-results {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.model-search-result {
+  width: 100%;
+  padding: 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  text-align: left;
+  color: var(--text);
+  background: transparent;
+}
+.model-search-result:hover {
+  background: var(--surface-hover);
+}
+.model-search-result[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-surface);
+}
+.model-search-result > div {
+  display: grid;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.model-search-result span {
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+}
+.model-source {
+  justify-self: start;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.copy-import-option {
+  display: grid;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 0.86rem;
+}
+.copy-import-option select {
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  color: var(--text);
+  background: var(--canvas);
+}
+.model-search,
+.catalog-credential {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+.model-search label,
+.catalog-credential label {
+  grid-column: 1 / -1;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+.model-search input,
+.catalog-credential input {
+  min-width: 0;
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  color: var(--text);
+  background: var(--canvas);
+}
+.imported-model-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.imported-model-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+.imported-model-list li > span {
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+.local-model-library {
+  margin-top: 20px;
+}
+.file-removal-confirmation {
+  padding: 16px;
+  margin-bottom: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+.file-removal-confirmation button {
+  margin-inline-end: 8px;
+}
+.button-destructive {
+  color: var(--warning);
+}
+.imported-model-list .local-model-path {
+  flex-basis: 100%;
+  user-select: text;
+}
+.license-warning {
+  color: var(--warning) !important;
+}
+.hugging-face-detail {
+  display: grid;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.hugging-face-detail p {
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+.hugging-face-detail ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.model-file-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.model-file-row:hover {
+  background: var(--surface-hover);
+}
+.model-file-row[data-selected="true"] {
+  border-color: var(--accent);
+  background: var(--accent-surface);
+}
+.model-file-row:has(input:disabled) {
+  cursor: not-allowed;
+}
+.model-file-row input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.model-file-info {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.model-file-name {
+  font-size: 0.85rem;
+  color: var(--text);
+}
+.model-file-metadata,
+.model-file-size {
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+.model-file-size {
+  white-space: nowrap;
+}
+.model-file-row[data-disabled="true"] .model-file-name {
+  color: var(--text-muted);
+}
+.model-platform-link {
+  width: fit-content;
+  color: var(--accent);
+  font-size: 0.85rem;
+}
+.catalog-access-required {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+.hugging-face-confirm {
+  display: grid;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.hugging-face-confirm p,
+.hugging-face-confirm label {
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+.hugging-face-confirm button {
+  justify-self: start;
+}
+.catalog-credential {
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.catalog-credential > p {
+  grid-column: 1 / -1;
+  color: var(--success);
+  font-size: 0.85rem;
+}
 .model-count {
   color: var(--text-muted);
   font-size: 0.8rem;
@@ -838,6 +1118,16 @@ details > div > p {
 }
 
 @media (max-width: 800px) {
+  .model-browser {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .model-browser-results {
+    border-right: 0;
+  }
+  .model-browser[data-detail-open="true"] .model-browser-results,
+  .model-browser[data-detail-open="false"] .model-browser-detail {
+    display: none;
+  }
   .sidebar {
     width: 82px;
     flex-basis: 82px;

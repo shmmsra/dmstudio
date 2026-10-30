@@ -1,6 +1,6 @@
 # DM Studio — Current Status & Backlog
 
-> Updated: 2026-10-29
+> Updated: 2026-10-30
 > For the full feature history see [`docs/CHANGELOG.md`](../CHANGELOG.md).
 > For per-ticket detail see [`docs/issues.md`](../issues.md).
 > For the full phase breakdown see [`docs/requirements.md`](../requirements.md).
@@ -22,10 +22,11 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
-**Current test counts**: 11 tests for the disposable DMS-021 spike, 21
-product UI tests, and 99 product Rust tests on macOS (12 Tauri-core, 18
-local-data, 48 resolver, and 21 worker protocol/supervisor/native-sampler tests),
-plus six ignored native integration tests on macOS. The full-size download
+**Current test counts**: 11 tests for the disposable DMS-021 spike, 34
+product UI tests, and 124 product Rust tests on macOS (20 Tauri-core, 35
+local-data, 48 resolver, 18 worker protocol/supervisor, and 3 native-sampler tests),
+plus seven ignored integration tests on macOS. The live Hub integration was
+additionally rerun successfully after the file-lifecycle changes. The full-size download
 verification test additionally passed when explicitly enabled. The last pre-DMS-025
 Windows gate passed 76 product Rust tests, including nine Windows-only
 measurement-harness regressions, with six ignored native checks (supervisor smoke, WDDM counter check,
@@ -54,9 +55,56 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
-**Next: DMS-013 (P1) — Model ingestion.** Local import and Hugging Face
-discovery, built on the DMS-036 design foundation. DMS-026 generation UI and
-DMS-027 gallery follow; DMS-035 remains the P2 Windows-only fit follow-up.
+**DMS-013 complete (2026-10-30) — Model ingestion.** Local file/folder import,
+Hugging Face discovery, explicit revision/checksum-pinned downloads, and shared
+resolver/planner registration are implemented. The full `make check` gate
+passes with 124 product Rust tests and 34 UI tests. The owner closed the ticket
+on 2026-10-30 as acceptable "for now" while stating dissatisfaction with the UI;
+local import was not owner-tested (no local models available), and native
+cancellation/deletion/reveal checks were not separately reported. The UI
+redesign and download/library decoupling continue in DMS-038, which is the
+recommended next ticket, followed by DMS-026 generation UI and DMS-027 gallery.
+DMS-035 remains the P2 Windows-only fit follow-up.
+
+The owner-approved discovery follow-up replaces provider sections with a
+single search surface and source badges (Hugging Face only for now), adjacent
+results/detail panes, narrow-window Back navigation, and a collapsed local
+import action. Search fields opt out of text suggestions; native WebView
+inline prediction behavior still needs owner confirmation. CivitAI stays
+deferred to DMS-016.
+
+The next owner-approved pass moves catalog credentials into Settings with
+non-secret status and removal, replaces tall file cards with compact multi-select
+rows, and adds confirmed sequential file batches with stop/retry semantics and
+validated platform-page links opened in the system browser. Native credential
+and browser-opening verification remains pending.
+
+On 2026-10-30 the owner reported other flows "mostly fine", but lacked local
+models for import checks and found the completed-download experience incomplete.
+The approved DMS-013 fix exposes a persistent **Downloaded & imported files**
+list, actual paths and system-file-manager reveal, checksum-matched local file
+markers, and recovery for missing/size-changed files. Backend repeat requests
+rehash/reuse stored bytes rather than transferring them again. Regression
+checks also cover detection using original filenames and correction of legacy
+managed downloads misclassified because their storage filenames lack extensions.
+Full automated and Chromium fixture checks pass; native reveal and import confirmation remain
+pending at that point; see the closure note above.
+
+The subsequent owner-approved lifecycle fix also inventories active/interrupted
+partials (including legacy/orphan staging files), shows bytes and paths, and
+provides confirmed partial deletion and active **Cancel and delete**. Managed
+file deletion previews affected library entries/setups, removes shared registry
+associations, and refreshes dependency availability; original imports only offer
+**Remove from list**, preserving their bytes. Store locks and recoverable
+deletion tombstones protect concurrent operations and interrupted removals
+([ADR-015](../decisions/0015-model-file-lifecycle.md)). Cancellation is cooperative:
+a blocked network read must return before cleanup finishes, and the UI waits
+for confirmed disappearance rather than claiming success on request acceptance.
+The full gate, real small Hub download, and Chromium fixture lifecycle checks
+pass; the owner then closed DMS-013 without a separate native lifecycle report.
+
+DMS-038 separately owns the approved background download queue/library redesign;
+it has not started and also owns the owner-requested UI improvements.
 
 **DMS-036 complete (2026-10-29)**: Owner-requested UI/UX audit, competitor
 comparison (LM Studio, Zig-AI, StabilityMatrix, Draw Things, DiffusionBee,
@@ -66,7 +114,7 @@ list-to-detail flow with explicit return, independent file-review
 visibility/refresh, recipe-matched fit inside model detail, a Settings device
 profile, and honest unavailable states. Screen/state guidance for DMS-013,
 DMS-026, and DMS-027 is in `docs/research/dms-036-ui-audit.md`. The owner
-passed the full native runbook and accepted the redesign. The latest full gate
+passed the full native runbook and accepted the redesign. Its closure gate
 passed with 99 Rust tests and 21 UI tests.
 
 **DMS-007 complete (`e1ae673`)**: strict YAML recipe schema v1, validation,

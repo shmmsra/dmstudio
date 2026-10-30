@@ -1,4 +1,4 @@
-use super::{AppDataPaths, DataError, Registry};
+use super::{AppDataPaths, DataError, LocalImportRecord, Registry};
 use fs2::available_space;
 use reqwest::blocking::{Client, Response};
 use reqwest::header::{
@@ -12,7 +12,8 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const CHUNK_SIZE: usize = 1024 * 1024;
 
@@ -63,6 +64,66 @@ pub struct StoredComponent {
     pub path: PathBuf,
 }
 
+#[derive(Debug, Default)]
+pub struct DownloadCancellation(AtomicU8);
+
+impl DownloadCancellation {
+    pub fn cancel(&self) -> Result<(), DataError> {
+        match self
+            .0
+            .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+        {
+            Ok(_) | Err(1) => Ok(()),
+            Err(_) => Err(DataError::new(
+                "The download is finishing. Wait for completion, then delete the downloaded file.",
+            )),
+        }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire) == 1
+    }
+
+    fn check(&self) -> Result<(), DataError> {
+        if self.is_cancelled() {
+            Err(DataError::new("Download cancelled."))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn begin_commit(&self) -> Result<(), DataError> {
+        self.0
+            .compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire)
+            .map(|_| ())
+            .map_err(|_| DataError::new("Download cancelled before saving."))
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PartialDownload {
+    pub id: String,
+    pub display_name: String,
+    pub file_path: PathBuf,
+    pub received_bytes: u64,
+    pub total_bytes: Option<u64>,
+    pub state: String,
+    pub warning: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileRemovalReview {
+    pub source_path: String,
+    pub file_path: PathBuf,
+    pub sha256: Option<String>,
+    pub size_bytes: u64,
+    pub managed: bool,
+    pub affected_models: Vec<String>,
+    pub affected_recipes: Vec<String>,
+}
+
 #[derive(Debug, Clone)]
 /// Local HTTP(S) downloader and content-addressed component store.
 pub struct ComponentStore {
@@ -103,12 +164,14 @@ impl ComponentStore {
             .map_err(|error| {
                 DataError::new(format!("Cannot initialize download client: {error}"))
             })?;
-        Ok(Self {
+        let store = Self {
             root,
             staging,
             registry,
             client,
-        })
+        };
+        store.recover_removed_files()?;
+        Ok(store)
     }
 
     /// Downloads, verifies, stores, and registers a component.
@@ -118,11 +181,179 @@ impl ComponentStore {
     pub fn download<F>(
         &self,
         spec: &DownloadSpec,
+        progress: F,
+    ) -> Result<StoredComponent, DataError>
+    where
+        F: FnMut(DownloadProgress),
+    {
+        self.download_with_auth(spec, None, progress)
+    }
+
+    /// Downloads a component using a stored catalog credential.
+    ///
+    /// The credential is sent only in the Authorization header and is never
+    /// written to transfer metadata or component provenance.
+    pub fn download_authenticated<F>(
+        &self,
+        spec: &DownloadSpec,
+        token: &str,
+        progress: F,
+    ) -> Result<StoredComponent, DataError>
+    where
+        F: FnMut(DownloadProgress),
+    {
+        if token.is_empty() {
+            return Err(DataError::new(
+                "A non-empty catalog credential is required for this download.",
+            ));
+        }
+        let url = validate_source(spec)?;
+        if url.scheme() != "https" || url.host_str() != Some("huggingface.co") {
+            return Err(DataError::new(
+                "Catalog credentials can only be sent to Hugging Face over HTTPS.",
+            ));
+        }
+        self.download_with_auth(spec, Some(token), progress)
+    }
+
+    /// Copies a user-selected local file into the managed store without
+    /// modifying the source file.
+    pub fn import_local_copy(&self, source_path: &Path) -> Result<StoredComponent, DataError> {
+        let _library_lock = self.library_lock(false)?;
+        let source_path = source_path.canonicalize().map_err(|error| {
+            DataError::new(format!(
+                "Cannot resolve selected model file {}: {error}",
+                source_path.display()
+            ))
+        })?;
+        if !fs::metadata(&source_path)?.is_file() {
+            return Err(DataError::new(
+                "Only regular local model files can be copied into the managed store.",
+            ));
+        }
+        let source_uri = Url::from_file_path(&source_path)
+            .map_err(|_| DataError::new("Selected model file path is not a valid file URL."))?
+            .to_string();
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|error| DataError::new(format!("System clock error: {error}")))?
+            .as_nanos();
+        let partial_path = self
+            .staging
+            .join(format!("import-{}-{timestamp}.part", std::process::id()));
+        let metadata_path = partial_path.with_extension("json");
+        let mut source = File::open(&source_path).map_err(|error| {
+            DataError::new(format!(
+                "Cannot open selected model file {}: {error}",
+                source_path.display()
+            ))
+        })?;
+        let mut destination = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&partial_path)
+            .map_err(|error| DataError::new(format!("Cannot prepare local import: {error}")))?;
+        if let Err(error) = io::copy(&mut source, &mut destination) {
+            let _ = fs::remove_file(&partial_path);
+            return Err(DataError::new(format!(
+                "Could not copy selected model file into managed storage: {error}"
+            )));
+        }
+        if let Err(error) = destination.flush() {
+            drop(destination);
+            let _ = fs::remove_file(&partial_path);
+            return Err(DataError::new(format!(
+                "Cannot flush imported model file: {error}"
+            )));
+        }
+        drop(destination);
+
+        let checksum = match hash_file(&partial_path, &mut |_| {}, None) {
+            Ok(checksum) => checksum,
+            Err(error) => {
+                let _ = fs::remove_file(&partial_path);
+                return Err(error);
+            }
+        };
+        let spec = DownloadSpec {
+            source_uri,
+            source_type: "local".to_owned(),
+            revision: None,
+            license: None,
+            expected_sha256: Some(checksum),
+            format: source_path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .map(str::to_ascii_lowercase),
+        };
+        self.publish_component(
+            &partial_path,
+            &metadata_path,
+            &spec,
+            spec.expected_sha256.as_deref(),
+            None,
+            &mut |_| {},
+        )
+    }
+
+    pub fn relative_path(&self, component: &StoredComponent) -> Result<String, DataError> {
+        component
+            .path
+            .strip_prefix(&self.root)
+            .map(|path| path.to_string_lossy().into_owned())
+            .map_err(|error| DataError::new(format!("Invalid managed component path: {error}")))
+    }
+
+    fn download_with_auth<F>(
+        &self,
+        spec: &DownloadSpec,
+        token: Option<&str>,
         mut progress: F,
     ) -> Result<StoredComponent, DataError>
     where
         F: FnMut(DownloadProgress),
     {
+        self.download_with_control(spec, token, None, &mut progress)
+    }
+
+    pub fn download_cancellable<F>(
+        &self,
+        spec: &DownloadSpec,
+        token: Option<&str>,
+        cancellation: &DownloadCancellation,
+        mut progress: F,
+    ) -> Result<StoredComponent, DataError>
+    where
+        F: FnMut(DownloadProgress),
+    {
+        if let Some(token) = token {
+            let url = validate_source(spec)?;
+            if token.is_empty()
+                || url.scheme() != "https"
+                || url.host_str() != Some("huggingface.co")
+            {
+                return Err(DataError::new(
+                    "Catalog credentials can only be sent to Hugging Face over HTTPS.",
+                ));
+            }
+        }
+        let result = self.download_with_control(spec, token, Some(cancellation), &mut progress);
+        if cancellation.is_cancelled() {
+            self.discard_partial(&self.partial_download(spec)?.id, false)?;
+            return Err(DataError::new("Download cancelled; partial data deleted."));
+        }
+        result
+    }
+
+    fn download_with_control(
+        &self,
+        spec: &DownloadSpec,
+        token: Option<&str>,
+        cancellation: Option<&DownloadCancellation>,
+        mut progress: impl FnMut(DownloadProgress),
+    ) -> Result<StoredComponent, DataError> {
+        let _library_lock = self.library_lock(false)?;
+        check_cancellation(cancellation)?;
         let url = validate_source(spec)?;
         let expected_sha256 = spec
             .expected_sha256
@@ -152,6 +383,36 @@ impl ComponentStore {
             .map_err(|error| DataError::new(format!("Cannot prepare download lock: {error}")))?;
         fs2::FileExt::lock_exclusive(&lock)
             .map_err(|error| DataError::new(format!("Cannot lock this download: {error}")))?;
+
+        if let Some(checksum) = expected_sha256.as_deref() {
+            let path = self.object_path(checksum);
+            if path.try_exists()? {
+                if hash_file(&path, &mut progress, cancellation)? != checksum {
+                    return Err(DataError::new(format!(
+                        "Existing content-addressed file is corrupt: {}. Remove it before retrying.",
+                        path.display()
+                    )));
+                }
+                let component = StoredComponent {
+                    sha256: checksum.to_owned(),
+                    size_bytes: fs::metadata(&path)?.len(),
+                    path,
+                };
+                if let Some(cancellation) = cancellation {
+                    cancellation.begin_commit()?;
+                }
+                self.registry.register_component(
+                    checksum,
+                    spec.format.as_deref(),
+                    component.size_bytes,
+                    &self.relative_path(&component)?,
+                    spec,
+                    Some(checksum),
+                )?;
+                remove_partial(&partial_path, &metadata_path)?;
+                return Ok(component);
+            }
+        }
 
         let previous = read_partial_metadata(
             &metadata_path,
@@ -187,6 +448,7 @@ impl ComponentStore {
                 &metadata_path,
                 spec,
                 expected_sha256.as_deref(),
+                cancellation,
                 &mut progress,
             );
         }
@@ -195,6 +457,9 @@ impl ComponentStore {
             .client
             .get(url.clone())
             .header(ACCEPT_ENCODING, "identity");
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
         if let Some(metadata) = resume_metadata.as_ref() {
             request = request.header(RANGE, format!("bytes={resume_offset}-"));
             if let Some(etag) = metadata.etag.as_ref() {
@@ -206,6 +471,7 @@ impl ComponentStore {
         let response = request.send().map_err(|error| {
             DataError::new(format!("Download request failed: {}.", error.without_url()))
         })?;
+        check_cancellation(cancellation)?;
 
         let (response, append, initial_bytes) = Self::prepare_response(
             response,
@@ -258,9 +524,7 @@ impl ComponentStore {
         let resumable = accepts_ranges
             && (metadata.etag.is_some() || metadata.last_modified.is_some())
             && total_bytes.is_some();
-        if resumable {
-            write_partial_metadata(&metadata_path, &metadata)?;
-        }
+        write_partial_metadata(&metadata_path, &metadata)?;
 
         let mut file = if append {
             OpenOptions::new().append(true).open(&partial_path)
@@ -278,9 +542,11 @@ impl ComponentStore {
         let mut received_bytes = initial_bytes;
         let mut body_error = None;
         loop {
+            check_cancellation(cancellation)?;
             match response.read(&mut buffer) {
                 Ok(0) => break,
                 Ok(read) => {
+                    check_cancellation(cancellation)?;
                     if total_bytes.is_none() {
                         self.ensure_space(read as u64)?;
                     }
@@ -329,6 +595,7 @@ impl ComponentStore {
             &metadata_path,
             spec,
             expected_sha256.as_deref(),
+            cancellation,
             &mut progress,
         )
     }
@@ -404,7 +671,7 @@ impl ComponentStore {
                 StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
             ) {
                 return Err(DataError::new(
-                    "Download source requires authorization or is gated; configure source credentials and retry.",
+                    "Download source requires authorization or is gated. Sign in with an authorized account in DM Studio, then review and retry the download.",
                 ));
             }
             if response.status() == StatusCode::NOT_FOUND {
@@ -441,9 +708,10 @@ impl ComponentStore {
         metadata_path: &Path,
         spec: &DownloadSpec,
         expected_sha256: Option<&str>,
+        cancellation: Option<&DownloadCancellation>,
         progress: &mut impl FnMut(DownloadProgress),
     ) -> Result<StoredComponent, DataError> {
-        let actual_sha256 = hash_file(partial_path, progress)?;
+        let actual_sha256 = hash_file(partial_path, progress, cancellation)?;
         if expected_sha256.is_some_and(|expected| expected != actual_sha256) {
             remove_partial(partial_path, metadata_path)?;
             return Err(DataError::new(format!(
@@ -456,6 +724,9 @@ impl ComponentStore {
         let size_bytes = fs::metadata(partial_path)
             .map_err(|error| DataError::new(format!("Cannot inspect downloaded file: {error}")))?
             .len();
+        if let Some(cancellation) = cancellation {
+            cancellation.begin_commit()?;
+        }
         progress(DownloadProgress {
             phase: DownloadPhase::Saving,
             received_bytes: size_bytes,
@@ -469,7 +740,7 @@ impl ComponentStore {
         match fs::hard_link(partial_path, &component_path) {
             Ok(()) => {}
             Err(error) if component_path.exists() => {
-                if hash_file(&component_path, progress)? != actual_sha256 {
+                if hash_file(&component_path, progress, None)? != actual_sha256 {
                     return Err(DataError::new(format!(
                         "Existing content-addressed file is corrupt: {}.",
                         component_path.display()
@@ -523,6 +794,338 @@ impl ComponentStore {
             role,
             compatibility_status,
         )
+    }
+
+    /// Resolves an import's actual file, including managed copies whose original moved.
+    pub fn local_import_path(&self, import: &LocalImportRecord) -> Result<PathBuf, DataError> {
+        let Some(relative_path) = import.relative_path.as_deref() else {
+            return Ok(PathBuf::from(&import.source_path));
+        };
+        let checksum = normalize_sha256(
+            import
+                .sha256
+                .as_deref()
+                .ok_or_else(|| DataError::new("Managed import has no checksum."))?,
+        )?;
+        let path = self.object_path(&checksum);
+        if path.strip_prefix(&self.root).ok() != Some(Path::new(relative_path)) {
+            return Err(DataError::new(
+                "Managed import has an invalid storage path.",
+            ));
+        }
+        Ok(path)
+    }
+
+    pub fn stored_component_path(&self, sha256: &str) -> Result<PathBuf, DataError> {
+        Ok(self.object_path(&normalize_sha256(sha256)?))
+    }
+
+    /// Keeps managed files stable while inventory readers inspect and register them.
+    pub fn inventory_lock(&self) -> Result<File, DataError> {
+        self.library_lock(false)
+    }
+
+    fn library_lock(&self, exclusive: bool) -> Result<File, DataError> {
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.staging.join("library.lock"))?;
+        if exclusive {
+            fs2::FileExt::try_lock_exclusive(&lock).map_err(|error| {
+                DataError::new(format!(
+                    "Model files are in use; retry after the current operation finishes: {error}"
+                ))
+            })?;
+        } else {
+            fs2::FileExt::lock_shared(&lock)?;
+        }
+        Ok(lock)
+    }
+
+    pub fn partial_download(&self, spec: &DownloadSpec) -> Result<PartialDownload, DataError> {
+        let url = validate_source(spec)?;
+        let checksum = spec
+            .expected_sha256
+            .as_deref()
+            .map(normalize_sha256)
+            .transpose()?;
+        let id = sha256_hex(
+            format!("{}\n{}", spec.source_uri, checksum.as_deref().unwrap_or("")).as_bytes(),
+        );
+        Ok(PartialDownload {
+            file_path: self.staging.join(format!("{id}.part")),
+            id,
+            display_name: url
+                .path_segments()
+                .and_then(|mut segments| segments.next_back())
+                .filter(|name| !name.is_empty())
+                .unwrap_or("Model download")
+                .to_owned(),
+            received_bytes: 0,
+            total_bytes: None,
+            state: "downloading".to_owned(),
+            warning: None,
+        })
+    }
+
+    pub fn list_partial_downloads(&self) -> Result<Vec<PartialDownload>, DataError> {
+        let mut downloads = Vec::new();
+        for entry in fs::read_dir(&self.staging)? {
+            let entry = entry?;
+            let path = entry.path();
+            if path.extension().and_then(|extension| extension.to_str()) != Some("part") {
+                continue;
+            }
+            let id = path
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            if id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                continue;
+            }
+            let metadata = match fs::symlink_metadata(&path) {
+                Ok(metadata) if metadata.is_file() => metadata,
+                Ok(_) => return Err(DataError::new("Partial download is not a regular file.")),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.into()),
+            };
+            let sidecar = fs::read(self.staging.join(format!("{id}.json")))
+                .map_err(DataError::from)
+                .and_then(|bytes| {
+                    serde_json::from_slice::<PartialMetadata>(&bytes)
+                        .map_err(|error| DataError::new(error.to_string()))
+                });
+            let lock = OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(self.staging.join(format!("{id}.lock")))?;
+            let state = match fs2::FileExt::try_lock_exclusive(&lock) {
+                Ok(()) => "partial",
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => "downloading",
+                Err(error) => return Err(error.into()),
+            };
+            let (display_name, total_bytes, warning) = match sidecar {
+                Ok(sidecar) => (
+                    Url::parse(&sidecar.source_uri).ok().and_then(|url| url.path_segments()
+                        .and_then(|mut segments| segments.next_back()).map(str::to_owned))
+                        .filter(|name| !name.is_empty()).unwrap_or_else(|| format!("Partial download {id}")),
+                    sidecar.total_bytes, None,
+                ),
+                Err(error) => (
+                    format!("Partial download {id}"), None,
+                    Some(format!("Download metadata is unavailable: {error}. You can delete this partial file.")),
+                ),
+            };
+            downloads.push(PartialDownload {
+                id: id.to_owned(),
+                display_name,
+                file_path: path,
+                received_bytes: metadata.len(),
+                total_bytes,
+                state: state.to_owned(),
+                warning,
+            });
+        }
+        downloads.sort_by(|left, right| left.id.cmp(&right.id));
+        Ok(downloads)
+    }
+
+    pub fn remove_partial_download(&self, id: &str) -> Result<(), DataError> {
+        self.discard_partial(id, true)
+    }
+
+    fn discard_partial(&self, id: &str, require_exists: bool) -> Result<(), DataError> {
+        let _library_lock = self.library_lock(true)?;
+        let id = normalize_sha256(id)?;
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.staging.join(format!("{id}.lock")))?;
+        fs2::FileExt::try_lock_exclusive(&lock)
+            .map_err(|error| DataError::new(format!("The partial download is in use: {error}")))?;
+        if require_exists
+            && !self.staging.join(format!("{id}.part")).try_exists()?
+            && !self.staging.join(format!("{id}.json")).try_exists()?
+        {
+            return Err(DataError::new("This partial download no longer exists; it may have completed. Refresh files before deleting."));
+        }
+        remove_partial(
+            &self.staging.join(format!("{id}.part")),
+            &self.staging.join(format!("{id}.json")),
+        )
+    }
+
+    pub fn review_import_removal(&self, source_path: &str) -> Result<FileRemovalReview, DataError> {
+        let imported = self
+            .registry
+            .list_local_imports()?
+            .into_iter()
+            .find(|imported| imported.source_path == source_path)
+            .ok_or_else(|| DataError::new("This file is not registered in your local library."))?;
+        let file_path = self.local_import_path(&imported)?;
+        let size_bytes = match fs::metadata(&file_path) {
+            Ok(metadata) if metadata.is_file() => metadata.len(),
+            Ok(_) => {
+                return Err(DataError::new(
+                    "The selected model path is not a regular file.",
+                ))
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
+            Err(error) => return Err(error.into()),
+        };
+        let managed = imported.relative_path.is_some();
+        let connection = self.registry.connection()?;
+        let affected_models = if managed {
+            let mut query = connection.prepare(
+                "SELECT display_name FROM models m WHERE EXISTS \
+                 (SELECT 1 FROM local_imports i WHERE i.model_id = m.id AND i.sha256 = ?1) \
+                 OR EXISTS (SELECT 1 FROM model_components mc WHERE mc.model_id = m.id AND mc.component_id = ?1) \
+                 ORDER BY display_name, id")?;
+            let rows =
+                query.query_map([imported.sha256.as_deref()], |row| row.get::<_, String>(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        } else {
+            vec![imported.display_name]
+        };
+        let affected_recipes = if managed {
+            let mut query = connection.prepare(
+                "SELECT DISTINCT r.recipe_id || '@' || r.revision FROM recipe_revisions r \
+                 JOIN recipe_components rc ON rc.recipe_revision_id = r.id \
+                 WHERE rc.component_id = ?1 ORDER BY 1",
+            )?;
+            let rows =
+                query.query_map([imported.sha256.as_deref()], |row| row.get::<_, String>(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        } else {
+            Vec::new()
+        };
+        Ok(FileRemovalReview {
+            source_path: source_path.to_owned(),
+            file_path,
+            sha256: imported.sha256,
+            size_bytes,
+            managed,
+            affected_models,
+            affected_recipes,
+        })
+    }
+
+    pub fn remove_import(&self, approved: &FileRemovalReview) -> Result<(), DataError> {
+        let _library_lock = self.library_lock(true)?;
+        let mut connection = self.registry.connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current = self.review_import_removal(&approved.source_path)?;
+        if &current != approved {
+            return Err(DataError::new(
+                "The file or affected setups changed. Review deletion again.",
+            ));
+        }
+        if !current.managed {
+            transaction.execute(
+                "DELETE FROM models WHERE id IN (SELECT model_id FROM local_imports WHERE source_path = ?1)",
+                [&current.source_path],
+            )?;
+            transaction.commit()?;
+            return Ok(());
+        }
+        let checksum = normalize_sha256(
+            current
+                .sha256
+                .as_deref()
+                .ok_or_else(|| DataError::new("Managed file has no checksum."))?,
+        )?;
+        let removed_path = self.staging.join(format!("{checksum}.removed"));
+        if removed_path.try_exists()? {
+            return Err(DataError::new("An interrupted deletion needs recovery. Restart the app before deleting this file."));
+        }
+        let moved = match fs::rename(&current.file_path, &removed_path) {
+            Ok(()) => true,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(error) => {
+                return Err(DataError::new(format!(
+                    "Cannot delete managed file: {error}"
+                )))
+            }
+        };
+        let update = (|| -> Result<(), DataError> {
+            transaction.execute("DELETE FROM models WHERE id IN (SELECT model_id FROM local_imports WHERE sha256 = ?1)", [&checksum])?;
+            transaction.execute(
+                "DELETE FROM model_components WHERE component_id = ?1",
+                [&checksum],
+            )?;
+            transaction.execute(
+                "DELETE FROM recipe_components WHERE component_id = ?1",
+                [&checksum],
+            )?;
+            transaction.execute("DELETE FROM sources WHERE component_id = ?1", [&checksum])?;
+            transaction.execute("DELETE FROM components WHERE sha256 = ?1", [&checksum])?;
+            transaction.commit()?;
+            Ok(())
+        })();
+        if let Err(error) = update {
+            if moved {
+                fs::rename(&removed_path, &current.file_path).map_err(|restore| {
+                    DataError::new(format!(
+                        "{error}. Cannot restore file; recover it from {}: {restore}",
+                        removed_path.display()
+                    ))
+                })?;
+            }
+            return Err(error);
+        }
+        if moved {
+            fs::remove_file(removed_path).map_err(|error| {
+                DataError::new(format!(
+                    "Registration removed, but disk cleanup failed: {error}"
+                ))
+            })?;
+        }
+        Ok(())
+    }
+
+    fn recover_removed_files(&self) -> Result<(), DataError> {
+        let candidates = fs::read_dir(&self.staging)?
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter(|entry| {
+                entry.path().extension().and_then(|value| value.to_str()) == Some("removed")
+            })
+            .collect::<Vec<_>>();
+        if candidates.is_empty() {
+            return Ok(());
+        }
+        let _library_lock = self.library_lock(true)?;
+        let connection = self.registry.connection()?;
+        for candidate in candidates {
+            let path = candidate.path();
+            let checksum = normalize_sha256(
+                path.file_stem()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or_default(),
+            )?;
+            let registered: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM components WHERE sha256 = ?1)",
+                [&checksum],
+                |row| row.get(0),
+            )?;
+            if registered {
+                let destination = self.object_path(&checksum);
+                if destination.try_exists()? {
+                    return Err(DataError::new(format!(
+                        "Cannot recover interrupted deletion: both {} and {} exist.",
+                        path.display(),
+                        destination.display()
+                    )));
+                }
+                fs::rename(path, destination)?;
+            } else {
+                fs::remove_file(path)?;
+            }
+        }
+        Ok(())
     }
 
     fn object_path(&self, sha256: &str) -> PathBuf {
@@ -738,6 +1341,7 @@ fn validator_changed(response: &Response, metadata: &PartialMetadata) -> bool {
 fn hash_file(
     path: &Path,
     progress: &mut impl FnMut(DownloadProgress),
+    cancellation: Option<&DownloadCancellation>,
 ) -> Result<String, DataError> {
     let mut file = File::open(path)?;
     let total_bytes = file.metadata()?.len();
@@ -750,6 +1354,7 @@ fn hash_file(
     let mut hasher = Sha256::new();
     let mut buffer = vec![0; CHUNK_SIZE];
     loop {
+        check_cancellation(cancellation)?;
         let read = file.read(&mut buffer)?;
         if read == 0 {
             break;
@@ -763,6 +1368,10 @@ fn hash_file(
         });
     }
     Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn check_cancellation(cancellation: Option<&DownloadCancellation>) -> Result<(), DataError> {
+    cancellation.map_or(Ok(()), DownloadCancellation::check)
 }
 
 fn sha256_hex(value: &[u8]) -> String {
@@ -818,6 +1427,273 @@ mod tests {
         }
     }
 
+    #[test]
+    fn retained_partials_are_listed_after_reopen_and_deleted_under_the_writer_lock() {
+        let directory = temp_dir();
+        let component_store = store(&directory);
+        let id = "a".repeat(64);
+        let part = component_store.staging.join(format!("{id}.part"));
+        let meta = component_store.staging.join(format!("{id}.json"));
+        fs::write(&part, b"partial bytes").unwrap();
+        super::write_partial_metadata(
+            &meta,
+            &super::PartialMetadata {
+                source_uri: "https://huggingface.co/owner/model/resolve/main/model.safetensors"
+                    .to_owned(),
+                expected_sha256: None,
+                etag: Some("test".to_owned()),
+                last_modified: None,
+                total_bytes: Some(100),
+            },
+        )
+        .unwrap();
+        let reopened = store(&directory);
+        let partials = reopened.list_partial_downloads().unwrap();
+        assert_eq!(partials.len(), 1);
+        assert_eq!(partials[0].display_name, "model.safetensors");
+        assert_eq!(partials[0].received_bytes, 13);
+        assert_eq!(partials[0].total_bytes, Some(100));
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(component_store.staging.join(format!("{id}.lock")))
+            .unwrap();
+        fs2::FileExt::lock_exclusive(&lock).unwrap();
+        assert_eq!(
+            reopened.list_partial_downloads().unwrap()[0].state,
+            "downloading"
+        );
+        assert!(reopened
+            .remove_partial_download(&id)
+            .unwrap_err()
+            .to_string()
+            .contains("in use"));
+        drop(lock);
+        assert!(reopened.remove_partial_download("../outside").is_err());
+        reopened.remove_partial_download(&id).unwrap();
+        assert!(!part.exists());
+        assert!(!meta.exists());
+        assert!(reopened.list_partial_downloads().unwrap().is_empty());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn orphan_partials_remain_visible_with_a_warning_and_can_be_deleted() {
+        let directory = temp_dir();
+        let component_store = store(&directory);
+        let id = "b".repeat(64);
+        fs::write(
+            component_store.staging.join(format!("{id}.part")),
+            b"orphan",
+        )
+        .unwrap();
+        let partials = component_store.list_partial_downloads().unwrap();
+        assert_eq!(partials.len(), 1);
+        assert!(partials[0].warning.is_some());
+        component_store.remove_partial_download(&id).unwrap();
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn cancellation_stops_writes_and_discards_partial_data_before_publication() {
+        let directory = temp_dir();
+        let component_store = store(&directory);
+        let body = b"model weights";
+        let url = serve_once(move |mut stream| {
+            let _ = read_request(&mut stream);
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nETag: test\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+            stream.write_all(body).unwrap();
+        });
+        let cancellation = super::DownloadCancellation::default();
+        let error = component_store
+            .download_cancellable(
+                &spec(url, Some(format!("{:x}", Sha256::digest(body)))),
+                None,
+                &cancellation,
+                |progress| {
+                    if progress.phase == DownloadPhase::Downloading && progress.received_bytes > 0 {
+                        cancellation.cancel().unwrap();
+                    }
+                },
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains("cancelled"));
+        assert!(component_store.list_partial_downloads().unwrap().is_empty());
+        assert!(component_store
+            .registry
+            .list_components()
+            .unwrap()
+            .is_empty());
+        let finalizing = super::DownloadCancellation::default();
+        finalizing.begin_commit().unwrap();
+        assert!(finalizing
+            .cancel()
+            .unwrap_err()
+            .to_string()
+            .contains("finishing"));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn cancellation_during_verification_does_not_publish_or_register_a_file() {
+        let directory = temp_dir();
+        let component_store = store(&directory);
+        let body = b"model weights";
+        let url = serve_once(move |mut stream| {
+            let _ = read_request(&mut stream);
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            stream.write_all(body).unwrap();
+        });
+        let cancellation = super::DownloadCancellation::default();
+        let error = component_store
+            .download_cancellable(
+                &spec(url, Some(format!("{:x}", Sha256::digest(body)))),
+                None,
+                &cancellation,
+                |progress| {
+                    if progress.phase == DownloadPhase::Verifying {
+                        cancellation.cancel().unwrap();
+                    }
+                },
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains("cancelled"));
+        assert!(component_store.list_partial_downloads().unwrap().is_empty());
+        assert!(component_store
+            .registry
+            .list_components()
+            .unwrap()
+            .is_empty());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn interrupted_file_removal_is_recovered_before_the_store_is_used() {
+        let directory = temp_dir();
+        let component_store = store(&directory);
+        let original = directory.join("original.safetensors");
+        fs::write(&original, b"model bytes").unwrap();
+        let component = component_store.import_local_copy(&original).unwrap();
+        let removed = component_store
+            .staging
+            .join(format!("{}.removed", component.sha256));
+        fs::rename(&component.path, &removed).unwrap();
+        let reopened = store(&directory);
+        assert_eq!(fs::read(&component.path).unwrap(), b"model bytes");
+        assert!(!removed.exists());
+        let orphan = reopened.staging.join(format!("{}.removed", "0".repeat(64)));
+        fs::write(&orphan, b"committed deletion").unwrap();
+        let _reopened_again = store(&directory);
+        assert!(!orphan.exists());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn managed_deletion_reports_shared_setups_and_preserves_original_files() {
+        let directory = temp_dir();
+        let component_store = store(&directory);
+        let original = directory.join("original.safetensors");
+        fs::write(&original, b"model bytes").unwrap();
+        let component = component_store.import_local_copy(&original).unwrap();
+        let imported = crate::LocalImportRecord {
+            display_name: "original.safetensors".to_owned(),
+            architecture: None,
+            status: "unsupported".to_owned(),
+            source_path: original.to_str().unwrap().to_owned(),
+            sha256: Some(component.sha256.clone()),
+            format: Some("safetensors".to_owned()),
+            size_bytes: component.size_bytes,
+            detection_json: "{}".to_owned(),
+            relative_path: Some(component_store.relative_path(&component).unwrap()),
+            role: None,
+            confident: false,
+        };
+        component_store
+            .registry
+            .register_local_import(&imported)
+            .unwrap();
+        let revision = component_store
+            .registry
+            .register_recipe_revision("test-model", 1, "test", "bundled")
+            .unwrap();
+        component_store
+            .associate_recipe_component(&revision, &component, "checkpoint", "verified")
+            .unwrap();
+        let review = component_store
+            .review_import_removal(&imported.source_path)
+            .unwrap();
+        assert!(review.managed);
+        assert_eq!(review.affected_models.len(), 1);
+        assert_eq!(review.affected_recipes, vec!["test-model@1"]);
+        let lock = component_store.library_lock(false).unwrap();
+        assert!(component_store
+            .remove_import(&review)
+            .unwrap_err()
+            .to_string()
+            .contains("in use"));
+        drop(lock);
+        let mut stale = review.clone();
+        stale.size_bytes += 1;
+        assert!(component_store.remove_import(&stale).is_err());
+        component_store.remove_import(&review).unwrap();
+        assert!(!component.path.exists());
+        assert_eq!(fs::read(&original).unwrap(), b"model bytes");
+        assert!(component_store
+            .registry
+            .list_local_imports()
+            .unwrap()
+            .is_empty());
+        assert!(component_store
+            .registry
+            .list_components()
+            .unwrap()
+            .is_empty());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn removing_an_original_registration_never_deletes_the_original_file() {
+        let directory = temp_dir();
+        let component_store = store(&directory);
+        let original = directory.join("original.bin");
+        fs::write(&original, b"original").unwrap();
+        let imported = crate::LocalImportRecord {
+            display_name: "original.bin".to_owned(),
+            architecture: None,
+            status: "unsupported".to_owned(),
+            source_path: original.to_str().unwrap().to_owned(),
+            sha256: None,
+            format: None,
+            size_bytes: 8,
+            detection_json: "{}".to_owned(),
+            relative_path: None,
+            role: None,
+            confident: false,
+        };
+        component_store
+            .registry
+            .register_local_import(&imported)
+            .unwrap();
+        let review = component_store
+            .review_import_removal(&imported.source_path)
+            .unwrap();
+        assert!(!review.managed);
+        component_store.remove_import(&review).unwrap();
+        assert_eq!(fs::read(&original).unwrap(), b"original");
+        assert!(component_store
+            .registry
+            .list_local_imports()
+            .unwrap()
+            .is_empty());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
     fn read_request(stream: &mut TcpStream) -> String {
         let mut request = Vec::new();
         let mut byte = [0];
@@ -844,7 +1720,7 @@ mod tests {
         let count = std::sync::Arc::new(AtomicU64::new(0));
         let server_count = count.clone();
         thread::spawn(move || {
-            for _ in 0..2 {
+            for _ in 0..1 {
                 let (mut stream, _) = listener.accept().unwrap();
                 let _ = read_request(&mut stream);
                 server_count.fetch_add(1, Ordering::SeqCst);
@@ -858,6 +1734,135 @@ mod tests {
             }
         });
         (format!("http://{address}/model"), count)
+    }
+
+    #[test]
+    fn repeated_pinned_downloads_reverify_and_reuse_stored_bytes_without_network() {
+        let directory = temp_dir();
+        let original = directory.join("local.safetensors");
+        fs::write(&original, b"verified model bytes").unwrap();
+        let component_store = store(&directory);
+        let stored = component_store.import_local_copy(&original).unwrap();
+        let request = spec(
+            "http://127.0.0.1:1/unreachable".to_owned(),
+            Some(stored.sha256.clone()),
+        );
+        let mut phases = Vec::new();
+        let again = component_store
+            .download(&request, |progress| phases.push(progress.phase))
+            .unwrap();
+        assert_eq!(again, stored);
+        assert!(phases.contains(&DownloadPhase::Verifying));
+        assert!(!phases.contains(&DownloadPhase::Downloading));
+        fs::write(&stored.path, b"corrupt model bytes").unwrap();
+        assert!(component_store
+            .download(&request, |_| {})
+            .unwrap_err()
+            .to_string()
+            .contains("corrupt"));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn missing_stored_files_can_be_downloaded_again() {
+        let directory = temp_dir();
+        let original = directory.join("local.safetensors");
+        let body = b"verified model bytes";
+        fs::write(&original, body).unwrap();
+        let component_store = store(&directory);
+        let stored = component_store.import_local_copy(&original).unwrap();
+        fs::remove_file(&stored.path).unwrap();
+        let url = serve_once(move |mut stream| {
+            let _ = read_request(&mut stream);
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            stream.write_all(body).unwrap();
+        });
+        let again = component_store
+            .download(&spec(url, Some(stored.sha256.clone())), |_| {})
+            .unwrap();
+        assert_eq!(again, stored);
+        assert_eq!(fs::read(&again.path).unwrap(), body);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn authenticated_download_sends_the_token_only_in_the_authorization_header() {
+        let directory = temp_dir();
+        let body = b"gated model content";
+        let checksum = format!("{:x}", Sha256::digest(body));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request = read_request(&mut stream);
+            assert!(request
+                .lines()
+                .any(|line| line.eq_ignore_ascii_case("authorization: Bearer test-token")));
+            assert!(!request.lines().next().unwrap().contains("test-token"));
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            stream.write_all(body).unwrap();
+        });
+        let store = store(&directory);
+        let downloaded = store
+            .download_with_auth(
+                &spec(format!("http://{address}/model"), Some(checksum.clone())),
+                Some("test-token"),
+                |_| {},
+            )
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(downloaded.sha256, checksum);
+        assert_eq!(fs::read(&downloaded.path).unwrap(), body);
+        assert!(store
+            .download_authenticated(&spec(format!("http://{address}/model"), None), "", |_| {},)
+            .unwrap_err()
+            .to_string()
+            .contains("non-empty catalog credential"));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn authenticated_download_refuses_to_send_catalog_credentials_to_other_hosts() {
+        let directory = temp_dir();
+        let store = store(&directory);
+        let error = store
+            .download_authenticated(
+                &spec("https://example.com/model".to_owned(), None),
+                "test-token",
+                |_| {},
+            )
+            .unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("only be sent to Hugging Face over HTTPS"));
+        assert!(!error.to_string().contains("test-token"));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn copying_a_local_import_preserves_the_original_and_publishes_verified_content() {
+        let directory = temp_dir();
+        let original = directory.join("local-model.safetensors");
+        fs::write(&original, b"local model bytes").unwrap();
+        let store = store(&directory);
+
+        let stored = store.import_local_copy(&original).unwrap();
+
+        assert_eq!(fs::read(&original).unwrap(), b"local model bytes");
+        assert_eq!(fs::read(&stored.path).unwrap(), b"local model bytes");
+        assert_ne!(stored.path, original);
+        assert!(store.relative_path(&stored).unwrap().starts_with("sha256"));
+        fs::remove_dir_all(directory).unwrap();
     }
 
     fn verify_completed_transfer(source: &Path, checksum: &str) -> std::time::Duration {
@@ -997,7 +2002,7 @@ mod tests {
             update.received_bytes == body.len() as u64
                 && update.total_bytes == Some(body.len() as u64)
         }));
-        assert_eq!(requests.load(Ordering::SeqCst), 2);
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
 
         let connection =
             rusqlite::Connection::open(directory.join("data/registry.sqlite3")).unwrap();

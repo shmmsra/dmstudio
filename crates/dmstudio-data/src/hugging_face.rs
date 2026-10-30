@@ -1,0 +1,370 @@
+use crate::DataError;
+use reqwest::blocking::{Client, Response};
+use reqwest::Url;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::io::Read;
+use std::time::Duration;
+
+const HUB_API: &str = "https://huggingface.co/api/";
+const MAX_SEARCH_RESULTS: usize = 20;
+const MAX_API_RESPONSE_BYTES: u64 = 32 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HuggingFaceModel {
+    pub id: String,
+    pub revision: Option<String>,
+    pub downloads: Option<u64>,
+    pub likes: Option<u64>,
+    pub pipeline_tag: Option<String>,
+    pub gated: bool,
+    pub license: Option<String>,
+    pub files: Vec<HuggingFaceFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HuggingFaceFile {
+    pub path: String,
+    pub size_bytes: Option<u64>,
+    pub sha256: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct HuggingFaceClient {
+    client: Client,
+    base_url: Url,
+}
+
+impl HuggingFaceClient {
+    pub fn new() -> Result<Self, DataError> {
+        Self::with_base_url(HUB_API)
+    }
+
+    fn with_base_url(base_url: &str) -> Result<Self, DataError> {
+        let base_url = Url::parse(base_url)
+            .map_err(|error| DataError::new(format!("Invalid Hugging Face API URL: {error}")))?;
+        let client = Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(30))
+            .build()
+            .map_err(|error| {
+                DataError::new(format!("Cannot initialize Hugging Face client: {error}"))
+            })?;
+        Ok(Self { client, base_url })
+    }
+
+    pub fn search_models(&self, query: &str) -> Result<Vec<HuggingFaceModel>, DataError> {
+        let query = query.trim();
+        if query.is_empty() || query.len() > 200 {
+            return Err(DataError::new(
+                "Enter a Hugging Face search term between 1 and 200 characters.",
+            ));
+        }
+        let mut url = self.base_url.join("models").map_err(|error| {
+            DataError::new(format!("Cannot construct Hugging Face search URL: {error}"))
+        })?;
+        url.query_pairs_mut()
+            .append_pair("search", query)
+            .append_pair("limit", &MAX_SEARCH_RESULTS.to_string())
+            .append_pair("sort", "downloads")
+            .append_pair("direction", "-1")
+            .append_pair("full", "true");
+        let response = self
+            .client
+            .get(url)
+            .send()
+            .map_err(|error| api_request_error("search", error))?;
+        let models = parse_response::<Vec<ApiModel>>(response, "search")?;
+        models
+            .into_iter()
+            .map(|model| model.into_public(Vec::new()))
+            .collect()
+    }
+
+    pub fn get_model(
+        &self,
+        repo_id: &str,
+        token: Option<&str>,
+    ) -> Result<HuggingFaceModel, DataError> {
+        validate_repo_id(repo_id)?;
+        let url = self
+            .base_url
+            .join(&format!("models/{repo_id}?blobs=true"))
+            .map_err(|error| {
+                DataError::new(format!("Cannot construct Hugging Face model URL: {error}"))
+            })?;
+        let mut request = self.client.get(url);
+        if let Some(token) = token.filter(|token| !token.is_empty()) {
+            request = request.bearer_auth(token);
+        }
+        let response = request
+            .send()
+            .map_err(|error| api_request_error("model details", error))?;
+        parse_response::<ApiModel>(response, "model details")?.into_public_with_files()
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct ApiModel {
+    id: String,
+    #[serde(default)]
+    sha: Option<String>,
+    #[serde(default)]
+    downloads: Option<u64>,
+    #[serde(default)]
+    likes: Option<u64>,
+    #[serde(default)]
+    pipeline_tag: Option<String>,
+    #[serde(default)]
+    gated: Option<Value>,
+    #[serde(default, rename = "cardData")]
+    card_data: Option<CardData>,
+    #[serde(default)]
+    siblings: Vec<ApiFile>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CardData {
+    #[serde(default)]
+    license: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ApiFile {
+    rfilename: String,
+    #[serde(default)]
+    size: Option<u64>,
+    #[serde(default)]
+    lfs: Option<ApiLfs>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ApiLfs {
+    /// Hub `?blobs=true` reports the LFS object checksum as `sha256`.
+    #[serde(default)]
+    sha256: Option<String>,
+    #[serde(default)]
+    size: Option<u64>,
+}
+
+impl ApiModel {
+    fn into_public(self, files: Vec<HuggingFaceFile>) -> Result<HuggingFaceModel, DataError> {
+        validate_repo_id(&self.id)?;
+        Ok(HuggingFaceModel {
+            id: self.id,
+            revision: self
+                .sha
+                .filter(|sha| sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit())),
+            downloads: self.downloads,
+            likes: self.likes,
+            pipeline_tag: self.pipeline_tag,
+            gated: parse_gated(self.gated.as_ref()),
+            license: self.card_data.and_then(|card| card.license),
+            files,
+        })
+    }
+
+    fn into_public_with_files(mut self) -> Result<HuggingFaceModel, DataError> {
+        let files = std::mem::take(&mut self.siblings)
+            .into_iter()
+            .map(|file| HuggingFaceFile {
+                path: file.rfilename,
+                size_bytes: file.lfs.as_ref().and_then(|lfs| lfs.size).or(file.size),
+                sha256: file
+                    .lfs
+                    .and_then(|lfs| lfs.sha256)
+                    .filter(|sha| {
+                        sha.len() == 64 && sha.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    })
+                    .map(|sha| sha.to_ascii_lowercase()),
+            })
+            .collect();
+        self.into_public(files)
+    }
+}
+
+fn parse_gated(gated: Option<&Value>) -> bool {
+    match gated {
+        Some(Value::Bool(value)) => *value,
+        Some(Value::String(value)) => value != "false",
+        _ => false,
+    }
+}
+
+fn validate_repo_id(repo_id: &str) -> Result<(), DataError> {
+    let mut segments = repo_id.split('/');
+    let valid_segment = |segment: &str| {
+        !segment.is_empty()
+            && segment.len() <= 96
+            && segment
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+            && !segment.starts_with('.')
+            && !segment.ends_with('.')
+    };
+    if !segments.next().is_some_and(valid_segment)
+        || !segments.next().is_some_and(valid_segment)
+        || segments.next().is_some()
+    {
+        return Err(DataError::new(
+            "Hugging Face model ID must use the owner/model format.",
+        ));
+    }
+    Ok(())
+}
+
+fn parse_response<T: for<'de> Deserialize<'de>>(
+    response: Response,
+    operation: &str,
+) -> Result<T, DataError> {
+    let status = response.status();
+    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+        return Err(DataError::new(format!(
+            "Hugging Face {operation} requires access to this gated model. Sign in with an authorized account and retry."
+        )));
+    }
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Err(DataError::new(format!(
+            "Hugging Face model was not found during {operation}."
+        )));
+    }
+    if !status.is_success() {
+        return Err(DataError::new(format!(
+            "Hugging Face {operation} failed with HTTP {status}."
+        )));
+    }
+    let mut body = Vec::new();
+    response
+        .take(MAX_API_RESPONSE_BYTES + 1)
+        .read_to_end(&mut body)
+        .map_err(|error| {
+            DataError::new(format!(
+                "Could not read Hugging Face data for {operation}: {error}."
+            ))
+        })?;
+    if body.len() as u64 > MAX_API_RESPONSE_BYTES {
+        return Err(DataError::new(format!(
+            "Hugging Face response for {operation} exceeded the 32 MiB safety limit."
+        )));
+    }
+    serde_json::from_slice(&body).map_err(|error| {
+        DataError::new(format!(
+            "Hugging Face returned invalid data for {operation}: {error}"
+        ))
+    })
+}
+
+fn api_request_error(operation: &str, error: reqwest::Error) -> DataError {
+    DataError::new(format!(
+        "Hugging Face {operation} request failed: {}.",
+        error.without_url()
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HuggingFaceClient;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+
+    fn serve_once(
+        status: &'static str,
+        body: &'static str,
+        expected_authorization: Option<&'static str>,
+    ) -> (String, thread::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let thread = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 4096];
+            let count = stream.read(&mut request).unwrap();
+            let request = String::from_utf8_lossy(&request[..count]).into_owned();
+            if let Some(expected) = expected_authorization {
+                assert!(request
+                    .lines()
+                    .any(|line| line.eq_ignore_ascii_case(&format!("authorization: {expected}"))));
+            }
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            request
+        });
+        (format!("http://{address}/api/"), thread)
+    }
+
+    #[test]
+    fn searches_models_with_bounded_query_and_returns_public_metadata() {
+        let (base, server) = serve_once(
+            "200 OK",
+            r#"[{"id":"owner/model","downloads":12,"likes":3,"pipeline_tag":"text-to-image","gated":false,"cardData":{"license":"openrail"},"siblings":[]}]"#,
+            None,
+        );
+        let client = HuggingFaceClient::with_base_url(&base).unwrap();
+        let models = client.search_models(" flux ").unwrap();
+        let request = server.join().unwrap();
+
+        assert!(request.starts_with("GET /api/models?search=flux&limit=20"));
+        assert_eq!(models[0].id, "owner/model");
+        assert_eq!(models[0].license.as_deref(), Some("openrail"));
+        assert!(!models[0].gated);
+    }
+
+    #[test]
+    fn returns_file_hashes_and_uses_the_stored_token_for_gated_metadata() {
+        let (base, server) = serve_once(
+            "200 OK",
+            r#"{"id":"owner/model","sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","gated":"auto","cardData":{"license":"other"},"siblings":[{"rfilename":"model.safetensors","size":50,"lfs":{"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":48,"pointerSize":131}}]}"#,
+            Some("Bearer test-token"),
+        );
+        let client = HuggingFaceClient::with_base_url(&base).unwrap();
+        let model = client.get_model("owner/model", Some("test-token")).unwrap();
+        let request = server.join().unwrap();
+
+        assert!(request.starts_with("GET /api/models/owner/model?blobs=true"));
+        assert!(model.gated);
+        assert_eq!(
+            model.revision.as_deref(),
+            Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+        );
+        assert_eq!(model.files[0].size_bytes, Some(48));
+        assert_eq!(
+            model.files[0].sha256.as_deref(),
+            Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        );
+    }
+
+    #[test]
+    fn explains_gated_and_missing_model_responses_without_echoing_credentials() {
+        let (base, server) = serve_once("403 Forbidden", "{}", None);
+        let client = HuggingFaceClient::with_base_url(&base).unwrap();
+        let error = client
+            .get_model("owner/model", Some("secret-token"))
+            .unwrap_err();
+        server.join().unwrap();
+        assert!(error.to_string().contains("gated model"));
+        assert!(!error.to_string().contains("secret-token"));
+
+        let (base, server) = serve_once("404 Not Found", "{}", None);
+        let client = HuggingFaceClient::with_base_url(&base).unwrap();
+        assert!(client
+            .get_model("owner/model", None)
+            .unwrap_err()
+            .to_string()
+            .contains("not found"));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn rejects_invalid_model_ids_and_empty_searches_before_network_access() {
+        let client = HuggingFaceClient::new().unwrap();
+        assert!(client.get_model("../model", None).is_err());
+        assert!(client.search_models(" ").is_err());
+        assert!(client.search_models(&"x".repeat(201)).is_err());
+    }
+}

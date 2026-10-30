@@ -315,20 +315,82 @@ persists across launches.
 
 **Dependencies**: DMS-009 and DMS-011.
 
-#### DMS-013 · P1 · OPEN · Model ingestion
+#### DMS-013 · P1 · DONE (2026-10-30) · Model ingestion
 
 **Support local import and Hugging Face discovery**
 
+Local import, Hugging Face search/detail inspection, and safe file download
+are implemented through the shared resolver and dependency planner. `make
+check` passes. Native owner verification remains required before closure.
+
+Owner-approved UX follow-up: one provider-neutral search entry point with source
+badges (currently Hugging Face), adjacent selectable results/model details,
+single-pane narrow navigation, and a secondary local-import disclosure.
+Model-search inputs disable autocomplete/autocorrect/capitalization/spellcheck.
+CivitAI integration remains DMS-016, not an implied connected source.
+Further owner-approved refinement puts token management in Settings, uses compact
+multi-select file rows and sequential confirmed batch downloads, and exposes a
+validated **View on Hugging Face** system-browser link. Failed batches keep only
+failed/unattempted files selected for retry.
+
+Owner review (2026-10-30): other flows were "mostly fine"; local import was
+not tested because no local models were available. Completed downloads lacked
+visibility, locations, and downloaded markers. Owner approved fixing those
+defects in DMS-013 rather than deferring them to DMS-038. The implementation now
+exposes a persistent file list, actual paths and file-manager reveal, local
+availability markers, and verified reuse on repeat backend requests.
+Download detection retains original filenames; legacy extensionless-store
+misclassifications are corrected during local-list inspection. Native
+acceptance of the fix and import workflow is still pending.
+
+The owner subsequently approved surfacing partial downloads and safe file
+removal in DMS-013. Active and retained partials now show bytes/path, with
+confirmed cancellation/deletion. Managed deletion reviews affected entries and
+setups and invalidates their associations; removing an original registration
+never deletes its source bytes. Recipe-downloaded components are indexed into
+the same file list. Cooperative cancellation may wait for a blocking network
+operation; the UI does not claim deletion until cleanup is observed.
+
 **Acceptance criteria**:
 
-- [ ] Import local files/folders without moving originals, with an optional copy or link into the store (FR-6); register detected models and unsupported/ambiguous files with their status.
-- [ ] Search and display Hugging Face results with source, file, license metadata, and detection/fit status where known; show licenses prominently and flag non-commercial terms.
-- [ ] Authenticate gated Hugging Face downloads using credentials stored via DMS-025.
-- [ ] Use the same resolver and dependency-plan path for catalog and local models.
-- [ ] Handle missing metadata, unavailable range requests, gated downloads, and upstream API failures with explicit explanations.
-- [ ] Keep catalog claims scoped to tested architectures/files and document source-specific coverage.
+- [x] Import local files/folders without moving originals, with an optional copy or link into the store (FR-6); register detected models and unsupported/ambiguous files with their status.
+- [x] Search and display Hugging Face results with source, file, license metadata, and detection/fit status where known; show licenses prominently and flag non-commercial terms.
+- [x] Authenticate gated Hugging Face downloads using credentials stored via DMS-025.
+- [x] Use the same resolver and dependency-plan path for catalog and local models.
+- [x] Handle missing metadata, unavailable range requests, gated downloads, and upstream API failures with explicit explanations.
+- [x] Keep catalog claims scoped to tested architectures/files and document source-specific coverage in the [DMS-013 manual test](manual-testing.md#dms-013-local-import-and-hugging-face-discovery).
+- [x] Keep search primary, local import secondary, and selected model files adjacent to results (or a dedicated detail view with Back navigation in narrow windows).
+- [x] Manage catalog access in Settings; use compact multi-select download rows, explicit batch confirmation/progress/retry, and links to the source platform.
+- [x] Keep downloaded/imported files visible outside the import disclosure with actual locations and file-manager reveal; exclude present checksum-matched files from selection after completion/restart, reuse verified stored bytes on repeat requests, and let missing files be downloaded again.
+- [x] Show active and retained partial downloads, support confirmed Cancel and delete / Delete partial download, and safely delete managed files with affected-setup review while preserving original files on unregister; cover restart recovery and stale-review/in-use errors.
+- [x] Owner closure decision recorded in the [DMS-013 manual test](manual-testing.md#dms-013-local-import-and-hugging-face-discovery): closed 2026-10-30 as acceptable for now, with UI dissatisfaction and untested local import noted.
 
 **Dependencies**: DMS-009, DMS-012, DMS-025, and DMS-036. Use DMS-010 fit results when available; otherwise report fit as unknown rather than blocking ingestion.
+
+#### DMS-038 · P1 · OPEN · Model library and download manager
+
+**Decouple downloads from discovery into a unified My models library**
+
+Owner-approved direction (2026-10-29): confirming a download immediately adds a
+library entry and returns control to search. Bundled recipes, downloads, and
+local imports appear together in **My models**; "Downloaded" stays distinct from
+"Ready to generate".
+
+**Acceptance criteria**:
+
+- [ ] Backend-owned download queue: one active transfer, queued jobs, persisted job records (registry schema bump), and progress events.
+- [ ] Integrate DMS-013 transfer cancellation/partial cleanup into persisted queued jobs; retry skips already-verified files.
+- [ ] Jobs interrupted by an app restart show as interrupted with Retry (no automatic resume).
+- [ ] **My models** merges bundled recipes, download jobs, and registered imports, with per-entry progress, Cancel, Retry, and errors.
+- [ ] Search, inspection, and new download requests stay usable while transfers run.
+- [ ] Rust and UI regression coverage; update the manual-testing runbook and obtain owner native verification.
+
+Owner closure of DMS-013 (2026-10-30) noted the model-library UI is acceptable
+only for now; include a revised library/download UI in this ticket.
+
+**Out of scope**: parallel transfers, automatic resume after restart, CivitAI (DMS-016), and treating downloaded files as generation-ready.
+
+**Dependencies**: DMS-013.
 
 #### DMS-026 · P1 · OPEN · Generation UI
 
@@ -550,6 +612,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-10-30 | DMS-013 · DONE | Local import, unified Hugging Face search/details, pinned checksum downloads with Settings-managed tokens, visible downloaded/imported/partial files with reveal, cancellation, and reviewed deletion (ADR-015). `make check` passed (34 UI / 124 Rust); owner closed it as acceptable for now—UI follow-up in DMS-038, local import not owner-tested. | pending |
 | 2026-10-29 | DMS-012 · DONE | Recipe schema v2 dependencies, deterministic/catalog planning, registry schema v4 provenance, bundled pinned SD 1.5 recipe, and a Models-panel review/confirm/download/verify flow. Full `make check` passed; the full-size checkpoint verified in 9.77 s; owner native download and persistence verification passed.                                                                 | 8f4ca5a |
 | 2026-10-29 | DMS-011 · DONE | Added HTTP(S) downloads with progress, validator-bound resumption, SHA-256 verification, atomic content-addressed storage, deduplication, and component source/license/checksum provenance. Full `make check` passed; owner native macOS backend verification passed.                                                                                                                 | a9fdc49 |
 | 2026-10-29 | DMS-025 · DONE | Defined the SQLite model/component/provenance/recipe/evidence registry, transactional schema migrations, per-OS data/cache paths, typed user settings, and OS-backed Hugging Face credentials. Automated migration/concurrency/missing/corrupt-database tests and the owner native macOS credential-store, desktop, and SQLite checks passed. CivitAI integration remains later work. | 222d150 |
