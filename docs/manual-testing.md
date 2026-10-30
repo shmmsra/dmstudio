@@ -448,7 +448,10 @@ WKWebView drag-and-drop, or real transfers.
 **Owner feedback (2026-10-30)**: After reviewing the revised UI natively, the
 owner said "its much better now, worth commiting!" and suggested an explicit
 compatibility-check action. A step-by-step result for this runbook was not
-reported, so DMS-038 remains open pending full native verification.
+reported at that point.
+
+**Owner result (2026-10-30)**: After the on-demand compatibility change, the
+owner reported "the manual tests seems fine". DMS-038 is closed on that basis.
 
 ## DMS-013 local import and Hugging Face discovery
 

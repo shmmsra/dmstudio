@@ -22,11 +22,11 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
-**Current test counts**: 11 tests for the disposable DMS-021 spike, 34
-product UI tests, and 124 product Rust tests on macOS (20 Tauri-core, 35
+**Current test counts**: 11 tests for the disposable DMS-021 spike, 37
+product UI tests, and 131 product Rust tests on macOS (23 Tauri-core, 39
 local-data, 48 resolver, 18 worker protocol/supervisor, and 3 native-sampler tests),
 plus seven ignored integration tests on macOS. The live Hub integration was
-additionally rerun successfully after the file-lifecycle changes. The full-size download
+additionally rerun successfully after the DMS-038 header-inspection changes. The full-size download
 verification test additionally passed when explicitly enabled. The last pre-DMS-025
 Windows gate passed 76 product Rust tests, including nine Windows-only
 measurement-harness regressions, with six ignored native checks (supervisor smoke, WDDM counter check,
@@ -54,6 +54,18 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 ## What's next
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
+
+**DMS-038 complete (2026-10-30) — Model library and download manager.**
+Downloads run from a persistent single-active queue with cancel, retry, and
+interrupted-job recovery. The Models page is one list/detail view with grouped
+My models rows, plain-language usability status, native import pickers, and
+on-demand header-only Hub compatibility checks
+([ADR-016](../decisions/0016-download-queue-and-header-checks.md)). `make check`
+passes with 131 product Rust tests and 37 UI tests; the owner reported the
+native manual tests fine. Recommended next: DMS-026 generation UI, then DMS-027
+gallery; DMS-035 remains the P2 Windows-only fit follow-up. Known gaps outside
+DMS-038: finished/failed jobs cannot be cleared from Downloads yet, and a
+recognized user checkpoint cannot yet be used with a setup.
 
 **DMS-013 complete (2026-10-30) — Model ingestion.** Local file/folder import,
 Hugging Face discovery, explicit revision/checksum-pinned downloads, and shared
@@ -103,20 +115,8 @@ for confirmed disappearance rather than claiming success on request acceptance.
 The full gate, real small Hub download, and Chromium fixture lifecycle checks
 pass; the owner then closed DMS-013 without a separate native lifecycle report.
 
-DMS-038 implementation is in progress: a schema-backed single-active queue,
-retryable persisted jobs, and startup recovery are implemented. After owner UI
-feedback, the Models page uses one list/detail layout (My models / Find a model
-on the left, every selection in the right-hand pane), grouped and aligned rows
-with plain-language usability status, native import pickers that ask about
-storage after selection, an explicit **Check compatibility** action that reads
-only file headers before download
-([ADR-016](../decisions/0016-download-queue-and-header-checks.md)), and runtime
-details in Settings diagnostics. `make check` passes with 37 UI tests; the live
-header-inspection test passes. The owner reviewed the revised UI natively
-("much better now") and approved committing af08784; full runbook verification
-is still pending, so DMS-038 remains open. Next in the planned sequence are
-DMS-026 generation UI and DMS-027 gallery; DMS-035 remains the P2 Windows-only
-fit follow-up.
+DMS-038 completed this queue/library redesign and the owner-requested UI
+improvements; see the summary at the top of this section.
 
 **DMS-037 recorded (2026-10-30; P3, deferred by owner)**: A debug-only
 HTTP/WebSocket bridge will let Chromium-based agent tooling drive the real Rust

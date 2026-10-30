@@ -402,7 +402,7 @@ operation; the UI does not claim deletion until cleanup is observed.
 
 **Dependencies**: DMS-009, DMS-012, DMS-025, and DMS-036. Use DMS-010 fit results when available; otherwise report fit as unknown rather than blocking ingestion.
 
-#### DMS-038 · P1 · OPEN · Model library and download manager
+#### DMS-038 · P1 · DONE (2026-10-30) · Model library and download manager
 
 **Decouple downloads from discovery into a unified My models library**
 
@@ -422,7 +422,7 @@ local imports appear together in **My models**; "Downloaded" stays distinct from
 - [x] Native **Import files…** / **Import folder…** pickers (Rust-side `tauri-plugin-dialog`) that ask keep-in-place vs copy after selection; drag-and-drop uses the same prompt.
 - [x] Pre-download compatibility: an explicit **Check compatibility** action reads only file headers at the pinned revision, runs resolver detection, and labels Hub files compatible, unsupported (with reason), or unknown before download ([ADR-016](decisions/0016-download-queue-and-header-checks.md)).
 - [x] Rust and UI regression coverage; update the manual-testing runbook.
-- [ ] Obtain owner native verification; keep DMS-038 open until the native layout, import pickers, compatibility labels, queue, cancellation, retry, and restart flow are confirmed.
+- [x] Owner native verification: on 2026-10-30 the owner reported the [DMS-038 manual tests](manual-testing.md#dms-038-persistent-download-queue-and-my-models) "seems fine" after reviewing the revised UI natively.
 
 Owner closure of DMS-013 (2026-10-30) noted the model-library UI is acceptable
 only for now; include a revised library/download UI in this ticket.
@@ -651,6 +651,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-10-30 | DMS-038 · DONE | Persistent single-active download queue (schema v6) with cancel, retry, and interrupted-job recovery; one list/detail Models page with grouped My models rows and plain-language usability status; native import pickers; on-demand header-only Hub compatibility checks (ADR-016). `make check` passed (37 UI / 131 Rust); owner native manual tests passed. | pending |
 | 2026-10-30 | DMS-013 · DONE | Local import, unified Hugging Face search/details, pinned checksum downloads with Settings-managed tokens, visible downloaded/imported/partial files with reveal, cancellation, and reviewed deletion (ADR-015). `make check` passed (34 UI / 124 Rust); owner closed it as acceptable for now—UI follow-up in DMS-038, local import not owner-tested. | cb94eb2 |
 | 2026-10-29 | DMS-012 · DONE | Recipe schema v2 dependencies, deterministic/catalog planning, registry schema v4 provenance, bundled pinned SD 1.5 recipe, and a Models-panel review/confirm/download/verify flow. Full `make check` passed; the full-size checkpoint verified in 9.77 s; owner native download and persistence verification passed.                                                                 | 8f4ca5a |
 | 2026-10-29 | DMS-011 · DONE | Added HTTP(S) downloads with progress, validator-bound resumption, SHA-256 verification, atomic content-addressed storage, deduplication, and component source/license/checksum provenance. Full `make check` passed; owner native macOS backend verification passed.                                                                                                                 | a9fdc49 |

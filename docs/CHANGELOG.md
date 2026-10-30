@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-10-30 — DMS-038 closed
+
+**What changed**: Closed DMS-038 after the owner reported "the manual tests
+seems fine" for the native queue, layout, import pickers, compatibility checks,
+cancellation, retry, and restart flow.
+
+**Next**: DMS-026 generation UI, then DMS-027 gallery. Gaps left for later
+tickets: clearing finished/failed jobs from Downloads, and using a recognized
+user checkpoint with a setup.
+
 ## 2026-10-30 — DMS-038 on-demand compatibility checks
 
 **What changed**: Hugging Face model details no longer check file headers
