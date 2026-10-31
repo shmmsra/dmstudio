@@ -1,8 +1,8 @@
 use dmstudio_worker::backend::Backend;
+use dmstudio_worker::protocol::SamplingOptions;
 #[cfg(target_os = "macos")]
 use dmstudio_worker::protocol::{
-    read_frame, write_frame, SamplingOptions, WorkerCommand, WorkerEventKind, WorkerRequest,
-    PROTOCOL_VERSION,
+    read_frame, write_frame, WorkerCommand, WorkerEventKind, WorkerRequest, PROTOCOL_VERSION,
 };
 use dmstudio_worker::supervisor::{GenerationRequest, WorkerConfig, WorkerSupervisor};
 #[cfg(target_os = "macos")]

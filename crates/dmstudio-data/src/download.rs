@@ -903,7 +903,7 @@ impl ComponentStore {
                 .open(self.staging.join(format!("{id}.lock")))?;
             let state = match fs2::FileExt::try_lock_exclusive(&lock) {
                 Ok(()) => "partial",
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => "downloading",
+                Err(error) if is_lock_contended(&error) => "downloading",
                 Err(error) => return Err(error.into()),
             };
             let (display_name, total_bytes, warning) = match sidecar {
@@ -1230,6 +1230,13 @@ fn validate_source(spec: &DownloadSpec) -> Result<Url, DataError> {
     Ok(url)
 }
 
+/// Lock contention is `WouldBlock` on Unix but `ERROR_LOCK_VIOLATION` on Windows.
+fn is_lock_contended(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::WouldBlock
+        || (error.raw_os_error().is_some()
+            && error.raw_os_error() == fs2::lock_contended_error().raw_os_error())
+}
+
 fn normalize_sha256(value: &str) -> Result<String, DataError> {
     if value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(DataError::new(
@@ -1425,6 +1432,23 @@ mod tests {
             expected_sha256: checksum,
             format: Some("safetensors".to_owned()),
         }
+    }
+
+    #[test]
+    fn treats_platform_lock_contention_as_in_use_but_not_other_errors() {
+        use std::io;
+        assert!(super::is_lock_contended(&fs2::lock_contended_error()));
+        assert!(super::is_lock_contended(&io::Error::from(
+            io::ErrorKind::WouldBlock
+        )));
+        if cfg!(windows) {
+            // ERROR_LOCK_VIOLATION, which Rust does not map to WouldBlock.
+            assert!(super::is_lock_contended(&io::Error::from_raw_os_error(33)));
+        }
+        assert!(!super::is_lock_contended(&io::Error::from(
+            io::ErrorKind::PermissionDenied
+        )));
+        assert!(!super::is_lock_contended(&io::Error::from_raw_os_error(2)));
     }
 
     #[test]

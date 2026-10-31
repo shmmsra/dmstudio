@@ -6,6 +6,20 @@
 
 ---
 
+## 2026-10-31 — Windows lock-contention and cross-platform build fixes
+
+**What changed**: Listing partial downloads now treats Windows
+`ERROR_LOCK_VIOLATION` (os error 33) as "download in progress", like
+`WouldBlock` on macOS/Linux.
+
+**Why**: Windows CI failed
+`retained_partials_are_listed_after_reopen_and_deleted_under_the_writer_lock`;
+on Windows, My models would fail to list partials while a transfer was active.
+A cross-platform unit test now covers the contention check. Also fixed a
+DMS-026 regression: `native_smoke.rs` imported `SamplingOptions` only on macOS
+although two cross-platform ignored tests use it, breaking Linux and Windows
+compilation. Verified on macOS; Linux and Windows CI must confirm.
+
 ## 2026-10-30 — DMS-026 generation UI
 
 **What changed**: Create now generates images. The bundled SD 1.5 recipe is
