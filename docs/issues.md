@@ -375,12 +375,14 @@ The first rebuilt macOS bridge (`032e184a…`) differs from the measured DMS-026
 bridge (`29422be8…`), so the optional measured section is hidden with it.
 The owner passed the native macOS test on 2026-10-31: a plain `npm run tauri
 dev` generated an image, and an absent `DMS_SD_BRIDGE` override showed the
-missing-engine state. Windows CUDA verification is pending.
+missing-engine state. Agent-driven Windows CUDA build, native smoke, and
+desktop checks also passed on the RTX A1000; see the
+[recorded result](manual-testing.md#dms-041-native-runtime-submodule-and-development-bridge).
 
 **Acceptance criteria**:
 
 - [x] Fetch the pinned runtime source into a dedicated location outside `tmp/` and verify the pinned commit (a git submodule at `third_party/stable-diffusion.cpp` replaces the suggested script, by owner choice).
-- [x] Add a make target that builds the bridge and worker into a fixed git-ignored build directory (`target/native/`) on macOS (Metal) and Windows (CUDA). Windows verification is pending.
+- [x] Add a make target that builds the bridge and worker into a fixed git-ignored build directory (`target/native/`) on macOS (Metal) and Windows (CUDA). Agent-driven native Windows verification passed on the RTX A1000.
 - [x] Debug builds find the bridge there without `DMS_SD_BRIDGE`; the variable still overrides; release lookup stays with packaging (DMS-030).
 - [x] Record that rebuilding the bridge changes its digest, so the optional measured reference profile stops matching unless the build is byte-identical. Advisory estimates are unaffected and re-measurement is optional (ADR-018).
 - [x] Update `.gitignore` (no change needed: the submodule is tracked and `target/` is already ignored), the worker README, `dev-setup.md`, CI (not affected: CI does not fetch submodules or build native code), and the manual-testing commands.
@@ -786,7 +788,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| 2026-10-31 | DMS-041 · DONE | Pinned stable-diffusion.cpp as a `third_party/` git submodule; `make native` builds the bridge into `target/native/bin/` and the debug worker; debug builds find the bridge without `DMS_SD_BRIDGE` (still an override); CMake verifies the submodule and `ggml` pins (ADR-019); owner native macOS test passed, Windows CUDA pending | 7a670ab |
+| 2026-10-31 | DMS-041 · DONE | Pinned stable-diffusion.cpp as a `third_party/` git submodule; `make native` builds the bridge into `target/native/bin/` and the debug worker; debug builds find the bridge without `DMS_SD_BRIDGE` (still an override); CMake verifies the submodule and `ggml` pins (ADR-019); owner native macOS test and agent-driven Windows CUDA checks passed | 7a670ab |
 | 2026-10-31 | DMS-042 · DONE | Advisory size-based fit estimates (Likely fits / Tight / Likely too large / Can't estimate) in setup, local-file, Hub-file details and Create; never block actions; measured profiles optional; §13 OOM-rate gate removed (ADR-018 amends ADR-010). `make check` passed (170 Rust / 52 UI); owner native manual test passed. | 762b569 |
 | 2026-10-30 | DMS-026 · DONE | Create workspace with recipe defaults/presets, advanced overrides, single-active queue with progress, latent previews, cancel/retry, and actionable worker errors; SD 1.5 recipe revision 2; `dms_sd_generate_ex` bridge; macOS reference profile re-measured (8 GiB budget, 60/60 rated, ADR-017). `make check` passed (157 Rust / 49 UI); owner generated images natively. | d1a682e |
 | 2026-10-30 | DMS-038 · DONE | Persistent single-active download queue (schema v6) with cancel, retry, and interrupted-job recovery; one list/detail Models page with grouped My models rows and plain-language usability status; native import pickers; on-demand header-only Hub compatibility checks (ADR-016). `make check` passed (37 UI / 131 Rust); owner native manual tests passed. | 085ebe9 |

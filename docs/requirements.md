@@ -63,7 +63,7 @@
 - [ ] Generate with any confidently recognized, complete single-file checkpoint using per-family defaults (DMS-043)
 - [ ] Add an experimental SDXL single-checkpoint setup that generates (DMS-039)
 - [ ] Support multi-file setups and add an experimental FLUX.1 setup (DMS-040)
-- [x] Move the pinned runtime source and native bridge dev build out of `tmp/` with automatic debug discovery (DMS-041; a `third_party/stable-diffusion.cpp` submodule and `make native` into `target/native/` per [ADR-019](decisions/0019-native-runtime-submodule-and-dev-build.md). Complete 2026-10-31; owner native macOS test passed; Windows CUDA verification pending.)
+- [x] Move the pinned runtime source and native bridge dev build out of `tmp/` with automatic debug discovery (DMS-041; a `third_party/stable-diffusion.cpp` submodule and `make native` into `target/native/` per [ADR-019](decisions/0019-native-runtime-submodule-and-dev-build.md). Complete 2026-10-31; owner native macOS test and agent-driven RTX A1000 Windows CUDA checks passed.)
 - [x] Show size-based advisory fit estimates for every model; make measured profiles optional and drop the measured OOM-rate release gate (DMS-042; ADR-018. Complete 2026-10-31; owner native test passed.)
 - [ ] Validate recipes against fixed-seed reference outputs (DMS-028)
 - [ ] Implement minimum recipe-index trust and rollback, or gate remote recipe updates (DMS-029)

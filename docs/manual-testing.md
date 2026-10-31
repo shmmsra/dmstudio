@@ -429,7 +429,21 @@ in about 1 minute; both native smoke tests passed with
 measured DMS-026 bridge is `29422be8…`). The CMake pin checks behaved as
 described. Logs are in `tmp/dms041/`. The owner then ran the native desktop
 check: plain `npm run tauri dev` generated an image, and the absent override
-showed the missing-engine state. Windows CUDA verification is pending.
+showed the missing-engine state.
+
+**Recorded result (2026-10-31, Windows)**: Agent-driven checks on Windows 11
+Enterprise build 26200, NVIDIA RTX A1000 Laptop GPU (4 GiB, driver 610.60),
+and CUDA 12.6 passed `make check` (184 Rust and 52 UI tests; 10 ignored),
+`make native`, a no-op repeat build, and both native CUDA smoke tests. The
+bridge SHA-256 was
+`defc59b66034dcf25925ee8740d2ee210251e4098e93e3e2e2e0be528f31eb9b`.
+The real Tauri development app discovered the bridge without an override,
+generated a 512 × 512 image, and showed the missing-engine guidance with an
+absent override. Its isolated app data was seeded through the component-store
+API with a verified copy of the existing pinned checkpoint; no download or
+license confirmation was performed. These were automated native-app checks,
+not an owner visual review or a release-package test. Logs and screenshots are
+in `tmp/windows-validation-20261031-160027-255/`.
 
 ## DMS-042 advisory fit estimates
 
@@ -495,6 +509,13 @@ estimate. Console errors appear, or Models/Create stop working.
 The owner ran the native test and approved it. Hub files that couldn't be
 selected were checksum-matched duplicates of the stored SD 1.5 checkpoint or
 non-model files, which is existing, expected behavior.
+
+**Windows agent check (2026-10-31)**: The native app displayed estimates in
+setup, local-file, public Hugging Face file, and Create views. The Create
+estimate followed 512 × 512 and 512 × 768 presets and did not block image
+generation; an ancillary Hub file had no model estimate. A public GPT-2
+fixture was correctly shown as unsupported after a header-only compatibility
+check. No Hub file was downloaded in the desktop check.
 
 This supersedes the earlier "Reference fit details" steps in the DMS-036,
 DMS-026, and DMS-010 sections. The measured section is now titled **Measured
@@ -606,6 +627,15 @@ see the [DMS-041 section](#dms-041-native-runtime-submodule-and-development-brid
 crash, runtime blocker, reference fit, missing file) were not separately
 reported.
 
+**Windows agent check (2026-10-31)**: With the isolated, verified SD 1.5
+fixture described under DMS-041, the native app generated a nonuniform
+512 × 512 PNG with progress and previews. Queued and running cancellation
+both worked; a queued successor completed after active cancellation. Stopping
+the test-owned worker produced crash guidance, and retry completed with the
+same seed. A missing bridge override disabled Generate with recovery guidance.
+This did not exercise the missing-file, OOM, or all advanced-setting scenarios
+in the manual runbook.
+
 ## DMS-038 persistent download queue and My models
 
 **Test command(s)** (from the repository root):
@@ -708,6 +738,14 @@ reported at that point.
 
 **Owner result (2026-10-30)**: After the on-demand compatibility change, the
 owner reported "the manual tests seems fine". DMS-038 is closed on that basis.
+
+**Windows agent check (2026-10-31)**: The native app searched a public Hub
+repository and checked its file headers without a saved credential. A
+keep-in-place import of the existing full SD 1.5 checkpoint was classified as
+unsupported; using user-imported checkpoints for generation remains a known
+DMS-043 gap. A separate live backend test downloaded and deduplicated a small
+public fixture. Native file pickers and desktop download-queue controls were
+not exercised in this Windows run.
 
 ## DMS-013 local import and Hugging Face discovery
 

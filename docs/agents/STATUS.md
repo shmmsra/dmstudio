@@ -27,11 +27,12 @@ product UI tests, and 175 product Rust tests on macOS (37 Tauri-core, 40
 local-data, 62 resolver, 33 worker protocol/supervisor/queue, and 3
 native-sampler tests), plus eight ignored integration tests on macOS. The live Hub integration was
 additionally rerun successfully after the DMS-038 header-inspection changes. The full-size download
-verification test additionally passed when explicitly enabled. The last pre-DMS-025
-Windows gate passed 76 product Rust tests, including nine Windows-only
-measurement-harness regressions, with six ignored native checks (supervisor smoke, WDDM counter check,
-CUDA allocation self-check, tracing-proxy smoke, 36-job CUDA study, and
-frozen-candidate evaluation).
+verification test additionally passed when explicitly enabled. On 2026-10-31,
+the native Windows gate passed 184 Rust and 52 UI tests, with 10 ignored.
+Six ignored checks were then run successfully: the credential-store and
+full-size verification tests, live Hub integration, WDDM counter test, and
+both native CUDA smoke tests. The 36-job and 60-job CUDA studies and two CUPTI
+tracing checks were not run.
 The DMS-010 macOS sampler now records the worker's
 `rusage_info_v4` physical-footprint lifetime maximum; measurements remain
 historical exploratory data. Exact-workload activation now uses separately
@@ -61,8 +62,10 @@ Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the
 the bridge without `DMS_SD_BRIDGE`, which still overrides
 ([ADR-019](../decisions/0019-native-runtime-submodule-and-dev-build.md)). The
 rebuilt bridge's digest differs from the measured one, so the optional
-measured section is hidden. The owner passed the native macOS test; Windows
-CUDA verification is pending. Recommended next: DMS-027 gallery.
+measured section is hidden. The owner passed the native macOS test. Agent-driven
+Windows CUDA build, native smoke, and desktop generation checks also passed
+on the RTX A1000; see the [recorded result](../manual-testing.md#dms-041-native-runtime-submodule-and-development-bridge).
+Recommended next: DMS-027 gallery.
 
 **DMS-042 complete (2026-10-31) — Advisory fit estimates.** Every model
 with known file sizes now shows a labeled memory estimate (Likely fits / Tight / Likely too large / Can't estimate) from
@@ -90,12 +93,13 @@ unchanged rule now gives an **8 GiB** budget, and the separate rated run passed
 [research](../research/dms-010-hardware-fit.md#dms-026-bridge-rebuild-re-measurement-2026-10-30)).
 `make check` passes (157 Rust, 49 UI). The owner generated images natively
 and approved closure; cancellation, crash, missing-runtime, and fit checks
-were not separately reported. Recommended next: DMS-027 gallery (embedded metadata, browse, re-run). More setups are filed as
+were not separately reported for that macOS run. Agent-driven Windows checks
+subsequently covered queued and active cancellation, worker-crash recovery,
+missing-runtime guidance, and advisory estimates. Recommended next: DMS-027 gallery (embedded metadata, browse, re-run). More setups are filed as
 DMS-039 (SDXL single checkpoint) and DMS-040 (FLUX.1 multi-file pipeline). DMS-041 moves the native runtime
 source/bridge dev build out of `tmp/`. Remaining gaps: jobs do
-not persist across restarts, cancel restarts the worker, user-imported
-checkpoints cannot be used for generation, and Windows CUDA native
-verification of the new bridge is pending.
+not persist across restarts, cancel restarts the worker, and user-imported
+checkpoints cannot be used for generation.
 
 **DMS-038 complete (2026-10-30) — Model library and download manager.**
 Downloads run from a persistent single-active queue with cancel, retry, and

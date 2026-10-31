@@ -6,6 +6,26 @@
 
 ---
 
+## 2026-10-31 — Native Windows validation
+
+**Verification**: On Windows 11 Enterprise build 26200 with an NVIDIA RTX
+A1000 Laptop GPU (4 GiB, driver 610.60) and CUDA 12.6, `make check` passed
+184 Rust and 52 UI tests. The pinned Windows CUDA bridge built with `make
+native`; its second build was a no-op, and both native generation smoke tests
+passed. The real Tauri development app generated a 512 × 512 image with
+progress and previews, handled queued and running cancellation, recovered from
+a test-owned worker crash with a same-seed retry, showed advisory estimates,
+and blocked generation with an absent bridge override. Public Hub search and
+header compatibility were also checked in the app.
+
+The app's isolated storage was seeded through the component-store API with a
+verified copy of the existing pinned checkpoint, rather than confirming a
+download license. The separate credential-store, full-size verification,
+WDDM counter, and live public Hub checks passed. Four expensive ignored CUDA
+study/tracing checks, release packaging, and owner visual review were not run.
+Logs and screenshots are retained under
+`tmp/windows-validation-20261031-160027-255/`.
+
 ## 2026-10-31 — DMS-041 native runtime submodule and development bridge
 
 **What changed**: The pinned stable-diffusion.cpp source is now a shallow git
@@ -36,7 +56,7 @@ tests passed on macOS; the CMake pin checks
 rejected a wrong stable-diffusion.cpp commit, a missing source, and a wrong
 `ggml` commit. The owner passed the native desktop test (plain `npm run tauri
 dev` generated; an absent override showed the missing engine). Windows CUDA
-verification is pending.
+verification was pending at that checkpoint; see the Windows validation above.
 
 **Next**: DMS-027 gallery.
 
@@ -120,7 +140,8 @@ block download-cancel cleanup.
 explicit defaults reproduce the runtime-default image byte for byte, that
 overrides change output, and that 64×64 previews stream. Chromium checks with
 simulated IPC covered the Create layout at 1360, 700, and 400 px with no
-horizontal overflow (`tmp/dms026-ui/`). Windows CUDA was not rebuilt or run.
+horizontal overflow (`tmp/dms026-ui/`). Windows CUDA was not rebuilt or run
+at that checkpoint; see the Windows validation above.
 
 **Closure**: The owner generated images natively with the `dms026` bridge and
 approved the commit; cancellation, crash, missing-runtime, and fit checks were
