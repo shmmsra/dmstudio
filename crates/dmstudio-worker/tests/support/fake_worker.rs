@@ -47,7 +47,6 @@ fn main() {
     if mode == "crash" || (mode == "crash-once" && !had_marker) {
         eprintln!("fake worker crash diagnostic");
         let _ = io::stderr().flush();
-        thread::sleep(Duration::from_millis(100));
         std::process::exit(86);
     }
 
@@ -104,7 +103,11 @@ fn main() {
                     let _ = write_frame(&mut stdout, &failed);
                     continue;
                 }
-                if mode == "crash-mid-job-once" && !had_marker {
+                if matches!(
+                    mode.as_str(),
+                    "crash-mid-job-once" | "crash-mid-job-stderr-tail-once"
+                ) && !had_marker
+                {
                     let progress = WorkerEvent {
                         protocol_version: PROTOCOL_VERSION.to_owned(),
                         request_id: request.request_id,
@@ -115,7 +118,12 @@ fn main() {
                         },
                     };
                     let _ = write_frame(&mut stdout, &progress);
-                    eprintln!("fake worker crashed mid-generation");
+                    if mode == "crash-mid-job-stderr-tail-once" {
+                        let _ = io::stderr().write_all(&vec![b'x'; 64 * 1024]);
+                        let _ = io::stderr().write_all(b"fake worker crashed mid-generation");
+                    } else {
+                        eprintln!("fake worker crashed mid-generation");
+                    }
                     let _ = io::stderr().flush();
                     std::process::exit(86);
                 }

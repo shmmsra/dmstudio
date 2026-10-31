@@ -6,6 +6,33 @@
 
 ---
 
+## 2026-10-31 — DMS-047 synchronize worker crash diagnostics
+
+**What changed**: The supervisor terminates/reaps failed workers and waits
+for stderr collection before formatting diagnostics. Collection is bounded
+to one second, with explicit timeout/read/disconnection errors. A fixed-size
+reader retains the last 32 KiB, including unterminated output, rather than
+allocating an unbounded line. Stdout collection stops after its first error.
+Broken pipes from immediately exited workers are reported as crashes.
+
+**Why**: Linux CI exposed a race: stdout EOF reached the supervisor before
+the detached stderr thread, so the queue's crash details omitted the worker's
+final message. A gated collector regression reproduced this deterministically
+on macOS before implementation.
+
+**Rejected**: Sleeps in the fake worker, weaker assertions, CI retries, and
+unbounded waits for diagnostic pipes. No protocol or dependency change.
+
+**Verification**: `make check` passes on native macOS (212 Rust / 71 UI).
+Four collector tests cover synchronization, bounded unterminated tails, read
+errors, and a bounded wait; an integration test exercises immediate crash and
+retry 20 times. Fifty repetitions of the crash-focused integration tests
+passed, including 1,000 tail/retry cases. Logs are in ignored
+`tmp/ci-worker-diagnostics/`. The owner confirmed native verification passed;
+Linux/Windows confirmation remains pending.
+
+**Next**: Confirm the Linux CI result after the human pushes.
+
 ## 2026-10-31 — DMS-027 gallery with embedded metadata and re-run
 
 **What changed**: Saved images now embed a versioned `dmstudio` iTXt JSON chunk

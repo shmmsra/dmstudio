@@ -23,8 +23,8 @@
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
 **Current test counts**: 11 tests for the disposable DMS-021 spike, 71
-product UI tests, and 207 product Rust tests on macOS (52 Tauri-core, 46
-local-data, 72 resolver, 33 worker protocol/supervisor/queue, 3
+product UI tests, and 212 product Rust tests on macOS (52 Tauri-core, 46
+local-data, 72 resolver, 38 worker protocol/supervisor/queue, 3
 native-sampler, and 1 worker-binary test), plus nine ignored integration tests
 on macOS. The live Hub integration was
 additionally rerun successfully after the DMS-038 header-inspection changes. The full-size download
@@ -56,6 +56,19 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 ## What's next
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
+
+**DMS-047 implemented (2026-10-31) — Worker crash diagnostics.** Failure
+diagnostics now wait for worker termination and stderr collection, bounded to
+one second with an explicit error if collection fails. Stderr is retained as a
+32 KiB streaming tail, including unterminated lines; stdout reading stops on
+EOF instead of repeatedly queuing errors. Immediate exits retain crash
+classification even when writing the request encounters a broken pipe.
+A gated regression reproduced the missing diagnostic before the fix.
+`make check` passes (212 Rust / 71 UI), and 50 repetitions of the crash tests
+passed, including 1,000 unterminated-tail crash/retry cases. The owner confirmed
+native verification passed and approved the commit. Linux/Windows confirmation
+remains pending; see the
+[DMS-047 runbook](../manual-testing.md#dms-047-worker-crash-diagnostics).
 
 **DMS-027 complete (2026-10-31) — Gallery.** Every new image embeds a
 versioned `dmstudio` metadata chunk (prompt, negative prompt, size, steps, CFG,

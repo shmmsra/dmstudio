@@ -203,6 +203,41 @@ fn reports_worker_crashes_with_stderr_diagnostics_and_restarts_on_next_job() {
 }
 
 #[test]
+fn preserves_the_unterminated_stderr_tail_after_an_immediate_mid_job_crash() {
+    for _ in 0..20 {
+        let marker = test_marker();
+        let mut configuration = config("crash-mid-job-stderr-tail-once", Some(marker.clone()));
+        configuration.request_timeout = Duration::from_secs(10);
+        let supervisor = WorkerSupervisor::new(configuration);
+        let mut progress = Vec::new();
+        let error = supervisor
+            .generate(&request(), &AtomicBool::new(false), |step, total| {
+                progress.push((step, total));
+            })
+            .unwrap_err();
+        assert!(matches!(error, WorkerError::WorkerExited(_)), "{error}");
+        assert_eq!(progress, [(1, 2)]);
+        assert!(
+            error
+                .to_string()
+                .ends_with("fake worker crashed mid-generation"),
+            "{error}"
+        );
+        assert!(
+            error.to_string().len() < 33 * 1024,
+            "stderr diagnostics must remain bounded"
+        );
+        assert_eq!(
+            supervisor
+                .generate(&request(), &AtomicBool::new(false), |_, _| {})
+                .unwrap(),
+            "/outputs/test.ppm"
+        );
+        std::fs::remove_file(marker).unwrap();
+    }
+}
+
+#[test]
 fn restarts_after_worker_job_failures() {
     let marker = test_marker();
     let supervisor = WorkerSupervisor::new(config("failed-once", Some(marker.clone())));

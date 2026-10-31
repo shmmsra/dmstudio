@@ -291,6 +291,29 @@ style, navigation structure, or UI library.
 **Dependencies**: DMS-008 and DMS-012 (both complete). Complete before the
 feature UI work in DMS-013, DMS-026, and DMS-027.
 
+#### DMS-047 · P1 · IN PROGRESS (2026-10-31) · Worker crash diagnostics
+
+**Preserve worker stderr before reporting a crash**
+
+Linux CI failed the queue crash/retry test because stdout EOF can reach the
+supervisor before its detached stderr collector finishes. The supervisor
+snapshots diagnostics too early, losing the final crash message.
+
+**Acceptance criteria**:
+
+- [x] Finish worker cleanup and synchronize stderr collection before constructing failure diagnostics; retain a bounded diagnostic buffer and bounded collection wait. (32 KiB tail; one-second wait with explicit collection errors.)
+- [x] Cover immediate crashes, unterminated stderr tails, delayed collection, and diagnostic-read failures without sleeps that mask the race. (Four collector tests and an immediate-crash/retry integration test; the gated regression failed before implementation.)
+- [x] Preserve crash classification, progress, retry/restart, cancellation, and timeout behavior; do not weaken assertions or add CI retries. (Supervisor and queue regression tests pass, including broken-pipe crash classification.)
+- [x] Complete owner native verification. Agent-run regression tests and `make check` pass on native macOS (212 Rust / 71 UI); 50 repetitions of crash tests passed. The owner confirmed the native verification command passed.
+- [ ] Confirm Linux CI; Linux/Windows results remain pending until supplied.
+
+**Implementation state**: Implemented; the owner confirmed
+[native verification](manual-testing.md#dms-047-worker-crash-diagnostics)
+passed and approved the commit. Closure awaits Linux CI confirmation.
+
+**Dependencies**: DMS-024 and DMS-026 (complete). No UI, protocol, dependency,
+or runtime-backend changes.
+
 #### DMS-046 · P2 · OPEN · UI enhancements and Settings polish
 
 **Reclaim content space, follow native window conventions, and make Settings useful**

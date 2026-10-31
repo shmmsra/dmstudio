@@ -8,9 +8,9 @@ use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::fmt;
-use std::io::{self, BufRead, BufReader, BufWriter};
+use std::io::{self, BufReader, BufWriter, Read};
 use std::path::PathBuf;
-use std::process::{Child, ChildStderr, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, Weak};
@@ -38,6 +38,7 @@ pub fn file_sha256(path: &std::path::Path) -> io::Result<String> {
 }
 
 const STDERR_LIMIT_BYTES: usize = 32 * 1024;
+const STDERR_DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone)]
@@ -130,9 +131,24 @@ struct Process {
     child: Child,
     stdin: BufWriter<ChildStdin>,
     events: Receiver<io::Result<WorkerEvent>>,
-    stderr: Arc<Mutex<VecDeque<u8>>>,
+    stderr: StderrCapture,
     next_request_id: u64,
     workload: Option<dmstudio_resolver::WorkloadIdentity>,
+}
+
+impl Process {
+    fn failure_diagnostics(&mut self) -> String {
+        let kill_error = self.child.kill().err();
+        let wait_error = self.child.wait().err();
+        let mut details = diagnostics(&self.stderr);
+        if let Some(error) = wait_error {
+            details.push_str(&format!("; could not reap worker: {error}"));
+            if let Some(error) = kill_error {
+                details.push_str(&format!("; could not terminate worker: {error}"));
+            }
+        }
+        details
+    }
 }
 
 impl Drop for Process {
@@ -321,9 +337,13 @@ impl WorkerSupervisor {
             },
         };
         if let Err(error) = write_frame(&mut process.stdin, &protocol_request) {
-            let diagnostics = diagnostics(&process.stderr);
+            let diagnostics = process.failure_diagnostics();
             state.process = None;
-            return Err(WorkerError::Io(format!("{error}{diagnostics}")));
+            return Err(if error.kind() == io::ErrorKind::BrokenPipe {
+                WorkerError::WorkerExited(diagnostics)
+            } else {
+                WorkerError::Io(format!("{error}{diagnostics}"))
+            });
         }
 
         let started = Instant::now();
@@ -334,7 +354,7 @@ impl WorkerSupervisor {
             }
 
             if started.elapsed() >= self.inner.config.request_timeout {
-                let diagnostics = diagnostics(&process.stderr);
+                let diagnostics = process.failure_diagnostics();
                 state.process = None;
                 break Err(WorkerError::Timeout(diagnostics));
             }
@@ -342,7 +362,7 @@ impl WorkerSupervisor {
             match process.events.recv_timeout(POLL_INTERVAL) {
                 Ok(Ok(event)) => {
                     if let Err(error) = validate_event(&event, request_id) {
-                        let diagnostics = diagnostics(&process.stderr);
+                        let diagnostics = process.failure_diagnostics();
                         state.process = None;
                         break Err(WorkerError::Protocol(format!("{error}{diagnostics}")));
                     }
@@ -370,11 +390,15 @@ impl WorkerSupervisor {
                             code,
                             message,
                         } if job_id == request.job_id => {
+                            let diagnostics = process.failure_diagnostics();
                             state.process = None;
-                            break Err(WorkerError::JobFailed { code, message });
+                            break Err(WorkerError::JobFailed {
+                                code,
+                                message: format!("{message}{diagnostics}"),
+                            });
                         }
                         _ => {
-                            let diagnostics = diagnostics(&process.stderr);
+                            let diagnostics = process.failure_diagnostics();
                             state.process = None;
                             break Err(WorkerError::Protocol(format!(
                                 "unexpected event for job {}{diagnostics}",
@@ -384,7 +408,7 @@ impl WorkerSupervisor {
                     }
                 }
                 Ok(Err(error)) => {
-                    let diagnostics = diagnostics(&process.stderr);
+                    let diagnostics = process.failure_diagnostics();
                     state.process = None;
                     break Err(if error.kind() == io::ErrorKind::UnexpectedEof {
                         WorkerError::WorkerExited(diagnostics)
@@ -398,7 +422,7 @@ impl WorkerSupervisor {
                         .try_wait()
                         .map_err(|error| WorkerError::Io(error.to_string()))?
                     {
-                        let diagnostics = diagnostics(&process.stderr);
+                        let diagnostics = process.failure_diagnostics();
                         state.process = None;
                         break Err(WorkerError::WorkerExited(format!(
                             " with status {status}{diagnostics}"
@@ -406,7 +430,7 @@ impl WorkerSupervisor {
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => {
-                    let diagnostics = diagnostics(&process.stderr);
+                    let diagnostics = process.failure_diagnostics();
                     state.process = None;
                     break Err(WorkerError::WorkerExited(diagnostics));
                 }
@@ -498,16 +522,16 @@ fn spawn_process(config: &WorkerConfig) -> Result<Process, WorkerError> {
     thread::spawn(move || {
         let mut stdout = BufReader::new(stdout);
         loop {
-            if sender.send(read_frame(&mut stdout)).is_err() {
+            let event = read_frame(&mut stdout);
+            let finished = event.is_err();
+            if sender.send(event).is_err() || finished {
                 break;
             }
         }
     });
-    let stderr = Arc::new(Mutex::new(VecDeque::new()));
-    let stderr_sink = Arc::clone(&stderr);
-    thread::spawn(move || drain_stderr(stderr_pipe, stderr_sink));
+    let stderr = capture_stderr(stderr_pipe);
 
-    let process = Process {
+    let mut process = Process {
         child,
         stdin: BufWriter::new(stdin),
         events,
@@ -533,14 +557,22 @@ fn spawn_process(config: &WorkerConfig) -> Result<Process, WorkerError> {
                 }
             }
         }
-        Ok(Err(error)) => return Err(WorkerError::Protocol(error.to_string())),
+        Ok(Err(error)) => {
+            let diagnostics = process.failure_diagnostics();
+            return Err(if error.kind() == io::ErrorKind::UnexpectedEof {
+                WorkerError::WorkerExited(diagnostics)
+            } else {
+                WorkerError::Protocol(format!("{error}{diagnostics}"))
+            });
+        }
         Err(RecvTimeoutError::Timeout) => {
-            return Err(WorkerError::Timeout(
-                " while waiting for the worker ready event".to_owned(),
-            ))
+            let diagnostics = process.failure_diagnostics();
+            return Err(WorkerError::Timeout(format!(
+                " while waiting for the worker ready event{diagnostics}"
+            )));
         }
         Err(RecvTimeoutError::Disconnected) => {
-            return Err(WorkerError::WorkerExited(diagnostics(&process.stderr)))
+            return Err(WorkerError::WorkerExited(process.failure_diagnostics()))
         }
     }
     Ok(process)
@@ -561,40 +593,65 @@ fn validate_event(event: &WorkerEvent, request_id: u64) -> Result<(), WorkerErro
     Ok(())
 }
 
-fn drain_stderr(stderr: ChildStderr, sink: Arc<Mutex<VecDeque<u8>>>) {
-    let mut reader = BufReader::new(stderr);
-    let mut line = Vec::new();
+struct StderrCapture {
+    buffer: Arc<Mutex<VecDeque<u8>>>,
+    completed: Receiver<io::Result<()>>,
+}
+
+fn capture_stderr(reader: impl Read + Send + 'static) -> StderrCapture {
+    let buffer = Arc::new(Mutex::new(VecDeque::new()));
+    let sink = Arc::clone(&buffer);
+    let (sender, completed) = mpsc::channel();
+    thread::spawn(move || {
+        let result = drain_stderr(reader, sink);
+        let _ = sender.send(result);
+    });
+    StderrCapture { buffer, completed }
+}
+
+fn drain_stderr(mut reader: impl Read, sink: Arc<Mutex<VecDeque<u8>>>) -> io::Result<()> {
+    let mut bytes = [0u8; 4096];
     loop {
-        line.clear();
-        match reader.read_until(b'\n', &mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {
-                if let Ok(mut buffer) = sink.lock() {
-                    for byte in &line {
-                        buffer.push_back(*byte);
-                    }
-                    while buffer.len() > STDERR_LIMIT_BYTES {
-                        buffer.pop_front();
-                    }
+        match reader.read(&mut bytes) {
+            Ok(0) => return Ok(()),
+            Ok(count) => {
+                let mut buffer = sink
+                    .lock()
+                    .map_err(|_| io::Error::other("worker stderr buffer lock was poisoned"))?;
+                buffer.extend(&bytes[..count]);
+                while buffer.len() > STDERR_LIMIT_BYTES {
+                    buffer.pop_front();
                 }
             }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
         }
     }
 }
 
-fn diagnostics(stderr: &Arc<Mutex<VecDeque<u8>>>) -> String {
-    let Ok(buffer) = stderr.lock() else {
-        return String::new();
+fn diagnostics(stderr: &StderrCapture) -> String {
+    let collection_error = match stderr.completed.recv_timeout(STDERR_DRAIN_TIMEOUT) {
+        Ok(Ok(())) => None,
+        Ok(Err(error)) => Some(format!("; stderr collection failed: {error}")),
+        Err(RecvTimeoutError::Timeout) => Some("; stderr collection timed out".to_owned()),
+        Err(RecvTimeoutError::Disconnected) => {
+            Some("; stderr collector disconnected before completion".to_owned())
+        }
     };
-    if buffer.is_empty() {
-        return String::new();
+    let mut details = match stderr.buffer.lock() {
+        Ok(buffer) if buffer.is_empty() => String::new(),
+        Ok(buffer) => format!(
+            "; stderr: {}",
+            String::from_utf8_lossy(&buffer.iter().copied().collect::<Vec<_>>())
+                .trim()
+                .replace('\n', " | ")
+        ),
+        Err(_) => "; worker stderr buffer lock was poisoned".to_owned(),
+    };
+    if let Some(error) = collection_error {
+        details.push_str(&error);
     }
-    format!(
-        "; stderr: {}",
-        String::from_utf8_lossy(&buffer.iter().copied().collect::<Vec<_>>())
-            .trim()
-            .replace('\n', " | ")
-    )
+    details
 }
 
 fn spawn_idle_reaper(inner: Weak<Inner>) {
@@ -623,4 +680,74 @@ fn spawn_idle_reaper(inner: Weak<Inner>) {
             .wait_timeout(state, remaining.min(POLL_INTERVAL))
             .unwrap_or_else(|poisoned| poisoned.into_inner());
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diagnostics_wait_for_the_stderr_collector_before_taking_a_snapshot() {
+        let buffer = Arc::new(Mutex::new(VecDeque::new()));
+        let sink = Arc::clone(&buffer);
+        let (release, gate) = mpsc::channel();
+        let (completed_sender, completed) = mpsc::channel();
+        let reader = thread::spawn(move || {
+            gate.recv().unwrap();
+            sink.lock()
+                .unwrap()
+                .extend(b"final crash diagnostic".iter().copied());
+            completed_sender.send(Ok(())).unwrap();
+        });
+        let capture = StderrCapture { buffer, completed };
+        let (sender, received) = mpsc::channel();
+        let collector = thread::spawn(move || {
+            sender.send(diagnostics(&capture)).unwrap();
+        });
+
+        let early = received.recv_timeout(Duration::from_millis(50));
+        release.send(()).unwrap();
+        reader.join().unwrap();
+        collector.join().unwrap();
+        let details = early.unwrap_or_else(|_| received.recv().unwrap());
+        assert_eq!(details, "; stderr: final crash diagnostic");
+    }
+
+    #[test]
+    fn stderr_capture_keeps_only_the_bounded_tail_without_requiring_a_newline() {
+        let mut bytes = vec![b'x'; STDERR_LIMIT_BYTES * 2];
+        bytes.extend_from_slice(b"final crash diagnostic");
+        let capture = capture_stderr(io::Cursor::new(bytes));
+        let details = diagnostics(&capture);
+        assert!(details.ends_with("final crash diagnostic"));
+        assert_eq!(capture.buffer.lock().unwrap().len(), STDERR_LIMIT_BYTES);
+        assert_eq!(details.len(), STDERR_LIMIT_BYTES + "; stderr: ".len());
+    }
+
+    #[test]
+    fn stderr_read_failures_are_reported_in_diagnostics() {
+        struct FailedReader;
+        impl Read for FailedReader {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("simulated read failure"))
+            }
+        }
+        let capture = capture_stderr(FailedReader);
+        assert_eq!(
+            diagnostics(&capture),
+            "; stderr collection failed: simulated read failure"
+        );
+    }
+
+    #[test]
+    fn stderr_collection_times_out_instead_of_waiting_forever() {
+        let (_sender, completed) = mpsc::channel();
+        let capture = StderrCapture {
+            buffer: Arc::new(Mutex::new(VecDeque::new())),
+            completed,
+        };
+        let started = Instant::now();
+        assert_eq!(diagnostics(&capture), "; stderr collection timed out");
+        assert!(started.elapsed() < STDERR_DRAIN_TIMEOUT + Duration::from_secs(2));
+    }
 }

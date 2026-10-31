@@ -346,7 +346,11 @@ fn a_worker_crash_mid_generation_fails_the_job_and_retry_recovers_with_the_same_
     let failure = failed.failure.unwrap();
     assert_eq!(failure.code, "worker_crashed");
     assert!(failure.recovery.contains("Retry"));
-    assert!(failure.details.contains("crashed mid-generation"));
+    assert!(
+        failure.details.contains("crashed mid-generation"),
+        "crash details must include the worker's final stderr: {}",
+        failure.details
+    );
 
     let retried = queue.retry(&crashed.id).unwrap();
     assert_eq!(retried.retry_of.as_deref(), Some(crashed.id.as_str()));

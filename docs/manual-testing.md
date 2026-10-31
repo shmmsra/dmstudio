@@ -1233,6 +1233,41 @@ ability to navigate.
 stuck, a false claim that the worker is available, missing navigation, or an
 incompatible contract response presented as a successful connection.
 
+## DMS-047 worker crash diagnostics
+
+**Test command(s)** (from the repository root, on the current native OS):
+
+```bash
+cargo test -p dmstudio-worker --locked --lib --test supervisor --test queue
+```
+
+**Setup**: Use the pinned Rust toolchain. These tests launch the test-owned
+fake worker through the real supervisor; no model, native bridge, or desktop
+launch is required. Artifacts stay under ignored `tmp/`.
+
+**What to observe**: The delayed-collector test waits for the final diagnostic.
+Immediate startup and mid-generation crashes include stderr, and a retry
+starts a fresh worker and succeeds with the same settings. The unterminated
+tail test repeats 20 crash/retry cases. Collection-read failures are explicit;
+a stalled collector times out rather than hanging. Existing cancellation,
+request-timeout, protocol, preview, and queue-order tests still pass.
+
+**Pass criteria**: All four library tests, 16 supervisor tests, and seven queue
+tests pass; the command exits 0.
+
+**Fail indicators**: Missing final crash text, a crash misclassified as an I/O
+error, lost progress or changed retry settings, unbounded diagnostics, hangs,
+or failures in existing cancellation/timeout tests.
+
+**Verification state**: The agent reproduced the missing text with a gated
+collector before implementation. Targeted tests, `make check` (212 Rust /
+71 UI), and 50 repetitions of the crash tests passed on native macOS on
+2026-10-31. The owner confirmed the native verification command passed.
+Linux/Windows results are pending. After commit and the human's push, rerun
+the Linux `make check` CI job to confirm the
+original reported failure is resolved; macOS results do not claim Linux
+verification.
+
 ## DMS-024 worker protocol, supervisor, and native smoke test
 
 **Test command(s)** (from the repository root):
