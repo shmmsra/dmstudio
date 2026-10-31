@@ -57,7 +57,7 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
-**DMS-028 complete (2026-10-31) — Output parity.** The SD 1.5 recipe now
+**DMS-028 complete (2026-10-31; `418303f`) — Output parity.** The SD 1.5 recipe now
 matches ComfyUI at the same seed. The bridge uses stable-diffusion.cpp's
 torch-CPU-compatible noise (`CPU_RNG`), so a DM Studio seed starts from the
 same noise as ComfyUI; existing seeds now give different images. Six fixed-seed
@@ -469,7 +469,7 @@ The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.
 
 | Date       | Ticket  | Summary                                                                                                                                            | Commit  |
 | ---------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| 2026-10-31 | DMS-028 | Fixed-seed SD 1.5 parity against ComfyUI (SSIM ≥ 0.90; 0.958–0.999); torch-CPU-compatible noise; stable gate; SD 1.5 recipe revision 3 stable (ADR-022) | pending |
+| 2026-10-31 | DMS-028 | Fixed-seed SD 1.5 parity against ComfyUI (SSIM ≥ 0.90; 0.958–0.999); torch-CPU-compatible noise; stable gate; SD 1.5 recipe revision 3 stable (ADR-022) | 418303f |
 | 2026-10-31 | DMS-047 | Bounded worker crash diagnostics; owner native verification and all CI checks passed | 77c4dda |
 | 2026-10-31 | DMS-027 | Gallery with embedded PNG generation metadata, checksum-only re-run into Create, and confirmed deletion (ADR-021); owner native review passed | 5662675 |
 | 2026-10-31 | DMS-041 | Pinned runtime git submodule; `make native` builds the bridge into `target/native/`; debug builds find it automatically (ADR-019)         | 7a670ab |

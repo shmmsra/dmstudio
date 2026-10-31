@@ -600,7 +600,7 @@ pre-filled (owner decision); the gallery includes confirmed permanent deletion
 
 Use the approved DMS-036 design foundation and gallery screen/state guidance.
 
-#### DMS-028 · P1 · DONE (2026-10-31; pending) · Output parity
+#### DMS-028 · P1 · DONE (2026-10-31; 418303f) · Output parity
 
 **Validate recipes against fixed-seed reference outputs**
 
@@ -892,7 +892,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| 2026-10-31 | DMS-028 · DONE | Fixed-seed SD 1.5 parity against ComfyUI references (SSIM ≥ 0.90; scores 0.958–0.999); torch-CPU-compatible noise; stable gate; SD 1.5 recipe revision 3 stable. | pending |
+| 2026-10-31 | DMS-028 · DONE | Fixed-seed SD 1.5 parity against ComfyUI references (SSIM ≥ 0.90; scores 0.958–0.999); torch-CPU-compatible noise; stable gate; SD 1.5 recipe revision 3 stable. | 418303f |
 | 2026-10-31 | DMS-047 · DONE | Preserve bounded worker crash diagnostics before reporting failure; owner native verification and all CI checks passed. | 77c4dda |
 | 2026-10-31 | DMS-027 · DONE | Gallery: versioned `dmstudio` metadata and A1111 `parameters` chunks in every saved PNG; file-backed Gallery with checksum-only re-run checks, Create pre-fill, Show in Finder, and confirmed deletion (ADR-021) | 5662675 |
 | 2026-10-31 | DMS-043 · DONE | Model-family settings cards (`recipes/families/`); `checkpoint` role and one `file_usability` rule for My models, pre-download checks, and Create; any confident, complete SD 1.5 checkpoint generates with SD 1.5 family defaults; SDXL/FLUX.1 detection only; inpainting/pix2pix variants excluded; jobs record checksum and settings revision; `model_load_failed` (ADR-020). `make check` passed (191 Rust / 58 UI); native load-failure test passed; owner reviewed natively with Realistic Vision 5.1. | e0e97bd |
