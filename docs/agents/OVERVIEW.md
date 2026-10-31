@@ -51,7 +51,7 @@ Full ADRs in [`docs/decisions/`](../decisions/). Read the ADR before changing an
 | Worker protocol | Versioned, length-prefixed UTF-8 JSON over stdio | DMS-024 specification and tests |
 | Testing | Rust unit tests; Vitest 5.0.5; TypeScript 6.0.3 | `make check` |
 | CI | GitHub Actions on macOS, Windows, and Linux | `.github/workflows/ci.yml` |
-| Build | GNU Make, Cargo, npm; Node.js 24.16.0 | `Makefile`, `.nvmrc` |
+| Build | GNU Make, Cargo, npm; Node.js 24.16.0; CMake for the native bridge (`target/native/`) | `Makefile`, `.nvmrc`, `.gitmodules` |
 
 *Add rows for: framework(s), databases, external services, third-party API integrations, deploy target.*
 
@@ -63,6 +63,7 @@ Full ADRs in [`docs/decisions/`](../decisions/). Read the ADR before changing an
 make check   # pre-commit gate — run before every commit
 make setup-hooks    # one-time: installs the pre-commit hook
 npm ci              # install all npm workspace dependencies from the root
+make native         # fetch pinned runtime submodule; build bridge + worker (macOS/Windows)
 npm run tauri dev   # native desktop development
 ```
 
@@ -105,6 +106,8 @@ If the project later requires credentials, document the variables in `docs/dev-s
 │   ├── dmstudio-data/       # Local registry, settings, and OS credential storage
 │   ├── dmstudio-resolver/   # Independent resolver contract/detection and tests
 │   └── dmstudio-worker/     # Versioned protocol and process supervisor
+├── third_party/
+│   └── stable-diffusion.cpp/ # Pinned runtime git submodule (ADR-019); fetched by `make native`
 ├── spikes/
 │   └── native-worker/      # Disposable DMS-021 harness; separate Cargo lockfile
 ├── docs/                   # All project documentation
@@ -120,7 +123,7 @@ If the project later requires credentials, document the variables in `docs/dev-s
 │   └── setup-hooks.sh      # Installs the pre-commit check
 ├── CLAUDE.md / AGENTS.md / GEMINI.md / .cursor/rules/   # Agent entry points
 ├── CONTRIBUTING.md         # Workflow + merge policy + hygiene
-├── Makefile                # `make check`, `make setup-hooks`
+├── Makefile                # `make check`, `make native`, `make setup-hooks`
 └── .github/workflows/ci.yml # Cross-platform checks
 ```
 

@@ -23,7 +23,7 @@
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
 **Current test counts**: 11 tests for the disposable DMS-021 spike, 52
-product UI tests, and 170 product Rust tests on macOS (33 Tauri-core, 39
+product UI tests, and 175 product Rust tests on macOS (37 Tauri-core, 40
 local-data, 62 resolver, 33 worker protocol/supervisor/queue, and 3
 native-sampler tests), plus eight ignored integration tests on macOS. The live Hub integration was
 additionally rerun successfully after the DMS-038 header-inspection changes. The full-size download
@@ -54,6 +54,15 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 ## What's next
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
+
+**DMS-041 complete (2026-10-31) — Native runtime dev build.** stable-diffusion.cpp is now a pinned git submodule at
+`third_party/stable-diffusion.cpp`. `make native` builds the bridge into
+`target/native/bin/` and the debug worker, and plain `npm run tauri dev` finds
+the bridge without `DMS_SD_BRIDGE`, which still overrides
+([ADR-019](../decisions/0019-native-runtime-submodule-and-dev-build.md)). The
+rebuilt bridge's digest differs from the measured one, so the optional
+measured section is hidden. The owner passed the native macOS test; Windows
+CUDA verification is pending. Recommended next: DMS-027 gallery.
 
 **DMS-042 complete (2026-10-31) — Advisory fit estimates.** Every model
 with known file sizes now shows a labeled memory estimate (Likely fits / Tight / Likely too large / Can't estimate) from
@@ -387,6 +396,7 @@ The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.
 
 | Date       | Ticket  | Summary                                                                                                                                            | Commit  |
 | ---------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-10-31 | DMS-041 | Pinned runtime git submodule; `make native` builds the bridge into `target/native/`; debug builds find it automatically (ADR-019)         | pending |
 | 2026-10-31 | DMS-042 | Advisory size-based fit estimates for every model; measured profiles optional; OOM-rate release gate removed (ADR-018); owner native test passed   | 762b569 |
 | 2026-10-30 | DMS-026 | Generation UI and job queue with previews, cancel/retry, and actionable errors; reference fit re-measured (8 GiB, 60/60); owner generated natively | d1a682e |
 | 2026-10-29 | DMS-012 | Recipe dependency planning and bundled pinned SD 1.5 download/verify flow; owner native verification passed                                        | 8f4ca5a |

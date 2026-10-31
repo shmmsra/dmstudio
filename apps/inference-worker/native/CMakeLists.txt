@@ -1,18 +1,38 @@
 cmake_minimum_required(VERSION 3.20)
 project(dmstudio_inference_worker LANGUAGES C CXX)
 
-if(NOT DEFINED SDCPP_SOURCE_DIR OR NOT EXISTS "${SDCPP_SOURCE_DIR}/CMakeLists.txt")
-    message(FATAL_ERROR "Set SDCPP_SOURCE_DIR to the pinned stable-diffusion.cpp checkout")
+get_filename_component(DMS_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
+set(SDCPP_SOURCE_DIR "${DMS_REPO_ROOT}/third_party/stable-diffusion.cpp"
+    CACHE PATH "Pinned stable-diffusion.cpp checkout")
+if(NOT EXISTS "${SDCPP_SOURCE_DIR}/CMakeLists.txt")
+    message(FATAL_ERROR "stable-diffusion.cpp source not found at ${SDCPP_SOURCE_DIR}; run `make native-source`")
 endif()
 
-execute_process(
-    COMMAND git -C "${SDCPP_SOURCE_DIR}" rev-parse HEAD
-    OUTPUT_VARIABLE SDCPP_COMMIT
-    OUTPUT_STRIP_TRAILING_WHITESPACE
-    RESULT_VARIABLE GIT_RESULT
-)
-if(NOT GIT_RESULT EQUAL 0 OR NOT SDCPP_COMMIT STREQUAL "e41fbcf455e0fbb45e08bd535b00d6cba865e921")
-    message(FATAL_ERROR "SDCPP_SOURCE_DIR must be pinned to e41fbcf455e0fbb45e08bd535b00d6cba865e921")
+# The pin is the submodule commit recorded in this repository's index (DMS-041).
+# This only verifies the checkout; it never fetches or changes it.
+function(dms_git_output out)
+    execute_process(COMMAND git ${ARGN}
+        OUTPUT_VARIABLE value OUTPUT_STRIP_TRAILING_WHITESPACE
+        RESULT_VARIABLE result ERROR_QUIET)
+    if(NOT result EQUAL 0)
+        set(value "")
+    endif()
+    set(${out} "${value}" PARENT_SCOPE)
+endfunction()
+
+dms_git_output(SDCPP_PIN -C "${DMS_REPO_ROOT}" rev-parse :third_party/stable-diffusion.cpp)
+dms_git_output(SDCPP_COMMIT -C "${SDCPP_SOURCE_DIR}" rev-parse HEAD)
+if(NOT SDCPP_PIN MATCHES "^[0-9a-f]+$")
+    message(FATAL_ERROR "Cannot read the stable-diffusion.cpp pin from ${DMS_REPO_ROOT}")
+endif()
+if(NOT SDCPP_COMMIT STREQUAL SDCPP_PIN)
+    message(FATAL_ERROR "${SDCPP_SOURCE_DIR} is at '${SDCPP_COMMIT}', but the pinned commit is ${SDCPP_PIN}; run `make native-source`")
+endif()
+
+dms_git_output(GGML_PIN -C "${SDCPP_SOURCE_DIR}" rev-parse :ggml)
+dms_git_output(GGML_COMMIT -C "${SDCPP_SOURCE_DIR}/ggml" rev-parse HEAD)
+if(NOT GGML_PIN MATCHES "^[0-9a-f]+$" OR NOT GGML_COMMIT STREQUAL GGML_PIN)
+    message(FATAL_ERROR "${SDCPP_SOURCE_DIR}/ggml is at '${GGML_COMMIT}', but stable-diffusion.cpp pins '${GGML_PIN}'; run `make native-source`")
 endif()
 
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)

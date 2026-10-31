@@ -350,6 +350,87 @@ not claim attachment to the native macOS webview. Logs are retained under
 **Recorded result (2026-10-29, owner native macOS)**: The owner confirmed the
 download verifies to the stored state and is remembered across app launches.
 
+## DMS-041 native runtime submodule and development bridge
+
+**Test command(s)** (native macOS, repository root):
+
+```bash
+make check
+git submodule status --recursive third_party/stable-diffusion.cpp
+make native
+ls target/native/bin/
+DMS_SD_BRIDGE="$PWD/target/native/bin/libdmstudio-sdcpp-bridge.dylib" \
+  DMS_SD_MODEL="$PWD/tmp/dms021-sd15.safetensors" \
+  cargo test -p dmstudio-inference-worker --test native_smoke --locked \
+    -- --ignored applies_sampling_overrides generates_an_image_through
+npm run tauri dev
+```
+
+After closing the app, check that the override still wins, then close it
+again:
+
+```bash
+DMS_SD_BRIDGE="$PWD/tmp/dms041-absent.dylib" npm run tauri dev
+```
+
+Windows (x64 Visual Studio developer PowerShell with CUDA Toolkit and Ninja):
+
+```powershell
+make native
+Get-ChildItem target\native\bin
+npm run tauri dev
+```
+
+**Setup**: Network access for the first `make native`, which fetches the
+submodule with only `ggml` (about 300 MB). The bundled Stable Diffusion 1.5
+files should be in My models (DMS-038). Do **not** set `DMS_SD_BRIDGE` for
+the plain `npm run tauri dev` launch. Do not delete existing `tmp/` evidence.
+
+**What to observe**:
+
+1. `git submodule status` lists `e41fbcf455e0fbb45e08bd535b00d6cba865e921
+   third_party/stable-diffusion.cpp` (a leading `-` before `make native` is
+   fine: not yet initialised) and, after `make native`, `ggml` at `a5915eb…`
+   with no leading `+`. The `examples/server/frontend`, `libwebm`, and
+   `libwebp` submodules stay uninitialised (leading `-`).
+2. `make native` ends with the bridge linked into
+   `target/native/bin/libdmstudio-sdcpp-bridge.dylib` (Windows:
+   `dmstudio-sdcpp-bridge.dll`) and the worker built. A second run rebuilds
+   nothing substantial.
+3. Both native smoke tests pass with the new bridge.
+4. Plain `npm run tauri dev`: Create offers **Generate** for Stable Diffusion
+   1.5 (no "image engine isn't installed" message) and a generation completes.
+   Models shows the advisory estimate; the optional **Measured on this
+   device** section is absent, because the rebuilt bridge has a different
+   digest from the measured one.
+5. With the absent override, Create shows **The image engine isn't installed on
+   this device yet.** beside a disabled **Generate**, proving `DMS_SD_BRIDGE`
+   still takes precedence.
+
+**Pass criteria**: The submodule is at the pin with only `ggml` initialised;
+`make native` produces the bridge in `target/native/bin/`; smoke tests pass;
+the plain dev launch generates without any environment variable; the
+override still wins.
+
+**Fail indicators**: `make native` fails to fetch or configure (a CMake
+"pinned commit" error on an untouched checkout); the bridge appears anywhere
+other than `target/native/bin/`; plain `npm run tauri dev` reports the engine
+as missing; the absent override still generates; `make check` needs the
+submodule or `third_party/` changes in `git status` after building.
+
+The CMake pin check was also exercised by the agent: a different
+stable-diffusion.cpp commit, a missing source folder, and a different `ggml`
+commit each stop configuration with guidance, and the retained pinned
+`tmp/dms021-sdcpp` checkout is still accepted via `-DSDCPP_SOURCE_DIR`.
+
+**Recorded result (2026-10-31)**: Agent on native macOS: `make native` built
+in about 1 minute; both native smoke tests passed with
+`target/native/bin/libdmstudio-sdcpp-bridge.dylib` (SHA-256 `032e184a…`; the
+measured DMS-026 bridge is `29422be8…`). The CMake pin checks behaved as
+described. Logs are in `tmp/dms041/`. The owner then ran the native desktop
+check: plain `npm run tauri dev` generated an image, and the absent override
+showed the missing-engine state. Windows CUDA verification is pending.
+
 ## DMS-042 advisory fit estimates
 
 **Test command(s)** (native macOS, repository root):
@@ -520,7 +601,8 @@ re-measurement, and Chromium layout checks with simulated IPC
 (`tmp/dms026-ui/`). The owner generated images natively with the `dms026`
 bridge and approved the commit. Without `DMS_SD_BRIDGE`, debug builds look for
 the bridge in `target/debug/` and correctly report the engine as missing
-(DMS-041 tracks a stable dev location). Steps 6–10 (cancellation, worker
+(since DMS-041, debug builds use `target/native/bin/` from `make native`;
+see the [DMS-041 section](#dms-041-native-runtime-submodule-and-development-bridge)). Steps 6–10 (cancellation, worker
 crash, runtime blocker, reference fit, missing file) were not separately
 reported.
 

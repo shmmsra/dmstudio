@@ -2373,6 +2373,28 @@ fn measured_fit_profiles() -> Result<Vec<FitProfile>, String> {
     Ok(profiles)
 }
 
+/// Where `make native` places the bridge in a repository checkout (DMS-041).
+fn native_development_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(3)
+        .expect("desktop crate lives at apps/desktop/src-tauri")
+        .join("target")
+        .join("native")
+        .join("bin")
+}
+
+fn bridge_library_path(
+    override_path: Option<std::ffi::OsString>,
+    development_dir: Option<&Path>,
+    resource_dir: &Path,
+    bridge_name: &str,
+) -> PathBuf {
+    override_path
+        .map(PathBuf::from)
+        .unwrap_or_else(|| development_dir.unwrap_or(resource_dir).join(bridge_name))
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -2412,9 +2434,14 @@ pub fn run() {
             } else {
                 "libdmstudio-sdcpp-bridge.so"
             };
-            let bridge_library = std::env::var_os("DMS_SD_BRIDGE")
-                .map(PathBuf::from)
-                .or_else(|| Some(resource_dir.join(bridge_name)));
+            let bridge_library = Some(bridge_library_path(
+                std::env::var_os("DMS_SD_BRIDGE"),
+                cfg!(debug_assertions)
+                    .then(native_development_dir)
+                    .as_deref(),
+                &resource_dir,
+                bridge_name,
+            ));
             let backend = Backend::for_current_platform().unwrap_or(Backend::Metal);
             app.manage(FitRuntime {
                 bridge_library: bridge_library.clone(),
@@ -2485,11 +2512,11 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        bundled_recipe, bundled_recipes, collect_local_model_files, core_capabilities, core_status,
-        detect_local_model_file, hugging_face_model_page_url, hugging_face_resolve_url, plan_for,
-        validate_dependency_approval, validate_dependency_retry,
-        validate_hugging_face_download_identity, validate_hugging_face_file_path, DetectionOutcome,
-        DownloadGate, ServiceState, API_VERSION,
+        bridge_library_path, bundled_recipe, bundled_recipes, collect_local_model_files,
+        core_capabilities, core_status, detect_local_model_file, hugging_face_model_page_url,
+        hugging_face_resolve_url, native_development_dir, plan_for, validate_dependency_approval,
+        validate_dependency_retry, validate_hugging_face_download_identity,
+        validate_hugging_face_file_path, DetectionOutcome, DownloadGate, ServiceState, API_VERSION,
     };
     use dmstudio_data::{
         AppDataPaths, ComponentStore, DownloadCancellation, LocalImportRecord, Registry,
@@ -2501,6 +2528,58 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
+
+    #[test]
+    fn bridge_override_takes_precedence_over_every_default_location() {
+        let path = bridge_library_path(
+            Some("/custom/bridge.dylib".into()),
+            Some(Path::new("/repo/target/native/bin")),
+            Path::new("/resources"),
+            "libdmstudio-sdcpp-bridge.dylib",
+        );
+        assert_eq!(path, PathBuf::from("/custom/bridge.dylib"));
+    }
+
+    #[test]
+    fn development_builds_use_the_native_build_directory() {
+        let path = bridge_library_path(
+            None,
+            Some(Path::new("/repo/target/native/bin")),
+            Path::new("/resources"),
+            "dmstudio-sdcpp-bridge.dll",
+        );
+        assert_eq!(
+            path,
+            Path::new("/repo/target/native/bin").join("dmstudio-sdcpp-bridge.dll")
+        );
+    }
+
+    #[test]
+    fn release_builds_use_the_bundled_resource_directory() {
+        let path = bridge_library_path(
+            None,
+            None,
+            Path::new("/resources"),
+            "libdmstudio-sdcpp-bridge.so",
+        );
+        assert_eq!(
+            path,
+            Path::new("/resources").join("libdmstudio-sdcpp-bridge.so")
+        );
+    }
+
+    #[test]
+    fn native_development_directory_is_target_native_bin_at_the_repository_root() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(3)
+            .unwrap();
+        assert!(root.join("Cargo.lock").is_file());
+        assert_eq!(
+            native_development_dir(),
+            root.join("target").join("native").join("bin")
+        );
+    }
 
     #[test]
     fn model_page_links_only_open_valid_hugging_face_repository_pages() {

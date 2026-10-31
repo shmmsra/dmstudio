@@ -170,8 +170,16 @@ of manufacturing a complete rated denominator. See the
 
 The native-worker spike remains excluded from the product Cargo workspace and
 has its own lockfile and [build/test commands](../spikes/native-worker/README.md).
-The product worker's local native bridge also requires the pinned source checkout
-under ignored `tmp/`; its build is documented in
+The product worker's native bridge is built from the pinned stable-diffusion.cpp
+git submodule at `third_party/stable-diffusion.cpp` (DMS-041,
+[ADR-019](decisions/0019-native-runtime-submodule-and-dev-build.md)). Run
+`make native` once before generating in `npm run tauri dev`. It fetches the
+submodule with only `ggml` (about 300 MB of source, network required), then
+builds the bridge into `target/native/bin/` and the debug worker. It needs
+git, CMake 3.20+, and the ADR-007 compiler. On Windows, run it from an x64
+Visual Studio developer prompt with the CUDA Toolkit and Ninja on `PATH`.
+`make check` and CI do not need the submodule. Debug builds find the bridge
+automatically; `DMS_SD_BRIDGE` overrides it. Details are in
 [`apps/inference-worker/README.md`](../apps/inference-worker/README.md). Signed
 artifact publishing, first-run downloads, and verification are deferred to
 DMS-030. Keep existing `tmp/dms021-*` evidence; it does not need to move.

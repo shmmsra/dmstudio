@@ -118,6 +118,11 @@ preserve ecosystem conventions within those boundaries.
   limitations recorded in the spike README. Keep them out of product workspaces
   and dependency graphs. The DMS-021 harness lives in `spikes/native-worker/`
   and retains its existing package/binary names and separate Cargo lockfile.
+- **Third-party native sources**: pinned upstream C/C++ sources are shallow git
+  submodules under `third_party/<project>/`; the recorded submodule commit is
+  the pin ([ADR-019](../decisions/0019-native-runtime-submodule-and-dev-build.md)).
+  Do not vendor copies or build product code from `tmp/`. Native development
+  builds go under `target/native/` via `make native`.
 - **Tests**: colocate UI `*.test.tsx` files with source, with shared setup under
   `src/test/`. Rust unit tests sit beside implementation; integration tests and
   fixtures live in each crate's `tests/`. Do not create a root test directory

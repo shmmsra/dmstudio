@@ -6,6 +6,40 @@
 
 ---
 
+## 2026-10-31 — DMS-041 native runtime submodule and development bridge
+
+**What changed**: The pinned stable-diffusion.cpp source is now a shallow git
+submodule at `third_party/stable-diffusion.cpp`; the recorded commit is the
+pin. `make native-source` initialises it with only `ggml`. `make native` also
+builds the bridge into `target/native/bin/` (Metal on macOS, CUDA/Ninja on
+Windows) and the debug worker. The worker `CMakeLists.txt` defaults to the
+submodule and verifies, without fetching, that the checkout and its `ggml`
+match the recorded pins. Debug desktop builds load the bridge from
+`target/native/bin/` without `DMS_SD_BRIDGE`; the variable still overrides,
+and release lookup is unchanged.
+
+**Why**: The source and bridge lived in scratch `tmp/` folders, and plain
+`npm run tauri dev` reported the engine as missing unless `DMS_SD_BRIDGE` was
+set.
+
+**Rejected**: A custom fetch script and pin file, CMake FetchContent, a
+Cargo-built `-sys` crate (native GPU builds in every Rust build and CI), and a
+build root outside `target/` ([ADR-019](decisions/0019-native-runtime-submodule-and-dev-build.md)).
+
+**Consequence**: The first rebuilt macOS bridge (`032e184a…`) differs from the
+measured DMS-026 bridge (`29422be8…`), so the optional measured section is
+hidden with it; advisory estimates are unaffected (ADR-018).
+
+**Verification**: `make check` passed (175 Rust / 52 UI) with four new
+bridge-lookup unit tests; `make native` (about 1 minute) and both native smoke
+tests passed on macOS; the CMake pin checks
+rejected a wrong stable-diffusion.cpp commit, a missing source, and a wrong
+`ggml` commit. The owner passed the native desktop test (plain `npm run tauri
+dev` generated; an absent override showed the missing engine). Windows CUDA
+verification is pending.
+
+**Next**: DMS-027 gallery.
+
 ## 2026-10-31 — DMS-042 advisory fit estimates
 
 **What changed**: A new resolver module estimates peak memory for any model
