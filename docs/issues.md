@@ -291,6 +291,36 @@ style, navigation structure, or UI library.
 **Dependencies**: DMS-008 and DMS-012 (both complete). Complete before the
 feature UI work in DMS-013, DMS-026, and DMS-027.
 
+#### DMS-046 · P2 · OPEN · UI enhancements and Settings polish
+
+**Reclaim content space, follow native window conventions, and make Settings useful**
+
+Owner-requested on 2026-10-31. The left navigation already identifies each
+page, so repeated page titles and introductory copy waste space. Improve the
+desktop shell and review Settings for a more professional, useful layout.
+This is a follow-up to the completed DMS-036 UI/UX foundation, not a reopening
+of that ticket.
+
+**Acceptance criteria**:
+
+- [ ] Remove redundant page/tab headers, titles, and introductory copy across Models, Create, Gallery, and Settings (for example "Models", "A good image starts with the right model.", and "Local image studio"). Preserve functional subsection labels, controls, and accessible page identification.
+- [ ] Align "DM Studio" in the title bar according to each OS's native conventions: centered on macOS, with platform-appropriate title placement and window controls on Windows and Linux.
+- [ ] Replace the current "M." app icon with the existing tilted "D" from the top-left of the app window. Use it for the app and Dock/taskbar icons across supported platforms, with suitable icon sizes.
+- [ ] Open the app maximized by default using platform-appropriate window behavior, and establish a documented minimum window size that keeps navigation, content, and primary actions usable without clipping or overlap. Choose the dimensions during layout review and verify all tabs at that size.
+- [ ] Make Settings → Appearance actionable with Light, Dark, and System theme choices; apply changes throughout the app, persist the choice across launches, and follow OS theme changes when System is selected.
+- [ ] Review the overall Settings UI for professional grouping, hierarchy, spacing, and useful content. Remove or consolidate empty/redundant sections, keep advanced diagnostics secondary, and preserve existing settings, catalog credential controls, and device information.
+
+**Verification**: Add relevant UI/window-configuration regression coverage and
+native manual steps for title placement, app/Dock icon, startup/maximized
+behavior, minimum size, and theme selection/persistence. Verify macOS first;
+record other native OS results as pending until supplied.
+
+**Out of scope**: Implementing storage accounting (DMS-045), adding unrelated
+settings, or changing model/download/generation behavior.
+
+**Dependencies**: DMS-036 (complete). Coordinate Settings layout with DMS-045;
+disk-space functionality remains in that ticket.
+
 #### DMS-042 · P1 · DONE (2026-10-31) · Advisory fit estimates
 
 **Replace measured-only fit with size-based estimates; make measured profiles optional**
