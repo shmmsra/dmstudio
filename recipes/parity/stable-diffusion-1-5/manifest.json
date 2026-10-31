@@ -1,0 +1,119 @@
+{
+  "schema_version": 1,
+  "recipe_id": "stable-diffusion-1-5",
+  "checkpoint_sha256": "6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa",
+  "cases": [
+    {
+      "id": "defaults-kite",
+      "prompt": "a red paper kite in a blue sky",
+      "negative_prompt": null,
+      "seed": 42,
+      "width": 512,
+      "height": 512,
+      "steps": 20,
+      "cfg_scale": 7,
+      "sampler": "euler_a",
+      "scheduler": "normal",
+      "image": "defaults-kite.png",
+      "image_sha256": "e9b70942a700309406e1da58296186720be0e3018994ce6a4985b9f21e46f401"
+    },
+    {
+      "id": "defaults-portrait",
+      "prompt": "portrait photo of an elderly fisherman, detailed skin, soft window light",
+      "negative_prompt": null,
+      "seed": 1234,
+      "width": 512,
+      "height": 512,
+      "steps": 20,
+      "cfg_scale": 7,
+      "sampler": "euler_a",
+      "scheduler": "normal",
+      "image": "defaults-portrait.png",
+      "image_sha256": "10d677a8811fc8dffc00ff7ffde9ed0fbc802d0e3856905f2adbb5b86affb7b7"
+    },
+    {
+      "id": "defaults-landscape",
+      "prompt": "a misty mountain lake at sunrise, oil painting",
+      "negative_prompt": null,
+      "seed": 2026,
+      "width": 512,
+      "height": 512,
+      "steps": 20,
+      "cfg_scale": 7,
+      "sampler": "euler_a",
+      "scheduler": "normal",
+      "image": "defaults-landscape.png",
+      "image_sha256": "b6872fbcdb0004ceb4a91085c207b1014b6e71d364193e2799bf583e71d1b097"
+    },
+    {
+      "id": "euler-still-life",
+      "prompt": "a bowl of fruit on a wooden table, still life",
+      "negative_prompt": null,
+      "seed": 7,
+      "width": 512,
+      "height": 512,
+      "steps": 20,
+      "cfg_scale": 7,
+      "sampler": "euler",
+      "scheduler": "normal",
+      "image": "euler-still-life.png",
+      "image_sha256": "2c7f3b7d10bf115514f2bbb379c8de13264d6500e8dd55068349b88993c72336"
+    },
+    {
+      "id": "dpmpp2m-karras-negative",
+      "prompt": "a cozy cabin in a snowy forest at night",
+      "negative_prompt": "blurry, low quality",
+      "seed": 99,
+      "width": 512,
+      "height": 512,
+      "steps": 25,
+      "cfg_scale": 6,
+      "sampler": "dpmpp2m",
+      "scheduler": "karras",
+      "image": "dpmpp2m-karras-negative.png",
+      "image_sha256": "084d442ec9343cc7b2ee86e06da5dce8092c126e7ac15eedaaea0be981377900"
+    },
+    {
+      "id": "defaults-tall-lighthouse",
+      "prompt": "a lighthouse on a rocky coast, dramatic clouds",
+      "negative_prompt": null,
+      "seed": 31337,
+      "width": 512,
+      "height": 768,
+      "steps": 20,
+      "cfg_scale": 7,
+      "sampler": "euler_a",
+      "scheduler": "normal",
+      "image": "defaults-tall-lighthouse.png",
+      "image_sha256": "0f5f54c7f9c2c0280a5ed1d3d4e953480a775c0e6d620228695f5b2507b578d8"
+    }
+  ],
+  "reference": {
+    "tool": "ComfyUI",
+    "version": "0.42.5",
+    "commit": "483dae4326356b81de05d27aca3f433dd323cc25",
+    "torch": "2.12.1",
+    "device": "mps",
+    "precision": "fp32",
+    "noise": "torch CPU generator seeded per case; ancestral noise continues the same generator (sd.cpp CPU_RNG)",
+    "platform": "Darwin 25.6.0 arm64",
+    "generated_on": "2026-10-31"
+  },
+  "acceptance": {
+    "metric": "ssim",
+    "threshold": 0.9,
+    "recipe_revision": 3,
+    "runtime_version": "e41fbcf455e0fbb45e08bd535b00d6cba865e921",
+    "backend": "metal",
+    "bridge_sha256": "dfc242391b68b2d9a6f6ad4f373508440fc97809d69923e5a9d34d89d35fcd98",
+    "evaluated_on": "2026-10-31",
+    "scores": {
+      "defaults-kite": 0.9806,
+      "defaults-landscape": 0.9992,
+      "defaults-portrait": 0.9819,
+      "defaults-tall-lighthouse": 0.9857,
+      "dpmpp2m-karras-negative": 0.9971,
+      "euler-still-life": 0.9583
+    }
+  }
+}

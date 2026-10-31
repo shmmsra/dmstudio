@@ -1098,7 +1098,7 @@ mod tests {
             SettingsSource {
                 kind: SettingsKind::Setup,
                 id: "stable-diffusion-1-5".to_owned(),
-                revision: 2,
+                revision: 3,
             }
         );
         assert_eq!(spec.model_sha256, "a".repeat(64));
@@ -1392,7 +1392,7 @@ mod tests {
                 metadata.settings.id.as_str(),
                 metadata.settings.revision
             ),
-            ("setup", "stable-diffusion-1-5", 2)
+            ("setup", "stable-diffusion-1-5", 3)
         );
         assert_eq!(metadata.prompt, "a red kite");
         assert_eq!(metadata.negative_prompt, "blurry");

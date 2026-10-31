@@ -107,7 +107,8 @@ If the project later requires credentials, document the variables in `docs/dev-s
 │   ├── dmstudio-resolver/   # Independent resolver contract/detection and tests
 │   └── dmstudio-worker/     # Versioned protocol and process supervisor
 ├── recipes/                # Bundled setup recipes (embedded in the app)
-│   └── families/           # Per-family generation settings cards (ADR-020)
+│   ├── families/           # Per-family generation settings cards (ADR-020)
+│   └── parity/             # Fixed-seed reference images and parity records (ADR-022)
 ├── third_party/
 │   └── stable-diffusion.cpp/ # Pinned runtime git submodule (ADR-019); fetched by `make native`
 ├── spikes/
@@ -122,7 +123,8 @@ If the project later requires credentials, document the variables in `docs/dev-s
 │   ├── manual-testing.md
 │   └── dev-setup.md        # Onboarding and hook setup
 ├── scripts/
-│   └── setup-hooks.sh      # Installs the pre-commit check
+│   ├── setup-hooks.sh      # Installs the pre-commit check
+│   └── parity/             # ComfyUI reference generator (developer tooling, ADR-022)
 ├── CLAUDE.md / AGENTS.md / GEMINI.md / .cursor/rules/   # Agent entry points
 ├── CONTRIBUTING.md         # Workflow + merge policy + hygiene
 ├── Makefile                # `make check`, `make native`, `make setup-hooks`

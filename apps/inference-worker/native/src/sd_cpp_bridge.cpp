@@ -164,6 +164,8 @@ extern "C" dms_sd_context* dms_sd_create(
         params.auto_fit = offload_to_cpu == 0;
         params.n_threads = threads;
         params.batched_cfg = false;
+        // torch-CPU-compatible noise: a seed reproduces ComfyUI's starting noise (ADR-022).
+        params.rng_type = CPU_RNG;
         sd_set_log_callback(log_to_stderr, nullptr);
         sd_set_progress_callback(suppress_progress, nullptr);
         generation_out_of_memory.store(false);

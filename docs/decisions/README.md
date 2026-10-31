@@ -80,6 +80,7 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0019](0019-native-runtime-submodule-and-dev-build.md) | Native runtime as a git submodule with a fixed development build | Accepted |
 | [0020](0020-model-family-settings-cards.md) | Model-family settings cards and complete-checkpoint readiness | Accepted |
 | [0021](0021-generation-metadata-and-gallery.md) | Generation metadata in saved PNGs and a file-backed gallery | Accepted |
+| [0022](0022-output-parity-validation.md) | Fixed-seed output parity against ComfyUI references | Accepted |
 
 *Add new rows as ADRs accumulate.*
 

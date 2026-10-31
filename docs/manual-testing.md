@@ -1233,6 +1233,64 @@ ability to navigate.
 stuck, a false claim that the worker is available, missing navigation, or an
 incompatible contract response presented as a successful connection.
 
+## DMS-028 output parity against ComfyUI references
+
+**Test command(s)** (from the repository root, macOS):
+
+```bash
+make native
+cargo test -p dmstudio-resolver --test parity --locked
+DMS_SD_BRIDGE="$PWD/target/native/bin/libdmstudio-sdcpp-bridge.dylib" \
+  DMS_SD_MODEL="$PWD/tmp/dms021-sd15.safetensors" \
+  cargo test -p dmstudio-inference-worker --test parity --locked -- --include-ignored --nocapture
+npm run tauri dev
+```
+
+**Optional, only when references must be regenerated** (ComfyUI installed; see
+[dev setup](dev-setup.md#optional-comfyui-for-output-parity-references)):
+
+```bash
+COMFYUI=~/ComfyUI-Installs/comfy-ui-1/ComfyUI
+"$COMFYUI/.venv/bin/python3" scripts/parity/generate_references.py \
+  --comfyui "$COMFYUI" --checkpoint tmp/dms021-sd15.safetensors \
+  --manifest recipes/parity/stable-diffusion-1-5/manifest.json \
+  --out tmp/dms028-references
+```
+
+**Setup**: The pinned SD 1.5 checkpoint
+(`6ce01616…fa2fa`) at `tmp/dms021-sd15.safetensors` and a bridge rebuilt by
+`make native` after this change. The native test takes about four minutes
+(12 generations); its images and `report.json` go to ignored `tmp/dms028-parity/`.
+
+**What to observe**:
+
+- The resolver tests (12) pass, including the gate that every bundled stable
+  recipe has a passing parity record and that the committed reference image
+  digests match.
+- The native test prints `DMS028 case=<id> ssim=<score>` for six cases and a
+  `control` line per case for seed + 1.
+- In the app, Model details for Stable Diffusion 1.5 shows status `stable`.
+- Create with the defaults, prompt `a red paper kite in a blue sky`, and seed
+  `42` produces an image that closely matches
+  `recipes/parity/stable-diffusion-1-5/defaults-kite.png`.
+- If you regenerate references, the PNGs in `tmp/dms028-references/` should
+  have the same SHA-256 digests as the committed ones on the same ComfyUI build.
+
+**Pass criteria**: Every case scores ≥ 0.90 (calibrated: 0.958–0.999), every
+wrong-seed control scores < 0.90 (calibrated: 0.23–0.83), and both commands exit 0.
+The app image for the kite case looks like the reference: same composition,
+colors, and subject.
+
+**Fail indicators**: Any case below 0.90; a control at or above 0.90; a
+manifest or digest error; the app image for a fixed seed unrelated to the
+reference (noise mismatch, for example a bridge built before this change);
+SD 1.5 still shown as experimental.
+
+**Verification state**: On 2026-10-31 the agent generated the references with
+ComfyUI 0.42.5 (MPS, fp32), confirmed ComfyUI reproduced two of them bit for
+bit, and ran the native test on the macOS Metal baseline twice with identical
+scores. Windows CUDA parity is pending human verification.
+
 ## DMS-047 worker crash diagnostics
 
 **Test command(s)** (from the repository root, on the current native OS):

@@ -600,16 +600,17 @@ pre-filled (owner decision); the gallery includes confirmed permanent deletion
 
 Use the approved DMS-036 design foundation and gallery screen/state guidance.
 
-#### DMS-028 · P1 · OPEN · Output parity
+#### DMS-028 · P1 · DONE (2026-10-31; pending) · Output parity
 
 **Validate recipes against fixed-seed reference outputs**
 
 **Acceptance criteria**:
 
-- [ ] Produce fixed-seed reference outputs (ComfyUI or upstream) for each initial stable recipe, with documented provenance.
-- [ ] Define and document the comparison method and perceptual-similarity threshold (NFR-4).
-- [ ] Automate the comparison where hardware is available; record hardware, runtime, and recipe versions.
-- [ ] Prevent a recipe from being marked stable unless it passes.
+- [x] Produce fixed-seed reference outputs (ComfyUI or upstream) for each initial stable recipe, with documented provenance. (Six SD 1.5 cases from ComfyUI 0.42.5, MPS fp32, in `recipes/parity/stable-diffusion-1-5/` with provenance and image digests; the app now uses torch-CPU-compatible noise so seeds match.)
+- [x] Define and document the comparison method and perceptual-similarity threshold (NFR-4). (Mean luma SSIM, 11×11 Gaussian window; threshold 0.90 calibrated from matched pairs at 0.958–0.999 and wrong-seed controls at 0.23–0.83; [ADR-022](decisions/0022-output-parity-validation.md).)
+- [x] Automate the comparison where hardware is available; record hardware, runtime, and recipe versions. (Ignored native test `apps/inference-worker/tests/parity.rs`; acceptance record holds recipe revision, runtime commit, backend, and bridge digest. macOS Metal passed; Windows CUDA pending human verification.)
+- [x] Prevent a recipe from being marked stable unless it passes. (`check_stable_parity`; a `make check` test applies it to every bundled stable recipe. SD 1.5 recipe revision 3 is stable.)
+- [x] Owner native verification ([manual test](manual-testing.md#dms-028-output-parity-against-comfyui-references)). The owner ran both test commands (identical scores) and confirmed the app checks on 2026-10-31.
 
 **Dependencies**: DMS-007 and DMS-024.
 
@@ -891,6 +892,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-10-31 | DMS-028 · DONE | Fixed-seed SD 1.5 parity against ComfyUI references (SSIM ≥ 0.90; scores 0.958–0.999); torch-CPU-compatible noise; stable gate; SD 1.5 recipe revision 3 stable. | pending |
 | 2026-10-31 | DMS-047 · DONE | Preserve bounded worker crash diagnostics before reporting failure; owner native verification and all CI checks passed. | 77c4dda |
 | 2026-10-31 | DMS-027 · DONE | Gallery: versioned `dmstudio` metadata and A1111 `parameters` chunks in every saved PNG; file-backed Gallery with checksum-only re-run checks, Create pre-fill, Show in Finder, and confirmed deletion (ADR-021) | 5662675 |
 | 2026-10-31 | DMS-043 · DONE | Model-family settings cards (`recipes/families/`); `checkpoint` role and one `file_usability` rule for My models, pre-download checks, and Create; any confident, complete SD 1.5 checkpoint generates with SD 1.5 family defaults; SDXL/FLUX.1 detection only; inpainting/pix2pix variants excluded; jobs record checksum and settings revision; `model_load_failed` (ADR-020). `make check` passed (191 Rust / 58 UI); native load-failure test passed; owner reviewed natively with Realistic Vision 5.1. | e0e97bd |

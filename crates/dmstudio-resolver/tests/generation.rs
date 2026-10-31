@@ -37,7 +37,7 @@ fn defaults() -> GenerationSettings {
 #[test]
 fn bundled_sd15_exposes_verified_runtime_defaults_and_bounded_options() {
     let recipe = bundled();
-    assert_eq!(recipe.revision, 2);
+    assert_eq!(recipe.revision, 3);
     let options = options(&recipe);
     assert_eq!(options.defaults, defaults());
     assert_eq!(options.dimension_multiple, DIMENSION_MULTIPLE);
@@ -116,7 +116,8 @@ fn accepts_in_range_overrides_and_rejects_out_of_bounds_settings() {
 
 #[test]
 fn recipes_without_verified_complete_defaults_offer_no_generation_options() {
-    let unknown = BUNDLED_SD15
+    let experimental = BUNDLED_SD15.replace("status: stable", "status: experimental");
+    let unknown = experimental
         .replace("status: verified", "status: unknown")
         .replace(
             "  defaults:\n    sampler: euler_a\n    scheduler: normal\n    steps: 20\n    cfg_scale: 7\n    width: 512\n    height: 512\n    flow_shift: null",
@@ -127,7 +128,7 @@ fn recipes_without_verified_complete_defaults_offer_no_generation_options() {
         .to_string()
         .contains("no verified generation defaults"));
 
-    let missing_sampler = BUNDLED_SD15.replace("    sampler: euler_a\n", "    sampler: null\n");
+    let missing_sampler = experimental.replace("    sampler: euler_a\n", "    sampler: null\n");
     assert!(generation_options(&parse_recipe(&missing_sampler).unwrap(), &presets()).is_err());
 }
 

@@ -1,8 +1,8 @@
 schema_version: 2
 id: stable-diffusion-1-5
-revision: 2
+revision: 3
 display_name: Stable Diffusion 1.5
-status: experimental
+status: stable
 architecture: stable-diffusion-1.5
 resolver_compatibility:
   min: 0.1.0
@@ -36,11 +36,15 @@ provenance:
     generation defaults: these exact settings completed natively on the macOS
     Metal and Windows CUDA baselines (DMS-024) and in the DMS-010 fit
     evaluations. Parameter ranges bound the UI; they do not claim quality or
-    support for every value. Output is not yet validated against references
-    (DMS-028), so the recipe stays experimental.
+    support for every value. Revision 3 (DMS-028) is stable: six fixed-seed
+    cases, including these defaults, match ComfyUI 0.42.5 references with
+    torch-CPU-compatible noise at SSIM 0.958-0.999 against a 0.90 threshold
+    (recipes/parity/stable-diffusion-1-5, ADR-022).
   references:
     - https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/tree/451f4fe16113bff5a5d2269ed5ad43b0592e9a14
     - docs/research/dms-010-hardware-fit.md
+    - recipes/parity/stable-diffusion-1-5/manifest.json
+    - docs/decisions/0022-output-parity-validation.md
 license_hint: creativeml-openrail-m
 deprecation: null
 detection:
@@ -88,4 +92,9 @@ generation:
     height: 512
     flow_shift: null
 runtime_flags: []
-validation: null
+validation:
+  schema: true
+  detection: true
+  dependencies: true
+  runtime_compatibility: true
+  reference_generation: true

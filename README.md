@@ -37,7 +37,8 @@ make check   # verify baseline
 │   ├── dmstudio-resolver/       # Independent Rust resolver and fixtures
 │   └── dmstudio-worker/         # Worker protocol and process supervisor
 ├── recipes/                    # Bundled setup recipes, embedded in the app
-│   └── families/               # Per-family generation settings cards
+│   ├── families/               # Per-family generation settings cards
+│   └── parity/                 # Fixed-seed reference images and parity records
 ├── third_party/
 │   └── stable-diffusion.cpp/   # Pinned native runtime (git submodule)
 ├── spikes/

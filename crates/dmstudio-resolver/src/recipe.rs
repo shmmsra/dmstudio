@@ -181,7 +181,7 @@ pub enum AllowedCategory {
 }
 
 impl AllowedCategory {
-    fn matches_parameter(self, parameter: CategoricalParameter) -> bool {
+    pub(crate) fn matches_parameter(self, parameter: CategoricalParameter) -> bool {
         match parameter {
             CategoricalParameter::Sampler => matches!(
                 self,

@@ -68,7 +68,7 @@
 - [ ] Support multi-file setups and add an experimental FLUX.1 setup (DMS-040)
 - [x] Move the pinned runtime source and native bridge dev build out of `tmp/` with automatic debug discovery (DMS-041; a `third_party/stable-diffusion.cpp` submodule and `make native` into `target/native/` per [ADR-019](decisions/0019-native-runtime-submodule-and-dev-build.md). Complete 2026-10-31; owner native macOS test and agent-driven RTX A1000 Windows CUDA checks passed.)
 - [x] Show size-based advisory fit estimates for every model; make measured profiles optional and drop the measured OOM-rate release gate (DMS-042; ADR-018. Complete 2026-10-31; owner native test passed.)
-- [ ] Validate recipes against fixed-seed reference outputs (DMS-028)
+- [x] Validate recipes against fixed-seed reference outputs (DMS-028; SSIM against ComfyUI references per [ADR-022](decisions/0022-output-parity-validation.md). SD 1.5 recipe revision 3 is stable; macOS Metal verified, Windows CUDA pending)
 - [ ] Implement minimum recipe-index trust and rollback, or gate remote recipe updates (DMS-029)
 - [ ] Package, sign, and update the desktop app (DMS-030)
 - [ ] Deliver and validate the end-to-end desktop image-generation workflow (DMS-014)

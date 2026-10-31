@@ -6,6 +6,40 @@
 
 ---
 
+## 2026-10-31 — DMS-028 fixed-seed output parity
+
+**What changed**: The native bridge now creates contexts with
+stable-diffusion.cpp's torch-CPU-compatible noise (`CPU_RNG`), so a seed starts
+from the same noise as ComfyUI. `scripts/parity/generate_references.py`
+(run with ComfyUI's own Python, ComfyUI imported as a library) renders six
+fixed-seed SD 1.5 cases with matching initial and ancestral noise; the PNGs,
+provenance, and image digests are committed in
+`recipes/parity/stable-diffusion-1-5/`. `dmstudio-resolver` gained a
+dependency-free luma SSIM, a strict parity manifest parser, and
+`check_stable_parity`; a `make check` test refuses any bundled stable recipe
+without a passing record for its revision, runtime, checkpoint, and defaults,
+and verifies the committed reference digests. An ignored native test
+regenerates every case through the worker with a wrong-seed control each. The
+SD 1.5 recipe is revision 3 and `stable` (ADR-022).
+
+**Why**: NFR-4 and DMS-014 require recipes to be validated against reference
+outputs; "verified" defaults only proved that generation completes. Without
+matched noise, correct images from two engines look unrelated.
+
+**Rejected**: Keeping `CUDA_RNG` and porting Philox noise into the reference
+script (AGPL-derived code, more tooling), CLIP-score or LPIPS comparisons, the
+ComfyUI HTTP API (cannot supply the continuing ancestral noise), and storing
+references outside the repository.
+
+**Verification**: On the macOS Metal baseline, matched pairs scored
+0.958–0.999 and wrong-seed controls 0.23–0.83 (threshold 0.90); three native
+runs gave identical scores and ComfyUI reproduced its references bit for bit.
+A mutated below-threshold score made the gate fail. `make check` passes
+(225 Rust / 71 UI). Existing seeds now produce different images than before.
+Windows CUDA parity is pending human verification.
+
+**Next**: DMS-014 first end-to-end image workflow.
+
 ## 2026-10-31 — DMS-047 synchronize worker crash diagnostics
 
 **What changed**: The supervisor terminates/reaps failed workers and waits

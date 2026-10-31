@@ -67,7 +67,7 @@ cached component is reused only when its checksum matches.
 [`recipes/`](../recipes/) holds the recipes shipped inside the desktop app.
 They are embedded at build time; the app never fetches or accepts arbitrary
 recipe YAML over IPC, and remote recipe updates remain gated on DMS-029. The
-only bundled recipe is the experimental
+only bundled recipe is the stable
 [`stable-diffusion-1-5.yaml`](../recipes/stable-diffusion-1-5.yaml), which pins
 `v1-5-pruned-emaonly.safetensors` (4,265,146,304 bytes) from
 `stable-diffusion-v1-5/stable-diffusion-v1-5` at revision
@@ -78,11 +78,34 @@ Revision 2 (DMS-026) adds parameter ranges and `verified` generation defaults
 equal to the pinned runtime's SD 1.5 defaults (512×512, 20 steps, CFG 7,
 `euler_a`, `normal` schedule) and lists runtime
 `e41fbcf455e0fbb45e08bd535b00d6cba865e921`. "Verified" records that these exact
-settings completed on the native baselines; it is not reference-output parity,
-so the recipe remains experimental until DMS-028
-([ADR-017](decisions/0017-generation-queue-and-previews.md)). The generation
+settings completed on the native baselines; it is not reference-output parity
+([ADR-017](decisions/0017-generation-queue-and-previews.md)). Revision 3
+(DMS-028) is `stable`: it passed fixed-seed output parity (see below). The generation
 screen offers only settings within these ranges, in multiples of 64 pixels,
 plus the family card's resolution presets filtered by them.
+
+## Output parity (DMS-028)
+
+A recipe may be `stable` only with a passing parity record in
+[`recipes/parity/<recipe-id>/manifest.json`](../recipes/parity/)
+([ADR-022](decisions/0022-output-parity-validation.md)).
+`parse_parity_manifest` validates schema version `1` and rejects unknown fields:
+
+| Field | Contract |
+|---|---|
+| `recipe_id`, `checkpoint_sha256` | The recipe slug and its pinned checkpoint digest |
+| `cases` | Non-empty; unique slug `id`, non-empty `prompt`, optional `negative_prompt`, `seed`, `width`/`height` (multiples of 64), `steps`, `cfg_scale`, recipe sampler and scheduler names, and once references exist a plain `image` file name and its `image_sha256` |
+| `reference` | Reference tool, version, commit, torch version, device, precision, noise method, platform, and date, written by `scripts/parity/generate_references.py` |
+| `acceptance` | `metric: ssim`, `threshold` in (0, 1], `recipe_revision`, `runtime_version`, `backend`, `bridge_sha256`, `evaluated_on`, and a score for exactly each case |
+
+`check_stable_parity` requires the acceptance record to match the recipe's
+id, revision, one runtime version, and checkpoint; at least one case to use
+the recipe's generation defaults; and every score to meet the threshold. A test
+applies it to every bundled stable recipe and checks the committed image
+digests. The SD 1.5 threshold is 0.90 SSIM; its six cases scored 0.958–0.999
+on the macOS Metal baseline. Bumping a stable recipe's revision or replacing
+its runtime version requires a new acceptance record from the ignored native
+parity test.
 
 ## Model family cards (DMS-043)
 
@@ -141,9 +164,11 @@ Run the schema and fixture tests from the repository root:
 ```bash
 cargo test -p dmstudio-resolver --test recipe --locked
 cargo test -p dmstudio-resolver --test dependencies --locked
+cargo test -p dmstudio-resolver --test parity --locked
 ```
 
 The tests cover all three candidate fixtures, strict field/value allowlists,
 duplicate runtime flags, compatibility ranges, parameter bounds, stable-status
 requirements, Hugging Face source-path validation, deterministic planning,
-cache reuse, uncertainty, and ambiguity.
+cache reuse, uncertainty, and ambiguity. The parity tests cover SSIM,
+manifest validation, the stable gate, and committed reference digests.

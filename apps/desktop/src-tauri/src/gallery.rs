@@ -395,7 +395,7 @@ mod tests {
             settings: SettingsInfo {
                 kind: "setup".to_owned(),
                 id: "stable-diffusion-1-5".to_owned(),
-                revision: 2,
+                revision: 3,
             },
             prompt: "a red kite".to_owned(),
             negative_prompt: "blurry".to_owned(),
@@ -480,7 +480,7 @@ mod tests {
         assert_eq!(codes(&differences), ["settings_changed"]);
         assert!(!differences[0].blocking);
         assert!(differences[0].message.contains("revision 1"));
-        assert!(differences[0].message.contains("revision 2"));
+        assert!(differences[0].message.contains("revision 3"));
         assert_eq!(request.unwrap().settings.steps, 30);
 
         let mut family = metadata();

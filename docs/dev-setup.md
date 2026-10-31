@@ -237,6 +237,17 @@ libraries as part of the normal build.
 
 *Add rows for project-specific tools — e.g. `gh` CLI, `terraform`, `docker`, `kubectl`, `psql`, language-specific formatters/linters not bundled with the toolchain.*
 
+### Optional: ComfyUI for output-parity references
+
+Only needed to regenerate the fixed-seed reference images in
+`recipes/parity/` (DMS-028, [ADR-022](decisions/0022-output-parity-validation.md));
+the committed references are enough for `make check` and the native parity
+test. Install [ComfyUI](https://www.comfy.org/) (the references were made with
+Comfy Desktop's standalone ComfyUI 0.42.5, commit `483dae43`, torch 2.12.1 on
+MPS) and run `scripts/parity/generate_references.py` with ComfyUI's own Python,
+as shown in the [DMS-028 manual test](manual-testing.md#dms-028-output-parity-against-comfyui-references).
+The product never depends on Python.
+
 ---
 
 ## 4. Agent skills and MCP servers

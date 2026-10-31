@@ -7,6 +7,7 @@ mod family;
 pub mod fit;
 mod generation;
 mod header;
+mod parity;
 mod recipe;
 
 pub use dependency::{
@@ -27,6 +28,10 @@ pub use generation::{
     GenerationSettingsError, NumericBounds, ResolutionPreset, DIMENSION_MULTIPLE,
 };
 use header::{parse_gguf_header, parse_safetensors_header};
+pub use parity::{
+    check_stable_parity, parse_parity_manifest, ssim, ParityAcceptance, ParityCase, ParityError,
+    ParityManifest, ParityMetric, ReferenceProvenance, RgbImage,
+};
 pub use recipe::{
     parse_recipe, AllowedCategory, CategoricalParameter, ComponentRequirement, DependencyRole,
     Deprecation, DetectionPredicate, DetectionRule, DetectionSpec, GenerationDefaults,
