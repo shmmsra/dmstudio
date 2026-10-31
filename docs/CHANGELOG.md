@@ -6,6 +6,41 @@
 
 ---
 
+## 2026-10-31 — DMS-042 advisory fit estimates
+
+**What changed**: A new resolver module estimates peak memory for any model
+from its file sizes, architecture (SD 1.5 1.5 GiB/MP, SDXL 2.5, FLUX.1 and
+unknown 3.0), image size, and a 0.75 GiB runtime allowance. It compares the
+estimate with current unified memory (min of free memory and the Metal
+working-set limit) or free discrete VRAM, with system RAM as slower overflow.
+Labels are Likely fits (≤80%), Tight, Likely too large, or Can't estimate. A
+batched `estimate_model_fit` command feeds setup, local-file, and Hugging Face
+file details, search results that list sizes, and Create at the chosen size.
+`GenerationModel` now reports architecture and combined file size. Measured
+profiles appear only as optional "Measured on this device" evidence when an
+exact profile applies.
+
+**Why**: Owner direction. Exact measured profiles covered one model on one
+machine and cost about 40 minutes per bridge rebuild; other users got nothing.
+An LM Studio-style estimate for every model is more useful. The SD 1.5
+reference estimates about 5.1 GiB against a 4.83 GiB measured peak.
+
+**Rejected**: Keeping measured-only fit; blocking actions on estimates;
+per-result Hub requests for file sizes; per-model calibration (deferred).
+
+**Docs**: ADR-018 amends ADR-010. The vision's Phase 2 exit criteria and the
+§13 OOM-rate gate are replaced by advisory-estimate criteria. DMS-015 is
+updated, DMS-035 is now P3 optional evidence, and DMS-041 no longer implies
+required re-measurement.
+
+**Verification**: `make check` passed (170 Rust / 52 UI); the owner passed
+the native manual test.
+
+**Next**: DMS-027 gallery.
+
+Also hardened a Create test that could click **Generate** before the
+recipe defaults enabled it. The extra estimate render made that race visible.
+
 ## 2026-10-31 — Windows lock-contention and cross-platform build fixes
 
 **What changed**: Listing partial downloads now treats Windows

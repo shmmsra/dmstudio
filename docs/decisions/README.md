@@ -68,7 +68,7 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0007](0007-native-cpp-toolchain-baseline.md) | Native C++ toolchain baselines | Accepted |
 | [0008](0008-repository-layout-and-naming.md) | Purpose-based repository layout and naming | Accepted |
 | [0009](0009-versioned-data-only-recipe-format.md) | Versioned data-only recipe format | Superseded by ADR-013 |
-| [0010](0010-measured-hardware-fit-and-offload.md) | Exact measured hardware-fit profiles and gated offload retry | Accepted |
+| [0010](0010-measured-hardware-fit-and-offload.md) | Exact measured hardware-fit profiles and gated offload retry | Accepted; amended by ADR-018 |
 | [0011](0011-local-data-storage.md) | Local registry, settings, and credential storage | Accepted |
 | [0012](0012-download-and-component-store.md) | Verified downloads and content-addressed component store | Accepted |
 | [0013](0013-recipe-component-requirements.md) | Recipe component requirements and dependency planning | Accepted |
@@ -76,6 +76,7 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0015](0015-model-file-lifecycle.md) | Reviewed model file removal and cooperative cancellation | Accepted |
 | [0016](0016-download-queue-and-header-checks.md) | Persistent download queue and header-only compatibility checks | Accepted |
 | [0017](0017-generation-queue-and-previews.md) | Text-to-image job queue, previews, and verified recipe defaults | Accepted |
+| [0018](0018-advisory-fit-estimates.md) | Advisory size-based fit estimates; measured profiles optional | Accepted |
 
 *Add new rows as ADRs accumulate.*
 

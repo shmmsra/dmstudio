@@ -30,10 +30,12 @@ import {
   type PartialDownload,
 } from "./core";
 import {
+  hasResolverDownloadFormat,
   HuggingFaceDetail,
   LocalFileDetail,
   RecipeSetup,
 } from "./ModelDetails";
+import { FitEstimateBadge, useFitEstimates } from "./FitEstimate";
 import {
   activeJobStatuses,
   downloadStatusLabel,
@@ -59,6 +61,15 @@ function isNonCommercialLicense(license: string | null): boolean {
     license !== null &&
     (/non[- ]commercial/i.test(license) || /(^|[-_])nc([-_.]|$)/i.test(license))
   );
+}
+
+/** Smallest usable model file with a known size, if the result lists any. */
+function smallestModelFileBytes(model: HuggingFaceModel): number | null {
+  const sizes = model.files
+    .filter((file) => hasResolverDownloadFormat(file.path))
+    .map((file) => file.sizeBytes)
+    .filter((size): size is number => size !== null);
+  return sizes.length > 0 ? Math.min(...sizes) : null;
 }
 
 function formatProgress(received: number, total: number): string {
@@ -135,6 +146,26 @@ export default function ModelSetup({
 
   const importsRequest = useRef(0);
   const queueRequest = useRef(0);
+
+  // The Hub search API currently lists no file sizes, so results usually have
+  // no estimate; details show per-file estimates instead.
+  const sizedResults = (models ?? [])
+    .filter((model) => smallestModelFileBytes(model) !== null)
+    .slice(0, 200);
+  const resultEstimateList = useFitEstimates(
+    sizedResults.map((model) => ({
+      architecture: null,
+      weightBytes: smallestModelFileBytes(model),
+    })),
+  );
+  const resultEstimates = new Map(
+    resultEstimateList
+      ? sizedResults.map((model, index) => [
+          model.id,
+          resultEstimateList[index],
+        ])
+      : [],
+  );
 
   useEffect(() => {
     let active = true;
@@ -844,6 +875,11 @@ export default function ModelSetup({
                             </span>
                           )}
                           {model.gated && <span>Gated access</span>}
+                          {resultEstimates.get(model.id) && (
+                            <FitEstimateBadge
+                              estimate={resultEstimates.get(model.id)!}
+                            />
+                          )}
                         </div>
                       </button>
                     </li>

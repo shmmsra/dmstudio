@@ -182,6 +182,30 @@ const huggingFaceModel = {
   ],
 };
 
+function fitEstimatesFor(args: unknown) {
+  const { queries } = args as {
+    queries: { architecture: string | null; weightBytes: number | null }[];
+  };
+  return {
+    apiVersion: "1.0",
+    estimates: queries.map(({ architecture, weightBytes }) => ({
+      status:
+        weightBytes === null
+          ? "unknown"
+          : weightBytes > 8 * 1024 ** 3
+            ? "likely_too_large"
+            : "likely_fits",
+      requiredBytes: weightBytes === null ? null : weightBytes + 1024 ** 3,
+      availableBytes: weightBytes === null ? null : 32 * 1024 ** 3,
+      systemSpillBytes: null,
+      usesSystemMemory: false,
+      width: 512,
+      height: 512,
+      notes: [`Estimate for ${architecture ?? "an unknown model type"}.`],
+    })),
+  };
+}
+
 function checkpointPlan(status: "downloadable" | "cached") {
   return {
     recipeId: "stable-diffusion-1-5",
@@ -243,6 +267,10 @@ describe("application shell", () => {
 
       if (command === "get_hardware_fit") {
         return hardwareFit;
+      }
+
+      if (command === "estimate_model_fit") {
+        return fitEstimatesFor(args);
       }
 
       if (command === "list_catalog_recipes") {
@@ -1402,6 +1430,8 @@ describe("application shell", () => {
               recipeId: "stable-diffusion-1-5",
               recipeRevision: 2,
               displayName: "Stable Diffusion 1.5",
+              architecture: "stable-diffusion-1.5",
+              weightBytes: 4265146304,
               readiness: "ready",
               message: null,
               options: {
@@ -1506,46 +1536,144 @@ describe("application shell", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows reference fit in model detail only when the recipe matches", async () => {
+  it("shows an advisory estimate in setup detail and measured evidence only when it applies", async () => {
     render(<App />);
 
     fireEvent.click(await screen.findByRole("button", { name: setupRowName }));
+    const estimate = await screen.findByRole("region", {
+      name: "Memory estimate",
+    });
+    expect(within(estimate).getByText("Likely fits")).toBeVisible();
+    expect(within(estimate).getByText("Estimate")).toBeVisible();
     expect(
-      screen.getByRole("heading", {
-        name: "Reference fit for Stable Diffusion 1.5",
-      }),
-    ).toBeVisible();
-    expect(screen.getByText(/Reference workload: 512 × 512/)).toBeVisible();
-    fireEvent.click(screen.getByText("Reference fit details"));
-    expect(
-      screen.getByText(
-        /no exact measured profile exists for this hardware, recipe, quantization, and resolution/i,
+      within(estimate).getByText(
+        /Needs about 5\.0 GiB at 512 × 512; 32\.0 GiB available now/,
       ),
     ).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(invokeMock).toHaveBeenCalledWith("estimate_model_fit", {
+      queries: [
+        {
+          architecture: "stable-diffusion-1.5",
+          weightBytes: 4265146304,
+          width: null,
+          height: null,
+        },
+      ],
+    });
     expect(
       screen.queryByRole("heading", {
-        name: "Reference fit for Stable Diffusion 1.5",
+        name: "Measured on this device (optional)",
       }),
     ).not.toBeInTheDocument();
 
     const defaultImplementation = invokeMock.getMockImplementation()!;
+    const measured = {
+      ...hardwareFit,
+      fit: {
+        status: "fits",
+        peakMemory: { gpuBytes: 0, systemBytes: 0, sharedBudgetBytes: 1 },
+        evidence: [],
+        limitations: [],
+      },
+    };
+    for (const [recipeId, shown] of [
+      ["stable-diffusion-1-5", true],
+      ["another-model", false],
+    ] as const) {
+      invokeMock.mockImplementation(async (command, args) =>
+        command === "get_hardware_fit"
+          ? { ...measured, reference: { ...measured.reference, recipeId } }
+          : defaultImplementation(command, args),
+      );
+      cleanup();
+      render(<App />);
+      fireEvent.click(
+        await screen.findByRole("button", { name: setupRowName }),
+      );
+      await screen.findByRole("region", { name: "Memory estimate" });
+      expect(
+        screen.queryByRole("heading", {
+          name: "Measured on this device (optional)",
+        }) !== null,
+      ).toBe(shown);
+    }
+  });
+
+  it("estimates Hub results, Hub files, and local files from known sizes", async () => {
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: /^local-checkpoint\.safetensors/,
+      }),
+    );
+    const localEstimate = await screen.findByRole("region", {
+      name: "Memory estimate",
+    });
+    expect(
+      within(localEstimate).getByText(/Estimate for stable-diffusion-1\.5/),
+    ).toBeInTheDocument();
+
+    await openSearch();
+    fireEvent.change(screen.getByRole("textbox", { name: "Search models" }), {
+      target: { value: "sdxl" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    const result = await screen.findByRole("button", {
+      name: /owner\/sdxl-model/,
+    });
+    expect(await within(result).findByText("Likely fits")).toBeVisible();
+    fireEvent.click(result);
+    const row = (await screen.findByText("model.safetensors")).closest(
+      "label",
+    )!;
+    expect(await within(row).findByText("Likely fits")).toBeVisible();
+    const readme = screen.getByText("README.md").closest("label")!;
+    expect(within(readme).queryByText("Likely fits")).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Check compatibility" }),
+    );
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("estimate_model_fit", {
+        queries: [
+          {
+            architecture: "stable-diffusion-xl",
+            weightBytes: 4096,
+            width: null,
+            height: null,
+          },
+        ],
+      }),
+    );
+  });
+
+  it("labels estimates without blocking and explains when they can't be made", async () => {
+    const defaultImplementation = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (command, args) =>
-      command === "get_hardware_fit"
+      command === "get_dependency_plan"
         ? {
-            ...hardwareFit,
-            reference: { ...hardwareFit.reference, recipeId: "another-model" },
+            apiVersion: "1.0",
+            plan: {
+              ...checkpointPlan("downloadable"),
+              components: checkpointPlan("downloadable").components.map(
+                (component) => ({ ...component, sizeBytes: null }),
+              ),
+            },
           }
         : defaultImplementation(command, args),
     );
-    cleanup();
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: setupRowName }));
+    const estimate = await screen.findByRole("region", {
+      name: "Memory estimate",
+    });
+    expect(within(estimate).getByText("Can't estimate")).toBeVisible();
+    fireEvent.click(within(estimate).getByText("How this is estimated"));
     expect(
-      screen.queryByRole("heading", {
-        name: "Reference fit for Stable Diffusion 1.5",
-      }),
-    ).not.toBeInTheDocument();
+      within(estimate).getByText(/never blocks downloads or images/),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Add to download queue" }),
+    ).toBeInTheDocument();
   });
 
   it("shows measured evidence and memory estimates when available", async () => {
@@ -1584,8 +1712,8 @@ describe("application shell", () => {
     render(<App />);
 
     fireEvent.click(await screen.findByRole("button", { name: setupRowName }));
-    await screen.findByText("Reference fit details");
-    fireEvent.click(screen.getByText("Reference fit details"));
+    await screen.findByText("Measured reference details");
+    fireEvent.click(screen.getByText("Measured reference details"));
     expect(screen.getByText("Evidence")).toBeVisible();
     expect(
       screen.getByText("Native M3 Max run series, five samples"),
@@ -1631,8 +1759,8 @@ describe("application shell", () => {
     );
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: setupRowName }));
-    await screen.findByText("Reference fit details");
-    fireEvent.click(screen.getByText("Reference fit details"));
+    await screen.findByText("Measured reference details");
+    fireEvent.click(screen.getByText("Measured reference details"));
     expect(
       await screen.findByText(/Conservative shared-memory budget: 7.0 GiB/),
     ).toBeVisible();

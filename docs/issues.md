@@ -231,9 +231,14 @@ See the [resolver baseline](research/dms-006-resolver-baseline.md).
 
 **Dependencies**: DMS-007.
 
-#### DMS-035 · P2 · OPEN · Windows CUDA hardware fit
+#### DMS-035 · P3 · OPEN · Windows CUDA hardware fit (optional measured evidence)
 
 **Activate measured fit guidance for the Windows RTX A1000/4 GB target**
+
+**Re-scoped by DMS-042 (2026-10-31)**: Windows now gets advisory size-based
+estimates ([ADR-018](decisions/0018-advisory-fit-estimates.md)). This ticket
+only adds optional measured evidence; it is no longer needed for release or
+for showing fit on Windows. Lowered from P2 to P3.
 
 Split from DMS-010 on 2026-10-29 by owner decision. DMS-010 closed on the
 release-blocking macOS baseline; Windows is a non-blocking target (ADR-004)
@@ -286,7 +291,7 @@ style, navigation structure, or UI library.
 **Dependencies**: DMS-008 and DMS-012 (both complete). Complete before the
 feature UI work in DMS-013, DMS-026, and DMS-027.
 
-#### DMS-042 · P1 · OPEN · Advisory fit estimates
+#### DMS-042 · P1 · DONE (2026-10-31) · Advisory fit estimates
 
 **Replace measured-only fit with size-based estimates; make measured profiles optional**
 
@@ -298,13 +303,19 @@ evidence, and stop treating the measured OOM rate as a release gate.
 
 **Acceptance criteria**:
 
-- [ ] Estimate memory need from model file size(s), architecture, image size, and runtime overhead, and compare it with current available memory (unified or discrete VRAM plus RAM); show a plain-language result such as "Likely fits", "Tight", or "Likely too large", labeled as an estimate.
-- [ ] Show the estimate in model details, search results where file sizes are known, and Create; never block download or generation on it.
-- [ ] Keep measured profiles as optional evidence that can refine or confirm an estimate; a bridge rebuild that changes the digest no longer requires re-measurement.
-- [ ] Record the decision in an ADR amending ADR-010, and update the product vision (Phase 2 exit criteria and the §13 hardware-fit/OOM gate), DMS-015, DMS-035, and related docs to remove the measured OOM-rate release gate.
-- [ ] Add resolver, desktop-core, and UI tests for estimate thresholds and labels.
+- [x] Estimate memory need from model file size(s), architecture, image size, and runtime overhead, and compare it with current available memory (unified or discrete VRAM plus RAM); show a plain-language result such as "Likely fits", "Tight", or "Likely too large", labeled as an estimate. (`dmstudio_resolver::estimate`; Likely fits ≤80% of capacity, Tight ≤100% or discrete VRAM+RAM overflow, otherwise Likely too large; Can't estimate when inputs are missing.)
+- [x] Show the estimate in model details, search results where file sizes are known, and Create; never block download or generation on it. (Setup, local-file, and per-file Hugging Face details; Create at the chosen size. The Hub search API returns no sizes today, so search results usually show none.)
+- [x] Keep measured profiles as optional evidence that can refine or confirm an estimate; a bridge rebuild that changes the digest no longer requires re-measurement. (Shown as "Measured on this device (optional)" only when an exact profile applies.)
+- [x] Record the decision in an ADR amending ADR-010, and update the product vision (Phase 2 exit criteria and the §13 hardware-fit/OOM gate), DMS-015, DMS-035, and related docs to remove the measured OOM-rate release gate. ([ADR-018](decisions/0018-advisory-fit-estimates.md).)
+- [x] Add resolver, desktop-core, and UI tests for estimate thresholds and labels. (10 resolver, 3 desktop-core, 4 UI tests.)
 
-**Dependencies**: DMS-010. Supersedes the activation work in DMS-035 unless the owner keeps it as optional evidence.
+**Closure (2026-10-31)**: Implemented per the owner-approved plan; `make check`
+passed (170 Rust / 52 UI). The owner ran the native manual test and approved
+it ("mostly fine", "lgtm for now"). The owner asked why some Hub files were not
+selectable; they were already-stored duplicates (checksum match), non-model
+files, or blocked formats, which is unchanged existing behavior.
+
+**Dependencies**: DMS-010. The owner kept DMS-035 as optional evidence (now P3), not superseded.
 
 #### DMS-037 · P3 · OPEN · Debug browser bridge for agent end-to-end testing
 
@@ -357,7 +368,7 @@ model-specific; only the DMS-010 fit profile binds a particular bridge digest.
 - [ ] Fetch the pinned runtime source into a dedicated git-ignored location (for example `third_party/`) with a script that verifies the pinned commit; keep it out of `tmp/`.
 - [ ] Add a make target that builds the bridge and worker into a fixed git-ignored build directory (for example `target/native/`) on macOS (Metal) and Windows (CUDA).
 - [ ] Debug builds find the bridge there without `DMS_SD_BRIDGE`; the variable still overrides; release lookup stays with packaging (DMS-030).
-- [ ] Record that rebuilding the bridge changes its digest and leaves the reference fit `Unknown` until DMS-010 re-measurement, unless the build is byte-identical.
+- [ ] Record that rebuilding the bridge changes its digest, so the optional measured reference profile stops matching unless the build is byte-identical. Advisory estimates are unaffected and re-measurement is optional (ADR-018).
 - [ ] Update `.gitignore`, the worker README, `dev-setup.md`, CI if affected, and the manual-testing commands.
 
 **Dependencies**: DMS-024. Related: DMS-030.
@@ -630,7 +641,7 @@ recipe.
 
 - [ ] Publish the exact tested OS/GPU/backend/recipe matrix, known limitations, support boundary (per DMS-023), and manual test results.
 - [ ] Verify offline generation after models are downloaded and no telemetry is sent by default.
-- [ ] Verify worker crash/OOM recovery and the documented fit/OOM gate on the release matrix.
+- [ ] Verify worker crash/OOM recovery on the release matrix and that advisory fit estimates are shown, labeled, and never block actions (ADR-018; the measured OOM-rate gate was removed by DMS-042).
 - [ ] Demonstrate the target install-to-first-image time (<5 minutes excluding model download) with release installers on disclosed supported hardware.
 - [ ] Release only DMS-030 signed artifacts for platforms actually tested; do not advertise untested combinations.
 - [ ] Confirm DMS-029 recipe trust is complete, or that remote recipe updates are gated.
@@ -761,6 +772,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-10-31 | DMS-042 · DONE | Advisory size-based fit estimates (Likely fits / Tight / Likely too large / Can't estimate) in setup, local-file, Hub-file details and Create; never block actions; measured profiles optional; §13 OOM-rate gate removed (ADR-018 amends ADR-010). `make check` passed (170 Rust / 52 UI); owner native manual test passed. | pending |
 | 2026-10-30 | DMS-026 · DONE | Create workspace with recipe defaults/presets, advanced overrides, single-active queue with progress, latent previews, cancel/retry, and actionable worker errors; SD 1.5 recipe revision 2; `dms_sd_generate_ex` bridge; macOS reference profile re-measured (8 GiB budget, 60/60 rated, ADR-017). `make check` passed (157 Rust / 49 UI); owner generated images natively. | d1a682e |
 | 2026-10-30 | DMS-038 · DONE | Persistent single-active download queue (schema v6) with cancel, retry, and interrupted-job recovery; one list/detail Models page with grouped My models rows and plain-language usability status; native import pickers; on-demand header-only Hub compatibility checks (ADR-016). `make check` passed (37 UI / 131 Rust); owner native manual tests passed. | 085ebe9 |
 | 2026-10-30 | DMS-013 · DONE | Local import, unified Hugging Face search/details, pinned checksum downloads with Settings-managed tokens, visible downloaded/imported/partial files with reveal, cancellation, and reviewed deletion (ADR-015). `make check` passed (34 UI / 124 Rust); owner closed it as acceptable for now—UI follow-up in DMS-038, local import not owner-tested. | cb94eb2 |

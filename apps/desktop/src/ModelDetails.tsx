@@ -30,8 +30,24 @@ import {
   storedDetection,
   unsupportedExplanation,
 } from "./modelLabels";
+import {
+  FitEstimateBadge,
+  FitEstimateSummary,
+  useFitEstimates,
+} from "./FitEstimate";
 
 const MAX_COMPATIBILITY_CHECKS = 24;
+const MAX_FILE_ESTIMATES = 200;
+
+function totalPlanBytes(plan: DependencyPlan): number | null {
+  return plan.components.reduce<number | null>(
+    (total, component) =>
+      total === null || component.sizeBytes === null
+        ? null
+        : total + component.sizeBytes,
+    0,
+  );
+}
 
 function formatMemory(bytes: number): string {
   return `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
@@ -163,6 +179,17 @@ export function RecipeSetup({
   };
 
   const downloadBytes = plan ? planDownloadBytes(plan) : null;
+  const [estimate] =
+    useFitEstimates(
+      plan
+        ? [
+            {
+              architecture: recipe.architecture,
+              weightBytes: totalPlanBytes(plan),
+            },
+          ]
+        : [],
+    ) ?? [];
   const titleId = `recipe-${recipe.id}`;
   return (
     <article aria-labelledby={titleId} className="detail-card">
@@ -190,6 +217,7 @@ export function RecipeSetup({
         Review the license and its use restrictions before downloading. Once its
         files are on this device, you can create images with it.
       </p>
+      {estimate && <FitEstimateSummary estimate={estimate} />}
       {plan?.status === "complete" && (
         <div className="detail-actions">
           <button className="button-primary" onClick={onCreate} type="button">
@@ -292,90 +320,97 @@ export function RecipeSetup({
         )}
       </section>
 
-      {hardwareFit?.reference.recipeId === recipe.id && (
-        <section
-          aria-labelledby={`reference-fit-${recipe.id}`}
-          className="reference-fit-summary"
-        >
-          <div className="section-heading">
-            <h3 id={`reference-fit-${recipe.id}`}>
-              Reference fit for {recipe.displayName}
-            </h3>
-            <span className={`fit-badge fit-${hardwareFit.fit.status}`}>
-              {fitStatusLabel(hardwareFit.fit.status)}
-            </span>
-          </div>
-          <p>
-            Reference workload: {hardwareFit.reference.width} ×{" "}
-            {hardwareFit.reference.height}; quantization{" "}
-            {hardwareFit.reference.quantization ?? "bound to checkpoint"}.
-          </p>
-          <p>
-            This estimate is for the reference workload on this device. It does
-            not indicate that model files are installed or generation is ready.
-          </p>
-          <details className="fit-details">
-            <summary>Reference fit details</summary>
+      {hardwareFit?.reference.recipeId === recipe.id &&
+        hardwareFit.fit.status !== "unknown" && (
+          <section
+            aria-labelledby={`reference-fit-${recipe.id}`}
+            className="reference-fit-summary"
+          >
+            <div className="section-heading">
+              <h3 id={`reference-fit-${recipe.id}`}>
+                Measured on this device (optional)
+              </h3>
+              <span className={`fit-badge fit-${hardwareFit.fit.status}`}>
+                {fitStatusLabel(hardwareFit.fit.status)}
+              </span>
+            </div>
             <p>
-              Reference: {recipe.displayName} at {hardwareFit.reference.width} ×{" "}
+              Reference workload: {hardwareFit.reference.width} ×{" "}
               {hardwareFit.reference.height}; quantization{" "}
               {hardwareFit.reference.quantization ?? "bound to checkpoint"}.
             </p>
-            {hardwareFit.reference.workload && (
-              <details>
-                <summary>Exact reference workload</summary>
-                <p>
-                  Backend: {hardwareFit.reference.workload.backend}; steps:{" "}
-                  {hardwareFit.reference.workload.steps}; batch: 1.
-                </p>
-                <p>Prompt: {hardwareFit.reference.workload.prompt}</p>
-                <p>
-                  Checkpoint SHA-256:{" "}
-                  <code>{hardwareFit.reference.workload.modelSha256}</code>
-                </p>
-                <p>
-                  Native bridge SHA-256:{" "}
-                  <code>{hardwareFit.reference.workload.bridgeSha256}</code>
-                </p>
-                <p>
-                  Execution policy:{" "}
-                  <code>{hardwareFit.reference.workload.executionPolicy}</code>
-                </p>
-              </details>
-            )}
-            {hardwareFit.fit.peakMemory && (
+            <p>
+              Extra evidence from one exact measured workload. The memory
+              estimate above applies to everything else; re-measuring is never
+              required.
+            </p>
+            <details className="fit-details">
+              <summary>Measured reference details</summary>
               <p>
-                {hardwareFit.fit.peakMemory.sharedBudgetBytes !== null ? (
-                  <>
-                    Conservative shared-memory budget:{" "}
-                    {formatMemory(hardwareFit.fit.peakMemory.sharedBudgetBytes)}{" "}
-                    (includes headroom; not measured GPU allocation).
-                  </>
-                ) : (
-                  <>
-                    Measured peak: GPU{" "}
-                    {formatMemory(hardwareFit.fit.peakMemory.gpuBytes)}, system{" "}
-                    {formatMemory(hardwareFit.fit.peakMemory.systemBytes)}
-                  </>
-                )}
+                Reference: {recipe.displayName} at {hardwareFit.reference.width}{" "}
+                × {hardwareFit.reference.height}; quantization{" "}
+                {hardwareFit.reference.quantization ?? "bound to checkpoint"}.
               </p>
-            )}
-            {hardwareFit.fit.evidence.length > 0 && (
-              <div>
-                <p>Evidence</p>
-                <ul>
-                  {hardwareFit.fit.evidence.map((item) => (
-                    <li key={item}>{item}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {hardwareFit.fit.limitations.map((limitation) => (
-              <p key={limitation}>{limitation}</p>
-            ))}
-          </details>
-        </section>
-      )}
+              {hardwareFit.reference.workload && (
+                <details>
+                  <summary>Exact reference workload</summary>
+                  <p>
+                    Backend: {hardwareFit.reference.workload.backend}; steps:{" "}
+                    {hardwareFit.reference.workload.steps}; batch: 1.
+                  </p>
+                  <p>Prompt: {hardwareFit.reference.workload.prompt}</p>
+                  <p>
+                    Checkpoint SHA-256:{" "}
+                    <code>{hardwareFit.reference.workload.modelSha256}</code>
+                  </p>
+                  <p>
+                    Native bridge SHA-256:{" "}
+                    <code>{hardwareFit.reference.workload.bridgeSha256}</code>
+                  </p>
+                  <p>
+                    Execution policy:{" "}
+                    <code>
+                      {hardwareFit.reference.workload.executionPolicy}
+                    </code>
+                  </p>
+                </details>
+              )}
+              {hardwareFit.fit.peakMemory && (
+                <p>
+                  {hardwareFit.fit.peakMemory.sharedBudgetBytes !== null ? (
+                    <>
+                      Conservative shared-memory budget:{" "}
+                      {formatMemory(
+                        hardwareFit.fit.peakMemory.sharedBudgetBytes,
+                      )}{" "}
+                      (includes headroom; not measured GPU allocation).
+                    </>
+                  ) : (
+                    <>
+                      Measured peak: GPU{" "}
+                      {formatMemory(hardwareFit.fit.peakMemory.gpuBytes)},
+                      system{" "}
+                      {formatMemory(hardwareFit.fit.peakMemory.systemBytes)}
+                    </>
+                  )}
+                </p>
+              )}
+              {hardwareFit.fit.evidence.length > 0 && (
+                <div>
+                  <p>Evidence</p>
+                  <ul>
+                    {hardwareFit.fit.evidence.map((item) => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {hardwareFit.fit.limitations.map((limitation) => (
+                <p key={limitation}>{limitation}</p>
+              ))}
+            </details>
+          </section>
+        )}
     </article>
   );
 }
@@ -531,6 +566,25 @@ export function HuggingFaceDetail({
           Number(hasResolverDownloadFormat(left.path)),
       )
     : [];
+  const estimatedFiles = sortedFiles
+    .filter(
+      (file) => hasResolverDownloadFormat(file.path) && file.sizeBytes !== null,
+    )
+    .slice(0, MAX_FILE_ESTIMATES);
+  const fileEstimateResults = useFitEstimates(
+    estimatedFiles.map((file) => ({
+      architecture: checks[file.path]?.architecture ?? null,
+      weightBytes: file.sizeBytes,
+    })),
+  );
+  const fileEstimates = new Map(
+    fileEstimateResults
+      ? estimatedFiles.map((file, index) => [
+          file.path,
+          fileEstimateResults[index],
+        ])
+      : [],
+  );
 
   return (
     <article aria-labelledby="hugging-face-title" className="detail-card">
@@ -616,8 +670,8 @@ export function HuggingFaceDetail({
             revision to see whether DM Studio can use it
             {eligiblePaths.length > MAX_COMPATIBILITY_CHECKS &&
               ` (up to ${MAX_COMPATIBILITY_CHECKS} files at a time, selected files first)`}
-            . Hardware fit stays unknown until a model is measured on this
-            device.
+            . Memory estimates use each file's size and, once checked, its
+            detected model type; they are guidance only.
           </p>
           {model.files.length === 0 && (
             <p>No files were listed for this model.</p>
@@ -686,6 +740,11 @@ export function HuggingFaceDetail({
                     </span>
                     <span className="model-file-size">
                       {formatBytes(file.sizeBytes)}
+                      {fileEstimates.get(file.path) && (
+                        <FitEstimateBadge
+                          estimate={fileEstimates.get(file.path)!}
+                        />
+                      )}
                     </span>
                   </label>
                 </li>
@@ -783,6 +842,12 @@ export function LocalFileDetail({
   const state = fileState(item, usedBy);
   const detection = storedDetection(item);
   const managed = item.relativePath !== null;
+  const [estimate] =
+    useFitEstimates(
+      state === "used" || state === "recognized"
+        ? [{ architecture: item.architecture, weightBytes: item.sizeBytes }]
+        : [],
+    ) ?? [];
 
   const startRemoval = async () => {
     setBusy(true);
@@ -847,6 +912,7 @@ export function LocalFileDetail({
           <dd className="local-model-path">{item.filePath}</dd>
         </div>
       </dl>
+      {estimate && <FitEstimateSummary estimate={estimate} />}
       <div className="detail-actions">
         {(usedBy.length > 0 ? usedBy : matchingRecipes).map((recipe) => (
           <button

@@ -1,7 +1,7 @@
 # ADR-010: Exact Measured Hardware-Fit Profiles and Gated Offload Retry
 
 **Date**: 2026-10-28
-**Status**: Accepted
+**Status**: Accepted; amended by [ADR-018](0018-advisory-fit-estimates.md) (2026-10-31)
 **Decider**: Shivam Mishra + Copilot (2026-10-28)
 
 ## Context
@@ -118,3 +118,13 @@ returns `Unknown`. It forecasts the named reference only; local import and
 generation readiness are not implied. A rebuilt bridge with a different
 digest needs new evidence, even on the same hardware. Native Windows
 verification remains a separate handoff.
+
+## Amendment (2026-10-31, ADR-018)
+
+The product no longer shows fit only for exact measured profiles. Every model
+gets an advisory size-based estimate ([ADR-018](0018-advisory-fit-estimates.md)),
+and measured profiles become optional evidence. A rebuilt bridge with a
+different digest no longer needs re-measurement; its exact profile simply stops
+matching. The §13 measured OOM-rate gate is removed. Hardware detection, the
+exact-profile classifier, and profile-gated offload retry described above are
+unchanged.

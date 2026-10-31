@@ -101,6 +101,7 @@ fn core_capabilities() -> CoreCapabilities {
             "core.health",
             "core.capabilities",
             "hardware.fit",
+            "hardware.estimate",
             "settings.read",
             "settings.write",
             "catalog.credentials",
@@ -2303,6 +2304,42 @@ fn get_hardware_fit(
     })
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FitEstimatesResponse {
+    api_version: &'static str,
+    estimates: Vec<dmstudio_resolver::FitEstimate>,
+}
+
+const MAX_FIT_ESTIMATES: usize = 256;
+
+fn fit_estimates(
+    queries: &[dmstudio_resolver::EstimateQuery],
+    hardware: impl FnOnce() -> dmstudio_resolver::HardwareSnapshot,
+) -> Result<Vec<dmstudio_resolver::FitEstimate>, String> {
+    if queries.len() > MAX_FIT_ESTIMATES {
+        return Err(format!(
+            "At most {MAX_FIT_ESTIMATES} fit estimates can be requested at once."
+        ));
+    }
+    let hardware = hardware();
+    Ok(queries
+        .iter()
+        .map(|query| dmstudio_resolver::estimate_memory(query, &hardware))
+        .collect())
+}
+
+/// Advisory size-based estimates (ADR-018). Detects hardware once per batch.
+#[tauri::command(async)]
+fn estimate_model_fit(
+    queries: Vec<dmstudio_resolver::EstimateQuery>,
+) -> Result<FitEstimatesResponse, String> {
+    Ok(FitEstimatesResponse {
+        api_version: API_VERSION,
+        estimates: fit_estimates(&queries, || hardware::detect_hardware().snapshot)?,
+    })
+}
+
 fn reference_fit(
     query: &FitQuery,
     hardware: &dmstudio_resolver::HardwareSnapshot,
@@ -2319,10 +2356,10 @@ fn reference_fit(
     if !verified {
         fit.limitations.push(match bridge_digest {
             Err(error) => error.to_owned(),
-            Ok(_) => "The configured native build or execution policy does not match the reference workload.".to_owned(),
+            Ok(_) => "The configured native build or execution policy does not match the measured reference workload. Re-measuring is optional; the advisory estimate still applies.".to_owned(),
         });
     }
-    fit.limitations.push("Reference memory forecast only: no local model has been selected or verified by this panel. It does not rate arbitrary models or settings.".to_owned());
+    fit.limitations.push("Optional measured evidence for one exact reference workload. It does not rate other models or settings; use the advisory estimate for those.".to_owned());
     fit
 }
 
@@ -2408,6 +2445,7 @@ pub fn run() {
             get_core_status,
             get_capabilities,
             get_hardware_fit,
+            estimate_model_fit,
             get_user_settings,
             set_user_settings,
             store_catalog_credential,
@@ -2728,6 +2766,7 @@ mod tests {
                 "core.health",
                 "core.capabilities",
                 "hardware.fit",
+                "hardware.estimate",
                 "settings.read",
                 "settings.write",
                 "catalog.credentials",
@@ -2984,6 +3023,74 @@ mod tests {
     }
 
     #[test]
+    fn estimates_every_query_in_order_against_one_hardware_snapshot() {
+        use dmstudio_resolver::{
+            EstimateQuery, EstimateStatus, GpuMemory, GpuMemoryKind, HardwareSnapshot,
+        };
+        const GIB: u64 = 1024 * 1024 * 1024;
+        let query = |architecture: &str, weight_bytes: Option<u64>| EstimateQuery {
+            architecture: Some(architecture.to_owned()),
+            weight_bytes,
+            width: None,
+            height: None,
+        };
+        let mut detections = 0;
+        let estimates = super::fit_estimates(
+            &[
+                query("stable-diffusion-1.5", Some(2 * GIB)),
+                query("flux.1", Some(30 * GIB)),
+                query("stable-diffusion-xl", None),
+            ],
+            || {
+                detections += 1;
+                HardwareSnapshot {
+                    hardware_key: None,
+                    system_total_bytes: Some(16 * GIB),
+                    system_used_bytes: None,
+                    system_available_bytes: Some(12 * GIB),
+                    gpu: Some(GpuMemory {
+                        vendor: None,
+                        model: None,
+                        kind: GpuMemoryKind::Unified,
+                        total_bytes: None,
+                        available_bytes: None,
+                        working_set_limit_bytes: Some(10 * GIB),
+                    }),
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(detections, 1);
+        assert_eq!(
+            estimates
+                .iter()
+                .map(|estimate| estimate.status)
+                .collect::<Vec<_>>(),
+            [
+                EstimateStatus::LikelyFits,
+                EstimateStatus::LikelyTooLarge,
+                EstimateStatus::Unknown
+            ]
+        );
+        assert_eq!((estimates[0].width, estimates[0].height), (512, 512));
+        assert_eq!(estimates[0].available_bytes, Some(10 * GIB));
+    }
+
+    #[test]
+    fn rejects_oversized_estimate_batches_without_detecting_hardware() {
+        let queries = vec![
+            dmstudio_resolver::EstimateQuery {
+                architecture: None,
+                weight_bytes: Some(1),
+                width: None,
+                height: None,
+            };
+            super::MAX_FIT_ESTIMATES + 1
+        ];
+        assert!(super::fit_estimates(&queries, || unreachable!()).is_err());
+    }
+
+    #[test]
     fn generic_queries_cannot_claim_the_reference_workload() {
         let profiles = super::measured_fit_profiles().unwrap();
         let query = dmstudio_resolver::FitQuery {
@@ -3040,6 +3147,10 @@ mod tests {
             let fit = super::reference_fit(&query, &hardware, &profiles, digest);
             assert_eq!(fit.status, FitStatus::Unknown);
             assert!(fit.peak_memory.is_none());
+            assert!(fit
+                .limitations
+                .iter()
+                .any(|limitation| limitation.contains("advisory estimate")));
         }
         hardware.system_available_bytes = Some(0);
         assert_eq!(

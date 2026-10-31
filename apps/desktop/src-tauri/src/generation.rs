@@ -207,6 +207,9 @@ pub struct GenerationModel {
     recipe_id: String,
     recipe_revision: u64,
     display_name: String,
+    architecture: String,
+    /// Combined size of every file the setup loads, for advisory fit estimates.
+    weight_bytes: Option<u64>,
     readiness: GenerationReadiness,
     message: Option<String>,
     options: Option<GenerationOptions>,
@@ -274,6 +277,8 @@ fn model_readiness(
         recipe_id: recipe.id.clone(),
         recipe_revision: recipe.revision,
         display_name: recipe.display_name.clone(),
+        architecture: recipe.architecture.as_str().to_owned(),
+        weight_bytes: None,
         readiness: GenerationReadiness::Unavailable,
         message: None,
         options: None,
@@ -291,6 +296,7 @@ fn model_readiness(
         .list_components()
         .map_err(|error| error.to_string())?;
     let plan = plan_catalog_dependencies(recipe, &local_components(records)?);
+    model.weight_bytes = plan_weight_bytes(&plan);
     let checkpoint = match plan.components.as_slice() {
         [component] if component.role == DependencyRole::Checkpoint => component,
         _ => {
@@ -320,6 +326,15 @@ fn model_readiness(
             Ok((model, None))
         }
     }
+}
+
+/// Combined size of a plan's files, or `None` when any size is unknown.
+fn plan_weight_bytes(plan: &dmstudio_resolver::DependencyPlan) -> Option<u64> {
+    plan.components.iter().try_fold(0u64, |total, component| {
+        component
+            .size_bytes
+            .and_then(|size| total.checked_add(size))
+    })
 }
 
 fn runtime_status(worker: &WorkerSupervisor) -> GenerationRuntime {
@@ -667,6 +682,15 @@ mod tests {
             Ok(Scheduler::SgmUniform)
         );
         assert!(scheduler(AllowedCategory::Euler).is_err());
+    }
+
+    #[test]
+    fn reports_combined_setup_file_size_for_fit_estimates() {
+        let recipe = bundled_recipes().unwrap().remove(0).recipe;
+        let mut plan = plan_catalog_dependencies(&recipe, &[]);
+        assert_eq!(plan_weight_bytes(&plan), Some(4_265_146_304));
+        plan.components[0].size_bytes = None;
+        assert_eq!(plan_weight_bytes(&plan), None);
     }
 
     fn ready_sd15() -> ReadyModel {

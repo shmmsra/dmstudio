@@ -350,6 +350,75 @@ not claim attachment to the native macOS webview. Logs are retained under
 **Recorded result (2026-10-29, owner native macOS)**: The owner confirmed the
 download verifies to the stored state and is remembered across app launches.
 
+## DMS-042 advisory fit estimates
+
+**Test command(s)** (native macOS, repository root):
+
+```bash
+make check
+DMS_SD_BRIDGE="$PWD/tmp/dms026-build-mac/bin/libdmstudio-sdcpp-bridge.dylib" \
+  npm run tauri dev
+```
+
+For the rebuilt/missing-bridge check, close the app and relaunch with:
+
+```bash
+DMS_SD_BRIDGE="$PWD/tmp/dms042-absent.dylib" npm run tauri dev
+```
+
+**Setup**: The bundled Stable Diffusion 1.5 files should be in My models
+(DMS-038). No new dependencies or credentials. Do not force low-memory or OOM
+conditions.
+
+**What to observe**:
+
+1. **Setup detail.** Models → Stable Diffusion 1.5. A **Memory estimate**
+   panel shows a badge (expected **Likely fits** on the 48 GB M3 Max), an
+   **Estimate** tag, and "Needs about 5.1 GiB at 512 × 512; N GiB available
+   now". **How this is estimated** lists the basis and says it never blocks
+   downloads or images.
+2. **Optional measured evidence.** With the `dms026` bridge, a separate
+   **Measured on this device (optional)** section shows **Fits** and
+   **Measured reference details** (8.0 GiB shared budget). With the missing
+   bridge, that section is absent, and the memory estimate still appears.
+3. **Local file.** Open the SD 1.5 checkpoint (or any recognized file) under
+   My models. Its detail shows the same kind of memory estimate.
+4. **Hugging Face files.** Find a model, for example
+   `stable-diffusion-v1-5/stable-diffusion-v1-5` or an SDXL repository, and
+   open it. `.safetensors`/`.gguf` rows with sizes show a small badge after
+   the size, and non-model files show none. Choose **Check compatibility**.
+   Badges for recognized files may change once their architecture is known.
+   Hover over a badge for the numbers. Very large files (for example a 23 GB
+   FLUX file) show **Tight** or **Likely too large**.
+5. **Search results.** Results normally show no badge, because the Hub search
+   API lists no file sizes. This is expected.
+6. **Create.** Below the settings, **Memory** shows a badge, an **Estimate**
+   tag, and the required/available text for 512 × 512. Choose another size
+   preset; the text updates (for example "at 512 × 768"). **Generate** stays
+   enabled whatever the estimate says, and generation works as before.
+7. **Settings → Device profile** is unchanged.
+
+**Pass criteria**: Estimates appear in setup, local-file, Hub-file, and Create
+views, always labeled as estimates. Numbers are plausible (SD 1.5 at 512 ×
+512 ≈ 5.1 GiB). The Create estimate follows the chosen size. No download or
+Generate control is ever disabled by an estimate. Measured evidence appears
+only with the matching bridge, and its absence does not remove estimates.
+
+**Fail indicators**: An estimate is missing, unlabeled, or shown for README
+or other non-model files. A "Likely too large" result disables an action. The
+Create estimate does not change with size. With the missing bridge, an
+**Unknown** measured badge or verification error is shown in place of the
+estimate. Console errors appear, or Models/Create stop working.
+
+**Recorded result (2026-10-31)**: Agent ran `make check` (170 Rust, 52 UI).
+The owner ran the native test and approved it. Hub files that couldn't be
+selected were checksum-matched duplicates of the stored SD 1.5 checkpoint or
+non-model files, which is existing, expected behavior.
+
+This supersedes the earlier "Reference fit details" steps in the DMS-036,
+DMS-026, and DMS-010 sections. The measured section is now titled **Measured
+on this device (optional)** and is hidden when no exact profile applies.
+
 ## DMS-026 text-to-image generation and job queue
 
 **Test command(s)** (native macOS, repository root):

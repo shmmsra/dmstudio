@@ -14,6 +14,11 @@ import {
   type GenerationSchedulerOption,
   type GenerationSettings,
 } from "./core";
+import {
+  describeFitEstimate,
+  FitEstimateBadge,
+  useFitEstimates,
+} from "./FitEstimate";
 
 const MAX_SEED = 4294967295;
 
@@ -317,6 +322,19 @@ export default function Create({
   );
   const model =
     readyModels.find((candidate) => candidate.recipeId === recipeId) ?? null;
+  const [fitEstimate] =
+    useFitEstimates(
+      model && settings
+        ? [
+            {
+              architecture: model.architecture,
+              weightBytes: model.weightBytes,
+              width: settings.width,
+              height: settings.height,
+            },
+          ]
+        : [],
+    ) ?? [];
 
   const appliedPreference = useRef<string | null>(null);
   useEffect(() => {
@@ -645,6 +663,18 @@ export default function Create({
           </details>
         )}
 
+        {fitEstimate && (
+          <p className="create-fit-estimate">
+            <span>Memory</span>
+            <FitEstimateBadge estimate={fitEstimate} />
+            <span className="fit-estimate-tag">Estimate</span>
+            {describeFitEstimate(fitEstimate) && (
+              <span className="create-fit-detail">
+                {describeFitEstimate(fitEstimate)}
+              </span>
+            )}
+          </p>
+        )}
         {runtimeBlocked && (
           <div className="create-blocker" role="alert">
             <p>

@@ -2,6 +2,8 @@
 
 **Status:** Draft v0.4; first-release product boundary approved in DMS-001 · **Date:** 2026-10-25 · **Owner:** Shivam
 
+**Amendment (2026-10-31, DMS-042):** Hardware fit is now an advisory size-based estimate shown for every model, with exact measured profiles as optional evidence; the measured OOM-rate release gate is removed ([ADR-018](decisions/0018-advisory-fit-estimates.md)).
+
 **Changes in v0.4:** Replaced the Windows/Linux NVIDIA-first proposal with a platform-agnostic design and macOS on Apple Silicon as the first tested target ([ADR-002](decisions/0002-platform-agnostic-macos-first.md)). Hardware fit now covers unified memory.
 
 **Changes in v0.3:** Added a proposed initial product boundary, maintainer/sustainability model, and strategic LM Studio approach. Made the resolver library a core architectural decision; specified recipe lifecycle, trust, and distribution; expanded architecture detection into research gates and phase sub-phases; clarified supported-model claims, requirements phasing, and success metrics.
@@ -301,7 +303,7 @@ These requirements describe the **eventual product**, not a commitment that ever
 
 **Hardware**
 - FR-17: Detect GPUs, vendor, VRAM or unified memory (and the GPU working-set limit on Apple Silicon), and system RAM at startup.
-- FR-18: Estimate peak memory per (recipe × quant × resolution × frames); show fit as Fits / Fits with offload / Won't fit.
+- FR-18: Estimate peak memory per (recipe × quant × resolution × frames); show fit as an advisory estimate (Likely fits / Tight / Likely too large / Can't estimate), refined by optional measured profiles (ADR-018).
 - FR-19: Auto-select offload flags (CPU offload, VAE tiling, flash attention) based on estimates.
 - FR-20: Choose backend build per GPU (CUDA / ROCm / Metal / Vulkan fallback).
 
@@ -460,7 +462,7 @@ Phase numbers in this table are canonical across this vision, `docs/requirements
 |---|---|---|
 | **0 — Bootstrap (complete)** | Agent workflow, project docs, CI whitespace gate, and ticket tracker | Bootstrap checklist in `docs/requirements.md` complete |
 | **1 — Decisions and feasibility** | Confirm product boundary, evaluate zig-ai, select initial support matrix, reconcile success metrics, choose stack/UI shell, validate a native worker spike, and define resolver contract/corpus | Decisions recorded; known files can be detected without loading weights; unknown/ambiguous files reliably abstain; publish corpus baseline and limitations |
-| **2 — Resolver, hardware, and UI foundation** | Versioned recipe contract; minimal desktop shell and IPC; content-based detection; empirical memory/offload model for supported image recipes | Meet D1/D2 corpus gates with no confident false positives; fit states have measured evidence and disclose uncertainty; OOM rate on test jobs rated Fits / Fits with offload is < 2% on the release-blocking macOS baseline; report Windows separately as a non-blocking target; shell/core contract is tested |
+| **2 — Resolver, hardware, and UI foundation** | Versioned recipe contract; minimal desktop shell and IPC; content-based detection; empirical memory/offload model for supported image recipes | Meet D1/D2 corpus gates with no confident false positives; every model with known file sizes shows a labeled advisory fit estimate that never blocks downloads or generation, and abstains when inputs are missing (ADR-018); measured profiles are optional evidence; OOMs remain recoverable (NFR-3); shell/core contract is tested |
 | **3 — Curated image workflow** | Reliable downloads and CAS; dependency planning; local import and Hugging Face discovery; minimal generation UI, queue, gallery, and metadata | New user completes import/download → fit explanation → generation; ≥ 95% of eligible supported test bundles from currently supported sources resolve with zero manual component selection; fixed-seed reference tests pass on documented hardware |
 | **4 — Catalog expansion** | CivitAI integration, gating/auth flows, NSFW defaults, source-specific error handling; broaden corpus with real catalog cases | Publish per-source precision/coverage and known limitations; no “any file” claim beyond verified support |
 | **5 — Video** | Wan 2.2 5B, LTX-2.x recipes; frame previews; offload presets; long-job UX | 3–5 s clip on low-memory supported hardware (e.g., 16 GB unified-memory Mac or 8 GB GPU) with documented settings |
@@ -478,7 +480,7 @@ Do not start a broad catalog launch until detection, abstention, and fit claims 
 | Recipe maintenance burden | New architectures lag; users churn | Declarative recipes, separate repo, community contributions, CI validation |
 | sd.cpp API/flag churn | Breakage on upgrade | Sidecar isolation, pinned versions per recipe (`sdcpp_min_version`), integration tests |
 | Output quality gap vs ComfyUI | "Your Flux looks worse" | Reference-image validation per recipe; document sampler equivalences |
-| VRAM estimate inaccuracy | OOMs, broken trust | Empirical calibration per recipe/quant; auto-retry with more offload |
+| VRAM estimate inaccuracy | OOMs, broken trust | Label estimates as advisory and never block on them; keep formulas conservative; refine with optional measured profiles; recover from OOM without crashing (NFR-3); auto-retry with offload only when measured |
 | Detection overclaim / false positives | Wrong dependencies, failed jobs, loss of trust | Scope support to tested architectures; report confidence and evidence; abstain on ambiguous files; gate releases on a versioned corpus |
 | Recipe compromise or stale metadata | Malicious downloads, incompatible runtime flags, broken models | Signed immutable index; constrained data-only schema; source allowlists; compatibility checks; review and rollback |
 | Distribution size / GPU matrix | Large installers, support load | Download vendor backend on first run; Vulkan universal fallback |
@@ -521,7 +523,7 @@ Do not start a broad catalog launch until detection, abstention, and fit claims 
 - Time from install to first image: < 5 minutes on a supported GPU (excluding download time).
 - **Detection corpus and gates:** On the versioned, provenance-noted, held-out corpus defined in §9, report precision, recall, abstention rate, and coverage separately by architecture, source, and file type. Precision is correct supported classifications divided by all non-abstained supported classifications; recall is correct supported classifications divided by fixtures whose expected label is supported; abstention rate is abstentions divided by all fixtures. Meet the D1/D2 classification targets in §9, with zero confident false positives. Expected unknown or ambiguous fixtures must abstain; report their abstentions separately and never count them as supported classifications.
 - **Resolution release gate:** At least 95% of eligible held-out test bundles resolve all required components with zero manual component selection. The denominator is all bundles in the corpus whose ground-truth architecture is in the validated supported set and whose source is supported for the release; an abstention, unresolved dependency, or failed resolution is not a success. For the initial release, source scope is local import and Hugging Face discovery; measure CivitAI separately only after it is supported. Unknown, ambiguous, and out-of-scope fixtures are excluded from this denominator and must not be counted as successes.
-- **Hardware-fit/OOM gate:** Fewer than 2% of attempted generation jobs rated "Fits" or "Fits with offload" may fail with OOM on each claimed hardware configuration. Report numerator, denominator, architecture/recipe, fit class, and hardware separately; do not pool configurations to hide a failing result. The macOS M3 Max/48 GB baseline is release-blocking; the Windows RTX A1000/4 GB target remains non-blocking as recorded in §5.5.1. Make no fit claim for configurations without test evidence.
+- **Hardware-fit estimates (advisory):** Every model with known file sizes shows a fit estimate (Likely fits / Tight / Likely too large / Can't estimate) that is labeled as an estimate and never blocks downloads or generation. Track OOMs observed on the release matrix as a quality signal, not a release gate; any OOM must be recoverable (NFR-3). Exact measured profiles are optional supporting evidence. The measured OOM-rate gate was removed on 2026-10-31 by owner direction ([ADR-018](decisions/0018-advisory-fit-estimates.md)).
 - New architecture support latency after sd.cpp support lands: < 2 weeks.
 - Resolver adoption: at least one independent integration or external contributor using the published library/spec by the ecosystem phase; track recipe contributions, review latency, and stale/deprecated recipe rate.
 - Sustainability: every supported release-critical area has a named primary maintainer and backup, and each advertised platform/GPU combination has a documented test owner and test evidence.

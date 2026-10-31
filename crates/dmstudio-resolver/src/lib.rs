@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod dependency;
+pub mod estimate;
 pub mod fit;
 mod generation;
 mod header;
@@ -11,6 +12,7 @@ pub use dependency::{
     plan_catalog_dependencies, plan_dependencies, DependencyPlan, DependencyPlanStatus,
     DependencyStatus, LocalCompatibility, LocalComponent, PlannedComponent,
 };
+pub use estimate::{estimate_memory, EstimateQuery, EstimateStatus, FitEstimate};
 pub use fit::{
     estimate_fit, parse_measured_profiles, FitProfile, FitQuery, FitResult, FitStatus, GpuMemory,
     GpuMemoryKind, HardwareSnapshot, MemoryRequirement, ValidatedOffloadProfile, WorkloadIdentity,

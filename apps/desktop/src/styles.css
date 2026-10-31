@@ -660,6 +660,57 @@ input[type="checkbox"] {
 .fit-wont_fit {
   color: var(--warning);
 }
+.estimate-likely_fits {
+  color: var(--success);
+}
+.estimate-tight {
+  color: var(--warning);
+}
+.estimate-likely_too_large {
+  color: var(--error);
+}
+.fit-estimate {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  font-size: 0.85rem;
+}
+.fit-estimate-heading,
+.create-fit-estimate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.fit-estimate h3 {
+  font-size: 0.9rem;
+  font-weight: 550;
+}
+.fit-estimate > p,
+.create-fit-detail {
+  color: var(--text-secondary);
+}
+.fit-estimate .fit-details {
+  margin-top: 0;
+  padding-top: 8px;
+}
+.fit-estimate-tag {
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.create-fit-estimate {
+  font-size: 0.82rem;
+}
+.create-fit-detail {
+  flex-basis: 100%;
+}
+.model-file-size .fit-badge {
+  margin-left: 8px;
+}
 .device-name {
   margin-top: 24px;
   font-weight: 550;

@@ -114,6 +114,27 @@ export interface HardwareFitResponse {
   reference: FitQuery;
 }
 
+export type FitEstimateStatus =
+  "likely_fits" | "tight" | "likely_too_large" | "unknown";
+
+export interface FitEstimateQuery {
+  architecture: string | null;
+  weightBytes: number | null;
+  width?: number | null;
+  height?: number | null;
+}
+
+export interface FitEstimate {
+  status: FitEstimateStatus;
+  requiredBytes: number | null;
+  availableBytes: number | null;
+  systemSpillBytes: number | null;
+  usesSystemMemory: boolean;
+  width: number;
+  height: number;
+  notes: string[];
+}
+
 export type DependencyRole =
   "checkpoint" | "diffusion-model" | "text-encoder" | "vae";
 
@@ -740,6 +761,51 @@ export function getHardwareFit(query?: FitQuery): Promise<HardwareFitResponse> {
   });
 }
 
+function isFitEstimate(value: unknown): value is FitEstimate {
+  return (
+    isRecord(value) &&
+    ["likely_fits", "tight", "likely_too_large", "unknown"].includes(
+      String(value.status),
+    ) &&
+    isOptionalByteCount(value.requiredBytes) &&
+    isOptionalByteCount(value.availableBytes) &&
+    isOptionalByteCount(value.systemSpillBytes) &&
+    (value.status === "unknown" ||
+      (value.requiredBytes !== null && value.availableBytes !== null)) &&
+    typeof value.usesSystemMemory === "boolean" &&
+    isCount(value.width) &&
+    isCount(value.height) &&
+    Array.isArray(value.notes) &&
+    value.notes.every((note) => typeof note === "string")
+  );
+}
+
+/** Advisory size-based estimates, returned in the order requested. */
+export async function estimateModelFit(
+  queries: FitEstimateQuery[],
+): Promise<FitEstimate[]> {
+  if (queries.length === 0) return [];
+  const response = await requestDependency(
+    "estimate_model_fit",
+    {
+      queries: queries.map((query) => ({
+        architecture: query.architecture,
+        weightBytes: query.weightBytes,
+        width: query.width ?? null,
+        height: query.height ?? null,
+      })),
+    },
+    (
+      value: unknown,
+    ): value is { apiVersion: string; estimates: FitEstimate[] } =>
+      supportsContractVersion(value) &&
+      Array.isArray(value.estimates) &&
+      value.estimates.length === queries.length &&
+      value.estimates.every(isFitEstimate),
+  );
+  return response.estimates;
+}
+
 export function listCatalogRecipes(): Promise<CatalogRecipesResponse> {
   return requestDependency(
     "list_catalog_recipes",
@@ -1059,6 +1125,8 @@ export interface GenerationModel {
   recipeId: string;
   recipeRevision: number;
   displayName: string;
+  architecture: string;
+  weightBytes: number | null;
   readiness: "ready" | "needs_files" | "unavailable";
   message: string | null;
   options: GenerationOptions | null;
@@ -1208,6 +1276,8 @@ function isGenerationOptionsResponse(
         typeof model.recipeId === "string" &&
         isCount(model.recipeRevision) &&
         typeof model.displayName === "string" &&
+        typeof model.architecture === "string" &&
+        isOptionalByteCount(model.weightBytes) &&
         ["ready", "needs_files", "unavailable"].includes(
           model.readiness as string,
         ) &&

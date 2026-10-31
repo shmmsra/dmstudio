@@ -1,6 +1,6 @@
 # DM Studio — Current Status & Backlog
 
-> Updated: 2026-10-30
+> Updated: 2026-10-31
 > For the full feature history see [`docs/CHANGELOG.md`](../CHANGELOG.md).
 > For per-ticket detail see [`docs/issues.md`](../issues.md).
 > For the full phase breakdown see [`docs/requirements.md`](../requirements.md).
@@ -22,9 +22,9 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
-**Current test counts**: 11 tests for the disposable DMS-021 spike, 49
-product UI tests, and 157 product Rust tests on macOS (30 Tauri-core, 39
-local-data, 52 resolver, 33 worker protocol/supervisor/queue, and 3
+**Current test counts**: 11 tests for the disposable DMS-021 spike, 52
+product UI tests, and 170 product Rust tests on macOS (33 Tauri-core, 39
+local-data, 62 resolver, 33 worker protocol/supervisor/queue, and 3
 native-sampler tests), plus eight ignored integration tests on macOS. The live Hub integration was
 additionally rerun successfully after the DMS-038 header-inspection changes. The full-size download
 verification test additionally passed when explicitly enabled. The last pre-DMS-025
@@ -55,6 +55,19 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
+**DMS-042 complete (2026-10-31) — Advisory fit estimates.** Every model
+with known file sizes now shows a labeled memory estimate (Likely fits / Tight / Likely too large / Can't estimate) from
+file sizes, architecture, image size, and runtime overhead, compared with
+current unified memory or free VRAM plus RAM overflow. It appears in setup,
+local-file, and Hugging Face file details and in Create at the chosen size,
+and never blocks downloads or generation. The Hub search API returns no file
+sizes, so search results usually show none. Measured profiles are optional
+evidence, shown only when an exact profile applies; bridge rebuilds no longer
+need re-measurement. The vision's measured OOM-rate release gate is removed
+([ADR-018](../decisions/0018-advisory-fit-estimates.md), amending ADR-010).
+DMS-035 is now P3 optional evidence. The owner passed the native manual test.
+Recommended next: DMS-027 gallery.
+
 **DMS-026 complete (2026-10-30) — Generation UI.** Create is now a prompt-and-result workspace: ready bundled
 setups only, recipe defaults and size presets, collapsed Advanced overrides
 (negative prompt, seed, steps, CFG, sampler, scheduler), a single-active
@@ -83,7 +96,7 @@ on-demand header-only Hub compatibility checks
 ([ADR-016](../decisions/0016-download-queue-and-header-checks.md)). `make check`
 passes with 131 product Rust tests and 37 UI tests; the owner reported the
 native manual tests fine. Recommended next: DMS-026 generation UI, then DMS-027
-gallery; DMS-035 remains the P2 Windows-only fit follow-up. Known gaps outside
+gallery; DMS-035 remained the P2 Windows-only fit follow-up (P3 optional since DMS-042). Known gaps outside
 DMS-038: finished/failed jobs cannot be cleared from Downloads yet, and a
 recognized user checkpoint cannot yet be used with a setup.
 
@@ -372,20 +385,21 @@ The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.
 
 ## Recently closed
 
-| Date       | Ticket  | Summary                                                                                                                                      | Commit  |
-| ---------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| Date       | Ticket  | Summary                                                                                                                                            | Commit  |
+| ---------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-10-31 | DMS-042 | Advisory size-based fit estimates for every model; measured profiles optional; OOM-rate release gate removed (ADR-018); owner native test passed   | pending |
 | 2026-10-30 | DMS-026 | Generation UI and job queue with previews, cancel/retry, and actionable errors; reference fit re-measured (8 GiB, 60/60); owner generated natively | d1a682e |
-| 2026-10-29 | DMS-012 | Recipe dependency planning and bundled pinned SD 1.5 download/verify flow; owner native verification passed                                  | 8f4ca5a |
-| 2026-10-29 | DMS-025 | SQLite registry and migrations, typed settings, app data/cache layout, and OS credentials; owner native macOS checks passed                  | 222d150 |
-| 2026-10-29 | DMS-010 | Hardware fit: scoped macOS baseline passed (7 GiB shared budget, 0/60 observed rated OOMs); Windows CUDA fit split to DMS-035                | c6ec40c |
-| 2026-10-28 | DMS-009 | Bounded model detection, stable parser hardening, and artifact-corpus gates; owner Windows verification and native macOS revalidation passed | a5ab8dd |
-| 2026-10-28 | DMS-024 | Isolated worker protocol/supervisor; native macOS Metal and Windows CUDA smoke tests and owner desktop verification passed                   | 4395bda |
-| 2026-10-27 | DMS-034 | Purpose-based repository layout, root workspace commands, and lasting naming rules (ADR-008)                                                 | ccad399 |
-| 2026-10-27 | DMS-021 | Native worker feasibility and Rust MLX trial; Linux deferred, MLX experimental                                                               | f2b1a85 |
-| 2026-10-26 | DMS-003 | Confirmed initial hardware test matrix (ADR-004)                                                                                             | fdde16e |
-| 2026-10-26 | DMS-002 | Approved independent implementation with zig-ai as inspiration/reference (ADR-003)                                                           | bec949d |
-| 2026-10-25 | DMS-001 | Approved first-release image workflow, candidate families, and deferred LoRA application                                                     | 4c6bdc1 |
-| 2026-10-25 | —       | ai-sdlc-bootstrap scaffold                                                                                                                   | 2b81343 |
+| 2026-10-29 | DMS-012 | Recipe dependency planning and bundled pinned SD 1.5 download/verify flow; owner native verification passed                                        | 8f4ca5a |
+| 2026-10-29 | DMS-025 | SQLite registry and migrations, typed settings, app data/cache layout, and OS credentials; owner native macOS checks passed                        | 222d150 |
+| 2026-10-29 | DMS-010 | Hardware fit: scoped macOS baseline passed (7 GiB shared budget, 0/60 observed rated OOMs); Windows CUDA fit split to DMS-035                      | c6ec40c |
+| 2026-10-28 | DMS-009 | Bounded model detection, stable parser hardening, and artifact-corpus gates; owner Windows verification and native macOS revalidation passed       | a5ab8dd |
+| 2026-10-28 | DMS-024 | Isolated worker protocol/supervisor; native macOS Metal and Windows CUDA smoke tests and owner desktop verification passed                         | 4395bda |
+| 2026-10-27 | DMS-034 | Purpose-based repository layout, root workspace commands, and lasting naming rules (ADR-008)                                                       | ccad399 |
+| 2026-10-27 | DMS-021 | Native worker feasibility and Rust MLX trial; Linux deferred, MLX experimental                                                                     | f2b1a85 |
+| 2026-10-26 | DMS-003 | Confirmed initial hardware test matrix (ADR-004)                                                                                                   | fdde16e |
+| 2026-10-26 | DMS-002 | Approved independent implementation with zig-ai as inspiration/reference (ADR-003)                                                                 | bec949d |
+| 2026-10-25 | DMS-001 | Approved first-release image workflow, candidate families, and deferred LoRA application                                                           | 4c6bdc1 |
+| 2026-10-25 | —       | ai-sdlc-bootstrap scaffold                                                                                                                         | 2b81343 |
 
 ---
 

@@ -64,7 +64,7 @@
 - [ ] Add an experimental SDXL single-checkpoint setup that generates (DMS-039)
 - [ ] Support multi-file setups and add an experimental FLUX.1 setup (DMS-040)
 - [ ] Move the pinned runtime source and native bridge dev build out of `tmp/` with automatic debug discovery (DMS-041)
-- [ ] Show size-based advisory fit estimates for every model; make measured profiles optional and drop the measured OOM-rate release gate (DMS-042)
+- [x] Show size-based advisory fit estimates for every model; make measured profiles optional and drop the measured OOM-rate release gate (DMS-042; ADR-018. Complete 2026-10-31; owner native test passed.)
 - [ ] Validate recipes against fixed-seed reference outputs (DMS-028)
 - [ ] Implement minimum recipe-index trust and rollback, or gate remote recipe updates (DMS-029)
 - [ ] Package, sign, and update the desktop app (DMS-030)

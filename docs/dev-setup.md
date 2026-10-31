@@ -196,8 +196,10 @@ through the product Cargo lockfile; no external hashing tool is required for
 generation. The macOS rated-evaluation test also uses the existing Metal crate
 as a target-specific dev dependency. Reviewed profile data lives in
 `crates/dmstudio-resolver/profiles/measured-v1.json`. The reference requires the
-exact checkpoint and bridge hashes recorded there: rebuilding the native bridge
-can change its digest and correctly return `Unknown` until separately reviewed.
+exact checkpoint and bridge hashes recorded there. Rebuilding the native bridge
+can change its digest, so that optional measured profile stops matching.
+Advisory size-based estimates (ADR-018) are unaffected, and re-measurement is
+not required.
 Keep model and bridge files immutable while generating. Do not copy hardware
 serial numbers or raw provenance reports into committed evidence.
 

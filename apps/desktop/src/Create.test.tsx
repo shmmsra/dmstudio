@@ -70,6 +70,8 @@ function optionsResponse({
         recipeId: "stable-diffusion-1-5",
         recipeRevision: 2,
         displayName: "Stable Diffusion 1.5",
+        architecture: "stable-diffusion-1.5",
+        weightBytes: 4_265_146_304,
         readiness,
         message:
           readiness === "ready"
@@ -119,6 +121,22 @@ function emit(payload: GenerationJob) {
   });
 }
 
+function fitEstimate(
+  { width, height }: { width: number; height: number },
+  status = "likely_fits",
+) {
+  return {
+    status,
+    requiredBytes: 5 * 1024 ** 3,
+    availableBytes: 32 * 1024 ** 3,
+    systemSpillBytes: null,
+    usesSystemMemory: false,
+    width,
+    height,
+    notes: ["Estimate based on file sizes."],
+  };
+}
+
 function mockCore(
   overrides: Record<string, (args: Record<string, unknown>) => unknown> = {},
   response = optionsResponse(),
@@ -135,6 +153,13 @@ function mockCore(
         return { apiVersion: "1.0", job: job() };
       case "get_generation_image":
         return pngBytes.buffer;
+      case "estimate_model_fit":
+        return {
+          apiVersion: "1.0",
+          estimates: (
+            args as { queries: { width: number; height: number }[] }
+          ).queries.map((query) => fitEstimate(query)),
+        };
       default:
         throw new Error(`unexpected command ${command}`);
     }
@@ -154,6 +179,38 @@ describe("Create", () => {
     queueListeners.length = 0;
   });
   afterEach(cleanup);
+
+  it("shows an advisory memory estimate for the chosen size without blocking Generate", async () => {
+    mockCore({
+      estimate_model_fit: (args) => ({
+        apiVersion: "1.0",
+        estimates: (
+          args as { queries: { width: number; height: number }[] }
+        ).queries.map((query) => fitEstimate(query, "likely_too_large")),
+      }),
+    });
+    renderCreate();
+    expect(await screen.findByText("Likely too large")).toBeVisible();
+    expect(screen.getByText("Estimate")).toBeVisible();
+    expect(screen.getByText(/Needs about 5\.0 GiB at 512 × 512/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+    expect(invokeMock).toHaveBeenCalledWith("estimate_model_fit", {
+      queries: [
+        {
+          architecture: "stable-diffusion-1.5",
+          weightBytes: 4_265_146_304,
+          width: 512,
+          height: 512,
+        },
+      ],
+    });
+
+    fireEvent.click(screen.getByRole("radio", { name: /Portrait/ }));
+    expect(
+      await screen.findByText(/Needs about 5\.0 GiB at 512 × 768/),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+  });
 
   it("starts from recipe defaults with advanced settings collapsed", async () => {
     mockCore();
@@ -287,7 +344,9 @@ describe("Create", () => {
   it("validates the prompt and seed before calling the core", async () => {
     mockCore();
     renderCreate();
-    fireEvent.click(await screen.findByRole("button", { name: "Generate" }));
+    const generate = await screen.findByRole("button", { name: "Generate" });
+    await waitFor(() => expect(generate).toBeEnabled());
+    fireEvent.click(generate);
     expect(
       screen.getByText("Describe the image you want to create."),
     ).toBeVisible();
