@@ -19,10 +19,14 @@ import {
   FitEstimateBadge,
   useFitEstimates,
 } from "./FitEstimate";
+import type { RerunRequest } from "./Gallery";
+
+/** A gallery re-run request; `nonce` distinguishes repeated requests. */
+export type CreateRerun = RerunRequest & { nonce: number };
 
 const MAX_SEED = 4294967295;
 
-const samplerLabels: Record<GenerationSampler, string> = {
+export const samplerLabels: Record<GenerationSampler, string> = {
   euler_a: "Euler a",
   euler: "Euler",
   heun: "Heun",
@@ -36,7 +40,10 @@ const schedulerLabels: Record<GenerationSchedulerOption, string> = {
   sgm_uniform: "SGM uniform",
 };
 
-const jobSchedulerLabels: Record<GenerationJob["spec"]["scheduler"], string> = {
+export const jobSchedulerLabels: Record<
+  GenerationJob["spec"]["scheduler"],
+  string
+> = {
   discrete: "Normal",
   karras: "Karras",
   exponential: "Exponential",
@@ -246,10 +253,12 @@ function JobResult({
 export default function Create({
   active,
   preferredModelId,
+  rerun = null,
   onOpenModels,
 }: {
   active: boolean;
   preferredModelId: string | null;
+  rerun?: CreateRerun | null;
   onOpenModels: () => void;
 }) {
   const [options, setOptions] = useState<GenerationOptionsResponse | null>(
@@ -268,9 +277,13 @@ export default function Create({
   const [submitting, setSubmitting] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [rerunNotice, setRerunNotice] = useState(false);
   const advancedRef = useRef<HTMLDetailsElement>(null);
+  const appliedRerun = useRef<number | null>(null);
 
-  // Readiness can change while elsewhere (downloads, deletions), so refresh on return.
+  // Readiness can change while elsewhere (downloads, deletions), so refresh on
+  // return. A gallery re-run is applied against this fresh list and never falls
+  // back to another model.
   useEffect(() => {
     if (!active) return;
     let current = true;
@@ -282,6 +295,29 @@ export default function Create({
         setJobs((current) =>
           jobList.jobs.reduce((merged, job) => upsertJob(merged, job), current),
         );
+        if (!rerun || appliedRerun.current === rerun.nonce) return;
+        appliedRerun.current = rerun.nonce;
+        const target = response.models.find(
+          (candidate) =>
+            candidate.id === rerun.modelId &&
+            candidate.readiness === "ready" &&
+            candidate.options !== null,
+        );
+        if (!target) {
+          setRerunNotice(false);
+          setFormError(
+            "The model this image used is no longer ready to create with. Check it in Models.",
+          );
+          return;
+        }
+        setModelId(target.id);
+        setSettings(rerun.settings);
+        setPrompt(rerun.prompt);
+        setNegativePrompt(rerun.negativePrompt);
+        setRandomSeed(false);
+        setSeed(String(rerun.seed));
+        setFormError(null);
+        setRerunNotice(true);
       })
       .catch((failure: unknown) => {
         if (current)
@@ -292,7 +328,7 @@ export default function Create({
     return () => {
       current = false;
     };
-  }, [active, attempt]);
+  }, [active, attempt, rerun]);
 
   useEffect(() => {
     let disposed = false;
@@ -356,6 +392,10 @@ export default function Create({
     }
   }, [readyModels, preferredModelId, modelId, settings]);
 
+  useEffect(() => {
+    if (rerunNotice) advancedRef.current?.setAttribute("open", "");
+  }, [rerunNotice]);
+
   const selectedJob =
     jobs.find((job) => job.id === selectedJobId) ?? jobs[jobs.length - 1];
 
@@ -404,6 +444,7 @@ export default function Create({
     }
     setSubmitting(true);
     setFormError(null);
+    setRerunNotice(false);
     try {
       const { job } = await enqueueGeneration({
         modelId: model.id,
@@ -504,6 +545,7 @@ export default function Create({
             if (next) {
               setModelId(next.id);
               setSettings(next.options.defaults);
+              setRerunNotice(false);
             }
           }}
         >
@@ -699,6 +741,12 @@ export default function Create({
                 {describeFitEstimate(fitEstimate)}
               </span>
             )}
+          </p>
+        )}
+        {rerunNotice && (
+          <p className="create-rerun-notice" role="status">
+            Settings loaded from a saved image, including its seed. Select
+            Generate to make it again.
           </p>
         )}
         {runtimeBlocked && (

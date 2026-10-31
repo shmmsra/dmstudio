@@ -1,0 +1,447 @@
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import Gallery from "./Gallery";
+import type { GalleryImage, GenerationMetadata } from "./core";
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(),
+  isTauri: vi.fn(() => false),
+}));
+
+const queueListeners: ((event: { payload: unknown }) => void)[] = [];
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(
+    async (_event: string, handler: (event: { payload: unknown }) => void) => {
+      queueListeners.push(handler);
+      return () => undefined;
+    },
+  ),
+}));
+
+const invokeMock = vi.mocked(invoke);
+const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+const SHA = "6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa";
+
+function metadata(
+  overrides: Partial<GenerationMetadata> = {},
+): GenerationMetadata {
+  return {
+    schema: "dmstudio.generation",
+    version: 1,
+    app: { name: "DM Studio", version: "0.1.0" },
+    createdAtUnixMs: 1_793_456_000_000,
+    jobId: "gen-1-1",
+    model: {
+      displayName: "Stable Diffusion 1.5",
+      architecture: "stable-diffusion-1.5",
+      components: [{ role: "checkpoint", sha256: SHA }],
+    },
+    settings: { kind: "setup", id: "stable-diffusion-1-5", revision: 2 },
+    prompt: "a red paper kite",
+    negativePrompt: "blurry",
+    width: 768,
+    height: 512,
+    steps: 30,
+    cfgScale: 6.5,
+    sampler: "dpmpp2m",
+    scheduler: "karras",
+    seed: 1234,
+    runtime: {
+      name: "stable-diffusion.cpp",
+      version: "e41fbcf455e0fbb45e08bd535b00d6cba865e921",
+      backend: "metal",
+      bridgeSha256: "b".repeat(64),
+    },
+    ...overrides,
+  };
+}
+
+const kite: GalleryImage = {
+  name: "gen-2-1.png",
+  width: 768,
+  height: 512,
+  sizeBytes: 524_288,
+  modifiedUnixMs: 1_793_456_000_000,
+  metadata: { state: "recorded", metadata: metadata() },
+};
+
+const lighthouse: GalleryImage = {
+  name: "gen-1-1.png",
+  width: 512,
+  height: 512,
+  sizeBytes: 400_000,
+  modifiedUnixMs: 1_793_000_000_000,
+  metadata: {
+    state: "recorded",
+    metadata: metadata({ prompt: "a lighthouse at night", jobId: "gen-1-1" }),
+  },
+};
+
+const legacy: GalleryImage = {
+  name: "gen-0-1.png",
+  width: 512,
+  height: 512,
+  sizeBytes: 300_000,
+  modifiedUnixMs: 1_792_000_000_000,
+  metadata: { state: "missing" },
+};
+
+const rerunRequest = {
+  modelId: "setup:stable-diffusion-1-5",
+  prompt: "a red paper kite",
+  negativePrompt: "blurry",
+  settings: {
+    width: 768,
+    height: 512,
+    steps: 30,
+    cfgScale: 6.5,
+    sampler: "dpmpp2m",
+    scheduler: "karras",
+  },
+  seed: 1234,
+};
+
+function rerunResponse(
+  name: string,
+  status: "ready" | "changed" | "blocked" = "ready",
+) {
+  const differences =
+    status === "ready"
+      ? []
+      : status === "changed"
+        ? [
+            {
+              code: "settings_changed",
+              blocking: false,
+              message:
+                "This image used Stable Diffusion 1.5 settings revision 1; this device now has revision 2.",
+            },
+          ]
+        : [
+            {
+              code: "model_missing",
+              blocking: true,
+              message:
+                "Stable Diffusion 1.5 isn't ready on this device. DM Studio won't use a different model in its place.",
+            },
+          ];
+  return {
+    apiVersion: "1.0",
+    name,
+    status,
+    differences,
+    request: status === "blocked" ? null : rerunRequest,
+  };
+}
+
+const completedJob = {
+  id: "gen-2-1",
+  spec: {
+    settings: { kind: "setup", id: "stable-diffusion-1-5", revision: 2 },
+    modelDisplayName: "Stable Diffusion 1.5",
+    architecture: "stable-diffusion-1.5",
+    modelSha256: SHA,
+    prompt: "a red paper kite",
+    negativePrompt: "blurry",
+    width: 768,
+    height: 512,
+    steps: 30,
+    cfgScale: 6.5,
+    sampler: "dpmpp2m",
+    scheduler: "karras",
+    seed: 1234,
+  },
+  status: "completed",
+  step: 30,
+  totalSteps: 30,
+  previewStep: null,
+  cancelRequested: false,
+  outputPath: "/outputs/gen-2-1.png",
+  failure: null,
+  retryOf: null,
+};
+
+function mockCore(
+  images: GalleryImage[] = [kite, lighthouse, legacy],
+  overrides: Record<string, (args: Record<string, unknown>) => unknown> = {},
+) {
+  invokeMock.mockImplementation(async (command, args) => {
+    const handler = overrides[command];
+    if (handler) return handler((args ?? {}) as Record<string, unknown>);
+    switch (command) {
+      case "list_gallery_images":
+        return { apiVersion: "1.0", images };
+      case "get_gallery_image":
+        return pngBytes.buffer;
+      case "check_gallery_rerun":
+        return rerunResponse((args as { name: string }).name);
+      case "delete_gallery_image":
+      case "reveal_gallery_image":
+        return null;
+      default:
+        throw new Error(`unexpected command ${command}`);
+    }
+  });
+}
+
+function renderGallery() {
+  const onRerun = vi.fn();
+  const onOpenCreate = vi.fn();
+  render(<Gallery active onOpenCreate={onOpenCreate} onRerun={onRerun} />);
+  return { onRerun, onOpenCreate };
+}
+
+describe("Gallery", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+  });
+  afterEach(() => {
+    cleanup();
+    queueListeners.length = 0;
+  });
+
+  it("invites the user to Create when there are no saved images", async () => {
+    mockCore([]);
+    const { onOpenCreate } = renderGallery();
+    expect(
+      await screen.findByRole("heading", {
+        name: "Images you create appear here.",
+      }),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /Go to Create/ }));
+    expect(onOpenCreate).toHaveBeenCalledOnce();
+  });
+
+  it("lists saved images in the order given and shows the selected image's recorded settings", async () => {
+    mockCore();
+    renderGallery();
+    const list = await screen.findByRole("region", { name: "Saved images" });
+    const tiles = within(list).getAllByRole("button");
+    expect(tiles.map((tile) => tile.getAttribute("aria-label"))).toEqual([
+      "a red paper kite",
+      "a lighthouse at night",
+      expect.stringMatching(/^Image saved /),
+    ]);
+    expect(
+      screen.getByRole("heading", { name: "Choose an image" }),
+    ).toBeVisible();
+
+    fireEvent.click(tiles[0]);
+    expect(tiles[0]).toHaveAttribute("aria-pressed", "true");
+    const details = screen.getByRole("region", { name: "Image details" });
+    expect(
+      await within(details).findByRole("img", {
+        name: "Saved image: a red paper kite",
+      }),
+    ).toHaveAttribute("src", expect.stringMatching(/^data:image\/png;base64,/));
+    const facts = within(details);
+    expect(facts.getByText("Negative prompt").nextSibling).toHaveTextContent(
+      "blurry",
+    );
+    expect(facts.getByText("768 × 512")).toBeVisible();
+    expect(facts.getByText("1234")).toBeVisible();
+    expect(
+      facts.getByText("30 steps · CFG 6.5 · DPM++ 2M · Karras"),
+    ).toBeVisible();
+    expect(
+      facts.getByText("Setup stable-diffusion-1-5, revision 2"),
+    ).toBeVisible();
+    expect(
+      facts.getByText("stable-diffusion.cpp e41fbcf455e0 · METAL"),
+    ).toBeVisible();
+    expect(facts.getByText(SHA)).toBeVisible();
+    expect(invokeMock).toHaveBeenCalledWith("check_gallery_rerun", {
+      name: "gen-2-1.png",
+    });
+  });
+
+  it("re-runs with the exact recorded request when nothing changed", async () => {
+    mockCore();
+    const { onRerun } = renderGallery();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    );
+    const rerun = screen.getByRole("button", {
+      name: "Re-run with these settings",
+    });
+    await waitFor(() => expect(rerun).toBeEnabled());
+    expect(
+      screen.queryByRole("region", { name: "What's different now" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(rerun);
+    expect(onRerun).toHaveBeenCalledWith(rerunRequest);
+  });
+
+  it("explains changes but still allows a re-run", async () => {
+    mockCore(undefined, {
+      check_gallery_rerun: ({ name }) =>
+        rerunResponse(name as string, "changed"),
+    });
+    const { onRerun } = renderGallery();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    );
+    const changes = await screen.findByRole("region", {
+      name: "What's different now",
+    });
+    expect(within(changes).getByText(/revision 1/)).toBeVisible();
+    const rerun = screen.getByRole("button", {
+      name: "Re-run with these settings",
+    });
+    expect(rerun).toBeEnabled();
+    fireEvent.click(rerun);
+    expect(onRerun).toHaveBeenCalledWith(rerunRequest);
+  });
+
+  it("blocks a re-run when the recorded model is missing and says why", async () => {
+    mockCore(undefined, {
+      check_gallery_rerun: ({ name }) =>
+        rerunResponse(name as string, "blocked"),
+    });
+    const { onRerun } = renderGallery();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    );
+    const reasons = await screen.findByRole("region", {
+      name: "Why this image can't be re-run",
+    });
+    expect(
+      within(reasons).getByText(/won't use a different model/),
+    ).toBeVisible();
+    const rerun = screen.getByRole("button", {
+      name: "Re-run with these settings",
+    });
+    expect(rerun).toBeDisabled();
+    fireEvent.click(rerun);
+    expect(onRerun).not.toHaveBeenCalled();
+  });
+
+  it("shows images without recorded settings but offers no re-run", async () => {
+    mockCore();
+    renderGallery();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Image saved / }),
+    );
+    expect(
+      screen.getByText(/didn't record how this image was made/),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Re-run with these settings" }),
+    ).not.toBeInTheDocument();
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "check_gallery_rerun",
+      expect.anything(),
+    );
+  });
+
+  it("deletes an image only after confirmation", async () => {
+    mockCore();
+    renderGallery();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete image" }));
+    const confirmation = screen.getByRole("region", {
+      name: "Confirm image deletion",
+    });
+    expect(
+      within(confirmation).getByText(/0.5 MiB will be permanently deleted/),
+    ).toBeVisible();
+    fireEvent.click(
+      within(confirmation).getByRole("button", { name: "Keep image" }),
+    );
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "delete_gallery_image",
+      expect.anything(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete image" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm deletion" }));
+    expect(await screen.findByText("Image deleted.")).toBeVisible();
+    expect(invokeMock).toHaveBeenCalledWith("delete_gallery_image", {
+      name: "gen-2-1.png",
+      confirmed: true,
+    });
+    expect(
+      screen.queryByRole("button", { name: "a red paper kite" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Choose an image" }),
+    ).toBeVisible();
+  });
+
+  it("keeps the image and reports a failed deletion", async () => {
+    mockCore(undefined, {
+      delete_gallery_image: () => {
+        throw "This image is no longer on this device.";
+      },
+    });
+    renderGallery();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete image" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm deletion" }));
+    expect(
+      await screen.findByText("This image is no longer on this device."),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "a red paper kite" }),
+    ).toBeVisible();
+  });
+
+  it("shows the image in the system file manager", async () => {
+    mockCore();
+    renderGallery();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /Show in (Finder|file manager)/ }),
+    );
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("reveal_gallery_image", {
+        name: "gen-2-1.png",
+      }),
+    );
+  });
+
+  it("recovers from a listing error and refreshes when an image is finished", async () => {
+    let fail = true;
+    let images = [lighthouse];
+    mockCore(undefined, {
+      list_gallery_images: () => {
+        if (fail) throw "The gallery couldn't be read: permission denied";
+        return { apiVersion: "1.0", images };
+      },
+    });
+    renderGallery();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "permission denied",
+    );
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(
+      await screen.findByRole("button", { name: "a lighthouse at night" }),
+    ).toBeVisible();
+
+    images = [kite, lighthouse];
+    await waitFor(() => expect(queueListeners.length).toBeGreaterThan(0));
+    act(() => {
+      for (const listener of queueListeners)
+        listener({ payload: completedJob });
+    });
+    expect(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    ).toBeVisible();
+  });
+});

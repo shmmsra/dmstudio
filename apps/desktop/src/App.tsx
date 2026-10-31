@@ -12,12 +12,14 @@ import {
   type HardwareReport,
   type HardwareFitResponse,
 } from "./core";
-import Create from "./Create";
+import Create, { type CreateRerun } from "./Create";
+import Gallery from "./Gallery";
 import ModelSetup from "./ModelSetup";
 
 const sections = [
   { id: "models", label: "Models" },
   { id: "generation", label: "Create" },
+  { id: "gallery", label: "Gallery" },
   { id: "settings", label: "Settings" },
 ] as const;
 
@@ -36,6 +38,13 @@ function SectionIcon({ section }: { section: SectionId }) {
     >
       {section === "generation" && (
         <path d="m12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3Z" />
+      )}
+      {section === "gallery" && (
+        <>
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <circle cx="9" cy="10" r="1.6" />
+          <path d="m3 17 5-5 4 4 3-3 6 6" />
+        </>
       )}
       {section === "models" && (
         <>
@@ -322,6 +331,7 @@ export default function App() {
     boolean | null
   >(null);
   const [createModelId, setCreateModelId] = useState<string | null>(null);
+  const [createRerun, setCreateRerun] = useState<CreateRerun | null>(null);
 
   const requestCore = useCallback(
     () => Promise.all([getCoreStatus(), getCapabilities(), getHardwareFit()]),
@@ -412,6 +422,8 @@ export default function App() {
               {activeSection === "models" &&
                 "A good image starts with the right model."}
               {activeSection === "generation" && "A space for your next idea."}
+              {activeSection === "gallery" &&
+                "Everything you've made, and how you made it."}
               {activeSection === "settings" &&
                 "Your workspace and what powers it."}
             </p>
@@ -497,8 +509,32 @@ export default function App() {
             <Create
               active={activeSection === "generation"}
               preferredModelId={createModelId}
+              rerun={createRerun}
               onOpenModels={() => {
                 setActiveSection("models");
+                mainRef.current?.focus();
+              }}
+            />
+          )}
+        </section>
+
+        <section
+          hidden={activeSection !== "gallery"}
+          aria-label="Gallery workspace"
+        >
+          {coreStatus && !requestError && (
+            <Gallery
+              active={activeSection === "gallery"}
+              onOpenCreate={() => {
+                setActiveSection("generation");
+                mainRef.current?.focus();
+              }}
+              onRerun={(request) => {
+                setCreateRerun((current) => ({
+                  ...request,
+                  nonce: (current?.nonce ?? 0) + 1,
+                }));
+                setActiveSection("generation");
                 mainRef.current?.focus();
               }}
             />

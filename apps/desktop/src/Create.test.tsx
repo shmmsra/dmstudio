@@ -107,6 +107,7 @@ function job(overrides: Partial<GenerationJob> = {}): GenerationJob {
     spec: {
       settings: { kind: "setup", id: "stable-diffusion-1-5", revision: 2 },
       modelDisplayName: "Stable Diffusion 1.5",
+      architecture: "stable-diffusion-1.5",
       modelSha256: "a".repeat(64),
       prompt: "a red paper kite",
       negativePrompt: "",
@@ -650,6 +651,102 @@ describe("Create", () => {
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByLabelText("Prompt")).toBeVisible();
+  });
+
+  it("loads a gallery re-run into the form with its seed and waits for Generate", async () => {
+    mockCore({}, optionsResponse({ files: [fileModel] }));
+    const rerun = {
+      nonce: 1,
+      modelId: fileModel.id,
+      prompt: "a lighthouse at night",
+      negativePrompt: "blurry",
+      settings: {
+        width: 768,
+        height: 512,
+        steps: 30,
+        cfgScale: 6.5,
+        sampler: "dpmpp2m" as const,
+        scheduler: "karras" as const,
+      },
+      seed: 4321,
+    };
+    render(
+      <Create
+        active
+        onOpenModels={vi.fn()}
+        preferredModelId={null}
+        rerun={rerun}
+      />,
+    );
+    expect(
+      await screen.findByText(/Settings loaded from a saved image/),
+    ).toBeVisible();
+    expect(screen.getByLabelText("Model")).toHaveValue(fileModel.id);
+    expect(screen.getByLabelText("Prompt")).toHaveValue(
+      "a lighthouse at night",
+    );
+    expect(screen.getByLabelText("Negative prompt")).toHaveValue("blurry");
+    expect(screen.getByLabelText("Steps")).toHaveValue(30);
+    expect(screen.getByLabelText("Guidance (CFG)")).toHaveValue(6.5);
+    expect(screen.getByLabelText("Sampler")).toHaveValue("dpmpp2m");
+    expect(screen.getByLabelText("Scheduler")).toHaveValue("karras");
+    expect(screen.getByLabelText("Random seed")).not.toBeChecked();
+    expect(screen.getByLabelText("Seed")).toHaveValue("4321");
+    expect(screen.getByRole("radio", { name: /Landscape/ })).toBeChecked();
+    expect(screen.getByText("Advanced").closest("details")).toHaveAttribute(
+      "open",
+    );
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "enqueue_generation",
+      expect.anything(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("enqueue_generation", {
+        input: {
+          modelId: fileModel.id,
+          prompt: "a lighthouse at night",
+          negativePrompt: "blurry",
+          settings: rerun.settings,
+          seed: 4321,
+        },
+      }),
+    );
+    expect(
+      screen.queryByText(/Settings loaded from a saved image/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("never substitutes another model when a re-run's model is no longer ready", async () => {
+    mockCore();
+    render(
+      <Create
+        active
+        onOpenModels={vi.fn()}
+        preferredModelId={null}
+        rerun={{
+          nonce: 1,
+          modelId: fileModel.id,
+          prompt: "a lighthouse at night",
+          negativePrompt: "",
+          settings: sd15Options.defaults as never,
+          seed: 7,
+        }}
+      />,
+    );
+    expect(
+      await screen.findByText(
+        "The model this image used is no longer ready to create with. Check it in Models.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByLabelText("Model")).toHaveValue(
+      "setup:stable-diffusion-1-5",
+    );
+    expect(screen.getByLabelText("Prompt")).toHaveValue("");
+    expect(
+      screen.queryByText(/Settings loaded from a saved image/),
+    ).not.toBeInTheDocument();
   });
 
   it("labels every job state plainly", () => {

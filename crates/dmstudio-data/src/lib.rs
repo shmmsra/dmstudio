@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod download;
+pub mod gallery;
 mod hugging_face;
 
 pub use download::{

@@ -22,8 +22,8 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
-**Current test counts**: 11 tests for the disposable DMS-021 spike, 58
-product UI tests, and 191 product Rust tests on macOS (42 Tauri-core, 40
+**Current test counts**: 11 tests for the disposable DMS-021 spike, 71
+product UI tests, and 207 product Rust tests on macOS (52 Tauri-core, 46
 local-data, 72 resolver, 33 worker protocol/supervisor/queue, 3
 native-sampler, and 1 worker-binary test), plus nine ignored integration tests
 on macOS. The live Hub integration was
@@ -56,6 +56,24 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 ## What's next
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
+
+**DMS-027 complete (2026-10-31) — Gallery.** Every new image embeds a
+versioned `dmstudio` metadata chunk (prompt, negative prompt, size, steps, CFG,
+sampler, scheduler, seed, model name/architecture/checksum, setup or family
+revision, app version, pinned runtime commit, backend, and bridge digest) plus
+an Automatic1111-style `parameters` chunk for other tools. A new **Gallery**
+page lists saved PNGs (the files are the only source of truth; no migration)
+with selected-image details, **Re-run with these settings** (pre-fills Create,
+including the seed), Show in Finder, and confirmed deletion. Re-run matches the
+model only by checksum: a missing model or out-of-range value blocks with the
+reason; changed revisions, settings source, or engine build are explained.
+Pre-DMS-027 images are shown without re-run
+([ADR-021](../decisions/0021-generation-metadata-and-gallery.md)). `make check`
+passes (207 Rust / 71 UI). After an owner-requested details-pane layout
+change (no title, floating close, image sized to fit without scrolling), the
+owner approved it natively; see the
+[DMS-027 manual test](../manual-testing.md#dms-027-gallery-embedded-metadata-and-re-run).
+Recommended next: DMS-028 output parity, which with DMS-027 unblocks DMS-014.
 
 **DMS-043 complete (2026-10-31) — Generate with recognized files.** Any confident, complete single-file SD 1.5 checkpoint
 (for example a community fine-tune) now appears in Create and generates with
@@ -420,6 +438,7 @@ The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.
 
 | Date       | Ticket  | Summary                                                                                                                                            | Commit  |
 | ---------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-10-31 | DMS-027 | Gallery with embedded PNG generation metadata, checksum-only re-run into Create, and confirmed deletion (ADR-021); owner native review passed | pending |
 | 2026-10-31 | DMS-041 | Pinned runtime git submodule; `make native` builds the bridge into `target/native/`; debug builds find it automatically (ADR-019)         | 7a670ab |
 | 2026-10-31 | DMS-042 | Advisory size-based fit estimates for every model; measured profiles optional; OOM-rate release gate removed (ADR-018); owner native test passed   | 762b569 |
 | 2026-10-30 | DMS-026 | Generation UI and job queue with previews, cancel/retry, and actionable errors; reference fit re-measured (8 GiB, 60/60); owner generated natively | d1a682e |

@@ -1495,6 +1495,132 @@ details > div > p {
   color: var(--success);
 }
 
+.create-rerun-notice {
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  background: var(--accent-surface);
+  font-size: 0.86rem;
+}
+
+/* Gallery: saved images and selected-image details */
+.gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.gallery-tile {
+  display: block;
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  aspect-ratio: 1;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+}
+.gallery-tile:hover {
+  border-color: var(--text-muted);
+}
+.gallery-tile[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.gallery-thumbnail {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.gallery-image-placeholder {
+  display: block;
+  background: var(--surface-raised);
+}
+.gallery-image-error {
+  display: grid;
+  height: 100%;
+  place-content: center;
+  padding: 8px;
+  color: var(--error);
+  font-size: 0.75rem;
+  text-align: center;
+}
+.gallery-more {
+  margin-top: 16px;
+}
+/* The details pane fits its height: the image area shrinks so the facts and
+   actions stay visible without scrolling; scrolling is only a fallback. */
+.gallery-browser .model-browser-detail {
+  position: relative;
+  scrollbar-gutter: auto;
+}
+.gallery-detail-body {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  gap: 14px;
+}
+.gallery-detail-body > * {
+  flex-shrink: 0;
+}
+.gallery-detail-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 1;
+  border-color: var(--border);
+  background: color-mix(in srgb, var(--surface) 85%, transparent);
+}
+.gallery-detail-body > .gallery-detail-stage {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 140px;
+}
+.gallery-detail-image {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+span.gallery-detail-image {
+  aspect-ratio: auto !important;
+  border-radius: var(--radius);
+}
+.gallery-facts {
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px 16px;
+}
+.gallery-facts .gallery-fact-wide {
+  grid-column: 1 / -1;
+}
+.gallery-facts dd {
+  overflow-wrap: anywhere;
+}
+.gallery-facts small {
+  display: block;
+  color: var(--text-muted);
+}
+.gallery-checksum {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+}
+.gallery-differences ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+.gallery-differences li + li {
+  margin-top: 4px;
+}
+.gallery-file-name {
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 1150px) {
   .hardware-details {
     grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));

@@ -1910,6 +1910,151 @@ describe("application shell", () => {
     ).toBeInTheDocument();
   });
 
+  it("re-runs a saved image from the Gallery by opening Create with its settings", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const settings = {
+      width: 512,
+      height: 512,
+      steps: 20,
+      cfgScale: 7,
+      sampler: "euler_a",
+      scheduler: "normal",
+    };
+    invokeMock.mockImplementation(async (command, args) => {
+      switch (command) {
+        case "list_gallery_images":
+          return {
+            apiVersion: "1.0",
+            images: [
+              {
+                name: "gen-1-1.png",
+                width: 512,
+                height: 512,
+                sizeBytes: 1000,
+                modifiedUnixMs: 1,
+                metadata: {
+                  state: "recorded",
+                  metadata: {
+                    schema: "dmstudio.generation",
+                    version: 1,
+                    app: { name: "DM Studio", version: "0.1.0" },
+                    createdAtUnixMs: 1,
+                    jobId: "gen-1-1",
+                    model: {
+                      displayName: "Stable Diffusion 1.5",
+                      architecture: "stable-diffusion-1.5",
+                      components: [
+                        { role: "checkpoint", sha256: "a".repeat(64) },
+                      ],
+                    },
+                    settings: {
+                      kind: "setup",
+                      id: "stable-diffusion-1-5",
+                      revision: 2,
+                    },
+                    prompt: "a red paper kite",
+                    negativePrompt: "",
+                    ...settings,
+                    sampler: "euler_a",
+                    scheduler: "discrete",
+                    seed: 99,
+                    runtime: {
+                      name: "stable-diffusion.cpp",
+                      version: "e41fbcf455e0fbb45e08bd535b00d6cba865e921",
+                      backend: "metal",
+                      bridgeSha256: null,
+                    },
+                  },
+                },
+              },
+            ],
+          };
+        case "get_gallery_image":
+          return new Uint8Array([137, 80, 78, 71]).buffer;
+        case "check_gallery_rerun":
+          return {
+            apiVersion: "1.0",
+            name: "gen-1-1.png",
+            status: "ready",
+            differences: [],
+            request: {
+              modelId: "setup:stable-diffusion-1-5",
+              prompt: "a red paper kite",
+              negativePrompt: "",
+              settings,
+              seed: 99,
+            },
+          };
+        case "get_generation_options":
+          return {
+            apiVersion: "1.0",
+            runtime: { available: true, message: null, recovery: null },
+            models: [
+              {
+                id: "setup:stable-diffusion-1-5",
+                kind: "setup",
+                displayName: "Stable Diffusion 1.5",
+                architecture: "stable-diffusion-1.5",
+                settings: {
+                  kind: "setup",
+                  id: "stable-diffusion-1-5",
+                  revision: 2,
+                },
+                settingsName: "Stable Diffusion 1.5",
+                modelSha256: "a".repeat(64),
+                weightBytes: 4265146304,
+                readiness: "ready",
+                message: null,
+                options: {
+                  defaults: settings,
+                  presets: [{ label: "Square", width: 512, height: 512 }],
+                  steps: { minimum: 1, maximum: 100 },
+                  cfgScale: { minimum: 1, maximum: 20 },
+                  width: { minimum: 256, maximum: 1024 },
+                  height: { minimum: 256, maximum: 1024 },
+                  dimensionMultiple: 64,
+                  samplers: ["euler_a"],
+                  schedulers: ["normal"],
+                },
+              },
+            ],
+          };
+        case "list_generation_jobs":
+          return { apiVersion: "1.0", jobs: [] };
+        default:
+          return defaultInvoke(command, args);
+      }
+    });
+    render(<App />);
+    expect(invokeMock).not.toHaveBeenCalledWith("list_gallery_images", {});
+    fireEvent.click(screen.getByRole("button", { name: "Gallery" }));
+    expect(
+      screen.getByRole("heading", { name: "Gallery", level: 1 }),
+    ).toBeVisible();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    );
+    const rerun = screen.getByRole("button", {
+      name: "Re-run with these settings",
+    });
+    await waitFor(() => expect(rerun).toBeEnabled());
+    fireEvent.click(rerun);
+
+    expect(
+      screen.getByRole("heading", { name: "Create", level: 1 }),
+    ).toBeVisible();
+    expect(screen.getByRole("main")).toHaveFocus();
+    await waitFor(() =>
+      expect(screen.getByLabelText("Prompt")).toHaveValue("a red paper kite"),
+    );
+    expect(screen.getByLabelText("Seed")).toHaveValue("99");
+    expect(screen.getByLabelText("Random seed")).not.toBeChecked();
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "enqueue_generation",
+      expect.anything(),
+    );
+  });
+
   it("supports navigation to workspace settings", async () => {
     render(<App />);
 

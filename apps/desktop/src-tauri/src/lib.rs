@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
+mod gallery;
 mod generation;
 mod hardware;
 
@@ -123,6 +124,7 @@ fn core_capabilities() -> CoreCapabilities {
             "model.dependencies.plan",
             "model.dependencies.download",
             "generation.text_to_image",
+            "generation.gallery",
         ],
     }
 }
@@ -2532,6 +2534,7 @@ pub fn run() {
                 bridge_name,
             ));
             let backend = Backend::for_current_platform().unwrap_or(Backend::Metal);
+            let runtime_bridge_library = bridge_library.clone();
             app.manage(FitRuntime {
                 bridge_library: bridge_library.clone(),
             });
@@ -2552,6 +2555,7 @@ pub fn run() {
                 storage.component_store.clone(),
                 storage.registry.clone(),
                 generation::GenerationPaths::create(paths.data_dir(), paths.cache_dir())?,
+                generation::RuntimeIdentity::new(backend, runtime_bridge_library),
             ));
             app.manage(supervisor);
             start_download_queue(app.handle().clone());
@@ -2592,7 +2596,12 @@ pub fn run() {
             generation::list_generation_jobs,
             generation::cancel_generation,
             generation::retry_generation,
-            generation::get_generation_image
+            generation::get_generation_image,
+            gallery::list_gallery_images,
+            gallery::get_gallery_image,
+            gallery::check_gallery_rerun,
+            gallery::reveal_gallery_image,
+            gallery::delete_gallery_image
         ])
         .run(tauri::generate_context!())
         .expect("error while running DM Studio");
@@ -2948,7 +2957,8 @@ mod tests {
                 "model.local.import",
                 "model.dependencies.plan",
                 "model.dependencies.download",
-                "generation.text_to_image"
+                "generation.text_to_image",
+                "generation.gallery"
             ]
         );
     }

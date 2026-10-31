@@ -5,34 +5,41 @@ use super::{
     bundled_recipes, inspect_import_file, local_components, DetectionCatalog, StorageState,
     API_VERSION,
 };
+use dmstudio_data::gallery::{
+    self, AppInfo, ComponentInfo, GenerationMetadata, ModelInfo, RuntimeInfo, SettingsInfo,
+};
 use dmstudio_data::{ComponentStore, Registry};
 use dmstudio_resolver::{
     family_generation_options, generation_options, plan_catalog_dependencies,
     validate_generation_settings, AllowedCategory, DependencyPlanStatus, DependencyRole,
     FileUsability, GenerationOptions, GenerationSettings, Recipe,
 };
+use dmstudio_worker::backend::Backend;
 use dmstudio_worker::protocol::{Sampler, SamplingOptions, Scheduler};
 use dmstudio_worker::queue::{
     GenerationExecutor, GenerationJob, GenerationQueue, GenerationSpec, SettingsKind,
     SettingsSource,
 };
 use dmstudio_worker::supervisor::{
-    GenerationRequest, GenerationUpdate, WorkerError, WorkerSupervisor,
+    file_sha256, GenerationRequest, GenerationUpdate, WorkerError, WorkerSupervisor,
 };
+use dmstudio_worker::{PINNED_RUNTIME_VERSION, RUNTIME_NAME};
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::RandomState;
 use std::collections::HashSet;
 use std::fs;
 use std::hash::{BuildHasher, Hasher};
-use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, State};
 
 pub const GENERATION_QUEUE_EVENT: &str = "generation-queue-changed";
 const MAX_PROMPT_CHARS: usize = 2_000;
 /// Seeds are limited to 32 bits so they round-trip exactly through JavaScript.
-const MAX_SEED: u64 = u32::MAX as u64;
+pub(crate) const MAX_SEED: u64 = u32::MAX as u64;
+const APP_NAME: &str = "DM Studio";
 
 #[derive(Debug, Clone)]
 pub struct GenerationPaths {
@@ -69,9 +76,55 @@ impl GenerationPaths {
     }
 }
 
+/// Identifies the image engine that runs jobs, for output metadata and re-run checks.
+pub struct RuntimeIdentity {
+    backend: Backend,
+    bridge_library: Option<PathBuf>,
+    /// Bridge digest keyed by file size and modification time.
+    bridge_digest: Mutex<Option<(u64, SystemTime, String)>>,
+}
+
+impl RuntimeIdentity {
+    pub fn new(backend: Backend, bridge_library: Option<PathBuf>) -> Self {
+        Self {
+            backend,
+            bridge_library,
+            bridge_digest: Mutex::new(None),
+        }
+    }
+
+    pub fn info(&self) -> RuntimeInfo {
+        RuntimeInfo {
+            name: RUNTIME_NAME.to_owned(),
+            version: PINNED_RUNTIME_VERSION.to_owned(),
+            backend: self.backend.as_str().to_owned(),
+            bridge_sha256: self.bridge_sha256(),
+        }
+    }
+
+    fn bridge_sha256(&self) -> Option<String> {
+        let path = self.bridge_library.as_ref()?;
+        let metadata = fs::metadata(path).ok()?;
+        let key = (metadata.len(), metadata.modified().ok()?);
+        let mut cache = self
+            .bridge_digest
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((size, modified, digest)) = cache.as_ref() {
+            if (*size, *modified) == key {
+                return Some(digest.clone());
+            }
+        }
+        let digest = file_sha256(path).ok()?;
+        *cache = Some((key.0, key.1, digest.clone()));
+        Some(digest)
+    }
+}
+
 pub struct GenerationState {
     pub queue: GenerationQueue,
     pub paths: GenerationPaths,
+    pub runtime: Arc<RuntimeIdentity>,
 }
 
 impl GenerationState {
@@ -81,17 +134,24 @@ impl GenerationState {
         component_store: ComponentStore,
         registry: Registry,
         paths: GenerationPaths,
+        runtime: RuntimeIdentity,
     ) -> Self {
+        let runtime = Arc::new(runtime);
         let executor = DesktopExecutor {
             supervisor,
             component_store,
             registry,
             paths: paths.clone(),
+            runtime: Arc::clone(&runtime),
         };
         let queue = GenerationQueue::new(executor, move |job: &GenerationJob| {
             let _ = app.emit(GENERATION_QUEUE_EVENT, job);
         });
-        Self { queue, paths }
+        Self {
+            queue,
+            paths,
+            runtime,
+        }
     }
 }
 
@@ -100,6 +160,7 @@ struct DesktopExecutor {
     component_store: ComponentStore,
     registry: Registry,
     paths: GenerationPaths,
+    runtime: Arc<RuntimeIdentity>,
 }
 
 impl GenerationExecutor for DesktopExecutor {
@@ -138,7 +199,8 @@ impl GenerationExecutor for DesktopExecutor {
             .generate_with_updates(&request, cancelled, on_update)
             .and_then(|_| {
                 let saved = self.paths.saved_output(&job.id);
-                ppm_file_to_png(&raw_output, &saved)
+                let metadata = output_metadata(job, self.runtime.info(), SystemTime::now());
+                ppm_file_to_png(&raw_output, &saved, Some(&metadata))
                     .map_err(|error| {
                         WorkerError::Io(format!("cannot save the generated image: {error}"))
                     })
@@ -147,6 +209,73 @@ impl GenerationExecutor for DesktopExecutor {
         let _ = fs::remove_file(&raw_output);
         let _ = fs::remove_file(&preview);
         result
+    }
+}
+
+pub(crate) fn job_sampler_name(sampler: Sampler) -> &'static str {
+    match sampler {
+        Sampler::Euler => "euler",
+        Sampler::EulerA => "euler_a",
+        Sampler::Heun => "heun",
+        Sampler::Dpmpp2m => "dpmpp2m",
+    }
+}
+
+pub(crate) fn job_scheduler_name(scheduler: Scheduler) -> &'static str {
+    match scheduler {
+        Scheduler::Discrete => "discrete",
+        Scheduler::Karras => "karras",
+        Scheduler::Exponential => "exponential",
+        Scheduler::SgmUniform => "sgm_uniform",
+    }
+}
+
+/// Reproducibility metadata embedded in a job's saved PNG (ADR-021).
+fn output_metadata(
+    job: &GenerationJob,
+    runtime: RuntimeInfo,
+    created_at: SystemTime,
+) -> GenerationMetadata {
+    let spec = &job.spec;
+    GenerationMetadata {
+        schema: gallery::METADATA_SCHEMA.to_owned(),
+        version: gallery::METADATA_VERSION,
+        app: AppInfo {
+            name: APP_NAME.to_owned(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+        },
+        created_at_unix_ms: created_at
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_millis() as u64)
+            .unwrap_or_default(),
+        job_id: job.id.clone(),
+        model: ModelInfo {
+            display_name: spec.model_display_name.clone(),
+            architecture: spec.architecture.clone(),
+            components: vec![ComponentInfo {
+                role: "checkpoint".to_owned(),
+                sha256: spec.model_sha256.clone(),
+            }],
+        },
+        settings: SettingsInfo {
+            kind: match spec.settings.kind {
+                SettingsKind::Setup => "setup",
+                SettingsKind::Family => "family",
+            }
+            .to_owned(),
+            id: spec.settings.id.clone(),
+            revision: spec.settings.revision,
+        },
+        prompt: spec.prompt.clone(),
+        negative_prompt: spec.negative_prompt.clone(),
+        width: spec.width,
+        height: spec.height,
+        steps: spec.steps,
+        cfg_scale: spec.cfg_scale,
+        sampler: job_sampler_name(spec.sampler).to_owned(),
+        scheduler: job_scheduler_name(spec.scheduler).to_owned(),
+        seed: spec.seed,
+        runtime,
     }
 }
 
@@ -227,13 +356,13 @@ pub enum GenerationModelKind {
 #[serde(rename_all = "camelCase")]
 pub struct GenerationModel {
     /// `setup:<recipe-id>` or `file:<sha256>`.
-    id: String,
-    kind: GenerationModelKind,
+    pub(crate) id: String,
+    pub(crate) kind: GenerationModelKind,
     display_name: String,
     architecture: String,
-    settings: SettingsSource,
+    pub(crate) settings: SettingsSource,
     /// Display name of the setup or family whose settings apply.
-    settings_name: String,
+    pub(crate) settings_name: String,
     /// Checksum of the file a ready model generates with.
     model_sha256: Option<String>,
     /// Combined size of every file the setup loads, for advisory fit estimates.
@@ -273,15 +402,15 @@ pub struct GenerationJobsResponse {
     jobs: Vec<GenerationJob>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GenerationInput {
-    model_id: String,
-    prompt: String,
-    negative_prompt: String,
-    settings: GenerationSettings,
+    pub(crate) model_id: String,
+    pub(crate) prompt: String,
+    pub(crate) negative_prompt: String,
+    pub(crate) settings: GenerationSettings,
     /// `None` picks a random seed; the job records the seed actually used.
-    seed: Option<u64>,
+    pub(crate) seed: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -292,11 +421,12 @@ pub enum GenerationImageKind {
 }
 
 /// A ready model resolved to its single checkpoint file and settings.
-struct ReadyModel {
+pub(crate) struct ReadyModel {
     display_name: String,
-    settings: SettingsSource,
-    options: GenerationOptions,
-    model_sha256: String,
+    architecture: String,
+    pub(crate) settings: SettingsSource,
+    pub(crate) options: GenerationOptions,
+    pub(crate) model_sha256: String,
 }
 
 fn setup_id(recipe_id: &str) -> String {
@@ -370,6 +500,7 @@ fn setup_readiness(
                 model,
                 Some(ReadyModel {
                     display_name: recipe.display_name.clone(),
+                    architecture: recipe.architecture.as_str().to_owned(),
                     settings,
                     options,
                     model_sha256,
@@ -450,6 +581,7 @@ fn file_models(
             },
             ReadyModel {
                 display_name,
+                architecture: architecture.as_str().to_owned(),
                 settings,
                 options,
                 model_sha256: sha256,
@@ -461,7 +593,7 @@ fn file_models(
 }
 
 /// Every bundled setup, followed by recognized files ready with family settings.
-fn generation_models(
+pub(crate) fn generation_models(
     registry: &Registry,
     store: &ComponentStore,
 ) -> Result<Vec<(GenerationModel, Option<ReadyModel>)>, String> {
@@ -556,7 +688,7 @@ fn random_seed() -> u64 {
     hasher.finish() & MAX_SEED
 }
 
-fn generation_spec(
+pub(crate) fn generation_spec(
     input: GenerationInput,
     ready: &ReadyModel,
     seed: u64,
@@ -581,6 +713,7 @@ fn generation_spec(
     Ok(GenerationSpec {
         settings: ready.settings.clone(),
         model_display_name: ready.display_name.clone(),
+        architecture: ready.architecture.clone(),
         model_sha256: ready.model_sha256.clone(),
         prompt: prompt.to_owned(),
         negative_prompt: input.negative_prompt.trim().to_owned(),
@@ -688,7 +821,10 @@ pub fn get_generation_image(
             let ppm = fs::read(generation.paths.preview(&job.id))
                 .map_err(|_| "No preview is available for this job.".to_owned())?;
             let image = parse_ppm(&ppm)?;
-            encode_png(&image).map_err(|error| error.to_string())?
+            let mut bytes = Vec::new();
+            gallery::write_png(&mut bytes, image.width, image.height, &image.pixels, None)
+                .map_err(|error| error.to_string())?;
+            bytes
         }
     };
     Ok(tauri::ipc::Response::new(bytes))
@@ -745,28 +881,101 @@ fn parse_ppm(bytes: &[u8]) -> Result<RgbImage, String> {
     })
 }
 
-fn encode_png(image: &RgbImage) -> Result<Vec<u8>, png::EncodingError> {
-    let mut bytes = Vec::new();
-    write_png(image, &mut bytes)?;
-    Ok(bytes)
-}
-
-fn write_png(image: &RgbImage, writer: impl std::io::Write) -> Result<(), png::EncodingError> {
-    let mut encoder = png::Encoder::new(writer, image.width, image.height);
-    encoder.set_color(png::ColorType::Rgb);
-    encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder.write_header()?;
-    writer.write_image_data(&image.pixels)?;
-    writer.finish()
-}
-
-/// Converts a worker PPM to a PNG, publishing it atomically.
-fn ppm_file_to_png(source: &Path, destination: &Path) -> Result<(), String> {
+/// Converts a worker PPM to a PNG with embedded metadata, publishing it atomically.
+fn ppm_file_to_png(
+    source: &Path,
+    destination: &Path,
+    metadata: Option<&GenerationMetadata>,
+) -> Result<(), String> {
     let image = parse_ppm(&fs::read(source).map_err(|error| error.to_string())?)?;
-    let partial = destination.with_extension("png.partial");
-    let file = fs::File::create(&partial).map_err(|error| error.to_string())?;
-    write_png(&image, BufWriter::new(file)).map_err(|error| error.to_string())?;
-    fs::rename(&partial, destination).map_err(|error| error.to_string())
+    gallery::save_png(
+        destination,
+        image.width,
+        image.height,
+        &image.pixels,
+        metadata,
+    )
+}
+
+/// Ready models built from bundled data, for tests in sibling modules.
+#[cfg(test)]
+pub(crate) mod tests_support {
+    use super::*;
+
+    fn ready_model(
+        id: String,
+        kind: GenerationModelKind,
+        settings: SettingsSource,
+        settings_name: String,
+        options: GenerationOptions,
+        sha256: &str,
+    ) -> (GenerationModel, Option<ReadyModel>) {
+        (
+            GenerationModel {
+                id,
+                kind,
+                display_name: settings_name.clone(),
+                architecture: "stable-diffusion-1.5".to_owned(),
+                settings: settings.clone(),
+                settings_name: settings_name.clone(),
+                model_sha256: Some(sha256.to_owned()),
+                weight_bytes: None,
+                readiness: GenerationReadiness::Ready,
+                message: None,
+                options: Some(options.clone()),
+            },
+            Some(ReadyModel {
+                display_name: settings_name,
+                architecture: "stable-diffusion-1.5".to_owned(),
+                settings,
+                options,
+                model_sha256: sha256.to_owned(),
+            }),
+        )
+    }
+
+    /// The bundled SD 1.5 setup, ready with a file of the given checksum.
+    pub(crate) fn ready_setup_models(sha256: &str) -> Vec<(GenerationModel, Option<ReadyModel>)> {
+        let recipe = bundled_recipes().unwrap().remove(0).recipe;
+        let catalog = DetectionCatalog::bundled().unwrap();
+        let options = generation_options(&recipe, &catalog.families[0].presets).unwrap();
+        vec![ready_model(
+            setup_id(&recipe.id),
+            GenerationModelKind::Setup,
+            SettingsSource {
+                kind: SettingsKind::Setup,
+                id: recipe.id.clone(),
+                revision: recipe.revision,
+            },
+            recipe.display_name.clone(),
+            options,
+            sha256,
+        )]
+    }
+
+    /// A recognized file with the given checksum using the SD 1.5 family card.
+    pub(crate) fn ready_family_file_models(
+        sha256: &str,
+    ) -> Vec<(GenerationModel, Option<ReadyModel>)> {
+        let catalog = DetectionCatalog::bundled().unwrap();
+        let family = catalog
+            .families
+            .iter()
+            .find(|family| family.id == "stable-diffusion-1-5")
+            .unwrap();
+        vec![ready_model(
+            file_id(sha256),
+            GenerationModelKind::File,
+            SettingsSource {
+                kind: SettingsKind::Family,
+                id: family.id.clone(),
+                revision: family.revision,
+            },
+            family.display_name.clone(),
+            family_generation_options(family).unwrap(),
+            sha256,
+        )]
+    }
 }
 
 #[cfg(test)]
@@ -806,7 +1015,7 @@ mod tests {
         let destination = root.join("job.png");
         let pixels: Vec<u8> = (0..4 * 3 * 3).map(|value| value as u8).collect();
         fs::write(&source, ppm(4, 3, &pixels)).unwrap();
-        ppm_file_to_png(&source, &destination).unwrap();
+        ppm_file_to_png(&source, &destination, None).unwrap();
 
         let decoder = png::Decoder::new(std::io::BufReader::new(
             fs::File::open(&destination).unwrap(),
@@ -819,7 +1028,7 @@ mod tests {
         assert!(!destination.with_extension("png.partial").exists());
 
         fs::write(&source, b"not an image").unwrap();
-        assert!(ppm_file_to_png(&source, &root.join("bad.png")).is_err());
+        assert!(ppm_file_to_png(&source, &root.join("bad.png"), None).is_err());
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -850,6 +1059,7 @@ mod tests {
         let catalog = DetectionCatalog::bundled().unwrap();
         ReadyModel {
             display_name: recipe.display_name.clone(),
+            architecture: recipe.architecture.as_str().to_owned(),
             settings: SettingsSource {
                 kind: SettingsKind::Setup,
                 id: recipe.id.clone(),
@@ -1109,5 +1319,163 @@ mod tests {
             Path::new("/p"),
         );
         assert_eq!(request.sampling.negative_prompt, None);
+    }
+
+    fn completed_job(spec: GenerationSpec) -> GenerationJob {
+        GenerationJob {
+            id: "gen-test-7".to_owned(),
+            spec,
+            status: dmstudio_worker::queue::GenerationJobStatus::Running,
+            step: 20,
+            total_steps: 20,
+            preview_step: None,
+            cancel_requested: false,
+            output_path: None,
+            failure: None,
+            retry_of: None,
+        }
+    }
+
+    #[test]
+    fn job_sampling_names_match_the_job_ipc_contract() {
+        for sampler in [
+            Sampler::Euler,
+            Sampler::EulerA,
+            Sampler::Heun,
+            Sampler::Dpmpp2m,
+        ] {
+            assert_eq!(
+                serde_json::to_value(sampler).unwrap(),
+                job_sampler_name(sampler)
+            );
+        }
+        for scheduler in [
+            Scheduler::Discrete,
+            Scheduler::Karras,
+            Scheduler::Exponential,
+            Scheduler::SgmUniform,
+        ] {
+            assert_eq!(
+                serde_json::to_value(scheduler).unwrap(),
+                job_scheduler_name(scheduler)
+            );
+        }
+    }
+
+    #[test]
+    fn saved_outputs_embed_the_job_settings_model_and_runtime() {
+        let mut custom = input("a red kite");
+        custom.settings.sampler = AllowedCategory::Heun;
+        custom.settings.scheduler = AllowedCategory::Karras;
+        let job = completed_job(generation_spec(custom, &ready_sd15(), 9).unwrap());
+        let runtime = RuntimeInfo {
+            name: RUNTIME_NAME.to_owned(),
+            version: PINNED_RUNTIME_VERSION.to_owned(),
+            backend: "metal".to_owned(),
+            bridge_sha256: Some("b".repeat(64)),
+        };
+        let created = UNIX_EPOCH + std::time::Duration::from_millis(1_793_456_000_123);
+        let metadata = output_metadata(&job, runtime.clone(), created);
+        assert_eq!(metadata.schema, "dmstudio.generation");
+        assert_eq!(metadata.version, 1);
+        assert_eq!(metadata.app.name, "DM Studio");
+        assert_eq!(metadata.app.version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(metadata.created_at_unix_ms, 1_793_456_000_123);
+        assert_eq!(metadata.job_id, "gen-test-7");
+        assert_eq!(metadata.model.display_name, "Stable Diffusion 1.5");
+        assert_eq!(metadata.model.architecture, "stable-diffusion-1.5");
+        let expected_sha = "a".repeat(64);
+        assert_eq!(metadata.checkpoint_sha256(), Some(expected_sha.as_str()));
+        assert_eq!(
+            (
+                metadata.settings.kind.as_str(),
+                metadata.settings.id.as_str(),
+                metadata.settings.revision
+            ),
+            ("setup", "stable-diffusion-1-5", 2)
+        );
+        assert_eq!(metadata.prompt, "a red kite");
+        assert_eq!(metadata.negative_prompt, "blurry");
+        assert_eq!(
+            (metadata.width, metadata.height, metadata.steps),
+            (512, 512, 20)
+        );
+        assert_eq!(metadata.cfg_scale, 7.0);
+        assert_eq!(
+            (metadata.sampler.as_str(), metadata.scheduler.as_str()),
+            ("heun", "karras")
+        );
+        assert_eq!(metadata.seed, 9);
+        assert_eq!(metadata.runtime, runtime);
+
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tmp/dms027-desktop-tests")
+            .join(format!("save-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("job.ppm");
+        fs::write(&source, ppm(2, 1, &[1, 2, 3, 4, 5, 6])).unwrap();
+        let saved = root.join("job.png");
+        ppm_file_to_png(&source, &saved, Some(&metadata)).unwrap();
+        assert_eq!(
+            gallery::read_png_metadata(&saved).unwrap().1,
+            gallery::MetadataState::Recorded {
+                metadata: Box::new(metadata)
+            }
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn verified_bundled_settings_name_the_runtime_this_build_pins() {
+        let catalog = DetectionCatalog::bundled().unwrap();
+        let verified = bundled_recipes()
+            .unwrap()
+            .into_iter()
+            .map(|bundled| {
+                (
+                    bundled.recipe.generation.status,
+                    bundled.recipe.runtime_compatibility,
+                )
+            })
+            .chain(catalog.families.iter().map(|family| {
+                (
+                    family.generation.status,
+                    family.runtime_compatibility.clone(),
+                )
+            }))
+            .filter(|(status, _)| *status == dmstudio_resolver::GenerationStatus::Verified)
+            .collect::<Vec<_>>();
+        assert!(!verified.is_empty());
+        for (_, compatibility) in verified {
+            assert_eq!(compatibility.versions, [PINNED_RUNTIME_VERSION]);
+        }
+    }
+
+    #[test]
+    fn runtime_identity_hashes_the_bridge_and_notices_rebuilds() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tmp/dms027-desktop-tests")
+            .join(format!("bridge-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let bridge = root.join("bridge.dylib");
+        fs::write(&bridge, b"first").unwrap();
+        let identity = RuntimeIdentity::new(Backend::Metal, Some(bridge.clone()));
+        let first = identity.info();
+        assert_eq!(first.name, "stable-diffusion.cpp");
+        assert_eq!(first.version, PINNED_RUNTIME_VERSION);
+        assert_eq!(first.backend, "metal");
+        assert_eq!(
+            first.bridge_sha256.as_deref(),
+            Some(file_sha256(&bridge).unwrap().as_str())
+        );
+        fs::write(&bridge, b"second build").unwrap();
+        assert_ne!(identity.info().bridge_sha256, first.bridge_sha256);
+        fs::remove_file(&bridge).unwrap();
+        assert_eq!(identity.info().bridge_sha256, None);
+        assert_eq!(
+            RuntimeIdentity::new(Backend::Cuda, None).info().backend,
+            "cuda"
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 }

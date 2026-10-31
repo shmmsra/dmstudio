@@ -1,0 +1,697 @@
+//! Saved generation outputs: reproducibility metadata embedded in PNG text
+//! chunks, and listing of the outputs directory for the gallery (ADR-021).
+//! The saved files are the gallery's only source of truth.
+
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::fs;
+use std::io::{self, BufReader, BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+/// iTXt keyword holding DM Studio's versioned JSON metadata.
+pub const METADATA_KEYWORD: &str = "dmstudio";
+/// Automatic1111-style summary for other tools; DM Studio never reads it.
+pub const PARAMETERS_KEYWORD: &str = "parameters";
+pub const METADATA_SCHEMA: &str = "dmstudio.generation";
+pub const METADATA_VERSION: u32 = 1;
+const MAX_OUTPUT_NAME_CHARS: usize = 128;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppInfo {
+    pub name: String,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComponentInfo {
+    pub role: String,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelInfo {
+    pub display_name: String,
+    pub architecture: String,
+    pub components: Vec<ComponentInfo>,
+}
+
+/// The setup (recipe) or family settings card whose bounds applied.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsInfo {
+    /// `setup` or `family`.
+    pub kind: String,
+    pub id: String,
+    pub revision: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeInfo {
+    pub name: String,
+    /// The runtime source version this build of DM Studio pins.
+    pub version: String,
+    pub backend: String,
+    /// Digest of the native bridge that ran the job, when it could be read.
+    pub bridge_sha256: Option<String>,
+}
+
+/// Everything needed to understand and repeat a generation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerationMetadata {
+    pub schema: String,
+    pub version: u32,
+    pub app: AppInfo,
+    pub created_at_unix_ms: u64,
+    pub job_id: String,
+    pub model: ModelInfo,
+    pub settings: SettingsInfo,
+    pub prompt: String,
+    pub negative_prompt: String,
+    pub width: u32,
+    pub height: u32,
+    pub steps: u32,
+    pub cfg_scale: f32,
+    /// Job sampler name, for example `euler_a`.
+    pub sampler: String,
+    /// Job scheduler name, for example `discrete`.
+    pub scheduler: String,
+    pub seed: i64,
+    pub runtime: RuntimeInfo,
+}
+
+impl GenerationMetadata {
+    pub fn checkpoint_sha256(&self) -> Option<&str> {
+        self.model
+            .components
+            .iter()
+            .find(|component| component.role == "checkpoint")
+            .map(|component| component.sha256.as_str())
+    }
+}
+
+/// What a saved image says about how it was made.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum MetadataState {
+    Recorded {
+        metadata: Box<GenerationMetadata>,
+    },
+    /// No DM Studio metadata, for example an image saved before DMS-027.
+    Missing,
+    /// Metadata from a different schema or a newer version.
+    Unsupported {
+        version: Option<u64>,
+    },
+    Malformed,
+    /// The file is not a readable PNG.
+    Unreadable,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GalleryImage {
+    /// File name inside the outputs directory; the gallery's identifier.
+    pub name: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub size_bytes: u64,
+    pub modified_unix_ms: u64,
+    pub metadata: MetadataState,
+}
+
+impl GalleryImage {
+    /// The recorded creation time, falling back to the file's modification time.
+    pub fn created_unix_ms(&self) -> u64 {
+        match &self.metadata {
+            MetadataState::Recorded { metadata } => metadata.created_at_unix_ms,
+            _ => self.modified_unix_ms,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum GalleryError {
+    InvalidName,
+    NotFound,
+    Io(io::Error),
+}
+
+impl fmt::Display for GalleryError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidName => formatter.write_str("This isn't a saved image name."),
+            Self::NotFound => formatter.write_str("This image is no longer on this device."),
+            Self::Io(error) => write!(formatter, "The image couldn't be accessed: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for GalleryError {}
+
+impl From<io::Error> for GalleryError {
+    fn from(error: io::Error) -> Self {
+        if error.kind() == io::ErrorKind::NotFound {
+            Self::NotFound
+        } else {
+            Self::Io(error)
+        }
+    }
+}
+
+fn sampler_label(name: &str) -> &str {
+    match name {
+        "euler" => "Euler",
+        "euler_a" => "Euler a",
+        "heun" => "Heun",
+        "dpmpp2m" => "DPM++ 2M",
+        other => other,
+    }
+}
+
+fn schedule_label(name: &str) -> Option<&str> {
+    match name {
+        "discrete" => None,
+        "karras" => Some("Karras"),
+        "exponential" => Some("Exponential"),
+        "sgm_uniform" => Some("SGM Uniform"),
+        other => Some(other),
+    }
+}
+
+/// Quotes a value the way Automatic1111 does when it would break the list.
+fn a1111_value(value: &str) -> String {
+    if value.contains([',', ':', '\n', '"']) {
+        serde_json::to_string(value).unwrap_or_default()
+    } else {
+        value.to_owned()
+    }
+}
+
+/// An Automatic1111-style `parameters` summary for other tools.
+pub fn a1111_parameters(metadata: &GenerationMetadata) -> String {
+    let mut text = metadata.prompt.clone();
+    if !metadata.negative_prompt.is_empty() {
+        text.push_str("\nNegative prompt: ");
+        text.push_str(&metadata.negative_prompt);
+    }
+    let mut fields = vec![
+        format!("Steps: {}", metadata.steps),
+        format!("Sampler: {}", sampler_label(&metadata.sampler)),
+    ];
+    if let Some(schedule) = schedule_label(&metadata.scheduler) {
+        fields.push(format!("Schedule type: {schedule}"));
+    }
+    fields.push(format!("CFG scale: {}", metadata.cfg_scale));
+    fields.push(format!("Seed: {}", metadata.seed));
+    fields.push(format!("Size: {}x{}", metadata.width, metadata.height));
+    if let Some(sha256) = metadata.checkpoint_sha256() {
+        fields.push(format!(
+            "Model hash: {}",
+            sha256.get(..10).unwrap_or(sha256)
+        ));
+    }
+    fields.push(format!(
+        "Model: {}",
+        a1111_value(&metadata.model.display_name)
+    ));
+    fields.push(format!(
+        "Version: {}",
+        a1111_value(&format!("{} {}", metadata.app.name, metadata.app.version))
+    ));
+    text.push('\n');
+    text.push_str(&fields.join(", "));
+    text
+}
+
+fn is_latin1(text: &str) -> bool {
+    text.chars().all(|character| (character as u32) <= 0xff)
+}
+
+/// Encodes 8-bit RGB pixels as PNG, embedding metadata when given.
+pub fn write_png(
+    writer: impl Write,
+    width: u32,
+    height: u32,
+    rgb: &[u8],
+    metadata: Option<&GenerationMetadata>,
+) -> Result<(), png::EncodingError> {
+    let mut encoder = png::Encoder::new(writer, width, height);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    if let Some(metadata) = metadata {
+        let json = serde_json::to_string(metadata)
+            .map_err(|error| png::EncodingError::IoError(io::Error::other(error)))?;
+        encoder.add_itxt_chunk(METADATA_KEYWORD.to_owned(), json)?;
+        let parameters = a1111_parameters(metadata);
+        if is_latin1(&parameters) {
+            encoder.add_text_chunk(PARAMETERS_KEYWORD.to_owned(), parameters)?;
+        } else {
+            encoder.add_itxt_chunk(PARAMETERS_KEYWORD.to_owned(), parameters)?;
+        }
+    }
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(rgb)?;
+    writer.finish()
+}
+
+/// Writes a PNG beside `destination` and renames it into place, so readers
+/// never observe a partial image.
+pub fn save_png(
+    destination: &Path,
+    width: u32,
+    height: u32,
+    rgb: &[u8],
+    metadata: Option<&GenerationMetadata>,
+) -> Result<(), String> {
+    let partial = destination.with_extension("png.partial");
+    let result = fs::File::create(&partial)
+        .map_err(|error| error.to_string())
+        .and_then(|file| {
+            write_png(BufWriter::new(file), width, height, rgb, metadata)
+                .map_err(|error| error.to_string())
+        })
+        .and_then(|()| fs::rename(&partial, destination).map_err(|error| error.to_string()));
+    if result.is_err() {
+        let _ = fs::remove_file(&partial);
+    }
+    result
+}
+
+fn parse_metadata(text: &str) -> MetadataState {
+    #[derive(Deserialize)]
+    struct Probe {
+        schema: Option<String>,
+        version: Option<u64>,
+    }
+    let Ok(probe) = serde_json::from_str::<Probe>(text) else {
+        return MetadataState::Malformed;
+    };
+    if probe.schema.as_deref() != Some(METADATA_SCHEMA)
+        || probe.version != Some(u64::from(METADATA_VERSION))
+    {
+        return MetadataState::Unsupported {
+            version: probe.version,
+        };
+    }
+    match serde_json::from_str::<GenerationMetadata>(text) {
+        Ok(metadata) => MetadataState::Recorded {
+            metadata: Box::new(metadata),
+        },
+        Err(_) => MetadataState::Malformed,
+    }
+}
+
+/// Reads dimensions and metadata from the chunks before the image data.
+pub fn read_png_metadata(path: &Path) -> io::Result<(Option<(u32, u32)>, MetadataState)> {
+    let file = fs::File::open(path)?;
+    let Ok(reader) = png::Decoder::new(BufReader::new(file)).read_info() else {
+        return Ok((None, MetadataState::Unreadable));
+    };
+    let info = reader.info();
+    let dimensions = Some((info.width, info.height));
+    let state = match info
+        .utf8_text
+        .iter()
+        .find(|chunk| chunk.keyword == METADATA_KEYWORD)
+    {
+        None => MetadataState::Missing,
+        Some(chunk) => match chunk.get_text() {
+            Ok(text) => parse_metadata(&text),
+            Err(_) => MetadataState::Malformed,
+        },
+    };
+    Ok((dimensions, state))
+}
+
+fn is_output_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= MAX_OUTPUT_NAME_CHARS
+        && !name.starts_with('.')
+        && name.ends_with(".png")
+        && name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "._-".contains(character))
+}
+
+/// Resolves a gallery name to a regular file directly inside `outputs_dir`.
+pub fn output_path(outputs_dir: &Path, name: &str) -> Result<PathBuf, GalleryError> {
+    if !is_output_name(name) {
+        return Err(GalleryError::InvalidName);
+    }
+    let path = outputs_dir.join(name);
+    let metadata = fs::symlink_metadata(&path)?;
+    if !metadata.file_type().is_file() {
+        return Err(GalleryError::NotFound);
+    }
+    Ok(path)
+}
+
+fn unix_ms(metadata: &fs::Metadata) -> u64 {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or_default()
+}
+
+/// Lists saved PNGs, newest first. Partial files, other files, folders, and
+/// links are ignored.
+pub fn list_outputs(outputs_dir: &Path) -> io::Result<Vec<GalleryImage>> {
+    let entries = match fs::read_dir(outputs_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let mut images = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !is_output_name(&name) {
+            continue;
+        }
+        let Ok(file_metadata) = fs::symlink_metadata(entry.path()) else {
+            continue;
+        };
+        if !file_metadata.file_type().is_file() {
+            continue;
+        }
+        let (dimensions, metadata) = match read_png_metadata(&entry.path()) {
+            Ok(result) => result,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => (None, MetadataState::Unreadable),
+        };
+        images.push(GalleryImage {
+            name,
+            width: dimensions.map(|(width, _)| width),
+            height: dimensions.map(|(_, height)| height),
+            size_bytes: file_metadata.len(),
+            modified_unix_ms: unix_ms(&file_metadata),
+            metadata,
+        });
+    }
+    images.sort_by(|left, right| {
+        right
+            .created_unix_ms()
+            .cmp(&left.created_unix_ms())
+            .then_with(|| right.name.cmp(&left.name))
+    });
+    Ok(images)
+}
+
+/// Permanently deletes a saved image.
+pub fn delete_output(outputs_dir: &Path, name: &str) -> Result<(), GalleryError> {
+    let path = output_path(outputs_dir, name)?;
+    fs::remove_file(path)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tmp/dms027-gallery-tests")
+            .join(format!("{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn sample_metadata() -> GenerationMetadata {
+        GenerationMetadata {
+            schema: METADATA_SCHEMA.to_owned(),
+            version: METADATA_VERSION,
+            app: AppInfo {
+                name: "DM Studio".to_owned(),
+                version: "0.1.0".to_owned(),
+            },
+            created_at_unix_ms: 1_793_456_000_000,
+            job_id: "gen-1-1".to_owned(),
+            model: ModelInfo {
+                display_name: "Realistic Vision, v5.1".to_owned(),
+                architecture: "stable-diffusion-1.5".to_owned(),
+                components: vec![ComponentInfo {
+                    role: "checkpoint".to_owned(),
+                    sha256: "ab".repeat(32),
+                }],
+            },
+            settings: SettingsInfo {
+                kind: "family".to_owned(),
+                id: "stable-diffusion-1-5".to_owned(),
+                revision: 1,
+            },
+            prompt: "A café in Kyōto at dusk — 🌆".to_owned(),
+            negative_prompt: "blurry".to_owned(),
+            width: 4,
+            height: 3,
+            steps: 20,
+            cfg_scale: 7.5,
+            sampler: "dpmpp2m".to_owned(),
+            scheduler: "karras".to_owned(),
+            seed: 4_294_967_295,
+            runtime: RuntimeInfo {
+                name: "stable-diffusion.cpp".to_owned(),
+                version: "e41fbcf455e0fbb45e08bd535b00d6cba865e921".to_owned(),
+                backend: "metal".to_owned(),
+                bridge_sha256: Some("cd".repeat(32)),
+            },
+        }
+    }
+
+    fn pixels() -> Vec<u8> {
+        (0..4 * 3 * 3).map(|value| value as u8).collect()
+    }
+
+    type TextChunks = Vec<(String, String)>;
+
+    /// Latin-1 (tEXt) and UTF-8 (iTXt) chunks as keyword/text pairs.
+    fn text_chunks(path: &Path) -> (TextChunks, TextChunks) {
+        let reader = png::Decoder::new(BufReader::new(fs::File::open(path).unwrap()))
+            .read_info()
+            .unwrap();
+        let info = reader.info();
+        (
+            info.uncompressed_latin1_text
+                .iter()
+                .map(|chunk| (chunk.keyword.clone(), chunk.text.clone()))
+                .collect(),
+            info.utf8_text
+                .iter()
+                .map(|chunk| (chunk.keyword.clone(), chunk.get_text().unwrap()))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn metadata_round_trips_through_a_saved_png_with_unicode_prompts() {
+        let root = temp_dir("round-trip");
+        let path = root.join("gen-1-1.png");
+        let metadata = sample_metadata();
+        save_png(&path, 4, 3, &pixels(), Some(&metadata)).unwrap();
+        assert!(!root.join("gen-1-1.png.partial").exists());
+
+        let (dimensions, state) = read_png_metadata(&path).unwrap();
+        assert_eq!(dimensions, Some((4, 3)));
+        assert_eq!(
+            state,
+            MetadataState::Recorded {
+                metadata: Box::new(metadata.clone())
+            }
+        );
+
+        let mut reader = png::Decoder::new(BufReader::new(fs::File::open(&path).unwrap()))
+            .read_info()
+            .unwrap();
+        let mut decoded = vec![0; reader.output_buffer_size().unwrap()];
+        let frame = reader.next_frame(&mut decoded).unwrap();
+        assert_eq!(&decoded[..frame.buffer_size()], pixels().as_slice());
+
+        // Non-Latin-1 prompts force the A1111 summary into an iTXt chunk.
+        let (latin1, utf8) = text_chunks(&path);
+        assert!(latin1.is_empty());
+        let parameters = &utf8
+            .iter()
+            .find(|(keyword, _)| keyword == PARAMETERS_KEYWORD)
+            .unwrap()
+            .1;
+        assert_eq!(parameters, &a1111_parameters(&metadata));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn writes_an_automatic1111_summary_as_latin1_text_when_possible() {
+        let mut metadata = sample_metadata();
+        metadata.prompt = "a red kite".to_owned();
+        assert_eq!(
+            a1111_parameters(&metadata),
+            "a red kite\nNegative prompt: blurry\nSteps: 20, Sampler: DPM++ 2M, \
+             Schedule type: Karras, CFG scale: 7.5, Seed: 4294967295, Size: 4x3, \
+             Model hash: ababababab, Model: \"Realistic Vision, v5.1\", Version: DM Studio 0.1.0"
+        );
+        metadata.negative_prompt.clear();
+        metadata.scheduler = "discrete".to_owned();
+        metadata.sampler = "euler_a".to_owned();
+        let text = a1111_parameters(&metadata);
+        assert!(!text.contains("Negative prompt"));
+        assert!(!text.contains("Schedule type"));
+        assert!(text.contains("Sampler: Euler a,"));
+
+        let root = temp_dir("latin1");
+        let path = root.join("kite.png");
+        save_png(&path, 4, 3, &pixels(), Some(&metadata)).unwrap();
+        let (latin1, utf8) = text_chunks(&path);
+        assert_eq!(latin1, vec![(PARAMETERS_KEYWORD.to_owned(), text)]);
+        assert_eq!(utf8.len(), 1);
+        assert_eq!(utf8[0].0, METADATA_KEYWORD);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn reports_missing_unsupported_malformed_and_unreadable_metadata() {
+        let root = temp_dir("states");
+        let plain = root.join("plain.png");
+        save_png(&plain, 4, 3, &pixels(), None).unwrap();
+        assert_eq!(
+            read_png_metadata(&plain).unwrap(),
+            (Some((4, 3)), MetadataState::Missing)
+        );
+
+        let write_chunk = |name: &str, text: &str| {
+            let path = root.join(name);
+            let mut encoder =
+                png::Encoder::new(BufWriter::new(fs::File::create(&path).unwrap()), 4, 3);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder
+                .add_itxt_chunk(METADATA_KEYWORD.to_owned(), text.to_owned())
+                .unwrap();
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&pixels()).unwrap();
+            writer.finish().unwrap();
+            read_png_metadata(&path).unwrap().1
+        };
+        let mut newer = serde_json::to_value(sample_metadata()).unwrap();
+        newer["version"] = 2.into();
+        assert_eq!(
+            write_chunk("newer.png", &newer.to_string()),
+            MetadataState::Unsupported { version: Some(2) }
+        );
+        assert_eq!(
+            write_chunk("other.png", r#"{"schema":"other","version":1}"#),
+            MetadataState::Unsupported { version: Some(1) }
+        );
+        let mut incomplete = serde_json::to_value(sample_metadata()).unwrap();
+        incomplete.as_object_mut().unwrap().remove("seed");
+        assert_eq!(
+            write_chunk("incomplete.png", &incomplete.to_string()),
+            MetadataState::Malformed
+        );
+        assert_eq!(write_chunk("garbage.png", "{"), MetadataState::Malformed);
+
+        let broken = root.join("broken.png");
+        fs::write(&broken, b"not a png").unwrap();
+        assert_eq!(
+            read_png_metadata(&broken).unwrap(),
+            (None, MetadataState::Unreadable)
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn lists_saved_pngs_newest_first_and_ignores_everything_else() {
+        let root = temp_dir("list");
+        assert!(list_outputs(&root.join("absent")).unwrap().is_empty());
+
+        let mut older = sample_metadata();
+        older.created_at_unix_ms = 1_000;
+        save_png(&root.join("b-older.png"), 4, 3, &pixels(), Some(&older)).unwrap();
+        let mut newer = sample_metadata();
+        newer.created_at_unix_ms = 3_000;
+        save_png(&root.join("a-newer.png"), 4, 3, &pixels(), Some(&newer)).unwrap();
+        save_png(&root.join("legacy.png"), 4, 3, &pixels(), None).unwrap();
+        fs::write(root.join("job.png.partial"), b"partial").unwrap();
+        fs::write(root.join("notes.txt"), b"text").unwrap();
+        fs::write(root.join(".hidden.png"), b"hidden").unwrap();
+        fs::create_dir_all(root.join("folder.png")).unwrap();
+
+        let images = list_outputs(&root).unwrap();
+        let names: Vec<_> = images.iter().map(|image| image.name.as_str()).collect();
+        // The legacy image sorts by its (current) modification time.
+        assert_eq!(names, ["legacy.png", "a-newer.png", "b-older.png"]);
+        assert_eq!(images[0].metadata, MetadataState::Missing);
+        assert_eq!((images[1].width, images[1].height), (Some(4), Some(3)));
+        assert!(images[1].size_bytes > 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn resolves_and_deletes_only_plain_output_files() {
+        let root = temp_dir("paths");
+        let outputs = root.join("outputs");
+        fs::create_dir_all(&outputs).unwrap();
+        fs::write(root.join("outside.png"), b"keep").unwrap();
+        save_png(&outputs.join("gen-1-1.png"), 4, 3, &pixels(), None).unwrap();
+
+        for name in [
+            "",
+            "../outside.png",
+            "..",
+            ".hidden.png",
+            "nested/gen.png",
+            "gen.txt",
+            "gen 1.png",
+            &format!("{}.png", "a".repeat(MAX_OUTPUT_NAME_CHARS)),
+        ] {
+            assert!(matches!(
+                output_path(&outputs, name),
+                Err(GalleryError::InvalidName)
+            ));
+        }
+        assert!(matches!(
+            output_path(&outputs, "absent.png"),
+            Err(GalleryError::NotFound)
+        ));
+        assert_eq!(
+            output_path(&outputs, "gen-1-1.png").unwrap(),
+            outputs.join("gen-1-1.png")
+        );
+
+        delete_output(&outputs, "gen-1-1.png").unwrap();
+        assert!(!outputs.join("gen-1-1.png").exists());
+        assert!(matches!(
+            delete_output(&outputs, "gen-1-1.png"),
+            Err(GalleryError::NotFound)
+        ));
+        assert!(root.join("outside.png").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn does_not_follow_links_out_of_the_outputs_directory() {
+        let root = temp_dir("links");
+        let outputs = root.join("outputs");
+        fs::create_dir_all(&outputs).unwrap();
+        let outside = root.join("outside.png");
+        save_png(&outside, 4, 3, &pixels(), None).unwrap();
+        std::os::unix::fs::symlink(&outside, outputs.join("link.png")).unwrap();
+        assert!(list_outputs(&outputs).unwrap().is_empty());
+        assert!(matches!(
+            output_path(&outputs, "link.png"),
+            Err(GalleryError::NotFound)
+        ));
+        assert!(delete_output(&outputs, "link.png").is_err());
+        assert!(outside.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+}

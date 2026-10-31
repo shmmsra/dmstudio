@@ -37,6 +37,7 @@ fn spec(prompt: &str) -> GenerationSpec {
             revision: 1,
         },
         model_display_name: "Stable Diffusion 1.5".to_owned(),
+        architecture: "stable-diffusion-1.5".to_owned(),
         model_sha256: "0".repeat(64),
         prompt: prompt.to_owned(),
         negative_prompt: String::new(),

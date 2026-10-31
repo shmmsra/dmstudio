@@ -445,6 +445,100 @@ license confirmation was performed. These were automated native-app checks,
 not an owner visual review or a release-package test. Logs and screenshots are
 in `tmp/windows-validation-20261031-160027-255/`.
 
+## DMS-027 gallery, embedded metadata, and re-run
+
+**Test command(s)** (native macOS, repository root):
+
+```bash
+make check
+make native   # skip if target/native/bin already has the bridge
+npm run tauri dev
+```
+
+Inspect the embedded metadata of a saved image (macOS, optional):
+
+```bash
+OUT="$HOME/Library/Application Support/com.dmstudio.desktop/outputs"
+ls -t "$OUT" | head -3
+python3 - "$OUT/<file>.png" <<'PY'
+import sys, zlib, struct
+data = open(sys.argv[1], "rb").read()[8:]
+while data:
+    length, kind = struct.unpack(">I4s", data[:8]); body = data[8:8 + length]
+    if kind in (b"tEXt", b"iTXt"):
+        print(kind.decode(), body[:body.index(b"\0")].decode(), "→", body[body.index(b"\0") + 1:][:400])
+    data = data[12 + length:]
+PY
+```
+
+(If the outputs folder is elsewhere, use **Show in Finder** from the gallery.)
+
+**Setup**: At least one ready model (the bundled Stable Diffusion 1.5 setup or
+a recognized SD 1.5 file) and the native bridge from `make native`. Images
+created before this change may already exist in `outputs/`.
+
+**What to observe**:
+
+1. **Empty and navigation.** The sidebar shows **Gallery** between Create and
+   Settings. With no saved images it reads "Images you create appear here."
+   with **Go to Create**. (Skip if older images exist.)
+2. **Save with metadata.** In Create, generate "a red paper kite in a blue
+   sky" with Advanced → steps 25, CFG 6.5, DPM++ 2M, Karras, seed 1234, and
+   the Landscape size. Open **Gallery**: the new image is first. Select it:
+   the detail pane shows the image, prompt, negative prompt (if any), model
+   and architecture, 768 × 512, seed 1234, "25 steps · CFG 6.5 · DPM++ 2M ·
+   Karras", the setup or family id and revision, image engine
+   `stable-diffusion.cpp e41fbcf455e0 · METAL`, the model file checksum,
+   created time, and DM Studio version. No "What's different now" notice.
+3. **Embedded chunks.** Run the optional command on that file: an `iTXt
+   dmstudio` chunk with JSON (`"schema":"dmstudio.generation","version":1`,
+   the same values, and a `bridgeSha256`), and a `tEXt parameters` chunk
+   beginning `a red paper kite…` with `Steps: 25, Sampler: DPM++ 2M, Schedule
+   type: Karras, CFG scale: 6.5, Seed: 1234, Size: 768x512, Model hash: …`.
+4. **Re-run.** Select **Re-run with these settings**. Create opens with focus
+   on the page, the same model, prompt, negative prompt, size, steps, CFG,
+   sampler, scheduler, **Random seed** unchecked with seed 1234, Advanced open,
+   and "Settings loaded from a saved image, including its seed." Nothing is
+   queued until you select **Generate**. Generate: the new image matches the
+   original (same settings and seed on the same device and bridge build).
+5. **Persistence.** Quit and relaunch. Gallery still lists both images with
+   their details; Create's session queue is empty.
+6. **Older images.** If images from before this change exist, selecting one
+   shows "DM Studio didn't record how this image was made…" and no re-run
+   button.
+7. **Missing model.** Generate an image with a recognized SD 1.5 file (not the
+   setup), then remove that file in Models (or remove it from the list if it
+   was kept in place). In Gallery, select the image: "This image can't be
+   re-run right now." explains that the model isn't ready and that DM Studio
+   won't use a different model; **Re-run with these settings** is disabled.
+   Re-import or re-download the same file: re-run is enabled again.
+8. **Delete.** Select an image → **Delete image**: a confirmation states its
+   size will be permanently deleted. **Keep image** keeps it. Delete again →
+   **Confirm deletion**: the tile disappears, "Image deleted." appears, and the
+   file is gone from the outputs folder. **Show in Finder** reveals a selected
+   image's file.
+9. **Live refresh and layout.** With Gallery open in one place, start a job in
+   Create, return to Gallery after it finishes: the new image is listed. The
+   details pane has no title and no scrollbar at common window sizes: the
+   image is centered and shrinks so the facts and actions fit, with a floating
+   **×**. At a narrow window width (< 800 px) selecting an image shows only the
+   details with a floating **← Back**.
+
+**Pass criteria**: Every new image embeds the versioned metadata and A1111
+summary; the gallery shows exactly those values; re-run pre-fills Create with
+the recorded model, settings, and seed without queueing; a missing model blocks
+re-run with an explanation and is never replaced by another model; images
+persist across restarts; deletion requires confirmation and removes only that
+file.
+
+**Fail indicators**: Saved PNGs without a `dmstudio` chunk; values in the
+gallery that differ from the job; re-run selecting a different model, a random
+seed, or queueing immediately; an enabled re-run for a missing model; older
+images missing from the list or crashing the page; deletion without
+confirmation or affecting other files; Create, Models, or downloads regressing.
+
+**Recorded result** (2026-10-31, macOS): The owner reviewed it natively on 2026-10-31, requested a details-pane layout change (no title, floating close, image sized to fit without scrolling), and approved the result ("lgtm"); step-by-step runbook results were not reported.
+
 ## DMS-043 recognized files with family defaults
 
 **Test command(s)** (native macOS, repository root):

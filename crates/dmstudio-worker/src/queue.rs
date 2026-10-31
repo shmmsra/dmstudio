@@ -37,6 +37,8 @@ pub struct SettingsSource {
 pub struct GenerationSpec {
     pub settings: SettingsSource,
     pub model_display_name: String,
+    /// Resolver architecture id of the model, for example `stable-diffusion-1.5`.
+    pub architecture: String,
     /// Checksum of the model file the job loads.
     pub model_sha256: String,
     pub prompt: String,

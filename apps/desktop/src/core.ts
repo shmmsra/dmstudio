@@ -1213,6 +1213,7 @@ export interface GenerationJob {
   spec: {
     settings: SettingsSource;
     modelDisplayName: string;
+    architecture: string;
     modelSha256: string;
     prompt: string;
     negativePrompt: string;
@@ -1369,6 +1370,7 @@ export function isGenerationJob(value: unknown): value is GenerationJob {
     typeof value.id === "string" &&
     isSettingsSource(spec.settings) &&
     typeof spec.modelDisplayName === "string" &&
+    typeof spec.architecture === "string" &&
     typeof spec.modelSha256 === "string" &&
     typeof spec.prompt === "string" &&
     typeof spec.negativePrompt === "string" &&
@@ -1458,14 +1460,13 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-/** Returns a PNG data URL for a job's saved output or latest preview. */
-export async function getGenerationImage(
-  id: string,
-  kind: "output" | "preview",
+async function requestPngDataUrl(
+  command: string,
+  args: Record<string, unknown>,
 ): Promise<string> {
   let response: unknown;
   try {
-    response = await invoke<unknown>("get_generation_image", { id, kind });
+    response = await invoke<unknown>(command, args);
   } catch (error: unknown) {
     throw new DependencyRequestError(
       typeof error === "string"
@@ -1490,6 +1491,224 @@ export async function getGenerationImage(
     );
   }
   return `data:image/png;base64,${bytesToBase64(bytes)}`;
+}
+
+/** Returns a PNG data URL for a job's saved output or latest preview. */
+export function getGenerationImage(
+  id: string,
+  kind: "output" | "preview",
+): Promise<string> {
+  return requestPngDataUrl("get_generation_image", { id, kind });
+}
+
+/** Reproducibility metadata embedded in a saved image (ADR-021). */
+export interface GenerationMetadata {
+  schema: string;
+  version: number;
+  app: { name: string; version: string };
+  createdAtUnixMs: number;
+  jobId: string;
+  model: {
+    displayName: string;
+    architecture: string;
+    components: { role: string; sha256: string }[];
+  };
+  settings: { kind: string; id: string; revision: number };
+  prompt: string;
+  negativePrompt: string;
+  width: number;
+  height: number;
+  steps: number;
+  cfgScale: number;
+  sampler: string;
+  scheduler: string;
+  seed: number;
+  runtime: {
+    name: string;
+    version: string;
+    backend: string;
+    bridgeSha256: string | null;
+  };
+}
+
+export type GalleryMetadataState =
+  | { state: "recorded"; metadata: GenerationMetadata }
+  | { state: "missing" }
+  | { state: "unsupported"; version: number | null }
+  | { state: "malformed" }
+  | { state: "unreadable" };
+
+export interface GalleryImage {
+  name: string;
+  width: number | null;
+  height: number | null;
+  sizeBytes: number;
+  modifiedUnixMs: number;
+  metadata: GalleryMetadataState;
+}
+
+export interface GalleryImagesResponse {
+  apiVersion: string;
+  images: GalleryImage[];
+}
+
+export interface RerunDifference {
+  code: string;
+  blocking: boolean;
+  message: string;
+}
+
+export interface GalleryRerunResponse {
+  apiVersion: string;
+  name: string;
+  status: "ready" | "changed" | "blocked";
+  differences: RerunDifference[];
+  request: (Omit<GenerationInput, "seed"> & { seed: number }) | null;
+}
+
+function isGenerationMetadata(value: unknown): value is GenerationMetadata {
+  if (
+    !isRecord(value) ||
+    !isRecord(value.app) ||
+    !isRecord(value.model) ||
+    !isRecord(value.settings) ||
+    !isRecord(value.runtime)
+  ) {
+    return false;
+  }
+  const { app, model, settings, runtime } = value;
+  return (
+    typeof value.schema === "string" &&
+    isCount(value.version) &&
+    typeof app.name === "string" &&
+    typeof app.version === "string" &&
+    isCount(value.createdAtUnixMs) &&
+    typeof value.jobId === "string" &&
+    typeof model.displayName === "string" &&
+    typeof model.architecture === "string" &&
+    Array.isArray(model.components) &&
+    model.components.every(
+      (component) =>
+        isRecord(component) &&
+        typeof component.role === "string" &&
+        typeof component.sha256 === "string",
+    ) &&
+    typeof settings.kind === "string" &&
+    typeof settings.id === "string" &&
+    isCount(settings.revision) &&
+    typeof value.prompt === "string" &&
+    typeof value.negativePrompt === "string" &&
+    isCount(value.width) &&
+    isCount(value.height) &&
+    isCount(value.steps) &&
+    typeof value.cfgScale === "number" &&
+    typeof value.sampler === "string" &&
+    typeof value.scheduler === "string" &&
+    typeof value.seed === "number" &&
+    Number.isSafeInteger(value.seed) &&
+    typeof runtime.name === "string" &&
+    typeof runtime.version === "string" &&
+    typeof runtime.backend === "string" &&
+    isOptionalString(runtime.bridgeSha256)
+  );
+}
+
+function isGalleryMetadataState(value: unknown): value is GalleryMetadataState {
+  if (!isRecord(value)) return false;
+  switch (value.state) {
+    case "recorded":
+      return isGenerationMetadata(value.metadata);
+    case "unsupported":
+      return value.version === null || isCount(value.version);
+    case "missing":
+    case "malformed":
+    case "unreadable":
+      return true;
+    default:
+      return false;
+  }
+}
+
+function isGalleryImage(value: unknown): value is GalleryImage {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    (value.width === null || isCount(value.width)) &&
+    (value.height === null || isCount(value.height)) &&
+    isCount(value.sizeBytes) &&
+    isCount(value.modifiedUnixMs) &&
+    isGalleryMetadataState(value.metadata)
+  );
+}
+
+function isGalleryImagesResponse(
+  value: unknown,
+): value is GalleryImagesResponse {
+  return (
+    supportsContractVersion(value) &&
+    Array.isArray(value.images) &&
+    value.images.every(isGalleryImage)
+  );
+}
+
+function isGalleryRerunResponse(value: unknown): value is GalleryRerunResponse {
+  if (!supportsContractVersion(value)) return false;
+  const request = value.request;
+  return (
+    typeof value.name === "string" &&
+    ["ready", "changed", "blocked"].includes(value.status as string) &&
+    Array.isArray(value.differences) &&
+    value.differences.every(
+      (difference) =>
+        isRecord(difference) &&
+        typeof difference.code === "string" &&
+        typeof difference.blocking === "boolean" &&
+        typeof difference.message === "string",
+    ) &&
+    (request === null ||
+      (isRecord(request) &&
+        typeof request.modelId === "string" &&
+        typeof request.prompt === "string" &&
+        typeof request.negativePrompt === "string" &&
+        isGenerationSettings(request.settings) &&
+        isCount(request.seed))) &&
+    (value.status === "blocked") === (request === null)
+  );
+}
+
+export function listGalleryImages(): Promise<GalleryImagesResponse> {
+  return requestDependency("list_gallery_images", {}, isGalleryImagesResponse);
+}
+
+/** Returns a PNG data URL for a saved gallery image. */
+export function getGalleryImage(name: string): Promise<string> {
+  return requestPngDataUrl("get_gallery_image", { name });
+}
+
+export function checkGalleryRerun(name: string): Promise<GalleryRerunResponse> {
+  return requestDependency(
+    "check_gallery_rerun",
+    { name },
+    isGalleryRerunResponse,
+  );
+}
+
+export async function revealGalleryImage(name: string): Promise<void> {
+  try {
+    await invoke("reveal_gallery_image", { name });
+  } catch (error: unknown) {
+    throw new DependencyRequestError(
+      typeof error === "string"
+        ? error
+        : error instanceof Error
+          ? error.message
+          : "Cannot show the image in its folder.",
+    );
+  }
+}
+
+export function deleteGalleryImage(name: string): Promise<void> {
+  return mutateLocalFiles("delete_gallery_image", { name, confirmed: true });
 }
 
 export function onGenerationQueueChanged(

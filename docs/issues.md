@@ -524,16 +524,24 @@ and embedded metadata remain DMS-027.
 
 **Dependencies**: DMS-008, DMS-012, DMS-024, and DMS-036.
 
-#### DMS-027 · P1 · OPEN · Gallery
+#### DMS-027 · P1 · DONE (2026-10-31) · Gallery
 
 **Save outputs with reproducibility metadata and support re-runs**
 
+Owner-approved plan (2026-10-31): saved PNGs are the gallery's source of truth
+(no registry migration); a versioned `dmstudio` iTXt JSON chunk plus a
+write-only Automatic1111-style `parameters` chunk; re-run opens Create
+pre-filled (owner decision); the gallery includes confirmed permanent deletion
+(owner decision) ([ADR-021](decisions/0021-generation-metadata-and-gallery.md)).
+
 **Acceptance criteria**:
 
-- [ ] Embed generation metadata in outputs (PNG text chunks): prompt, parameters, seed, model/component hashes, recipe revision, and runtime version.
-- [ ] Browse outputs in a gallery and "re-run with these settings" (FR-15).
-- [ ] When a referenced model or recipe is missing or changed, explain the difference instead of silently substituting.
-- [ ] Add automated tests for metadata round-trip and re-run behavior.
+- [x] Embed generation metadata in outputs (PNG text chunks): prompt, parameters, seed, model/component hashes, recipe revision, and runtime version. (Settings source and revision cover setups and family cards; runtime version is the pinned commit plus backend and bridge digest.)
+- [x] Browse outputs in a gallery and "re-run with these settings" (FR-15). Re-run pre-fills Create, including the seed; the user selects Generate.
+- [x] When a referenced model or recipe is missing or changed, explain the difference instead of silently substituting. (Models match only by checksum; missing models and out-of-range values block; changed revisions, settings source, or engine build are explained.)
+- [x] Add automated tests for metadata round-trip and re-run behavior.
+- [x] Owner addition: confirmed permanent deletion and Show in Finder from the selected image.
+- [x] Owner native verification of the [DMS-027 manual test](manual-testing.md#dms-027-gallery-embedded-metadata-and-re-run). The owner reviewed it natively on 2026-10-31, requested a details-pane layout change (no title, floating close, image sized to fit without scrolling), and approved the result ("lgtm"); step-by-step runbook results were not reported.
 
 **Dependencies**: DMS-026.
 
@@ -830,6 +838,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-10-31 | DMS-027 · DONE | Gallery: versioned `dmstudio` metadata and A1111 `parameters` chunks in every saved PNG; file-backed Gallery with checksum-only re-run checks, Create pre-fill, Show in Finder, and confirmed deletion (ADR-021) | pending |
 | 2026-10-31 | DMS-043 · DONE | Model-family settings cards (`recipes/families/`); `checkpoint` role and one `file_usability` rule for My models, pre-download checks, and Create; any confident, complete SD 1.5 checkpoint generates with SD 1.5 family defaults; SDXL/FLUX.1 detection only; inpainting/pix2pix variants excluded; jobs record checksum and settings revision; `model_load_failed` (ADR-020). `make check` passed (191 Rust / 58 UI); native load-failure test passed; owner reviewed natively with Realistic Vision 5.1. | e0e97bd |
 | 2026-10-31 | DMS-041 · DONE | Pinned stable-diffusion.cpp as a `third_party/` git submodule; `make native` builds the bridge into `target/native/bin/` and the debug worker; debug builds find the bridge without `DMS_SD_BRIDGE` (still an override); CMake verifies the submodule and `ggml` pins (ADR-019); owner native macOS test and agent-driven Windows CUDA checks passed | 7a670ab |
 | 2026-10-31 | DMS-042 · DONE | Advisory size-based fit estimates (Likely fits / Tight / Likely too large / Can't estimate) in setup, local-file, Hub-file details and Create; never block actions; measured profiles optional; §13 OOM-rate gate removed (ADR-018 amends ADR-010). `make check` passed (170 Rust / 52 UI); owner native manual test passed. | 762b569 |

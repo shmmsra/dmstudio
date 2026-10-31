@@ -1,0 +1,609 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  checkGalleryRerun,
+  deleteGalleryImage,
+  getGalleryImage,
+  listGalleryImages,
+  onGenerationQueueChanged,
+  revealGalleryImage,
+  type GalleryImage,
+  type GalleryRerunResponse,
+  type GenerationMetadata,
+} from "./core";
+import { jobSchedulerLabels, samplerLabels } from "./Create";
+import { architectureLabel, errorMessage, formatBytes } from "./modelLabels";
+
+const PAGE_SIZE = 48;
+
+/** A Create request rebuilt from a saved image's recorded settings. */
+export type RerunRequest = NonNullable<GalleryRerunResponse["request"]>;
+
+function createdAt(image: GalleryImage): number {
+  return image.metadata.state === "recorded"
+    ? image.metadata.metadata.createdAtUnixMs
+    : image.modifiedUnixMs;
+}
+
+function formatDate(unixMs: number): string {
+  return new Date(unixMs).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+}
+
+function imageLabel(image: GalleryImage): string {
+  return image.metadata.state === "recorded"
+    ? image.metadata.metadata.prompt
+    : `Image saved ${formatDate(createdAt(image))}`;
+}
+
+function unrecordedExplanation(image: GalleryImage): string | null {
+  switch (image.metadata.state) {
+    case "recorded":
+      return null;
+    case "missing":
+      return "DM Studio didn't record how this image was made (it was saved before images included their settings), so it can't be re-run.";
+    case "unsupported":
+      return "This image's settings were saved by a different version of DM Studio and can't be read here.";
+    case "malformed":
+      return "This image's saved settings are damaged and can't be read.";
+    case "unreadable":
+      return "This file isn't a readable image.";
+  }
+}
+
+function short(value: string): string {
+  return value.slice(0, 12);
+}
+
+/** Loads each saved image once per gallery visit. */
+function useImageSources() {
+  const cache = useRef(new Map<string, Promise<string>>());
+  return useCallback((name: string) => {
+    let source = cache.current.get(name);
+    if (!source) {
+      source = getGalleryImage(name);
+      void source.catch(() => cache.current.delete(name));
+      cache.current.set(name, source);
+    }
+    return source;
+  }, []);
+}
+
+function SavedImage({
+  name,
+  load,
+  alt,
+  className,
+  width,
+  height,
+}: {
+  name: string;
+  load: (name: string) => Promise<string>;
+  alt: string;
+  className: string;
+  width: number | null;
+  height: number | null;
+}) {
+  const [loaded, setLoaded] = useState<{
+    name: string;
+    source: string | null;
+    error: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void load(name)
+      .then((source) => {
+        if (active) setLoaded({ name, source, error: null });
+      })
+      .catch((failure: unknown) => {
+        if (active)
+          setLoaded({ name, source: null, error: errorMessage(failure) });
+      });
+    return () => {
+      active = false;
+    };
+  }, [load, name]);
+
+  const current = loaded?.name === name ? loaded : null;
+  if (current?.error) {
+    return (
+      <span className={`${className} gallery-image-error`}>
+        {current.error}
+      </span>
+    );
+  }
+  if (!current?.source) {
+    return (
+      <span
+        aria-hidden="true"
+        className={`${className} gallery-image-placeholder`}
+        style={
+          width && height ? { aspectRatio: `${width} / ${height}` } : undefined
+        }
+      />
+    );
+  }
+  return (
+    <img
+      alt={alt}
+      className={className}
+      height={height ?? undefined}
+      src={current.source}
+      width={width ?? undefined}
+    />
+  );
+}
+
+function MetadataFacts({ metadata }: { metadata: GenerationMetadata }) {
+  const sampler =
+    samplerLabels[metadata.sampler as keyof typeof samplerLabels] ??
+    metadata.sampler;
+  const scheduler =
+    jobSchedulerLabels[metadata.scheduler as keyof typeof jobSchedulerLabels] ??
+    metadata.scheduler;
+  const checkpoint = metadata.model.components.find(
+    (component) => component.role === "checkpoint",
+  );
+  return (
+    <dl className="create-job-facts gallery-facts">
+      <div className="gallery-fact-wide">
+        <dt>Prompt</dt>
+        <dd>{metadata.prompt}</dd>
+      </div>
+      {metadata.negativePrompt && (
+        <div className="gallery-fact-wide">
+          <dt>Negative prompt</dt>
+          <dd>{metadata.negativePrompt}</dd>
+        </div>
+      )}
+      <div>
+        <dt>Model</dt>
+        <dd>
+          {metadata.model.displayName}
+          {architectureLabel(metadata.model.architecture) !==
+            metadata.model.displayName && (
+            <small>{architectureLabel(metadata.model.architecture)}</small>
+          )}
+        </dd>
+      </div>
+      <div>
+        <dt>Size</dt>
+        <dd>
+          {metadata.width} × {metadata.height}
+        </dd>
+      </div>
+      <div>
+        <dt>Seed</dt>
+        <dd>{metadata.seed}</dd>
+      </div>
+      <div>
+        <dt>Sampling</dt>
+        <dd>
+          {metadata.steps} steps · CFG {metadata.cfgScale} · {sampler} ·{" "}
+          {scheduler}
+        </dd>
+      </div>
+      <div>
+        <dt>Settings</dt>
+        <dd>
+          {metadata.settings.kind === "family" ? "Family defaults" : "Setup"}{" "}
+          {metadata.settings.id}, revision {metadata.settings.revision}
+        </dd>
+      </div>
+      <div>
+        <dt>Image engine</dt>
+        <dd>
+          {metadata.runtime.name} {short(metadata.runtime.version)} ·{" "}
+          {metadata.runtime.backend.toUpperCase()}
+        </dd>
+      </div>
+      {checkpoint && (
+        <div className="gallery-fact-wide">
+          <dt>Model file checksum</dt>
+          <dd className="gallery-checksum">{checkpoint.sha256}</dd>
+        </div>
+      )}
+      <div>
+        <dt>Created</dt>
+        <dd>{formatDate(metadata.createdAtUnixMs)}</dd>
+      </div>
+      <div>
+        <dt>Made with</dt>
+        <dd>
+          {metadata.app.name} {metadata.app.version}
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
+function ImageDetails({
+  image,
+  load,
+  onClose,
+  onRerun,
+  onDeleted,
+}: {
+  image: GalleryImage;
+  load: (name: string) => Promise<string>;
+  onClose: () => void;
+  onRerun: (request: RerunRequest) => void;
+  onDeleted: (name: string) => void;
+}) {
+  const [check, setCheck] = useState<{
+    name: string;
+    result: GalleryRerunResponse | null;
+    error: string | null;
+  } | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const recorded = image.metadata.state === "recorded";
+
+  useEffect(() => {
+    if (!recorded) return;
+    let active = true;
+    void checkGalleryRerun(image.name)
+      .then((result) => {
+        if (active) setCheck({ name: image.name, result, error: null });
+      })
+      .catch((failure: unknown) => {
+        if (active)
+          setCheck({
+            name: image.name,
+            result: null,
+            error: errorMessage(failure),
+          });
+      });
+    return () => {
+      active = false;
+    };
+  }, [image.name, recorded]);
+
+  const current = check?.name === image.name ? check : null;
+  const result = current?.result ?? null;
+  const explanation = unrecordedExplanation(image);
+
+  const confirmDelete = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await deleteGalleryImage(image.name);
+      onDeleted(image.name);
+    } catch (failure: unknown) {
+      setError(errorMessage(failure));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <article className="gallery-detail-body">
+      <button
+        aria-label="Close details"
+        className="detail-close gallery-detail-close"
+        onClick={onClose}
+        type="button"
+      >
+        <span aria-hidden="true" className="detail-close-icon">
+          ×
+        </span>
+        <span aria-hidden="true" className="detail-back-label">
+          ← Back
+        </span>
+      </button>
+      <div className="gallery-detail-stage">
+        <SavedImage
+          alt={
+            recorded
+              ? `Saved image: ${imageLabel(image)}`
+              : `Saved image ${image.name}`
+          }
+          className="gallery-detail-image"
+          height={image.height}
+          load={load}
+          name={image.name}
+          width={image.width}
+        />
+      </div>
+
+      {image.metadata.state === "recorded" && (
+        <>
+          {!current && (
+            <p className="muted-copy" role="status">
+              Checking whether this image can be made again…
+            </p>
+          )}
+          {current?.error && (
+            <p className="dependency-error" role="alert">
+              {current.error}
+            </p>
+          )}
+          {result && result.differences.length > 0 && (
+            <section
+              aria-label={
+                result.status === "blocked"
+                  ? "Why this image can't be re-run"
+                  : "What's different now"
+              }
+              className={
+                result.status === "blocked"
+                  ? "create-failure gallery-differences"
+                  : "create-blocker gallery-differences"
+              }
+            >
+              <p>
+                <strong>
+                  {result.status === "blocked"
+                    ? "This image can't be re-run right now."
+                    : "You can re-run this image, but some things have changed."}
+                </strong>
+              </p>
+              <ul>
+                {result.differences.map((difference) => (
+                  <li key={difference.code}>{difference.message}</li>
+                ))}
+              </ul>
+            </section>
+          )}
+          <MetadataFacts metadata={image.metadata.metadata} />
+        </>
+      )}
+      {explanation && <p className="muted-copy">{explanation}</p>}
+
+      <div className="detail-actions">
+        {recorded && (
+          <button
+            className="button-primary"
+            disabled={!result?.request || busy}
+            onClick={() => result?.request && onRerun(result.request)}
+            type="button"
+          >
+            Re-run with these settings
+          </button>
+        )}
+        <button
+          className="button-secondary"
+          disabled={busy}
+          onClick={() => {
+            setError(null);
+            void revealGalleryImage(image.name).catch((failure: unknown) =>
+              setError(errorMessage(failure)),
+            );
+          }}
+          type="button"
+        >
+          {navigator.userAgent.includes("Mac")
+            ? "Show in Finder"
+            : "Show in file manager"}
+        </button>
+        {!confirmingDelete && (
+          <button
+            className="button-secondary button-destructive"
+            disabled={busy}
+            onClick={() => setConfirmingDelete(true)}
+            type="button"
+          >
+            Delete image
+          </button>
+        )}
+      </div>
+      {confirmingDelete && (
+        <section
+          aria-label="Confirm image deletion"
+          className="file-removal-confirmation"
+        >
+          <h3>Delete this image?</h3>
+          <p>
+            {formatBytes(image.sizeBytes)} will be permanently deleted from this
+            device, including its recorded settings.
+          </p>
+          <div className="detail-actions">
+            <button
+              className="button-secondary"
+              disabled={busy}
+              onClick={() => setConfirmingDelete(false)}
+              type="button"
+            >
+              Keep image
+            </button>
+            <button
+              className="button-secondary button-destructive"
+              disabled={busy}
+              onClick={() => void confirmDelete()}
+              type="button"
+            >
+              {busy ? "Deleting…" : "Confirm deletion"}
+            </button>
+          </div>
+        </section>
+      )}
+      {error && (
+        <p className="dependency-error" role="alert">
+          {error}
+        </p>
+      )}
+      <p className="muted-copy gallery-file-name">
+        {image.name} · {formatBytes(image.sizeBytes)}
+      </p>
+    </article>
+  );
+}
+
+export default function Gallery({
+  active,
+  onRerun,
+  onOpenCreate,
+}: {
+  active: boolean;
+  onRerun: (request: RerunRequest) => void;
+  onOpenCreate: () => void;
+}) {
+  const [images, setImages] = useState<GalleryImage[] | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
+  const [refresh, setRefresh] = useState(0);
+  const [selectedName, setSelectedName] = useState<string | null>(null);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [notice, setNotice] = useState<string | null>(null);
+  const load = useImageSources();
+
+  useEffect(() => {
+    if (!active) return;
+    let current = true;
+    void listGalleryImages()
+      .then((response) => {
+        if (!current) return;
+        setListError(null);
+        setImages(response.images);
+      })
+      .catch((failure: unknown) => {
+        if (current) setListError(errorMessage(failure));
+      });
+    return () => {
+      current = false;
+    };
+  }, [active, refresh]);
+
+  useEffect(() => {
+    if (!active) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void onGenerationQueueChanged((job) => {
+      if (job.status === "completed") setRefresh((value) => value + 1);
+    }).then((stop) => {
+      if (disposed) stop();
+      else unlisten = stop;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [active]);
+
+  if (listError && !images) {
+    return (
+      <section className="create-workspace">
+        <p className="dependency-error" role="alert">
+          {listError}
+        </p>
+        <button
+          className="button-secondary"
+          onClick={() => {
+            setListError(null);
+            setRefresh((value) => value + 1);
+          }}
+          type="button"
+        >
+          Try again
+        </button>
+      </section>
+    );
+  }
+  if (!images) {
+    return (
+      <p className="loading-state" role="status">
+        Loading your images…
+      </p>
+    );
+  }
+  if (images.length === 0) {
+    return (
+      <section className="create-workspace" aria-labelledby="gallery-title">
+        <p className="eyebrow">Nothing here yet</p>
+        <h2 id="gallery-title">Images you create appear here.</h2>
+        <p className="empty-copy">
+          Each image keeps the prompt, model, and settings that made it, so you
+          can make it again.
+        </p>
+        <button className="button-primary" onClick={onOpenCreate} type="button">
+          Go to Create <span aria-hidden="true">→</span>
+        </button>
+      </section>
+    );
+  }
+
+  const selected = images.find((image) => image.name === selectedName) ?? null;
+  const visible = images.slice(0, visibleCount);
+
+  return (
+    <div
+      className="model-browser gallery-browser"
+      data-detail-open={selected !== null}
+    >
+      <section aria-label="Saved images" className="model-browser-results">
+        {notice && (
+          <p className="muted-copy" role="status">
+            {notice}
+          </p>
+        )}
+        {listError && (
+          <p className="dependency-error" role="alert">
+            {listError}
+          </p>
+        )}
+        <ul className="gallery-grid">
+          {visible.map((image) => (
+            <li key={image.name}>
+              <button
+                aria-label={imageLabel(image)}
+                aria-pressed={image.name === selectedName}
+                className="gallery-tile"
+                onClick={() => {
+                  setNotice(null);
+                  setSelectedName(image.name);
+                }}
+                title={imageLabel(image)}
+                type="button"
+              >
+                <SavedImage
+                  alt=""
+                  className="gallery-thumbnail"
+                  height={image.height}
+                  load={load}
+                  name={image.name}
+                  width={image.width}
+                />
+              </button>
+            </li>
+          ))}
+        </ul>
+        {images.length > visibleCount && (
+          <button
+            className="button-secondary gallery-more"
+            onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}
+            type="button"
+          >
+            Show more ({images.length - visibleCount} more)
+          </button>
+        )}
+      </section>
+      <section aria-label="Image details" className="model-browser-detail">
+        {selected ? (
+          <ImageDetails
+            image={selected}
+            key={selected.name}
+            load={load}
+            onClose={() => setSelectedName(null)}
+            onDeleted={(name) => {
+              setImages((current) =>
+                (current ?? []).filter((image) => image.name !== name),
+              );
+              setSelectedName(null);
+              setNotice("Image deleted.");
+            }}
+            onRerun={onRerun}
+          />
+        ) : (
+          <div className="model-detail-empty">
+            <h3>Choose an image</h3>
+            <p>
+              Its prompt, model, and settings appear here, with an option to
+              make it again.
+            </p>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

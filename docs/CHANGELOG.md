@@ -6,6 +6,42 @@
 
 ---
 
+## 2026-10-31 — DMS-027 gallery with embedded metadata and re-run
+
+**What changed**: Saved images now embed a versioned `dmstudio` iTXt JSON chunk
+(schema `dmstudio.generation` v1: app version, creation time, job id, model
+display name/architecture/checkpoint SHA-256, setup or family id and revision,
+prompts, size, steps, CFG, sampler, scheduler, seed, and runtime
+`stable-diffusion.cpp` pinned commit, backend, and bridge digest) and a
+write-only Automatic1111-style `parameters` chunk. A new `dmstudio-data`
+`gallery` module writes, reads, lists, and safely resolves/deletes outputs; job
+specs gain `architecture`. New Tauri commands list, load, check re-run, reveal,
+and delete (with `confirmed`) gallery images (capability `generation.gallery`).
+A **Gallery** page shows saved images with selected-image details; **Re-run
+with these settings** pre-fills Create with the recorded model, prompts,
+settings, and seed. Re-run matches only by checksum and blocks or explains
+missing models, out-of-range values, changed settings revisions or sources, and
+different engine builds.
+
+**Why**: FR-15 and DMS-027: images must record how they were made and be
+repeatable after a restart, without silently substituting a different model.
+
+**Rejected**: A registry table of outputs (migration and drift), a bridge or
+protocol change for the runtime version, immediate re-run (owner chose
+pre-fill), matching models by name or architecture, and OS Trash for deletion
+(new dependency) ([ADR-021](decisions/0021-generation-metadata-and-gallery.md)).
+
+**Verification**: `make check` passed (207 Rust / 71 UI). Tests cover metadata
+round-trip with Unicode prompts, Latin-1/iTXt A1111 chunk choice, missing,
+unsupported, malformed, and unreadable metadata, listing order and exclusions,
+name/link safety, deletion, bridge digest caching, the runtime pin matching
+verified bundled settings, every re-run outcome, and the Gallery, Create
+pre-fill, and App flows. The owner reviewed it natively on 2026-10-31, requested a details-pane layout change (no title, floating close, image sized to fit without scrolling), and approved the result ("lgtm"); step-by-step runbook results were not reported. The revised pane was checked in a browser
+with mocked IPC at 1440×860, 1280×800, 1100×700, and 760×700 with no pane
+scrolling.
+
+**Next**: DMS-028 output parity.
+
 ## 2026-10-31 — DMS-043 generate with recognized files via family defaults
 
 **What changed**: Model-family settings cards (`recipes/families/`, schema 1)
