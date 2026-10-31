@@ -245,11 +245,11 @@ function JobResult({
 
 export default function Create({
   active,
-  preferredRecipeId,
+  preferredModelId,
   onOpenModels,
 }: {
   active: boolean;
-  preferredRecipeId: string | null;
+  preferredModelId: string | null;
   onOpenModels: () => void;
 }) {
   const [options, setOptions] = useState<GenerationOptionsResponse | null>(
@@ -259,7 +259,7 @@ export default function Create({
   const [attempt, setAttempt] = useState(0);
   const [jobs, setJobs] = useState<GenerationJob[]>([]);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
-  const [recipeId, setRecipeId] = useState<string | null>(null);
+  const [modelId, setModelId] = useState<string | null>(null);
   const [prompt, setPrompt] = useState("");
   const [negativePrompt, setNegativePrompt] = useState("");
   const [settings, setSettings] = useState<GenerationSettings | null>(null);
@@ -321,7 +321,7 @@ export default function Create({
     [options],
   );
   const model =
-    readyModels.find((candidate) => candidate.recipeId === recipeId) ?? null;
+    readyModels.find((candidate) => candidate.id === modelId) ?? null;
   const [fitEstimate] =
     useFitEstimates(
       model && settings
@@ -339,24 +339,22 @@ export default function Create({
   const appliedPreference = useRef<string | null>(null);
   useEffect(() => {
     if (readyModels.length === 0) return;
-    let target = readyModels.find(
-      (candidate) => candidate.recipeId === recipeId,
-    );
-    if (preferredRecipeId && preferredRecipeId !== appliedPreference.current) {
+    let target = readyModels.find((candidate) => candidate.id === modelId);
+    if (preferredModelId && preferredModelId !== appliedPreference.current) {
       const preferred = readyModels.find(
-        (candidate) => candidate.recipeId === preferredRecipeId,
+        (candidate) => candidate.id === preferredModelId,
       );
       if (preferred) {
-        appliedPreference.current = preferredRecipeId;
+        appliedPreference.current = preferredModelId;
         target = preferred;
       }
     }
     target ??= readyModels[0];
-    if (target.recipeId !== recipeId || settings === null) {
-      setRecipeId(target.recipeId);
+    if (target.id !== modelId || settings === null) {
+      setModelId(target.id);
       setSettings(target.options.defaults);
     }
-  }, [readyModels, preferredRecipeId, recipeId, settings]);
+  }, [readyModels, preferredModelId, modelId, settings]);
 
   const selectedJob =
     jobs.find((job) => job.id === selectedJobId) ?? jobs[jobs.length - 1];
@@ -408,7 +406,7 @@ export default function Create({
     setFormError(null);
     try {
       const { job } = await enqueueGeneration({
-        recipeId: model.recipeId,
+        modelId: model.id,
         prompt,
         negativePrompt,
         settings,
@@ -459,7 +457,7 @@ export default function Create({
         <h2 id="create-title">No model is ready to create with yet.</h2>
         <p className="empty-copy">
           {waiting
-            ? `Download the ${waiting.displayName} setup's files in Models, then come back here.`
+            ? `Download the ${waiting.displayName} setup's files in Models, or add a complete ${waiting.displayName} checkpoint file, then come back here.`
             : "Get a supported model setup in Models, then come back here."}
         </p>
         <button className="button-primary" onClick={onOpenModels} type="button">
@@ -470,6 +468,17 @@ export default function Create({
   }
 
   const presets = model?.options.presets ?? [];
+  const setupModels = readyModels.filter(
+    (candidate) => candidate.kind === "setup",
+  );
+  const fileModels = readyModels.filter(
+    (candidate) => candidate.kind === "file",
+  );
+  const modelOption = (candidate: GenerationModel) => (
+    <option key={candidate.id} value={candidate.id}>
+      {candidate.displayName}
+    </option>
+  );
   const runtimeBlocked = !options.runtime.available;
   const orderedJobs = [...jobs].reverse();
 
@@ -485,24 +494,41 @@ export default function Create({
       >
         <label htmlFor="create-model">Model</label>
         <select
+          aria-describedby={model ? "create-model-settings" : undefined}
           id="create-model"
-          value={recipeId ?? ""}
+          value={modelId ?? ""}
           onChange={(event) => {
             const next = readyModels.find(
-              (candidate) => candidate.recipeId === event.target.value,
+              (candidate) => candidate.id === event.target.value,
             );
             if (next) {
-              setRecipeId(next.recipeId);
+              setModelId(next.id);
               setSettings(next.options.defaults);
             }
           }}
         >
-          {readyModels.map((candidate) => (
-            <option key={candidate.recipeId} value={candidate.recipeId}>
-              {candidate.displayName}
-            </option>
-          ))}
+          {fileModels.length === 0 ? (
+            setupModels.map(modelOption)
+          ) : (
+            <>
+              {setupModels.length > 0 && (
+                <optgroup label="Setups">
+                  {setupModels.map(modelOption)}
+                </optgroup>
+              )}
+              <optgroup label="Your files">
+                {fileModels.map(modelOption)}
+              </optgroup>
+            </>
+          )}
         </select>
+        {model && (
+          <p className="muted-copy" id="create-model-settings">
+            {model.kind === "file"
+              ? `Uses the ${model.settingsName} default settings (revision ${model.settings.revision}).`
+              : `Uses the ${model.settingsName} setup's settings.`}
+          </p>
+        )}
 
         <label htmlFor="create-prompt">Prompt</label>
         <textarea

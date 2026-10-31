@@ -13,12 +13,31 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Finished jobs beyond this count are forgotten, oldest first.
 const RETAINED_FINISHED_JOBS: usize = 100;
 
+/// Where a job's settings came from: a bundled setup (recipe) or the
+/// family settings card applied to a recognized file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingsKind {
+    Setup,
+    Family,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsSource {
+    pub kind: SettingsKind,
+    /// Recipe id or family-card id.
+    pub id: String,
+    /// The immutable revision whose defaults and bounds applied.
+    pub revision: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerationSpec {
-    pub recipe_id: String,
-    pub recipe_revision: u64,
+    pub settings: SettingsSource,
     pub model_display_name: String,
+    /// Checksum of the model file the job loads.
     pub model_sha256: String,
     pub prompt: String,
     pub negative_prompt: String,
@@ -77,6 +96,11 @@ impl GenerationFailure {
                 "out_of_memory",
                 "This device ran out of memory while creating the image.",
                 "Close other memory-heavy apps or choose a smaller image size, then retry.",
+            ),
+            WorkerError::JobFailed { code, .. } if code == "model_load_failed" => (
+                "model_load_failed",
+                "DM Studio couldn't load this model file.",
+                "The file may be damaged, incomplete, or a variant the image engine doesn't support. Choose another model, or remove the file in Models and download or import it again.",
             ),
             WorkerError::JobFailed { .. } => (
                 "generation_failed",

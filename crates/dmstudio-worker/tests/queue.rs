@@ -3,7 +3,7 @@ use dmstudio_worker::backend::Backend;
 use dmstudio_worker::protocol::{Sampler, SamplingOptions, Scheduler};
 use dmstudio_worker::queue::{
     GenerationExecutor, GenerationFailure, GenerationJob, GenerationJobStatus, GenerationQueue,
-    GenerationSpec, QueueError,
+    GenerationSpec, QueueError, SettingsKind, SettingsSource,
 };
 use dmstudio_worker::supervisor::{
     GenerationRequest, GenerationUpdate, WorkerConfig, WorkerError, WorkerSupervisor,
@@ -31,8 +31,11 @@ fn artifact(extension: &str) -> PathBuf {
 
 fn spec(prompt: &str) -> GenerationSpec {
     GenerationSpec {
-        recipe_id: "stable-diffusion-1-5".to_owned(),
-        recipe_revision: 2,
+        settings: SettingsSource {
+            kind: SettingsKind::Family,
+            id: "stable-diffusion-1-5".to_owned(),
+            revision: 1,
+        },
         model_display_name: "Stable Diffusion 1.5".to_owned(),
         model_sha256: "0".repeat(64),
         prompt: prompt.to_owned(),
@@ -203,7 +206,7 @@ impl GenerationExecutor for SupervisorExecutor {
             preview_path: Some(artifact("preview.ppm").to_string_lossy().into_owned()),
             hardware_key: None,
             fit_query: FitQuery {
-                recipe_id: job.spec.recipe_id.clone(),
+                recipe_id: job.spec.settings.id.clone(),
                 quantization: None,
                 width: job.spec.width,
                 height: job.spec.height,
@@ -429,6 +432,13 @@ fn explains_worker_errors_with_actionable_recovery() {
             },
             "generation_failed",
         ),
+        (
+            WorkerError::JobFailed {
+                code: "model_load_failed".to_owned(),
+                message: "new_sd_ctx failed".to_owned(),
+            },
+            "model_load_failed",
+        ),
         (WorkerError::Timeout(String::new()), "timed_out"),
         (
             WorkerError::Protocol("bad frame".to_owned()),
@@ -459,6 +469,13 @@ fn explains_worker_errors_with_actionable_recovery() {
     })
     .unwrap();
     assert!(oom.recovery.contains("smaller image size"));
+    let load = GenerationFailure::from_worker_error(&WorkerError::JobFailed {
+        code: "model_load_failed".to_owned(),
+        message: String::new(),
+    })
+    .unwrap();
+    assert!(load.message.contains("couldn't load this model file"));
+    assert!(load.recovery.contains("another model"));
     assert_eq!(
         GenerationFailure::from_worker_error(&WorkerError::Cancelled),
         None

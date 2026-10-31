@@ -321,7 +321,7 @@ export default function App() {
   const [catalogCredentialAvailable, setCatalogCredentialAvailable] = useState<
     boolean | null
   >(null);
-  const [createRecipeId, setCreateRecipeId] = useState<string | null>(null);
+  const [createModelId, setCreateModelId] = useState<string | null>(null);
 
   const requestCore = useCallback(
     () => Promise.all([getCoreStatus(), getCapabilities(), getHardwareFit()]),
@@ -480,8 +480,8 @@ export default function App() {
                 setActiveSection("settings");
                 mainRef.current?.focus();
               }}
-              onCreate={(recipeId) => {
-                setCreateRecipeId(recipeId);
+              onCreate={(modelId) => {
+                setCreateModelId(modelId);
                 setActiveSection("generation");
                 mainRef.current?.focus();
               }}
@@ -496,7 +496,7 @@ export default function App() {
           {coreStatus && !requestError && (
             <Create
               active={activeSection === "generation"}
-              preferredRecipeId={createRecipeId}
+              preferredModelId={createModelId}
               onOpenModels={() => {
                 setActiveSection("models");
                 mainRef.current?.focus();

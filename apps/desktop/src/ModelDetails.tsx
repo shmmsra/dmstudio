@@ -27,8 +27,7 @@ import {
   isDownloadedFile,
   planDownloadBytes,
   remoteStatusLabel,
-  storedDetection,
-  unsupportedExplanation,
+  usabilityExplanation,
 } from "./modelLabels";
 import {
   FitEstimateBadge,
@@ -507,6 +506,7 @@ export function HuggingFaceDetail({
               role: null,
               code: null,
               reason: errorMessage(failure),
+              usability: null,
             },
           ]),
         ),
@@ -529,9 +529,14 @@ export function HuggingFaceDetail({
       total === null || file.sizeBytes === null ? null : total + file.sizeBytes,
     0,
   );
-  const unsupportedSelected = selectedFiles.filter((file) =>
-    ["unsupported", "ambiguous"].includes(checks[file.path]?.status ?? ""),
-  ).length;
+  const unusableSelected = selectedFiles.filter((file) => {
+    const usability = checks[file.path]?.usability;
+    return (
+      usability !== undefined &&
+      usability !== null &&
+      usability.status !== "ready"
+    );
+  }).length;
 
   const queueSelected = async () => {
     if (!model || !selectedFiles.length || !confirmed || queueing) return;
@@ -764,11 +769,11 @@ export function HuggingFaceDetail({
                   selected files.
                 </p>
               )}
-              {unsupportedSelected > 0 && (
+              {unusableSelected > 0 && (
                 <p className="license-warning" role="status">
-                  {unsupportedSelected} selected{" "}
-                  {unsupportedSelected === 1 ? "file isn't" : "files aren't"}{" "}
-                  supported by DM Studio and won't be usable after download.
+                  {unusableSelected} selected{" "}
+                  {unusableSelected === 1 ? "file" : "files"} won't be ready to
+                  generate in DM Studio after download.
                 </p>
               )}
               <p>
@@ -821,17 +826,17 @@ export function HuggingFaceDetail({
 export function LocalFileDetail({
   item,
   usedBy,
-  matchingRecipes,
   removalBlocked,
   onOpenRecipe,
+  onCreate,
   onRemoved,
   onClose,
 }: {
   item: LocalImport;
   usedBy: CatalogRecipe[];
-  matchingRecipes: CatalogRecipe[];
   removalBlocked: boolean;
   onOpenRecipe: (recipeId: string) => void;
+  onCreate: () => void;
   onRemoved: (message: string) => void;
   onClose: () => void;
 }) {
@@ -840,11 +845,10 @@ export function LocalFileDetail({
   const [error, setError] = useState<string | null>(null);
   const downloaded = isDownloadedFile(item);
   const state = fileState(item, usedBy);
-  const detection = storedDetection(item);
   const managed = item.relativePath !== null;
   const [estimate] =
     useFitEstimates(
-      state === "used" || state === "recognized"
+      state === "used" || state === "ready"
         ? [{ architecture: item.architecture, weightBytes: item.sizeBytes }]
         : [],
     ) ?? [];
@@ -889,10 +893,8 @@ export function LocalFileDetail({
       <p className="detail-lead" data-tone={state}>
         {state === "used" &&
           `Part of the ${usedBy.map((recipe) => recipe.displayName).join(", ")} setup. Create images with it from that setup or the Create page.`}
-        {state === "recognized" &&
-          `DM Studio recognized this as a ${describeModelKind(item.architecture, item.role)}. It isn't part of a bundled setup, and using your own files for generation isn't available in this version.`}
-        {state === "unsupported" &&
-          `DM Studio can't use this file. ${unsupportedExplanation(detection.code, detection.reason)}`}
+        {(state === "ready" || state === "unusable") &&
+          usabilityExplanation(item.usability)}
         {state === "missing" &&
           "The file was moved, deleted, or changed since it was added. Download or import it again."}
       </p>
@@ -914,7 +916,12 @@ export function LocalFileDetail({
       </dl>
       {estimate && <FitEstimateSummary estimate={estimate} />}
       <div className="detail-actions">
-        {(usedBy.length > 0 ? usedBy : matchingRecipes).map((recipe) => (
+        {state === "ready" && (
+          <button className="button-primary" onClick={onCreate} type="button">
+            Create with this file
+          </button>
+        )}
+        {usedBy.map((recipe) => (
           <button
             className="button-secondary"
             key={recipe.id}

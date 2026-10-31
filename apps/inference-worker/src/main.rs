@@ -218,11 +218,17 @@ fn handle_generate(
         *loaded = None;
     }
     if loaded.is_none() {
-        *loaded = Some(load_model(
-            &generation.model_path,
-            backend,
-            generation.offload_to_cpu,
-        )?);
+        *loaded = Some(
+            load_model(&generation.model_path, backend, generation.offload_to_cpu).map_err(
+                |error| {
+                    if error.starts_with("out_of_memory:") {
+                        error
+                    } else {
+                        format!("model_load_failed:{error}")
+                    }
+                },
+            )?,
+        );
     }
     let model = loaded.as_mut().expect("model is loaded");
     let prompt = CString::new(generation.prompt).map_err(|error| error.to_string())?;
@@ -396,11 +402,7 @@ fn run() -> Result<(), String> {
                     preview_path,
                 };
                 if let Err(message) = handle_generate(generation, backend, &mut loaded, &output) {
-                    let (code, message) = message
-                        .strip_prefix("out_of_memory:")
-                        .map_or(("inference_failed", message.as_str()), |message| {
-                            ("out_of_memory", message)
-                        });
+                    let (code, message) = failure_code(&message);
                     let _ = emit(
                         &output,
                         request.request_id,
@@ -421,9 +423,48 @@ fn run() -> Result<(), String> {
     }
 }
 
+/// Splits a `code:` prefix from a generation error; unprefixed errors are
+/// generic inference failures.
+fn failure_code(message: &str) -> (&'static str, &str) {
+    for code in ["out_of_memory", "model_load_failed"] {
+        if let Some(detail) = message
+            .strip_prefix(code)
+            .and_then(|rest| rest.strip_prefix(':'))
+        {
+            return (code, detail);
+        }
+    }
+    ("inference_failed", message)
+}
+
 fn main() {
     if let Err(error) = run() {
         eprintln!("{error}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::failure_code;
+
+    #[test]
+    fn classifies_prefixed_failures_and_defaults_to_inference_failed() {
+        assert_eq!(
+            failure_code("out_of_memory:alloc failed"),
+            ("out_of_memory", "alloc failed")
+        );
+        assert_eq!(
+            failure_code("model_load_failed:new_sd_ctx failed"),
+            ("model_load_failed", "new_sd_ctx failed")
+        );
+        assert_eq!(
+            failure_code("model_load_failedish"),
+            ("inference_failed", "model_load_failedish")
+        );
+        assert_eq!(
+            failure_code("generate_image failed"),
+            ("inference_failed", "generate_image failed")
+        );
     }
 }

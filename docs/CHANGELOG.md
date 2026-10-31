@@ -6,6 +6,43 @@
 
 ---
 
+## 2026-10-31 — DMS-043 generate with recognized files via family defaults
+
+**What changed**: Model-family settings cards (`recipes/families/`, schema 1)
+now hold per-architecture defaults, ranges, resolution presets, detection
+rules, and optional checkpoint requirements, validated by the recipe code and
+verified-defaults rules. SD 1.5 is verified (identical to the recipe, enforced
+by a test) and requires a 4-channel UNet input; SDXL and FLUX.1 cards are
+detection only. The resolver adds a `checkpoint` role (UNet, text encoder, and
+VAE in one file; `cond_stage_model.` is now a text-encoder prefix), records one
+role-evidence tensor per role, detects with recipe and family rules together,
+and exposes `file_usability`. The desktop applies that one rule to My models,
+pre-download checks (same header reader for local and remote files), and
+Create, which lists ready setups and then ready files by stable model id. Job
+specs record the checksum and `settings {kind, id, revision}`. The worker
+reports `model_load_failed`. Stale stored results are re-checked from headers
+only; newly usable kept-in-place files are hashed once. Presets moved from Rust
+to the family cards.
+
+**Why**: Owner direction to reach the LM Studio experience without its
+"downloads but cannot run" failure mode. Full checkpoints were previously
+reported as role `unknown` and shown as "Not supported", so community
+fine-tunes could never generate.
+
+**Rejected**: Family cards as the only settings source (recipe schema change;
+owner chose recipe settings for pinned setups), shipping unverified SDXL
+defaults (owner chose detection only until DMS-039), treating UNet-only files
+or inpainting/pix2pix variants as ready (owner chose a checkpoint requirement),
+and re-detecting every file on every listing ([ADR-020](decisions/0020-model-family-settings-cards.md)).
+
+**Verification**: `make check` passed (191 Rust / 58 UI). Tests reproduce the
+DMS-009 held-out labels with the bundled family rules and classify real SD
+1.5/SDXL checkpoint headers. Real Hub headers for Realistic Vision 5.1 fp16
+classify as ready and its inpainting variant as unsupported. The native
+load-failure test passed on macOS. The owner reviewed it natively with
+Realistic Vision 5.1 and approved closure. Follow-ups: DMS-044 (read-only
+settings view) and DMS-045 (disk space visibility).
+
 ## 2026-10-31 — Native Windows validation
 
 **Verification**: On Windows 11 Enterprise build 26200 with an NVIDIA RTX

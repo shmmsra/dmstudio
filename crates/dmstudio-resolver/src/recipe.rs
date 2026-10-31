@@ -244,7 +244,7 @@ pub struct ValidationEvidence {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecipeError(String);
+pub struct RecipeError(pub(crate) String);
 
 impl fmt::Display for RecipeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -287,34 +287,10 @@ fn validate(recipe: &Recipe) -> Result<(), RecipeError> {
         return invalid("recipe is incompatible with this resolver version");
     }
 
-    if recipe.runtime_compatibility.versions.iter().any(|version| {
-        version.is_empty()
-            || !version.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b'+')
-            })
-    }) {
-        return invalid("runtime compatibility contains an invalid version identifier");
-    }
-    if !is_unique(
-        recipe
-            .runtime_compatibility
-            .versions
-            .iter()
-            .map(String::as_str),
-    ) {
-        return invalid("runtime compatibility versions must be unique");
-    }
+    validate_runtime_compatibility(&recipe.runtime_compatibility)?;
     validate_sources(&recipe.sources)?;
     validate_dependencies(&recipe.dependencies)?;
-    if recipe.provenance.basis.trim().is_empty()
-        || recipe
-            .provenance
-            .references
-            .iter()
-            .any(|reference| reference.trim().is_empty())
-    {
-        return invalid("recipe provenance must contain non-empty evidence");
-    }
+    validate_provenance(&recipe.provenance)?;
     if recipe
         .license_hint
         .as_deref()
@@ -367,6 +343,35 @@ fn validate(recipe: &Recipe) -> Result<(), RecipeError> {
         }
     }
 
+    Ok(())
+}
+
+pub(crate) fn validate_runtime_compatibility(
+    compatibility: &RuntimeCompatibility,
+) -> Result<(), RecipeError> {
+    if compatibility.versions.iter().any(|version| {
+        version.is_empty()
+            || !version.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b'+')
+            })
+    }) {
+        return invalid("runtime compatibility contains an invalid version identifier");
+    }
+    if !is_unique(compatibility.versions.iter().map(String::as_str)) {
+        return invalid("runtime compatibility versions must be unique");
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_provenance(provenance: &Provenance) -> Result<(), RecipeError> {
+    if provenance.basis.trim().is_empty()
+        || provenance
+            .references
+            .iter()
+            .any(|reference| reference.trim().is_empty())
+    {
+        return invalid("recipe provenance must contain non-empty evidence");
+    }
     Ok(())
 }
 
@@ -457,14 +462,19 @@ fn validate_dependencies(dependencies: &[ComponentRequirement]) -> Result<(), Re
     Ok(())
 }
 
-fn validate_detection(detection: &DetectionSpec) -> Result<(), RecipeError> {
+pub(crate) fn validate_detection(detection: &DetectionSpec) -> Result<(), RecipeError> {
     if detection.minimum_matches == 0 || detection.minimum_matches > detection.rules.len() {
         return invalid("detection minimum_matches must be covered by declared rules");
     }
-    if !is_unique(detection.rules.iter().map(|rule| rule.id.as_str())) {
+    validate_rules(&detection.rules)
+}
+
+/// Checks rule ids and predicates; rule ids must be unique within `rules`.
+pub(crate) fn validate_rules(rules: &[DetectionRule]) -> Result<(), RecipeError> {
+    if !is_unique(rules.iter().map(|rule| rule.id.as_str())) {
         return invalid("detection rule ids must be unique");
     }
-    for rule in &detection.rules {
+    for rule in rules {
         if !is_slug(&rule.id) || rule.all.is_empty() {
             return invalid("detection rules require a valid id and at least one predicate");
         }
@@ -487,7 +497,7 @@ fn validate_detection(detection: &DetectionSpec) -> Result<(), RecipeError> {
     Ok(())
 }
 
-fn validate_parameters(parameters: &ParameterConstraints) -> Result<(), RecipeError> {
+pub(crate) fn validate_parameters(parameters: &ParameterConstraints) -> Result<(), RecipeError> {
     for (parameter, range) in &parameters.numeric {
         if range.minimum.is_none() && range.maximum.is_none()
             || range.minimum.is_some_and(|value| !value.is_finite())
@@ -529,7 +539,7 @@ fn bounded(range: &NumericRange, allowed_minimum: f64, allowed_maximum: f64) -> 
             .is_none_or(|maximum| maximum <= allowed_maximum)
 }
 
-fn validate_generation(
+pub(crate) fn validate_generation(
     generation: &GenerationProfile,
     parameters: &ParameterConstraints,
 ) -> Result<(), RecipeError> {
@@ -587,7 +597,7 @@ fn validate_generation(
     Ok(())
 }
 
-fn is_slug(value: &str) -> bool {
+pub(crate) fn is_slug(value: &str) -> bool {
     !value.is_empty()
         && value
             .bytes()
@@ -596,11 +606,11 @@ fn is_slug(value: &str) -> bool {
         && !value.ends_with('-')
 }
 
-fn is_unique<'a>(mut values: impl Iterator<Item = &'a str>) -> bool {
+pub(crate) fn is_unique<'a>(mut values: impl Iterator<Item = &'a str>) -> bool {
     let mut seen = std::collections::BTreeSet::new();
     values.all(|value| seen.insert(value))
 }
 
-fn invalid<T>(message: &str) -> Result<T, RecipeError> {
+pub(crate) fn invalid<T>(message: &str) -> Result<T, RecipeError> {
     Err(RecipeError(message.to_owned()))
 }

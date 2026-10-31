@@ -1,0 +1,39 @@
+schema_version: 1
+id: stable-diffusion-xl
+revision: 1
+display_name: Stable Diffusion XL
+architecture: stable-diffusion-xl
+runtime_compatibility:
+  runtime: stable-diffusion-cpp
+  versions: []
+provenance:
+  basis: >-
+    DMS-043 family card for detection only. Rules are the DMS-006/DMS-009-
+    evaluated SDXL signatures. Generation defaults are unknown until a native
+    run with the pinned runtime verifies them (DMS-039), so SDXL files are
+    reported as not yet supported for generation.
+  references: []
+detection:
+  minimum_matches: 2
+  rules:
+    - id: sdxl-cross-attention-key-v1
+      all:
+        - kind: tensor_name_suffix
+          value: .attn2.to_k.weight
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 2048
+    - id: sdxl-cross-attention-value-v1
+      all:
+        - kind: tensor_name_suffix
+          value: .attn2.to_v.weight
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 2048
+parameters:
+  numeric: {}
+  categorical: {}
+generation:
+  status: unknown
+  defaults: null
+presets: []

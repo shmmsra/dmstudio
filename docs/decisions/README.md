@@ -75,9 +75,10 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0014](0014-creative-first-desktop-experience.md) | Creative-first desktop experience | Accepted |
 | [0015](0015-model-file-lifecycle.md) | Reviewed model file removal and cooperative cancellation | Accepted |
 | [0016](0016-download-queue-and-header-checks.md) | Persistent download queue and header-only compatibility checks | Accepted |
-| [0017](0017-generation-queue-and-previews.md) | Text-to-image job queue, previews, and verified recipe defaults | Accepted |
+| [0017](0017-generation-queue-and-previews.md) | Text-to-image job queue, previews, and verified recipe defaults | Accepted; extended by ADR-020 |
 | [0018](0018-advisory-fit-estimates.md) | Advisory size-based fit estimates; measured profiles optional | Accepted |
 | [0019](0019-native-runtime-submodule-and-dev-build.md) | Native runtime as a git submodule with a fixed development build | Accepted |
+| [0020](0020-model-family-settings-cards.md) | Model-family settings cards and complete-checkpoint readiness | Accepted |
 
 *Add new rows as ADRs accumulate.*
 

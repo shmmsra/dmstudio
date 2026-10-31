@@ -5,17 +5,18 @@ use dmstudio_data::{
     PartialDownload, RegisteredComponent, Registry, StoredComponent, UserSettings,
 };
 use dmstudio_resolver::{
-    detect_gguf_header, detect_safetensors_header, estimate_fit, parse_measured_profiles,
-    parse_recipe, plan_catalog_dependencies, plan_dependencies, Architecture, ComponentRole,
-    Confidence, DependencyPlan, DependencyPlanStatus, DependencyStatus, DetectionOutcome,
-    FitProfile, FitQuery, FitResult, LocalCompatibility, LocalComponent, Recipe, RecipeStatus,
-    SourceReference,
+    detect_gguf_header_with, detect_safetensors_header_with, estimate_fit, file_usability,
+    parse_measured_profiles, parse_model_family, parse_recipe, plan_catalog_dependencies,
+    plan_dependencies, Architecture, ComponentRole, Confidence, DependencyPlan,
+    DependencyPlanStatus, DependencyStatus, DetectionOutcome, DetectionProfile, FileUsability,
+    FitProfile, FitQuery, FitResult, LocalCompatibility, LocalComponent, ModelFamily, Recipe,
+    RecipeStatus, SourceReference,
 };
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::supervisor::{file_sha256, WorkerConfig, WorkerSupervisor};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
@@ -35,6 +36,13 @@ const PROGRESS_EVENT_INTERVAL: Duration = Duration::from_millis(250);
 const BUNDLED_RECIPES: &[&str] = &[include_str!(
     "../../../../recipes/stable-diffusion-1-5.yaml"
 )];
+
+/// Per-family generation settings cards compiled into the app (DMS-043).
+const BUNDLED_FAMILIES: &[&str] = &[
+    include_str!("../../../../recipes/families/stable-diffusion-1-5.yaml"),
+    include_str!("../../../../recipes/families/stable-diffusion-xl.yaml"),
+    include_str!("../../../../recipes/families/flux-1.yaml"),
+];
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -586,10 +594,7 @@ fn execute_download_job(
                 expected_sha256: Some(expected_sha256),
                 format: file_path.rsplit('.').next().map(str::to_ascii_lowercase),
             };
-            let recipes = bundled_recipes()?
-                .into_iter()
-                .map(|bundled| bundled.recipe)
-                .collect::<Vec<_>>();
+            let catalog = DetectionCatalog::bundled()?;
             let session = DownloadSession {
                 gate,
                 store: component_store,
@@ -608,7 +613,7 @@ fn execute_download_job(
                     update_job_from_progress(app, registry, job, progress, &cancellation);
                 }
             })?;
-            register_downloaded_file(registry, component_store, &component, &file_path, &recipes)?;
+            register_downloaded_file(registry, component_store, &component, &file_path, &catalog)?;
             Ok(())
         }
         (
@@ -748,6 +753,59 @@ fn bundled_recipes() -> Result<Vec<BundledRecipe>, String> {
                 .map_err(|error| format!("Bundled recipe is invalid: {error}"))
         })
         .collect()
+}
+
+fn bundled_families() -> Result<Vec<ModelFamily>, String> {
+    BUNDLED_FAMILIES
+        .iter()
+        .map(|yaml| {
+            parse_model_family(yaml)
+                .map_err(|error| format!("Bundled model family is invalid: {error}"))
+        })
+        .collect()
+}
+
+/// Bundled detection rules (recipes and family cards) plus the family cards
+/// that decide whether a recognized file can generate.
+#[derive(Default)]
+struct DetectionCatalog {
+    recipes: Vec<Recipe>,
+    families: Vec<ModelFamily>,
+}
+
+impl DetectionCatalog {
+    fn bundled() -> Result<Self, String> {
+        Ok(Self {
+            recipes: bundled_recipes()?
+                .into_iter()
+                .map(|bundled| bundled.recipe)
+                .collect(),
+            families: bundled_families()?,
+        })
+    }
+
+    fn profiles(&self) -> Vec<DetectionProfile<'_>> {
+        self.recipes
+            .iter()
+            .map(Recipe::detection_profile)
+            .chain(self.families.iter().map(ModelFamily::detection_profile))
+            .collect()
+    }
+
+    fn usability(&self, outcome: &DetectionOutcome) -> FileUsability {
+        file_usability(outcome, &self.families)
+    }
+
+    /// Usability of a stored detection result; unreadable results are unrecognized.
+    fn stored_usability(&self, detection_json: &str) -> FileUsability {
+        match serde_json::from_str::<DetectionOutcome>(detection_json) {
+            Ok(outcome) => self.usability(&outcome),
+            Err(_) => FileUsability::Unrecognized {
+                code: "unreadable_detection".to_owned(),
+                reason: "The stored detection result could not be read.".to_owned(),
+            },
+        }
+    }
 }
 
 fn bundled_recipe(recipe_id: &str) -> Result<BundledRecipe, String> {
@@ -986,7 +1044,7 @@ fn register_downloaded_file(
     store: &ComponentStore,
     component: &StoredComponent,
     file_name: &str,
-    recipes: &[Recipe],
+    catalog: &DetectionCatalog,
 ) -> Result<LocalImportRecord, String> {
     let _inventory_lock = store.inventory_lock().map_err(|error| error.to_string())?;
     if !registry
@@ -1005,7 +1063,7 @@ fn register_downloaded_file(
         .try_exists()
         .map_err(|error| error.to_string())?
     {
-        detect_model_file_named(&component.path, file_name, recipes)?
+        detect_model_file_named(&component.path, file_name, catalog)?
     } else {
         DetectionOutcome::Unsupported(dmstudio_resolver::UnsupportedReason {
             code: "missing_local_file".to_owned(),
@@ -1096,11 +1154,14 @@ struct LocalImportFile {
     imported: LocalImportRecord,
     file_path: String,
     available: bool,
+    /// Whether the file can generate on its own with its family's defaults.
+    usability: FileUsability,
 }
 
 fn inspect_import_file(
     imported: LocalImportRecord,
     store: &ComponentStore,
+    catalog: &DetectionCatalog,
 ) -> Result<LocalImportFile, String> {
     let path = store
         .local_import_path(&imported)
@@ -1120,6 +1181,7 @@ fn inspect_import_file(
             .to_str()
             .ok_or_else(|| "Stored model path cannot be represented as Unicode.".to_owned())?
             .to_owned(),
+        usability: catalog.stored_usability(&imported.detection_json),
         imported,
         available,
     })
@@ -1129,6 +1191,7 @@ fn local_import_files(
     registry: &Registry,
     store: &ComponentStore,
 ) -> Result<LocalImportsResponse, String> {
+    let catalog = DetectionCatalog::bundled()?;
     let _inventory_lock = store.inventory_lock().map_err(|error| error.to_string())?;
     let mut known = registry
         .list_local_imports()
@@ -1175,11 +1238,7 @@ fn local_import_files(
             .and_then(|uri| uri.rsplit('/').next())
             .filter(|name| !name.is_empty())
             .unwrap_or(&fallback);
-        let recipes = bundled_recipes()?
-            .into_iter()
-            .map(|bundled| bundled.recipe)
-            .collect::<Vec<_>>();
-        register_downloaded_file(registry, store, &component, file_name, &recipes)?;
+        register_downloaded_file(registry, store, &component, file_name, &catalog)?;
     }
     Ok(LocalImportsResponse {
         api_version: API_VERSION,
@@ -1188,52 +1247,84 @@ fn local_import_files(
             .map_err(|error| error.to_string())?
             .into_iter()
             .map(|imported| {
-                let mut file = inspect_import_file(imported, store)?;
-                repair_legacy_download_detection(&mut file, registry)?;
+                let mut file = inspect_import_file(imported, store, &catalog)?;
+                refresh_stale_detection(&mut file, registry, &catalog)?;
                 Ok(file)
             })
             .collect::<Result<Vec<_>, String>>()?,
     })
 }
 
-fn repair_legacy_download_detection(
+/// Whether a stored result may change under the current detection rules:
+/// legacy managed downloads stored without a format, files whose mixed
+/// component roles predate the complete-checkpoint role, checkpoints checked
+/// before a family requirement existed, and files of an architecture that had
+/// no bundled rules when they were added.
+fn detection_may_be_stale(
+    imported: &LocalImportRecord,
+    outcome: &DetectionOutcome,
+    catalog: &DetectionCatalog,
+) -> bool {
+    match outcome {
+        DetectionOutcome::Detected(detection) => {
+            detection.component_role == ComponentRole::Unknown
+                || matches!(
+                    catalog.usability(outcome),
+                    FileUsability::VariantNotSupported { .. }
+                )
+        }
+        DetectionOutcome::Unsupported(reason) => {
+            reason.code == "unknown_architecture"
+                || (reason.code == "unsupported_file_format"
+                    && imported.relative_path.is_some()
+                    && imported.format.is_none())
+        }
+        DetectionOutcome::Ambiguous(_) => false,
+    }
+}
+
+/// Re-checks a file's header when its stored result predates the current
+/// rules. Only the header is read; a kept-in-place file that newly becomes a
+/// recognized component is hashed once so it can be registered and used.
+fn refresh_stale_detection(
     file: &mut LocalImportFile,
     registry: &Registry,
+    catalog: &DetectionCatalog,
 ) -> Result<(), String> {
-    let imported = &mut file.imported;
-    if !file.available
-        || imported.relative_path.is_none()
-        || imported.status != "unsupported"
-        || imported.format.is_some()
-        || !is_model_candidate(Path::new(&imported.display_name))
-    {
+    if !file.available || !is_model_candidate(Path::new(&file.imported.display_name)) {
         return Ok(());
     }
-    let previous: DetectionOutcome = serde_json::from_str(&imported.detection_json)
-        .map_err(|error| format!("Cannot read stored model detection: {error}"))?;
-    if !matches!(
-        previous,
-        DetectionOutcome::Unsupported(reason) if reason.code == "unsupported_file_format"
-    ) {
+    let Ok(previous) = serde_json::from_str::<DetectionOutcome>(&file.imported.detection_json)
+    else {
+        return Ok(());
+    };
+    if !detection_may_be_stale(&file.imported, &previous, catalog) {
         return Ok(());
     }
-    let recipes = bundled_recipes()?
-        .into_iter()
-        .map(|bundled| bundled.recipe)
-        .collect::<Vec<_>>();
-    let outcome =
-        detect_model_file_named(Path::new(&file.file_path), &imported.display_name, &recipes)?;
+    let path = PathBuf::from(&file.file_path);
+    let outcome = detect_model_file_named(&path, &file.imported.display_name, catalog)?;
+    if outcome == previous {
+        return Ok(());
+    }
     let (status, architecture, role, confident, format) = local_detection_fields(&outcome);
+    let imported = &mut file.imported;
+    if status == "detected" && imported.sha256.is_none() {
+        imported.sha256 = Some(
+            file_sha256(&path)
+                .map_err(|error| format!("Cannot hash {}: {error}", path.display()))?,
+        );
+    }
     imported.status = status.to_owned();
     imported.architecture = architecture;
     imported.role = role;
     imported.confident = confident;
-    imported.format = format;
+    imported.format = format.or(imported.format.take());
     imported.detection_json = serde_json::to_string(&outcome)
         .map_err(|error| format!("Cannot serialize local detection result: {error}"))?;
     registry
         .register_local_import(imported)
         .map_err(|error| error.to_string())?;
+    file.usability = catalog.usability(&outcome);
     Ok(())
 }
 
@@ -1451,7 +1542,7 @@ fn registered_import_file(
         .into_iter()
         .find(|imported| imported.source_path == source_path)
         .ok_or_else(|| "This file is not registered in your local library.".to_owned())?;
-    let file = inspect_import_file(imported, store)?;
+    let file = inspect_import_file(imported, store, &DetectionCatalog::default())?;
     if !file.available {
         return Err("The local file is missing or its size changed. Refresh files and download or import it again.".to_owned());
     }
@@ -1480,10 +1571,7 @@ async fn import_local_models(
     if paths.is_empty() || paths.len() > 64 {
         return Err("Select between 1 and 64 local model files or folders.".to_owned());
     }
-    let recipes = bundled_recipes()?
-        .into_iter()
-        .map(|bundled| bundled.recipe)
-        .collect::<Vec<_>>();
+    let catalog = DetectionCatalog::bundled()?;
     let registry = storage.registry.clone();
     let component_store = storage.component_store.clone();
     let paths = paths.into_iter().map(PathBuf::from).collect::<Vec<_>>();
@@ -1507,7 +1595,7 @@ async fn import_local_models(
                     canonical.display()
                 )
             })?;
-            let detection = detect_local_model_file(&canonical, &recipes)?;
+            let detection = detect_local_model_file(&canonical, &catalog)?;
             let (status, architecture, role, confident, format) =
                 local_detection_fields(&detection);
             let is_detected = status == "detected";
@@ -1696,60 +1784,56 @@ fn is_model_candidate(path: &Path) -> bool {
         })
 }
 
-fn detect_local_model_file(path: &Path, recipes: &[Recipe]) -> Result<DetectionOutcome, String> {
+fn detect_local_model_file(
+    path: &Path,
+    catalog: &DetectionCatalog,
+) -> Result<DetectionOutcome, String> {
     let file_name = path
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or_default();
-    detect_model_file_named(path, file_name, recipes)
+    detect_model_file_named(path, file_name, catalog)
 }
 
+/// Detects a local file from its header only, using `file_name` for the format.
 fn detect_model_file_named(
     path: &Path,
     file_name: &str,
-    recipes: &[Recipe],
+    catalog: &DetectionCatalog,
 ) -> Result<DetectionOutcome, String> {
-    let extension = Path::new(file_name)
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if matches!(extension.as_str(), "ckpt" | "pt" | "bin") {
-        return Ok(detect_safetensors_header(file_name, &[], recipes));
-    }
-    if !matches!(extension.as_str(), "safetensors" | "gguf") {
-        return Ok(DetectionOutcome::Unsupported(
-            dmstudio_resolver::UnsupportedReason {
-                code: "unsupported_file_format".to_owned(),
-                reason: "Supported model file formats are SafeTensors and GGUF.".to_owned(),
-            },
-        ));
-    }
-    let mut file = fs::File::open(path)
-        .map_err(|error| format!("Cannot open model file {}: {error}", path.display()))?;
-    let mut header = Vec::new();
-    file.by_ref()
-        .take(MAX_MODEL_HEADER_BYTES)
-        .read_to_end(&mut header)
-        .map_err(|error| format!("Cannot read model header {}: {error}", path.display()))?;
-    if extension == "safetensors" {
-        Ok(detect_safetensors_header(file_name, &header, recipes))
-    } else {
-        Ok(detect_gguf_header(file_name, &header, recipes))
-    }
+    let mut file = None;
+    detect_model_header(file_name, catalog, |start, length| {
+        if file.is_none() {
+            file =
+                Some(fs::File::open(path).map_err(|error| {
+                    format!("Cannot open model file {}: {error}", path.display())
+                })?);
+        }
+        let file = file.as_mut().expect("file is open");
+        file.seek(SeekFrom::Start(start))
+            .map_err(|error| format!("Cannot read model header {}: {error}", path.display()))?;
+        let mut bytes = Vec::new();
+        file.by_ref()
+            .take(length)
+            .read_to_end(&mut bytes)
+            .map_err(|error| format!("Cannot read model header {}: {error}", path.display()))?;
+        Ok(bytes)
+    })
 }
 
 const GGUF_INITIAL_HEADER_BYTES: u64 = 1024 * 1024;
 const MAX_GGUF_HEADER_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_REMOTE_CHECKS: usize = 24;
 
-/// Detects a remote model from header bytes only. `fetch(start, length)` must
-/// return at most `length` bytes beginning at `start`.
-fn detect_remote_model_file(
+/// Detects a local or remote model from header bytes only, so both paths apply
+/// identical rules. `fetch(start, length)` must return at most `length` bytes
+/// beginning at `start`.
+fn detect_model_header(
     file_name: &str,
-    recipes: &[Recipe],
+    catalog: &DetectionCatalog,
     mut fetch: impl FnMut(u64, u64) -> Result<Vec<u8>, String>,
 ) -> Result<DetectionOutcome, String> {
+    let profiles = catalog.profiles();
     let extension = Path::new(file_name)
         .extension()
         .and_then(|extension| extension.to_str())
@@ -1763,35 +1847,36 @@ fn detect_remote_model_file(
                 .and_then(|prefix| <[u8; 8]>::try_from(prefix).ok())
                 .map(u64::from_le_bytes)
             else {
-                return Ok(detect_safetensors_header(file_name, &header, recipes));
+                return Ok(detect_safetensors_header_with(
+                    file_name, &header, &profiles,
+                ));
             };
             header.truncate(8);
             if length > 0 && length <= MAX_MODEL_HEADER_BYTES - 8 {
                 header.extend(fetch(8, length)?);
             }
-            Ok(detect_safetensors_header(file_name, &header, recipes))
+            Ok(detect_safetensors_header_with(
+                file_name, &header, &profiles,
+            ))
         }
         "gguf" => {
             let header = fetch(0, GGUF_INITIAL_HEADER_BYTES)?;
-            let outcome = detect_gguf_header(file_name, &header, recipes);
+            let outcome = detect_gguf_header_with(file_name, &header, &profiles);
             let truncated = header.len() as u64 == GGUF_INITIAL_HEADER_BYTES
                 && matches!(&outcome, DetectionOutcome::Unsupported(reason) if reason.code == "invalid_header");
             if !truncated {
                 return Ok(outcome);
             }
             let header = fetch(0, MAX_GGUF_HEADER_BYTES)?;
-            Ok(detect_gguf_header(file_name, &header, recipes))
+            Ok(detect_gguf_header_with(file_name, &header, &profiles))
         }
-        _ => Ok(
-            detect_model_file_named(Path::new(file_name), file_name, recipes).unwrap_or_else(
-                |_| {
-                    DetectionOutcome::Unsupported(dmstudio_resolver::UnsupportedReason {
-                        code: "unsupported_file_format".to_owned(),
-                        reason: "Supported model file formats are SafeTensors and GGUF.".to_owned(),
-                    })
-                },
-            ),
-        ),
+        "ckpt" | "pt" | "bin" => Ok(detect_safetensors_header_with(file_name, &[], &profiles)),
+        _ => Ok(DetectionOutcome::Unsupported(
+            dmstudio_resolver::UnsupportedReason {
+                code: "unsupported_file_format".to_owned(),
+                reason: "Supported model file formats are SafeTensors and GGUF.".to_owned(),
+            },
+        )),
     }
 }
 
@@ -1804,11 +1889,15 @@ struct RemoteFileCompatibility {
     role: Option<String>,
     code: Option<String>,
     reason: Option<String>,
+    /// The same readiness rule My models applies after download; `None` when
+    /// the header could not be checked.
+    usability: Option<FileUsability>,
 }
 
 fn remote_compatibility(
     file_path: String,
     outcome: Result<DetectionOutcome, String>,
+    catalog: &DetectionCatalog,
 ) -> RemoteFileCompatibility {
     let outcome = match outcome {
         Ok(outcome) => outcome,
@@ -1820,6 +1909,7 @@ fn remote_compatibility(
                 role: None,
                 code: None,
                 reason: Some(error),
+                usability: None,
             };
         }
     };
@@ -1847,6 +1937,7 @@ fn remote_compatibility(
         role,
         code,
         reason,
+        usability: Some(catalog.usability(&outcome)),
     }
 }
 
@@ -1876,17 +1967,14 @@ async fn check_hugging_face_files(
         .credentials
         .get_optional(CatalogProvider::HuggingFace)
         .map_err(|error| error.to_string())?;
-    let recipes = bundled_recipes()?
-        .into_iter()
-        .map(|bundled| bundled.recipe)
-        .collect::<Vec<_>>();
+    let catalog = DetectionCatalog::bundled()?;
     tauri::async_runtime::spawn_blocking(move || {
         let client = HuggingFaceClient::new().map_err(|error| error.to_string())?;
         let checks = file_paths
             .into_iter()
             .map(|path| {
                 let file_name = path.rsplit('/').next().unwrap_or(&path).to_owned();
-                let outcome = detect_remote_model_file(&file_name, &recipes, |start, length| {
+                let outcome = detect_model_header(&file_name, &catalog, |start, length| {
                     client
                         .read_file_range(
                             &repo_id,
@@ -1898,7 +1986,7 @@ async fn check_hugging_face_files(
                         )
                         .map_err(|error| error.to_string())
                 });
-                remote_compatibility(path, outcome)
+                remote_compatibility(path, outcome, &catalog)
             })
             .collect();
         Ok(RemoteFileChecksResponse {
@@ -1922,6 +2010,7 @@ fn local_detection_fields(
     match outcome {
         DetectionOutcome::Detected(detection) => {
             let role = match &detection.component_role {
+                ComponentRole::Checkpoint => Some("checkpoint"),
                 ComponentRole::DiffusionModel => Some("diffusion-model"),
                 ComponentRole::TextEncoder => Some("text-encoder"),
                 ComponentRole::Vae => Some("vae"),
@@ -2516,14 +2605,15 @@ mod tests {
         core_capabilities, core_status, detect_local_model_file, hugging_face_model_page_url,
         hugging_face_resolve_url, native_development_dir, plan_for, validate_dependency_approval,
         validate_dependency_retry, validate_hugging_face_download_identity,
-        validate_hugging_face_file_path, DetectionOutcome, DownloadGate, ServiceState, API_VERSION,
+        validate_hugging_face_file_path, DetectionCatalog, DetectionOutcome, DownloadGate,
+        ServiceState, API_VERSION,
     };
     use dmstudio_data::{
         AppDataPaths, ComponentStore, DownloadCancellation, LocalImportRecord, Registry,
     };
     use dmstudio_resolver::{
         Architecture, DependencyPlan, DependencyPlanStatus, DependencyRole, DependencyStatus,
-        PlannedComponent, SourceReference,
+        FileUsability, PlannedComponent, SourceReference,
     };
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -2634,16 +2724,12 @@ mod tests {
         let original = directory.join("checkpoint.safetensors");
         fs::write(&original, bytes).unwrap();
         let component = store.import_local_copy(&original).unwrap();
-        let recipes = bundled_recipes()
-            .unwrap()
-            .into_iter()
-            .map(|bundled| bundled.recipe)
-            .collect::<Vec<_>>();
+        let catalog = DetectionCatalog::bundled().unwrap();
         let outcome =
-            super::detect_model_file_named(&component.path, "checkpoint.safetensors", &recipes)
+            super::detect_model_file_named(&component.path, "checkpoint.safetensors", &catalog)
                 .unwrap();
         assert!(matches!(outcome, DetectionOutcome::Detected(_)));
-        let legacy = detect_local_model_file(&component.path, &recipes).unwrap();
+        let legacy = detect_local_model_file(&component.path, &catalog).unwrap();
         let imported = LocalImportRecord {
             display_name: "checkpoint.safetensors".to_owned(),
             architecture: None,
@@ -2670,29 +2756,25 @@ mod tests {
 
     #[test]
     fn remote_header_checks_fetch_only_the_safetensors_header() {
-        let recipes = bundled_recipes()
-            .unwrap()
-            .into_iter()
-            .map(|bundled| bundled.recipe)
-            .collect::<Vec<_>>();
+        let catalog = DetectionCatalog::bundled().unwrap();
         let json =
             include_bytes!("../../../../crates/dmstudio-resolver/tests/fixtures/sd15.header.json");
         let mut file = (json.len() as u64).to_le_bytes().to_vec();
         file.extend_from_slice(json);
         file.extend_from_slice(&[0; 4096]);
         let mut reads = Vec::new();
-        let outcome =
-            super::detect_remote_model_file("model.safetensors", &recipes, |start, length| {
-                reads.push((start, length));
-                let start = usize::try_from(start).unwrap();
-                let end = (start + usize::try_from(length).unwrap()).min(file.len());
-                Ok(file[start..end].to_vec())
-            })
-            .unwrap();
+        let outcome = super::detect_model_header("model.safetensors", &catalog, |start, length| {
+            reads.push((start, length));
+            let start = usize::try_from(start).unwrap();
+            let end = (start + usize::try_from(length).unwrap()).min(file.len());
+            Ok(file[start..end].to_vec())
+        })
+        .unwrap();
         assert!(matches!(outcome, DetectionOutcome::Detected(_)));
         assert_eq!(reads, vec![(0, 8), (8, json.len() as u64)]);
 
-        let summary = super::remote_compatibility("model.safetensors".to_owned(), Ok(outcome));
+        let summary =
+            super::remote_compatibility("model.safetensors".to_owned(), Ok(outcome), &catalog);
         assert_eq!(summary.status, "detected");
         assert_eq!(
             summary.architecture.as_deref(),
@@ -2700,17 +2782,18 @@ mod tests {
         );
 
         let mut reads = 0;
-        let outcome = super::detect_remote_model_file("model.bin", &recipes, |_, _| {
+        let outcome = super::detect_model_header("model.bin", &catalog, |_, _| {
             reads += 1;
             Ok(Vec::new())
         })
         .unwrap();
         assert_eq!(reads, 0, "unsupported formats never touch the network");
-        let summary = super::remote_compatibility("model.bin".to_owned(), Ok(outcome));
+        let summary = super::remote_compatibility("model.bin".to_owned(), Ok(outcome), &catalog);
         assert_eq!(summary.status, "unsupported");
         assert!(summary.reason.is_some());
 
-        let summary = super::remote_compatibility("x.gguf".to_owned(), Err("offline".to_owned()));
+        let summary =
+            super::remote_compatibility("x.gguf".to_owned(), Err("offline".to_owned()), &catalog);
         assert_eq!(summary.status, "unchecked");
         assert_eq!(summary.reason.as_deref(), Some("offline"));
     }
@@ -2718,10 +2801,14 @@ mod tests {
     #[test]
     fn remote_gguf_checks_expand_the_read_only_when_metadata_is_truncated() {
         let mut reads = Vec::new();
-        let outcome = super::detect_remote_model_file("model.gguf", &[], |start, length| {
-            reads.push((start, length));
-            Ok(vec![0; usize::try_from(length).unwrap()])
-        })
+        let outcome = super::detect_model_header(
+            "model.gguf",
+            &DetectionCatalog::default(),
+            |start, length| {
+                reads.push((start, length));
+                Ok(vec![0; usize::try_from(length).unwrap()])
+            },
+        )
         .unwrap();
         assert!(matches!(outcome, DetectionOutcome::Unsupported(_)));
         assert_eq!(
@@ -2731,7 +2818,7 @@ mod tests {
         );
 
         let mut reads = 0;
-        super::detect_remote_model_file("small.gguf", &[], |_, _| {
+        super::detect_model_header("small.gguf", &DetectionCatalog::default(), |_, _| {
             reads += 1;
             Ok(b"GGUF".to_vec())
         })
@@ -2799,7 +2886,10 @@ mod tests {
             component.path.to_str().unwrap()
         );
         imported.relative_path = Some("../outside".to_owned());
-        assert!(super::inspect_import_file(imported.clone(), &store).is_err());
+        assert!(
+            super::inspect_import_file(imported.clone(), &store, &DetectionCatalog::default())
+                .is_err()
+        );
         fs::remove_file(&component.path).unwrap();
         assert!(
             !super::local_import_files(&reopened, &store)
@@ -3085,13 +3175,9 @@ mod tests {
         let directory = temp_dir();
         let path = directory.join("legacy.ckpt");
         fs::write(&path, b"not deserialized").unwrap();
-        let recipes = bundled_recipes()
-            .unwrap()
-            .into_iter()
-            .map(|bundled| bundled.recipe)
-            .collect::<Vec<_>>();
+        let catalog = DetectionCatalog::bundled().unwrap();
 
-        let outcome = detect_local_model_file(&path, &recipes).unwrap();
+        let outcome = detect_local_model_file(&path, &catalog).unwrap();
 
         assert!(matches!(
             outcome,
@@ -3237,6 +3323,210 @@ mod tests {
             FitStatus::Unknown
         );
     }
+    const REALISTIC_VISION: &[u8] = include_bytes!(
+        "../../../../crates/dmstudio-resolver/tests/fixtures/held-out/realistic-vision.header.json"
+    );
+    const SDXL_BASE: &[u8] = include_bytes!(
+        "../../../../crates/dmstudio-resolver/tests/fixtures/held-out/sdxl-base.header.json"
+    );
+    const DREAMSHAPER8_UNET: &[u8] = include_bytes!(
+        "../../../../crates/dmstudio-resolver/tests/fixtures/held-out/dreamshaper8.header.json"
+    );
+
+    /// A SafeTensors file with a real model header and placeholder weights.
+    fn model_file(directory: &Path, name: &str, header: &[u8]) -> PathBuf {
+        let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
+        bytes.extend_from_slice(header);
+        bytes.extend_from_slice(&[0; 4096]);
+        let path = directory.join(name);
+        fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    /// Registers a kept-in-place import the way `import_local_models` does.
+    fn import_in_place(registry: &Registry, catalog: &DetectionCatalog, path: &Path) {
+        let outcome = detect_local_model_file(path, catalog).unwrap();
+        let (status, architecture, role, confident, format) =
+            super::local_detection_fields(&outcome);
+        registry
+            .register_local_import(&LocalImportRecord {
+                display_name: path.file_name().unwrap().to_str().unwrap().to_owned(),
+                architecture,
+                status: status.to_owned(),
+                source_path: path.to_str().unwrap().to_owned(),
+                sha256: (status == "detected").then(|| super::file_sha256(path).unwrap()),
+                format,
+                size_bytes: fs::metadata(path).unwrap().len(),
+                detection_json: serde_json::to_string(&outcome).unwrap(),
+                relative_path: None,
+                role,
+                confident,
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn recognized_checkpoints_are_ready_and_other_files_state_why_not() {
+        let directory = temp_dir();
+        let paths = AppDataPaths::create(directory.join("data"), directory.join("cache")).unwrap();
+        let registry = Registry::open(paths.registry_path()).unwrap();
+        let store = ComponentStore::open(&paths, registry.clone()).unwrap();
+        let catalog = DetectionCatalog::bundled().unwrap();
+        for (name, header) in [
+            ("a-realistic-vision.safetensors", REALISTIC_VISION),
+            ("b-sdxl.safetensors", SDXL_BASE),
+            ("c-unet.safetensors", DREAMSHAPER8_UNET),
+        ] {
+            import_in_place(&registry, &catalog, &model_file(&directory, name, header));
+        }
+        let unknown = directory.join("d-unknown.safetensors");
+        fs::write(&unknown, b"\x02\0\0\0\0\0\0\0{}").unwrap();
+        import_in_place(&registry, &catalog, &unknown);
+
+        let json =
+            serde_json::to_value(super::local_import_files(&registry, &store).unwrap()).unwrap();
+        let imports = json["imports"].as_array().unwrap();
+        assert_eq!(imports[0]["status"], "detected");
+        assert_eq!(
+            imports[0]["usability"],
+            serde_json::json!({
+                "status": "ready",
+                "architecture": "stable-diffusion-1.5",
+                "familyId": "stable-diffusion-1-5",
+                "familyRevision": 1
+            })
+        );
+        assert_eq!(
+            imports[1]["usability"],
+            serde_json::json!({
+                "status": "family_not_supported",
+                "architecture": "stable-diffusion-xl"
+            })
+        );
+        assert_eq!(
+            imports[2]["usability"],
+            serde_json::json!({
+                "status": "incomplete",
+                "architecture": "stable-diffusion-1.5",
+                "role": "diffusion-model"
+            })
+        );
+        assert_eq!(imports[3]["usability"]["status"], "unrecognized");
+        let components = registry.list_components().unwrap();
+        assert!(components.iter().any(|component| {
+            component.role.as_deref() == Some("checkpoint")
+                && component.compatibility_status.as_deref() == Some("verified")
+        }));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn listing_rechecks_stale_results_and_hashes_newly_usable_files_once() {
+        let directory = temp_dir();
+        let paths = AppDataPaths::create(directory.join("data"), directory.join("cache")).unwrap();
+        let registry = Registry::open(paths.registry_path()).unwrap();
+        let store = ComponentStore::open(&paths, registry.clone()).unwrap();
+        let path = model_file(&directory, "fine-tune.safetensors", REALISTIC_VISION);
+        let catalog = DetectionCatalog::bundled().unwrap();
+        let DetectionOutcome::Detected(mut legacy) =
+            detect_local_model_file(&path, &catalog).unwrap()
+        else {
+            panic!("fixture should be detected");
+        };
+        // Results stored before DMS-043 reported mixed roles as unknown and
+        // left the file unhashed.
+        legacy.component_role = dmstudio_resolver::ComponentRole::Unknown;
+        registry
+            .register_local_import(&LocalImportRecord {
+                display_name: "fine-tune.safetensors".to_owned(),
+                architecture: Some("stable-diffusion-1.5".to_owned()),
+                status: "unsupported".to_owned(),
+                source_path: path.to_str().unwrap().to_owned(),
+                sha256: None,
+                format: Some("safetensors".to_owned()),
+                size_bytes: fs::metadata(&path).unwrap().len(),
+                detection_json: serde_json::to_string(&DetectionOutcome::Detected(legacy)).unwrap(),
+                relative_path: None,
+                role: None,
+                confident: true,
+            })
+            .unwrap();
+
+        let listed = super::local_import_files(&registry, &store).unwrap();
+        let file = &listed.imports[0];
+        assert!(matches!(file.usability, FileUsability::Ready { .. }));
+        assert_eq!(file.imported.status, "detected");
+        let sha256 = super::file_sha256(&path).unwrap();
+        assert_eq!(file.imported.sha256.as_deref(), Some(sha256.as_str()));
+        let stored = registry.list_local_imports().unwrap().remove(0);
+        assert_eq!(stored.sha256.as_deref(), Some(sha256.as_str()));
+        assert!(stored
+            .detection_json
+            .contains("\"component_role\":\"checkpoint\""));
+
+        // A current result is not rewritten on the next listing.
+        let before = registry.list_local_imports().unwrap();
+        super::local_import_files(&registry, &store).unwrap();
+        assert_eq!(registry.list_local_imports().unwrap(), before);
+
+        // A checkpoint stored before a family requirement existed is re-checked.
+        let mut stored = registry.list_local_imports().unwrap().remove(0);
+        let DetectionOutcome::Detected(mut detection) =
+            serde_json::from_str::<DetectionOutcome>(&stored.detection_json).unwrap()
+        else {
+            panic!("stored result should be detected");
+        };
+        detection
+            .evidence
+            .retain(|evidence| evidence.rule_id != "sd15-text-to-image-unet-input-v1");
+        stored.detection_json =
+            serde_json::to_string(&DetectionOutcome::Detected(detection)).unwrap();
+        stored.role = Some("checkpoint".to_owned());
+        stored.confident = true;
+        registry.register_local_import(&stored).unwrap();
+        let listed = super::local_import_files(&registry, &store).unwrap();
+        assert!(matches!(
+            listed.imports[0].usability,
+            FileUsability::Ready { .. }
+        ));
+        assert!(registry.list_local_imports().unwrap()[0]
+            .detection_json
+            .contains("sd15-text-to-image-unet-input-v1"));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn pre_download_checks_match_the_usability_shown_after_download() {
+        let directory = temp_dir();
+        let catalog = DetectionCatalog::bundled().unwrap();
+        for (name, header) in [
+            ("ready.safetensors", REALISTIC_VISION),
+            ("sdxl.safetensors", SDXL_BASE),
+            ("unet.safetensors", DREAMSHAPER8_UNET),
+        ] {
+            let path = model_file(&directory, name, header);
+            let bytes = fs::read(&path).unwrap();
+            let remote = super::detect_model_header(name, &catalog, |start, length| {
+                let start = usize::try_from(start).unwrap();
+                let end = (start + usize::try_from(length).unwrap()).min(bytes.len());
+                Ok(bytes[start..end].to_vec())
+            })
+            .unwrap();
+            let check = super::remote_compatibility(name.to_owned(), Ok(remote), &catalog);
+            let local = detect_local_model_file(&path, &catalog).unwrap();
+            assert_eq!(check.usability, Some(catalog.usability(&local)), "{name}");
+        }
+        let check = super::remote_compatibility(
+            "ready.safetensors".to_owned(),
+            detect_local_model_file(&directory.join("ready.safetensors"), &catalog),
+            &catalog,
+        );
+        assert_eq!(check.status, "detected");
+        assert_eq!(check.role.as_deref(), Some("checkpoint"));
+        assert!(matches!(check.usability, Some(FileUsability::Ready { .. })));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
     #[test]
     #[ignore = "live network: downloads a 454 KB public Hugging Face fixture"]
     fn live_hugging_face_search_inspect_download_detect_and_register() {
@@ -3277,13 +3567,9 @@ mod tests {
         assert_eq!(Some(component.size_bytes), file.size_bytes);
         assert!(progress_events > 0);
 
-        let recipes = bundled_recipes()
-            .unwrap()
-            .into_iter()
-            .map(|bundled| bundled.recipe)
-            .collect::<Vec<_>>();
-        let outcome = super::detect_model_file_named(&component.path, FILE, &recipes).unwrap();
-        let remote = super::detect_remote_model_file(FILE, &recipes, |start, length| {
+        let catalog = DetectionCatalog::bundled().unwrap();
+        let outcome = super::detect_model_file_named(&component.path, FILE, &catalog).unwrap();
+        let remote = super::detect_model_header(FILE, &catalog, |start, length| {
             client
                 .read_file_range(REPO, &revision, FILE, start, length, None)
                 .map_err(|error| error.to_string())

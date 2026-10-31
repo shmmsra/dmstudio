@@ -52,10 +52,42 @@ const sd15Options = {
   schedulers: ["normal", "karras", "exponential", "sgm_uniform"],
 };
 
+const setupModel = (readiness: string) => ({
+  id: "setup:stable-diffusion-1-5",
+  kind: "setup",
+  displayName: "Stable Diffusion 1.5",
+  architecture: "stable-diffusion-1.5",
+  settings: { kind: "setup", id: "stable-diffusion-1-5", revision: 2 },
+  settingsName: "Stable Diffusion 1.5",
+  modelSha256: readiness === "ready" ? "a".repeat(64) : null,
+  weightBytes: 4_265_146_304,
+  readiness,
+  message:
+    readiness === "ready"
+      ? null
+      : "Download this setup's files in Models before creating images.",
+  options: sd15Options,
+});
+
+const fileModel = {
+  id: `file:${"b".repeat(64)}`,
+  kind: "file",
+  displayName: "realisticVision.safetensors",
+  architecture: "stable-diffusion-1.5",
+  settings: { kind: "family", id: "stable-diffusion-1-5", revision: 1 },
+  settingsName: "Stable Diffusion 1.5",
+  modelSha256: "b".repeat(64),
+  weightBytes: 2_132_625_894,
+  readiness: "ready",
+  message: null,
+  options: sd15Options,
+};
+
 function optionsResponse({
   runtime = true,
   readiness = "ready",
-}: { runtime?: boolean; readiness?: string } = {}) {
+  files = [],
+}: { runtime?: boolean; readiness?: string; files?: unknown[] } = {}) {
   return {
     apiVersion: "1.0",
     runtime: runtime
@@ -65,21 +97,7 @@ function optionsResponse({
           message: "The image engine isn't installed on this device yet.",
           recovery: "Build the local inference worker, then restart.",
         },
-    models: [
-      {
-        recipeId: "stable-diffusion-1-5",
-        recipeRevision: 2,
-        displayName: "Stable Diffusion 1.5",
-        architecture: "stable-diffusion-1.5",
-        weightBytes: 4_265_146_304,
-        readiness,
-        message:
-          readiness === "ready"
-            ? null
-            : "Download this setup's files in Models before creating images.",
-        options: sd15Options,
-      },
-    ],
+    models: [setupModel(readiness), ...files],
   };
 }
 
@@ -87,8 +105,7 @@ function job(overrides: Partial<GenerationJob> = {}): GenerationJob {
   return {
     id: "gen-1",
     spec: {
-      recipeId: "stable-diffusion-1-5",
-      recipeRevision: 2,
+      settings: { kind: "setup", id: "stable-diffusion-1-5", revision: 2 },
       modelDisplayName: "Stable Diffusion 1.5",
       modelSha256: "a".repeat(64),
       prompt: "a red paper kite",
@@ -166,9 +183,16 @@ function mockCore(
   });
 }
 
-function renderCreate(onOpenModels = vi.fn()) {
+function renderCreate(
+  onOpenModels = vi.fn(),
+  preferredModelId: string | null = null,
+) {
   render(
-    <Create active onOpenModels={onOpenModels} preferredRecipeId={null} />,
+    <Create
+      active
+      onOpenModels={onOpenModels}
+      preferredModelId={preferredModelId}
+    />,
   );
   return onOpenModels;
 }
@@ -216,8 +240,13 @@ describe("Create", () => {
     mockCore();
     renderCreate();
     expect(await screen.findByLabelText("Model")).toHaveValue(
-      "stable-diffusion-1-5",
+      "setup:stable-diffusion-1-5",
     );
+    expect(
+      await screen.findByText(
+        "Uses the Stable Diffusion 1.5 setup's settings.",
+      ),
+    ).toBeVisible();
     expect(await screen.findByRole("radio", { name: /Square/ })).toBeChecked();
     const advanced = screen.getByText("Advanced").closest("details")!;
     expect(advanced).not.toHaveAttribute("open");
@@ -239,7 +268,7 @@ describe("Create", () => {
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith("enqueue_generation", {
         input: {
-          recipeId: "stable-diffusion-1-5",
+          modelId: "setup:stable-diffusion-1-5",
           prompt: "a red paper kite",
           negativePrompt: "",
           settings: sd15Options.defaults,
@@ -319,7 +348,7 @@ describe("Create", () => {
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith("enqueue_generation", {
         input: {
-          recipeId: "stable-diffusion-1-5",
+          modelId: "setup:stable-diffusion-1-5",
           prompt: "  harbor at dusk ",
           negativePrompt: "blurry",
           settings: {
@@ -339,6 +368,100 @@ describe("Create", () => {
     expect(screen.getByLabelText("Steps")).toHaveValue(20);
     expect(screen.getByLabelText("Random seed")).toBeChecked();
     expect(screen.getByRole("radio", { name: /Square/ })).toBeChecked();
+  });
+
+  it("offers recognized files with their family defaults and preselects a requested file", async () => {
+    mockCore({}, optionsResponse({ files: [fileModel] }));
+    renderCreate(vi.fn(), fileModel.id);
+    const select = await screen.findByLabelText("Model");
+    await waitFor(() => expect(select).toHaveValue(fileModel.id));
+    expect(
+      within(select).getByRole("group", { name: "Setups" }),
+    ).toBeInTheDocument();
+    expect(
+      within(
+        within(select).getByRole("group", { name: "Your files" }),
+      ).getByRole("option", { name: "realisticVision.safetensors" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        "Uses the Stable Diffusion 1.5 default settings (revision 1).",
+      ),
+    ).toBeVisible();
+    expect(await screen.findByRole("radio", { name: /Square/ })).toBeChecked();
+    fireEvent.change(screen.getByLabelText("Prompt"), {
+      target: { value: "a lighthouse" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("enqueue_generation", {
+        input: {
+          modelId: fileModel.id,
+          prompt: "a lighthouse",
+          negativePrompt: "",
+          settings: sd15Options.defaults,
+          seed: null,
+        },
+      }),
+    );
+    expect(invokeMock).toHaveBeenCalledWith("estimate_model_fit", {
+      queries: [
+        {
+          architecture: "stable-diffusion-1.5",
+          weightBytes: 2_132_625_894,
+          width: 512,
+          height: 512,
+        },
+      ],
+    });
+  });
+
+  it("shows only ready files when no setup is ready", async () => {
+    mockCore(
+      {},
+      optionsResponse({ readiness: "needs_files", files: [fileModel] }),
+    );
+    renderCreate();
+    const select = await screen.findByLabelText("Model");
+    expect(select).toHaveValue(fileModel.id);
+    expect(
+      within(select).queryByRole("group", { name: "Setups" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("explains a model file that fails to load and keeps it retryable", async () => {
+    mockCore({}, optionsResponse({ files: [fileModel] }));
+    renderCreate();
+    await screen.findByLabelText("Model");
+    emit(
+      job({
+        id: "gen-load",
+        status: "failed",
+        spec: {
+          ...job().spec,
+          settings: { kind: "family", id: "stable-diffusion-1-5", revision: 1 },
+          modelDisplayName: "realisticVision.safetensors",
+        },
+        failure: {
+          code: "model_load_failed",
+          message: "DM Studio couldn't load this model file.",
+          recovery:
+            "The file may be damaged, incomplete, or a variant the image engine doesn't support. Choose another model, or remove the file in Models and download or import it again.",
+          details: "model_load_failed: new_sd_ctx failed",
+        },
+      }),
+    );
+    const result = screen.getByRole("region", { name: "Result" });
+    expect(
+      within(result).getByText("DM Studio couldn't load this model file."),
+    ).toBeVisible();
+    expect(within(result).getByText(/Choose another model/)).toBeVisible();
+    expect(
+      within(result).getByRole("button", {
+        name: "Retry with the same settings",
+      }),
+    ).toBeEnabled();
+    expect(screen.getByLabelText("Model")).toBeEnabled();
   });
 
   it("validates the prompt and seed before calling the core", async () => {

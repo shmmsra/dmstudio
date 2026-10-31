@@ -22,10 +22,11 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
-**Current test counts**: 11 tests for the disposable DMS-021 spike, 52
-product UI tests, and 175 product Rust tests on macOS (37 Tauri-core, 40
-local-data, 62 resolver, 33 worker protocol/supervisor/queue, and 3
-native-sampler tests), plus eight ignored integration tests on macOS. The live Hub integration was
+**Current test counts**: 11 tests for the disposable DMS-021 spike, 58
+product UI tests, and 191 product Rust tests on macOS (42 Tauri-core, 40
+local-data, 72 resolver, 33 worker protocol/supervisor/queue, 3
+native-sampler, and 1 worker-binary test), plus nine ignored integration tests
+on macOS. The live Hub integration was
 additionally rerun successfully after the DMS-038 header-inspection changes. The full-size download
 verification test additionally passed when explicitly enabled. On 2026-10-31,
 the native Windows gate passed 184 Rust and 52 UI tests, with 10 ignored.
@@ -55,6 +56,25 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 ## What's next
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
+
+**DMS-043 complete (2026-10-31) — Generate with recognized files.** Any confident, complete single-file SD 1.5 checkpoint
+(for example a community fine-tune) now appears in Create and generates with
+the SD 1.5 family settings card. Family cards in `recipes/families/` hold
+per-architecture defaults, ranges, presets, detection rules, and checkpoint
+requirements as data ([ADR-020](../decisions/0020-model-family-settings-cards.md)).
+The resolver reports a `checkpoint` role for files with UNet, text encoder, and
+VAE, and one `file_usability` rule drives My models, pre-download Check
+compatibility, and Create, so "Compatible" means ready after download. Other
+files state a specific reason: unrecognized, couldn't identify, can't generate
+on its own, SDXL/FLUX.1 not supported yet, or SD 1.5 inpainting/instruct-edit
+variant not supported yet. Jobs record the file checksum and the setup or
+family settings revision; load failures report `model_load_failed` with a
+recovery step, verified natively not to affect the next model. SDXL defaults
+remain DMS-039. `make check` passes (191 Rust / 58 UI). The owner reviewed it
+natively with Realistic Vision 5.1 and approved closure; see the
+[DMS-043 manual test](../manual-testing.md#dms-043-recognized-files-with-family-defaults).
+Follow-ups filed: DMS-044 (read-only settings view) and DMS-045 (disk space
+visibility). Recommended next: DMS-027 gallery.
 
 **DMS-041 complete (2026-10-31) — Native runtime dev build.** stable-diffusion.cpp is now a pinned git submodule at
 `third_party/stable-diffusion.cpp`. `make native` builds the bridge into

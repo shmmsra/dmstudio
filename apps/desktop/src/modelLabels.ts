@@ -3,6 +3,7 @@ import type {
   DependencyPlan,
   DownloadJob,
   DownloadJobStatus,
+  FileUsability,
   LocalImport,
   RemoteFileCompatibility,
 } from "./core";
@@ -34,6 +35,10 @@ const roleLabels: Record<string, string> = {
   "text-encoder": "text encoder",
   vae: "VAE",
 };
+
+export function architectureLabel(architecture: string): string {
+  return architectureLabels[architecture] ?? architecture;
+}
 
 export function describeModelKind(
   architecture: string | null,
@@ -73,41 +78,6 @@ export function unsupportedExplanation(
   }
 }
 
-interface StoredDetection {
-  code: string | null;
-  reason: string | null;
-}
-
-export function storedDetection(item: LocalImport): StoredDetection {
-  try {
-    const parsed: unknown = JSON.parse(item.detectionJson);
-    if (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      "details" in parsed &&
-      typeof parsed.details === "object" &&
-      parsed.details !== null
-    ) {
-      const details = parsed.details as Record<string, unknown>;
-      return {
-        code:
-          typeof details.code === "string"
-            ? details.code
-            : item.status === "ambiguous"
-              ? "ambiguous"
-              : null,
-        reason: typeof details.reason === "string" ? details.reason : null,
-      };
-    }
-  } catch {
-    // Older records may not carry structured detection details.
-  }
-  return {
-    code: item.status === "ambiguous" ? "ambiguous" : null,
-    reason: null,
-  };
-}
-
 export function isDownloadedFile(item: LocalImport): boolean {
   return item.relativePath !== null && item.sourcePath === item.filePath;
 }
@@ -126,7 +96,7 @@ export function recipesUsingFile(
   );
 }
 
-export type FileState = "used" | "recognized" | "unsupported" | "missing";
+export type FileState = "used" | "ready" | "unusable" | "missing";
 
 export function fileState(
   item: LocalImport,
@@ -134,7 +104,53 @@ export function fileState(
 ): FileState {
   if (!item.available) return "missing";
   if (usedBy.length > 0) return "used";
-  return item.status === "detected" ? "recognized" : "unsupported";
+  return item.usability.status === "ready" ? "ready" : "unusable";
+}
+
+function incompleteKind(architecture: string, role: string): string {
+  return role === "unknown"
+    ? `${architectureLabel(architecture)} part`
+    : describeModelKind(architecture, role);
+}
+
+/** Short status of whether a checked file can generate on its own. */
+export function usabilityShortLabel(usability: FileUsability): string {
+  switch (usability.status) {
+    case "ready":
+      return `Ready to generate · ${describeModelKind(usability.architecture, "checkpoint")}`;
+    case "incomplete":
+      return `Can't generate on its own · ${incompleteKind(usability.architecture, usability.role)}`;
+    case "family_not_supported":
+      return `${architectureLabel(usability.architecture)} · generation not supported yet`;
+    case "variant_not_supported":
+      return `${architectureLabel(usability.architecture)} variant · not supported yet`;
+    case "ambiguous":
+      return "Couldn't identify";
+    case "unrecognized":
+      return "Not supported by DM Studio";
+  }
+}
+
+/** Full explanation of whether and why a file can generate. */
+export function usabilityExplanation(usability: FileUsability): string {
+  switch (usability.status) {
+    case "ready":
+      return `DM Studio recognized this as a complete ${describeModelKind(usability.architecture, "checkpoint")}. Create images with it using the ${architectureLabel(usability.architecture)} default settings.`;
+    case "incomplete":
+      return `DM Studio recognized this as ${
+        usability.role === "unknown"
+          ? `part of a ${architectureLabel(usability.architecture)} model`
+          : `a ${describeModelKind(usability.architecture, usability.role)}`
+      }, but it can't generate on its own. Only complete single-file checkpoints (image model, text encoder, and VAE in one file) can create images in this version.`;
+    case "family_not_supported":
+      return `This is a ${architectureLabel(usability.architecture)} checkpoint. Creating images with ${architectureLabel(usability.architecture)} isn't supported yet.`;
+    case "variant_not_supported":
+      return `This is a ${architectureLabel(usability.architecture)} checkpoint variant, such as an inpainting or instruction-editing model. Creating images from text with it isn't supported yet.`;
+    case "ambiguous":
+      return "DM Studio couldn't identify it confidently, so it can't be used.";
+    case "unrecognized":
+      return `DM Studio can't use this file. ${unsupportedExplanation(usability.code, usability.reason)}`;
+  }
 }
 
 export function fileStatusLabel(
@@ -146,12 +162,9 @@ export function fileStatusLabel(
       return "File missing or changed";
     case "used":
       return `Used by ${usedBy.map((recipe) => recipe.displayName).join(", ")}`;
-    case "recognized":
-      return `Recognized: ${describeModelKind(item.architecture, item.role)}`;
-    case "unsupported":
-      return item.status === "ambiguous"
-        ? "Couldn't identify"
-        : "Not supported by DM Studio";
+    case "ready":
+    case "unusable":
+      return usabilityShortLabel(item.usability);
   }
 }
 
@@ -235,26 +248,46 @@ export function remoteStatusLabel(
       ? { tone: "muted", text: "Checking compatibility…" }
       : { tone: "muted", text: "Compatibility not checked" };
   }
+  if (check.usability) {
+    return check.usability.status === "ready"
+      ? {
+          tone: "ok",
+          text: `Compatible · ready to generate after download (${describeModelKind(check.usability.architecture, "checkpoint")})`,
+        }
+      : {
+          tone: "warn",
+          text: remoteProblemLabel(check.usability),
+        };
+  }
   switch (check.status) {
     case "detected":
-      return {
-        tone: "ok",
-        text: `Compatible · ${describeModelKind(check.architecture, check.role)}`,
-      };
     case "unsupported":
-      return {
-        tone: "warn",
-        text: `Not supported · ${unsupportedExplanation(check.code, check.reason)}`,
-      };
     case "ambiguous":
       return {
-        tone: "warn",
-        text: "Not supported · DM Studio couldn't identify it confidently.",
+        tone: "muted",
+        text: "Compatibility unknown · Check again.",
       };
     case "unchecked":
       return {
         tone: "muted",
         text: `Compatibility unknown · ${check.reason ?? "The check failed."}`,
       };
+  }
+}
+
+function remoteProblemLabel(usability: FileUsability): string {
+  switch (usability.status) {
+    case "incomplete":
+      return usabilityShortLabel(usability);
+    case "family_not_supported":
+      return `Not supported yet · ${architectureLabel(usability.architecture)} generation isn't available.`;
+    case "variant_not_supported":
+      return `Not supported yet · ${architectureLabel(usability.architecture)} variant (for example inpainting).`;
+    case "ambiguous":
+      return "Not supported · DM Studio couldn't identify it confidently.";
+    case "unrecognized":
+      return `Not supported · ${unsupportedExplanation(usability.code, usability.reason)}`;
+    case "ready":
+      return "Compatible";
   }
 }

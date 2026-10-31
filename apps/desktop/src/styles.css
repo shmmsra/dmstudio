@@ -1020,10 +1020,10 @@ details > div > p {
 }
 .library-status[data-tone="used"],
 .library-status[data-tone="complete"],
-.library-status[data-tone="recognized"] {
+.library-status[data-tone="ready"] {
   color: var(--success);
 }
-.library-status[data-tone="unsupported"],
+.library-status[data-tone="unusable"],
 .library-status[data-tone="missing"],
 .library-status[data-tone="failed"],
 .library-status[data-tone="interrupted"] {
@@ -1161,7 +1161,7 @@ details > div > p {
   font-size: 0.82rem;
   line-height: 1.55;
 }
-.detail-lead[data-tone="unsupported"],
+.detail-lead[data-tone="unusable"],
 .detail-lead[data-tone="missing"] {
   color: var(--warning);
 }

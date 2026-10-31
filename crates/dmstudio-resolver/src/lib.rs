@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod dependency;
 pub mod estimate;
+mod family;
 pub mod fit;
 mod generation;
 mod header;
@@ -13,6 +14,10 @@ pub use dependency::{
     DependencyStatus, LocalCompatibility, LocalComponent, PlannedComponent,
 };
 pub use estimate::{estimate_memory, EstimateQuery, EstimateStatus, FitEstimate};
+pub use family::{
+    family_generation_options, file_usability, parse_model_family, DetectionProfile, FileUsability,
+    ModelFamily,
+};
 pub use fit::{
     estimate_fit, parse_measured_profiles, FitProfile, FitQuery, FitResult, FitStatus, GpuMemory,
     GpuMemoryKind, HardwareSnapshot, MemoryRequirement, ValidatedOffloadProfile, WorkloadIdentity,
@@ -55,6 +60,8 @@ impl Architecture {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ComponentRole {
+    /// A complete single-file checkpoint: diffusion model, text encoder, and VAE.
+    Checkpoint,
     DiffusionModel,
     TextEncoder,
     Vae,
@@ -65,6 +72,7 @@ pub enum ComponentRole {
 impl ComponentRole {
     pub fn as_str(&self) -> &'static str {
         match self {
+            Self::Checkpoint => "checkpoint",
             Self::DiffusionModel => "diffusion-model",
             Self::TextEncoder => "text-encoder",
             Self::Vae => "vae",
@@ -164,36 +172,66 @@ impl ResolverResponse {
     }
 }
 
+impl Recipe {
+    pub fn detection_profile(&self) -> DetectionProfile<'_> {
+        DetectionProfile {
+            id: &self.id,
+            architecture: &self.architecture,
+            detection: &self.detection,
+            checkpoint_requirements: &[],
+        }
+    }
+}
+
+fn recipe_profiles(recipes: &[Recipe]) -> Vec<DetectionProfile<'_>> {
+    recipes.iter().map(Recipe::detection_profile).collect()
+}
+
+const UNSAFE_CHECKPOINT_REASON: &str =
+    ".ckpt, .pt, and .bin checkpoints are unsupported and are never deserialized.";
+
 pub fn detect_safetensors_header(
     file_name: &str,
     header: &[u8],
     recipes: &[Recipe],
 ) -> DetectionOutcome {
+    detect_safetensors_header_with(file_name, header, &recipe_profiles(recipes))
+}
+
+/// Like [`detect_safetensors_header`], using recipe and/or family detection rules.
+pub fn detect_safetensors_header_with(
+    file_name: &str,
+    header: &[u8],
+    profiles: &[DetectionProfile<'_>],
+) -> DetectionOutcome {
     if is_unsupported_checkpoint_name(file_name) {
-        return unsupported(
-            "unsupported_checkpoint_format",
-            ".ckpt, .pt, and .bin checkpoints are unsupported and are never deserialized.",
-        );
+        return unsupported("unsupported_checkpoint_format", UNSAFE_CHECKPOINT_REASON);
     }
     let tensors = match parse_safetensors_header(header) {
         Ok(tensors) => tensors,
         Err(error) => return unsupported(error.code, error.reason),
     };
-    detect_tensor_signatures(file_name, FileFormat::SafeTensors, &tensors, recipes)
+    detect_tensor_signatures_with(file_name, FileFormat::SafeTensors, &tensors, profiles)
 }
 
 pub fn detect_gguf_header(file_name: &str, header: &[u8], recipes: &[Recipe]) -> DetectionOutcome {
+    detect_gguf_header_with(file_name, header, &recipe_profiles(recipes))
+}
+
+/// Like [`detect_gguf_header`], using recipe and/or family detection rules.
+pub fn detect_gguf_header_with(
+    file_name: &str,
+    header: &[u8],
+    profiles: &[DetectionProfile<'_>],
+) -> DetectionOutcome {
     if is_unsupported_checkpoint_name(file_name) {
-        return unsupported(
-            "unsupported_checkpoint_format",
-            ".ckpt, .pt, and .bin checkpoints are unsupported and are never deserialized.",
-        );
+        return unsupported("unsupported_checkpoint_format", UNSAFE_CHECKPOINT_REASON);
     }
     let tensors = match parse_gguf_header(header) {
         Ok(tensors) => tensors,
         Err(error) => return unsupported(error.code, error.reason),
     };
-    detect_tensor_signatures(file_name, FileFormat::Gguf, &tensors, recipes)
+    detect_tensor_signatures_with(file_name, FileFormat::Gguf, &tensors, profiles)
 }
 
 pub fn detect_tensor_signatures(
@@ -202,11 +240,18 @@ pub fn detect_tensor_signatures(
     tensors: &[TensorSignature],
     recipes: &[Recipe],
 ) -> DetectionOutcome {
+    detect_tensor_signatures_with(file_name, format, tensors, &recipe_profiles(recipes))
+}
+
+/// Like [`detect_tensor_signatures`], using recipe and/or family detection rules.
+pub fn detect_tensor_signatures_with(
+    file_name: &str,
+    format: FileFormat,
+    tensors: &[TensorSignature],
+    profiles: &[DetectionProfile<'_>],
+) -> DetectionOutcome {
     if is_unsupported_checkpoint_name(file_name) {
-        return unsupported(
-            "unsupported_checkpoint_format",
-            ".ckpt, .pt, and .bin checkpoints are unsupported and are never deserialized.",
-        );
+        return unsupported("unsupported_checkpoint_format", UNSAFE_CHECKPOINT_REASON);
     }
     if tensors.is_empty() {
         return unsupported(
@@ -215,7 +260,7 @@ pub fn detect_tensor_signatures(
         );
     }
 
-    detect_from_recipes(format, tensors, recipes)
+    detect_from_profiles(format, tensors, profiles)
 }
 
 fn is_unsupported_checkpoint_name(file_name: &str) -> bool {
@@ -230,23 +275,23 @@ fn is_unsupported_checkpoint_name(file_name: &str) -> bool {
     )
 }
 
-struct RecipeMatch<'a> {
-    recipe: &'a Recipe,
+struct ProfileMatch<'a> {
+    profile: &'a DetectionProfile<'a>,
     matched_rules: usize,
     matched_tensors: usize,
     evidence: Vec<Evidence>,
 }
 
-fn detect_from_recipes(
+fn detect_from_profiles(
     format: FileFormat,
     tensors: &[TensorSignature],
-    recipes: &[Recipe],
+    profiles: &[DetectionProfile<'_>],
 ) -> DetectionOutcome {
     let mut matches = Vec::new();
-    for recipe in recipes {
-        if recipe.detection.minimum_matches == 0
-            || recipe.detection.minimum_matches > recipe.detection.rules.len()
-            || recipe
+    for profile in profiles {
+        if profile.detection.minimum_matches == 0
+            || profile.detection.minimum_matches > profile.detection.rules.len()
+            || profile
                 .detection
                 .rules
                 .iter()
@@ -257,7 +302,7 @@ fn detect_from_recipes(
                 "Recipe detection rules are incomplete or have an invalid minimum match count.",
             );
         }
-        let evidence = recipe
+        let evidence = profile
             .detection
             .rules
             .iter()
@@ -273,8 +318,8 @@ fn detect_from_recipes(
                     observed_dtype: tensor.dtype.clone(),
                     observed_shape: tensor.shape.clone(),
                     interpretation: format!(
-                        "Matched recipe '{}' detection rule '{}'.",
-                        recipe.id, rule.id
+                        "Matched '{}' detection rule '{}'.",
+                        profile.id, rule.id
                     ),
                 })
             })
@@ -285,8 +330,8 @@ fn detect_from_recipes(
                 .map(|record| record.tensor_name.as_str())
                 .collect::<BTreeSet<_>>()
                 .len();
-            matches.push(RecipeMatch {
-                recipe,
+            matches.push(ProfileMatch {
+                profile,
                 matched_rules: evidence.len(),
                 matched_tensors,
                 evidence,
@@ -297,8 +342,8 @@ fn detect_from_recipes(
     let mut candidates = BTreeMap::<&str, Architecture>::new();
     for candidate in &matches {
         candidates
-            .entry(candidate.recipe.architecture.as_str())
-            .or_insert_with(|| candidate.recipe.architecture.clone());
+            .entry(candidate.profile.architecture.as_str())
+            .or_insert_with(|| candidate.profile.architecture.clone());
     }
     let all_evidence = matches
         .iter()
@@ -319,14 +364,14 @@ fn detect_from_recipes(
         );
     };
 
-    let matching_recipes = matches
+    let matching_profiles = matches
         .iter()
-        .filter(|candidate| candidate.recipe.architecture.as_str() == architecture_name)
+        .filter(|candidate| candidate.profile.architecture.as_str() == architecture_name)
         .collect::<Vec<_>>();
-    let Some(best_match) = matching_recipes
+    let Some(best_match) = matching_profiles
         .iter()
         .filter(|candidate| {
-            candidate.matched_rules >= candidate.recipe.detection.minimum_matches
+            candidate.matched_rules >= candidate.profile.detection.minimum_matches
                 && candidate.matched_tensors >= 2
         })
         .max_by_key(|candidate| (candidate.matched_rules, candidate.matched_tensors))
@@ -341,6 +386,30 @@ fn detect_from_recipes(
     let mut evidence = best_match.evidence.clone();
     let (component_role, role_evidence) = component_role(tensors);
     evidence.extend(role_evidence);
+    for profile in profiles
+        .iter()
+        .filter(|profile| profile.architecture.as_str() == architecture_name)
+    {
+        for requirement in profile.checkpoint_requirements {
+            if let Some(tensor) = tensors.iter().find(|tensor| {
+                requirement
+                    .all
+                    .iter()
+                    .all(|predicate| predicate_matches(predicate, tensor))
+            }) {
+                evidence.push(Evidence {
+                    rule_id: requirement.id.clone(),
+                    tensor_name: tensor.name.clone(),
+                    observed_dtype: tensor.dtype.clone(),
+                    observed_shape: tensor.shape.clone(),
+                    interpretation: format!(
+                        "Meets '{}' checkpoint requirement '{}'.",
+                        profile.id, requirement.id
+                    ),
+                });
+            }
+        }
+    }
     let dtypes = tensors
         .iter()
         .map(|tensor| tensor.dtype.as_str())
@@ -363,7 +432,7 @@ fn detect_from_recipes(
     let confidence = Confidence::High;
 
     DetectionOutcome::Detected(Detection {
-        architecture: best_match.recipe.architecture.clone(),
+        architecture: best_match.profile.architecture.clone(),
         component_role,
         format,
         precision,
@@ -386,15 +455,13 @@ fn predicate_matches(predicate: &DetectionPredicate, tensor: &TensorSignature) -
 }
 
 fn component_role(tensors: &[TensorSignature]) -> (ComponentRole, Vec<Evidence>) {
-    let role_signals = tensors
-        .iter()
-        .filter_map(|tensor| component_role_for_name(&tensor.name).map(|role| (role, tensor)))
-        .collect::<Vec<_>>();
-    let roles = role_signals
-        .iter()
-        .map(|(role, _)| role.clone())
-        .collect::<BTreeSet<_>>();
-    let evidence = role_signals
+    let mut first_signal = BTreeMap::<ComponentRole, &TensorSignature>::new();
+    for tensor in tensors {
+        if let Some(role) = component_role_for_name(&tensor.name) {
+            first_signal.entry(role).or_insert(tensor);
+        }
+    }
+    let evidence = first_signal
         .iter()
         .map(|(role, tensor)| Evidence {
             rule_id: "component-role-name.v1".to_owned(),
@@ -407,20 +474,22 @@ fn component_role(tensors: &[TensorSignature]) -> (ComponentRole, Vec<Evidence>)
             ),
         })
         .collect();
-    if roles.len() == 1 {
-        (
-            roles.into_iter().next().unwrap_or(ComponentRole::Unknown),
-            evidence,
-        )
-    } else {
-        (ComponentRole::Unknown, evidence)
-    }
+    let roles = first_signal.into_keys().collect::<Vec<_>>();
+    let role = match roles.as_slice() {
+        [role] => role.clone(),
+        [ComponentRole::DiffusionModel, ComponentRole::TextEncoder, ComponentRole::Vae] => {
+            ComponentRole::Checkpoint
+        }
+        _ => ComponentRole::Unknown,
+    };
+    (role, evidence)
 }
 
 fn component_role_for_name(name: &str) -> Option<ComponentRole> {
     if name.starts_with("lora_") || name.contains(".lora_") {
         Some(ComponentRole::Lora)
     } else if name.starts_with("conditioner.embedders.")
+        || name.starts_with("cond_stage_model.")
         || name.starts_with("text_encoder.")
         || name.starts_with("text_encoders.")
     {

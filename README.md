@@ -36,6 +36,8 @@ make check   # verify baseline
 │   ├── dmstudio-data/          # Local SQLite registry, settings, and OS credentials
 │   ├── dmstudio-resolver/       # Independent Rust resolver and fixtures
 │   └── dmstudio-worker/         # Worker protocol and process supervisor
+├── recipes/                    # Bundled setup recipes, embedded in the app
+│   └── families/               # Per-family generation settings cards
 ├── third_party/
 │   └── stable-diffusion.cpp/   # Pinned native runtime (git submodule)
 ├── spikes/

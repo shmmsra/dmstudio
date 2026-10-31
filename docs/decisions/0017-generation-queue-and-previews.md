@@ -1,7 +1,7 @@
 # ADR-017: Text-to-Image Job Queue, Previews, and Verified Recipe Defaults
 
 **Date**: 2026-10-30
-**Status**: Accepted
+**Status**: Accepted; extended by ADR-020 (family-card readiness and `model_load_failed`)
 **Decider**: Shivam Mishra + Copilot (owner-approved DMS-026 plan and decisions)
 
 ## Context

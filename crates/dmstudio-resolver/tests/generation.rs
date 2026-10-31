@@ -1,12 +1,24 @@
 use dmstudio_resolver::{
-    generation_options, parse_recipe, validate_generation_settings, AllowedCategory,
-    GenerationSettings, Recipe, ResolutionPreset, DIMENSION_MULTIPLE,
+    generation_options, parse_model_family, parse_recipe, validate_generation_settings,
+    AllowedCategory, GenerationOptions, GenerationSettings, Recipe, ResolutionPreset,
+    DIMENSION_MULTIPLE,
 };
 
 const BUNDLED_SD15: &str = include_str!("../../../recipes/stable-diffusion-1-5.yaml");
+const SD15_FAMILY: &str = include_str!("../../../recipes/families/stable-diffusion-1-5.yaml");
 
 fn bundled() -> Recipe {
     parse_recipe(BUNDLED_SD15).expect("bundled recipe is valid")
+}
+
+fn presets() -> Vec<ResolutionPreset> {
+    parse_model_family(SD15_FAMILY)
+        .expect("bundled family card is valid")
+        .presets
+}
+
+fn options(recipe: &Recipe) -> GenerationOptions {
+    generation_options(recipe, &presets()).unwrap()
 }
 
 type Change = fn(&mut GenerationSettings);
@@ -26,7 +38,7 @@ fn defaults() -> GenerationSettings {
 fn bundled_sd15_exposes_verified_runtime_defaults_and_bounded_options() {
     let recipe = bundled();
     assert_eq!(recipe.revision, 2);
-    let options = generation_options(&recipe).unwrap();
+    let options = options(&recipe);
     assert_eq!(options.defaults, defaults());
     assert_eq!(options.dimension_multiple, DIMENSION_MULTIPLE);
     assert_eq!(
@@ -74,7 +86,8 @@ fn accepts_in_range_overrides_and_rejects_out_of_bounds_settings() {
     custom.cfg_scale = 5.5;
     custom.sampler = AllowedCategory::Dpmpp2m;
     custom.scheduler = AllowedCategory::Karras;
-    validate_generation_settings(&recipe, &custom).unwrap();
+    let options = options(&recipe);
+    validate_generation_settings(&options, &custom).unwrap();
 
     let cases: [(&str, Change); 9] = [
         ("unaligned width", |s| s.width = 500),
@@ -95,7 +108,7 @@ fn accepts_in_range_overrides_and_rejects_out_of_bounds_settings() {
         let mut settings = defaults();
         change(&mut settings);
         assert!(
-            validate_generation_settings(&recipe, &settings).is_err(),
+            validate_generation_settings(&options, &settings).is_err(),
             "{name} must be rejected"
         );
     }
@@ -109,26 +122,38 @@ fn recipes_without_verified_complete_defaults_offer_no_generation_options() {
             "  defaults:\n    sampler: euler_a\n    scheduler: normal\n    steps: 20\n    cfg_scale: 7\n    width: 512\n    height: 512\n    flow_shift: null",
             "  defaults: null",
         );
-    let error = generation_options(&parse_recipe(&unknown).unwrap()).unwrap_err();
+    let error = generation_options(&parse_recipe(&unknown).unwrap(), &presets()).unwrap_err();
     assert!(error
         .to_string()
         .contains("no verified generation defaults"));
 
     let missing_sampler = BUNDLED_SD15.replace("    sampler: euler_a\n", "    sampler: null\n");
-    assert!(generation_options(&parse_recipe(&missing_sampler).unwrap()).is_err());
+    assert!(generation_options(&parse_recipe(&missing_sampler).unwrap(), &presets()).is_err());
 }
 
 #[test]
-fn adds_the_recipe_default_size_when_no_preset_matches_it() {
+fn adds_the_default_size_when_no_preset_matches_it_and_drops_out_of_range_presets() {
     let custom = BUNDLED_SD15.replace(
         "    width: 512\n    height: 512\n    flow_shift",
         "    width: 640\n    height: 640\n    flow_shift",
     );
-    let options = generation_options(&parse_recipe(&custom).unwrap()).unwrap();
-    assert_eq!(options.presets[0].label, "Recipe default");
+    let options = options(&parse_recipe(&custom).unwrap());
+    assert_eq!(options.presets[0].label, "Default");
     assert_eq!(
         (options.presets[0].width, options.presets[0].height),
         (640, 640)
     );
     assert_eq!(options.presets.len(), 4);
+}
+
+#[test]
+fn presets_outside_the_declared_bounds_are_not_offered() {
+    let mut extra = presets();
+    extra.push(ResolutionPreset {
+        label: "Too large".to_owned(),
+        width: 2048,
+        height: 2048,
+    });
+    let options = generation_options(&bundled(), &extra).unwrap();
+    assert_eq!(options.presets, presets());
 }

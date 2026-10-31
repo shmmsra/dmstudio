@@ -25,7 +25,7 @@ returned as provenance, but must never increase architecture confidence.
 | Field | Values |
 |---|---|
 | `architecture` | `stable-diffusion-1.5`, `stable-diffusion-xl`, `flux.1`; an unrecognized architecture has no architecture value and returns `unsupported` |
-| `component_role` | `diffusion-model`, `text-encoder`, `vae`, `lora`, `unknown` |
+| `component_role` | `checkpoint` (a complete single file with diffusion-model, text-encoder, and VAE tensors; DMS-043), `diffusion-model`, `text-encoder`, `vae`, `lora`, `unknown` (mixed or partial roles) |
 | `format` | `safetensors`, `gguf`; implementations may report other formats as unsupported |
 | `precision` | A known storage dtype such as `float16`, `bfloat16`, `float32`, or `mixed`; `null` when it cannot be derived |
 | `quantization` | A format-specific tensor quantization label such as `Q4_K` or `Q8_0`; `null` when unknown or when tensors use mixed types. Do not infer quantization from a filename or claim a model-level mixed quantization preset from tensor types alone. |
@@ -134,6 +134,21 @@ Input is a detection result, an explicit compatibility requirement, and a
 runtime identity/version. Output is `compatible`, `incompatible`, or `unknown`,
 with evidence and reasons. Missing runtime or recipe evidence produces
 `unknown`; it must not be reported as compatible by default.
+
+### `file_usability` (DMS-043)
+
+Input is a detection result and the bundled model-family cards
+([ADR-020](decisions/0020-model-family-settings-cards.md)). Output is one of
+`ready` (with the family id and revision), `unrecognized` (with the
+`unsupported` code and reason), `ambiguous`, `incomplete` (architecture and
+role), `family_not_supported` (architecture), or `variant_not_supported`
+(architecture and unmet requirement id). Only a high-confidence `checkpoint`
+whose family card has verified defaults and whose detection evidence covers
+every family checkpoint requirement is `ready`. Clients must
+use this one rule for library status, pre-download checks, and generation
+readiness. Detection may combine recipe and family-card rules
+(`detect_*_with` and `DetectionProfile`); existing recipe-only entry points
+are unchanged.
 
 ### `estimate_fit`
 

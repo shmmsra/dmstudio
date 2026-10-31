@@ -251,6 +251,53 @@ export interface DownloadJobResponse {
 
 export type DownloadQueueProgress = DownloadJob;
 
+/** Whether a file can generate on its own with its family's settings card. */
+export type FileUsability =
+  | {
+      status: "ready";
+      architecture: string;
+      familyId: string;
+      familyRevision: number;
+    }
+  | { status: "unrecognized"; code: string; reason: string }
+  | { status: "ambiguous"; reason: string }
+  | { status: "incomplete"; architecture: string; role: string }
+  | { status: "family_not_supported"; architecture: string }
+  | {
+      status: "variant_not_supported";
+      architecture: string;
+      requirementId: string;
+    };
+
+export function isFileUsability(value: unknown): value is FileUsability {
+  if (!isRecord(value)) return false;
+  switch (value.status) {
+    case "ready":
+      return (
+        typeof value.architecture === "string" &&
+        typeof value.familyId === "string" &&
+        isCount(value.familyRevision)
+      );
+    case "unrecognized":
+      return typeof value.code === "string" && typeof value.reason === "string";
+    case "ambiguous":
+      return typeof value.reason === "string";
+    case "incomplete":
+      return (
+        typeof value.architecture === "string" && typeof value.role === "string"
+      );
+    case "family_not_supported":
+      return typeof value.architecture === "string";
+    case "variant_not_supported":
+      return (
+        typeof value.architecture === "string" &&
+        typeof value.requirementId === "string"
+      );
+    default:
+      return false;
+  }
+}
+
 export interface LocalImport {
   displayName: string;
   architecture: string | null;
@@ -265,6 +312,7 @@ export interface LocalImport {
   confident: boolean;
   filePath: string;
   available: boolean;
+  usability: FileUsability;
 }
 
 export interface LocalImportsResponse {
@@ -613,7 +661,8 @@ function isLocalImport(value: unknown): value is LocalImport {
     (value.role === null || typeof value.role === "string") &&
     typeof value.confident === "boolean" &&
     typeof value.filePath === "string" &&
-    typeof value.available === "boolean"
+    typeof value.available === "boolean" &&
+    isFileUsability(value.usability)
   );
 }
 
@@ -972,6 +1021,8 @@ export interface RemoteFileCompatibility {
   role: string | null;
   code: string | null;
   reason: string | null;
+  /** The rule My models applies after download; null when unchecked. */
+  usability: FileUsability | null;
 }
 
 function isRemoteFileChecksResponse(
@@ -989,7 +1040,8 @@ function isRemoteFileChecksResponse(
         ) &&
         [check.architecture, check.role, check.code, check.reason].every(
           (field) => field === null || typeof field === "string",
-        ),
+        ) &&
+        (check.usability === null || isFileUsability(check.usability)),
     )
   );
 }
@@ -1121,11 +1173,22 @@ export interface GenerationOptions {
   schedulers: GenerationSchedulerOption[];
 }
 
+/** Where a model's or job's settings came from. */
+export interface SettingsSource {
+  kind: "setup" | "family";
+  id: string;
+  revision: number;
+}
+
 export interface GenerationModel {
-  recipeId: string;
-  recipeRevision: number;
+  /** `setup:<recipe-id>` or `file:<sha256>`. */
+  id: string;
+  kind: "setup" | "file";
   displayName: string;
   architecture: string;
+  settings: SettingsSource;
+  settingsName: string;
+  modelSha256: string | null;
   weightBytes: number | null;
   readiness: "ready" | "needs_files" | "unavailable";
   message: string | null;
@@ -1148,8 +1211,7 @@ export type GenerationJobStatus =
 export interface GenerationJob {
   id: string;
   spec: {
-    recipeId: string;
-    recipeRevision: number;
+    settings: SettingsSource;
     modelDisplayName: string;
     modelSha256: string;
     prompt: string;
@@ -1188,7 +1250,7 @@ export interface GenerationJobsResponse {
 }
 
 export interface GenerationInput {
-  recipeId: string;
+  modelId: string;
   prompt: string;
   negativePrompt: string;
   settings: GenerationSettings;
@@ -1260,6 +1322,15 @@ function isOptionalString(value: unknown): value is string | null {
   return value === null || typeof value === "string";
 }
 
+function isSettingsSource(value: unknown): value is SettingsSource {
+  return (
+    isRecord(value) &&
+    ["setup", "family"].includes(value.kind as string) &&
+    typeof value.id === "string" &&
+    isCount(value.revision)
+  );
+}
+
 function isGenerationOptionsResponse(
   value: unknown,
 ): value is GenerationOptionsResponse {
@@ -1273,10 +1344,13 @@ function isGenerationOptionsResponse(
     value.models.every(
       (model) =>
         isRecord(model) &&
-        typeof model.recipeId === "string" &&
-        isCount(model.recipeRevision) &&
+        typeof model.id === "string" &&
+        ["setup", "file"].includes(model.kind as string) &&
         typeof model.displayName === "string" &&
         typeof model.architecture === "string" &&
+        isSettingsSource(model.settings) &&
+        typeof model.settingsName === "string" &&
+        isOptionalString(model.modelSha256) &&
         isOptionalByteCount(model.weightBytes) &&
         ["ready", "needs_files", "unavailable"].includes(
           model.readiness as string,
@@ -1293,8 +1367,7 @@ export function isGenerationJob(value: unknown): value is GenerationJob {
   const failure = value.failure;
   return (
     typeof value.id === "string" &&
-    typeof spec.recipeId === "string" &&
-    isCount(spec.recipeRevision) &&
+    isSettingsSource(spec.settings) &&
     typeof spec.modelDisplayName === "string" &&
     typeof spec.modelSha256 === "string" &&
     typeof spec.prompt === "string" &&

@@ -682,6 +682,81 @@ fn generates_an_image_through_the_supervisor_and_native_worker() {
 
 #[test]
 #[ignore = "requires a locally built native bridge and licensed SD 1.5 model"]
+fn a_model_that_fails_to_load_is_reported_and_does_not_affect_the_next_model() {
+    use dmstudio_worker::supervisor::WorkerError;
+    use std::io::Read;
+
+    let bridge = PathBuf::from(std::env::var_os("DMS_SD_BRIDGE").expect("set DMS_SD_BRIDGE"));
+    let model = PathBuf::from(std::env::var_os("DMS_SD_MODEL").expect("set DMS_SD_MODEL"));
+    let artifacts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp/dms043-native-load");
+    std::fs::create_dir_all(&artifacts).expect("create repository-local test artifacts");
+    // A recognizable SD 1.5 header with its weights cut off.
+    let damaged = artifacts.join("damaged-sd15.safetensors");
+    let mut prefix = Vec::new();
+    std::fs::File::open(&model)
+        .unwrap()
+        .take(8 * 1024 * 1024)
+        .read_to_end(&mut prefix)
+        .unwrap();
+    std::fs::write(&damaged, prefix).unwrap();
+    let supervisor = WorkerSupervisor::new(WorkerConfig {
+        executable: PathBuf::from(env!("CARGO_BIN_EXE_dmstudio-inference-worker")),
+        arguments: Vec::new(),
+        environment: Vec::new(),
+        bridge_library: Some(bridge),
+        backend: Backend::for_current_platform().expect("supported native backend"),
+        startup_timeout: Duration::from_secs(10),
+        request_timeout: Duration::from_secs(30 * 60),
+        idle_ttl: Duration::from_secs(10 * 60),
+    });
+    let request = |job: &str, path: &PathBuf| GenerationRequest {
+        job_id: format!("{job}-{}", std::process::id()),
+        model_path: path.to_string_lossy().into_owned(),
+        output_path: artifacts
+            .join(format!("{job}.ppm"))
+            .to_string_lossy()
+            .into_owned(),
+        prompt: "a red paper kite in a blue sky".to_owned(),
+        width: 256,
+        height: 256,
+        steps: 4,
+        seed: 42,
+        sampling: SamplingOptions::default(),
+        preview_path: None,
+        hardware_key: None,
+        fit_query: dmstudio_resolver::FitQuery {
+            recipe_id: "stable-diffusion-1-5".to_owned(),
+            quantization: None,
+            width: 256,
+            height: 256,
+            workload: None,
+        },
+        offload_retry_profile: None,
+    };
+    let error = supervisor
+        .generate(
+            &request("damaged", &damaged),
+            &AtomicBool::new(false),
+            |_, _| {},
+        )
+        .expect_err("a truncated checkpoint cannot load");
+    assert!(
+        matches!(&error, WorkerError::JobFailed { code, .. } if code == "model_load_failed"),
+        "unexpected error: {error}"
+    );
+    supervisor
+        .generate(
+            &request("healthy", &model),
+            &AtomicBool::new(false),
+            |_, _| {},
+        )
+        .expect("the same worker generates with a healthy model afterwards");
+    let image = std::fs::read(artifacts.join("healthy.ppm")).unwrap();
+    assert!(image.starts_with(b"P6\n256 256\n255\n"));
+}
+
+#[test]
+#[ignore = "requires a locally built native bridge and licensed SD 1.5 model"]
 #[cfg(target_os = "macos")]
 fn records_native_memory_profiles_for_standard_and_cpu_offload_runs() {
     let bridge = PathBuf::from(std::env::var_os("DMS_SD_BRIDGE").expect("set DMS_SD_BRIDGE"));

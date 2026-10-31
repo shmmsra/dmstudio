@@ -1,0 +1,67 @@
+schema_version: 1
+id: flux-1
+revision: 1
+display_name: FLUX.1
+architecture: flux.1
+runtime_compatibility:
+  runtime: stable-diffusion-cpp
+  versions: []
+provenance:
+  basis: >-
+    DMS-043 family card for detection only. Rules are the DMS-009-evaluated
+    FLUX.1 signatures, including the prefixed FP8 namespace. FLUX.1 needs
+    several files and a multi-file pipeline (DMS-040), so it has no
+    generation defaults here.
+  references: []
+detection:
+  minimum_matches: 2
+  rules:
+    - id: flux-img-in-v1
+      all:
+        - kind: tensor_name_exact
+          value: img_in.weight
+    - id: flux-double-block-qkv-v1
+      all:
+        - kind: tensor_name_exact
+          value: double_blocks.0.img_attn.qkv.weight
+    - id: flux-single-block-linear-v1
+      all:
+        - kind: tensor_name_exact
+          value: single_blocks.0.linear1.weight
+    - id: flux-prefixed-img-in-v1
+      all:
+        - kind: tensor_name_exact
+          value: model.diffusion_model.img_in.weight
+        - kind: shape_dimension_equals
+          axis: 0
+          value: 3072
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 64
+    - id: flux-prefixed-double-block-qkv-v1
+      all:
+        - kind: tensor_name_exact
+          value: model.diffusion_model.double_blocks.0.img_attn.qkv.weight
+        - kind: shape_dimension_equals
+          axis: 0
+          value: 9216
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 3072
+    - id: flux-prefixed-single-block-linear-v1
+      all:
+        - kind: tensor_name_exact
+          value: model.diffusion_model.single_blocks.0.linear1.weight
+        - kind: shape_dimension_equals
+          axis: 0
+          value: 21504
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 3072
+parameters:
+  numeric: {}
+  categorical: {}
+generation:
+  status: unknown
+  defaults: null
+presets: []

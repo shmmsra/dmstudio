@@ -82,7 +82,38 @@ settings completed on the native baselines; it is not reference-output parity,
 so the recipe remains experimental until DMS-028
 ([ADR-017](decisions/0017-generation-queue-and-previews.md)). The generation
 screen offers only settings within these ranges, in multiples of 64 pixels,
-plus architecture resolution presets filtered by them.
+plus the family card's resolution presets filtered by them.
+
+## Model family cards (DMS-043)
+
+[`recipes/families/`](../recipes/families/) holds one settings card per
+architecture, embedded in the app like bundled recipes
+([ADR-020](decisions/0020-model-family-settings-cards.md)). `parse_model_family`
+validates schema version `1` and rejects unknown fields:
+
+| Field | Contract |
+|---|---|
+| `schema_version`, `id`, `revision`, `display_name` | As for recipes: `1`, a lowercase slug, a positive immutable revision, and a non-empty name |
+| `architecture` | One of the recipe architectures; one card per architecture |
+| `runtime_compatibility`, `provenance` | As for recipes. `verified` defaults require at least one exact runtime version |
+| `detection` | Recipe detection rules; the app detects files with recipe and family rules together |
+| `parameters`, `generation` | Exactly the recipe blocks, validated by the same code and verified-defaults rules |
+| `presets` | Resolution presets (`label`, `width`, `height`) with unique labels, sizes in multiples of 64, and inside the declared width/height ranges |
+| `checkpoint_requirements` | Optional rules (same predicates as detection rules, ids distinct from them) that a ready checkpoint must match; detection records evidence for each one met |
+
+A recognized file is ready to generate only when it is a confident, complete
+single-file `checkpoint`, its family's `generation.status` is `verified`, and
+it meets every checkpoint requirement. The SD 1.5 card requires
+`model.diffusion_model.input_blocks.0.0.weight` with 4 input channels, which
+excludes inpainting (9) and instruct-pix2pix (8) variants.
+Bundled cards: `stable-diffusion-1-5` revision 1 (verified; settings,
+detection, and runtime identical to the SD 1.5 recipe revision 2, enforced by
+a test), and `stable-diffusion-xl` and `flux-1` revision 1 (detection only,
+generation `unknown`). SDXL and FLUX.1 detection rules are the DMS-009-evaluated
+signatures; a test reproduces the held-out labels with the bundled cards.
+
+Bundled setups take their resolution presets from the family card of the same
+architecture; presets outside a recipe's bounds are not offered.
 
 ## Trust boundary
 

@@ -141,6 +141,12 @@ const localImports: LocalImportsResponse = {
       confident: true,
       filePath: "/models/local-checkpoint.safetensors",
       available: true,
+      usability: {
+        status: "ready",
+        architecture: "stable-diffusion-1.5",
+        familyId: "stable-diffusion-1-5",
+        familyRevision: 1,
+      },
     },
     {
       displayName: "unknown.safetensors",
@@ -156,6 +162,10 @@ const localImports: LocalImportsResponse = {
       confident: false,
       filePath: "/models/unknown.safetensors",
       available: true,
+      usability: {
+        status: "ambiguous",
+        reason: "Conflicting recipe architecture signatures were found.",
+      },
     },
   ],
 };
@@ -320,6 +330,11 @@ describe("application shell", () => {
             role: "diffusion-model",
             code: null,
             reason: null,
+            usability: {
+              status: "incomplete",
+              architecture: "stable-diffusion-xl",
+              role: "diffusion-model",
+            },
           })),
         };
       }
@@ -502,7 +517,7 @@ describe("application shell", () => {
     const files = await screen.findByRole("region", { name: "Files" });
     expect(
       await within(files).findByRole("button", {
-        name: /^local-checkpoint\.safetensors, Imported, Recognized: Stable Diffusion 1\.5 checkpoint/,
+        name: /^local-checkpoint\.safetensors, Imported, Ready to generate · Stable Diffusion 1\.5 checkpoint/,
       }),
     ).toBeVisible();
     expect(
@@ -544,7 +559,7 @@ describe("application shell", () => {
     );
     expect(
       await screen.findByText(
-        "Compatible · Stable Diffusion XL diffusion model",
+        "Can't generate on its own · Stable Diffusion XL diffusion model",
       ),
     ).toBeVisible();
     expect(screen.getByRole("button", { name: "Check again" })).toBeEnabled();
@@ -643,6 +658,11 @@ describe("application shell", () => {
               role: null,
               code: "unknown_architecture",
               reason: "No configured recipe detection rule matched.",
+              usability: {
+                status: "unrecognized",
+                code: "unknown_architecture",
+                reason: "No configured recipe detection rule matched.",
+              },
             },
           ],
         };
@@ -674,7 +694,7 @@ describe("application shell", () => {
     ).toBeVisible();
     expect(
       screen.getByText(
-        "1 selected file isn't supported by DM Studio and won't be usable after download.",
+        "1 selected file won't be ready to generate in DM Studio after download.",
       ),
     ).toBeVisible();
   });
@@ -762,7 +782,7 @@ describe("application shell", () => {
     fireEvent.click(within(prompt).getByRole("button", { name: "Import" }));
     expect(
       await screen.findByText(
-        "Added 1 file: 1 recognized, 0 not supported. Select a file to see details.",
+        "Added 1 file: 1 ready to generate, 0 can't generate. Select a file to see details.",
       ),
     ).toBeVisible();
     expect(invokeMock).toHaveBeenCalledWith("import_local_models", {
@@ -799,7 +819,7 @@ describe("application shell", () => {
     const first = render(<App />);
     fireEvent.click(
       await screen.findByRole("button", {
-        name: /^model\.safetensors, Downloaded, Recognized/,
+        name: /^model\.safetensors, Downloaded, Ready to generate/,
       }),
     );
     const details = screen.getByRole("region", { name: "Model details" });
@@ -916,7 +936,7 @@ describe("application shell", () => {
     expect(screen.queryByText("Queued")).not.toBeInTheDocument();
     fireEvent.click(
       await screen.findByRole("button", {
-        name: /^model\.safetensors, Downloaded, Recognized/,
+        name: /^model\.safetensors, Downloaded, Ready to generate/,
       }),
     );
     fireEvent.click(await screen.findByRole("button", { name: /Show in/ }));
@@ -1399,6 +1419,166 @@ describe("application shell", () => {
     ).toBeVisible();
   });
 
+  it("opens Create with a recognized local file using its family defaults", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const options = {
+      defaults: {
+        width: 512,
+        height: 512,
+        steps: 20,
+        cfgScale: 7,
+        sampler: "euler_a",
+        scheduler: "normal",
+      },
+      presets: [{ label: "Square", width: 512, height: 512 }],
+      steps: { minimum: 1, maximum: 100 },
+      cfgScale: { minimum: 1, maximum: 20 },
+      width: { minimum: 256, maximum: 1024 },
+      height: { minimum: 256, maximum: 1024 },
+      dimensionMultiple: 64,
+      samplers: ["euler_a"],
+      schedulers: ["normal"],
+    };
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "get_generation_options") {
+        return {
+          apiVersion: "1.0",
+          runtime: { available: true, message: null, recovery: null },
+          models: [
+            {
+              id: "setup:stable-diffusion-1-5",
+              kind: "setup",
+              displayName: "Stable Diffusion 1.5",
+              architecture: "stable-diffusion-1.5",
+              settings: {
+                kind: "setup",
+                id: "stable-diffusion-1-5",
+                revision: 2,
+              },
+              settingsName: "Stable Diffusion 1.5",
+              modelSha256: "a".repeat(64),
+              weightBytes: 4265146304,
+              readiness: "ready",
+              message: null,
+              options,
+            },
+            {
+              id: `file:${"c".repeat(64)}`,
+              kind: "file",
+              displayName: "local-checkpoint.safetensors",
+              architecture: "stable-diffusion-1.5",
+              settings: {
+                kind: "family",
+                id: "stable-diffusion-1-5",
+                revision: 1,
+              },
+              settingsName: "Stable Diffusion 1.5",
+              modelSha256: "c".repeat(64),
+              weightBytes: 1200,
+              readiness: "ready",
+              message: null,
+              options,
+            },
+          ],
+        };
+      }
+      if (command === "list_generation_jobs") {
+        return { apiVersion: "1.0", jobs: [] };
+      }
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    const files = await screen.findByRole("region", { name: "Files" });
+    fireEvent.click(
+      await within(files).findByRole("button", {
+        name: /^local-checkpoint\.safetensors/,
+      }),
+    );
+    const details = screen.getByRole("region", { name: "Model details" });
+    expect(
+      within(details).getByText(
+        /recognized this as a complete Stable Diffusion 1\.5 checkpoint\. Create images with it using the Stable Diffusion 1\.5 default settings\./,
+      ),
+    ).toBeVisible();
+    expect(
+      within(details).queryByRole("button", { name: /Open .* setup/ }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      within(details).getByRole("button", { name: "Create with this file" }),
+    );
+    expect(
+      screen.getByRole("heading", { name: "Create", level: 1 }),
+    ).toBeVisible();
+    const model = await screen.findByLabelText("Model");
+    await waitFor(() => expect(model).toHaveValue(`file:${"c".repeat(64)}`));
+    expect(
+      await screen.findByText(
+        "Uses the Stable Diffusion 1.5 default settings (revision 1).",
+      ),
+    ).toBeVisible();
+  });
+
+  it("states why a recognized file cannot generate", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const base = localImports.imports[0];
+    const imports = [
+      {
+        ...base,
+        displayName: "unet.safetensors",
+        sourcePath: "/models/unet.safetensors",
+        filePath: "/models/unet.safetensors",
+        sha256: "d".repeat(64),
+        usability: {
+          status: "incomplete",
+          architecture: "stable-diffusion-1.5",
+          role: "diffusion-model",
+        },
+      },
+      {
+        ...base,
+        displayName: "sdxl.safetensors",
+        architecture: "stable-diffusion-xl",
+        sourcePath: "/models/sdxl.safetensors",
+        filePath: "/models/sdxl.safetensors",
+        sha256: "e".repeat(64),
+        usability: {
+          status: "family_not_supported",
+          architecture: "stable-diffusion-xl",
+        },
+      },
+    ];
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_local_imports")
+        return { apiVersion: "1.0", imports };
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    const files = await screen.findByRole("region", { name: "Files" });
+    fireEvent.click(
+      await within(files).findByRole("button", {
+        name: /^unet\.safetensors, Imported, Can't generate on its own · Stable Diffusion 1\.5 diffusion model/,
+      }),
+    );
+    let details = screen.getByRole("region", { name: "Model details" });
+    expect(
+      within(details).getByText(/Only complete single-file checkpoints/),
+    ).toBeVisible();
+    expect(
+      within(details).queryByRole("button", { name: "Create with this file" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      within(files).getByRole("button", {
+        name: /^sdxl\.safetensors, Imported, Stable Diffusion XL · generation not supported yet/,
+      }),
+    );
+    details = screen.getByRole("region", { name: "Model details" });
+    expect(
+      within(details).getByText(
+        "This is a Stable Diffusion XL checkpoint. Creating images with Stable Diffusion XL isn't supported yet.",
+      ),
+    ).toBeVisible();
+  });
+
   it("keeps raw capabilities in Settings behind an explicit disclosure", async () => {
     render(<App />);
     await screen.findByRole("region", { name: "My models" });
@@ -1427,10 +1607,17 @@ describe("application shell", () => {
           },
           models: [
             {
-              recipeId: "stable-diffusion-1-5",
-              recipeRevision: 2,
+              id: "setup:stable-diffusion-1-5",
+              kind: "setup",
               displayName: "Stable Diffusion 1.5",
               architecture: "stable-diffusion-1.5",
+              settings: {
+                kind: "setup",
+                id: "stable-diffusion-1-5",
+                revision: 2,
+              },
+              settingsName: "Stable Diffusion 1.5",
+              modelSha256: "a".repeat(64),
               weightBytes: 4265146304,
               readiness: "ready",
               message: null,
@@ -1472,7 +1659,7 @@ describe("application shell", () => {
     ).toBeVisible();
     expect(screen.getByRole("main")).toHaveFocus();
     expect(await screen.findByLabelText("Model")).toHaveValue(
-      "stable-diffusion-1-5",
+      "setup:stable-diffusion-1-5",
     );
     expect(
       screen.getByText("The image engine isn't installed on this device yet."),

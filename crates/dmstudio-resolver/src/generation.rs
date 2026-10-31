@@ -1,10 +1,10 @@
-//! Recipe-bounded text-to-image settings: verified defaults, allowed ranges,
-//! and resolution presets for the generation screen.
+//! Recipe- or family-bounded text-to-image settings: verified defaults, allowed
+//! ranges, and resolution presets for the generation screen.
 
 use crate::recipe::{
-    AllowedCategory, CategoricalParameter, GenerationStatus, NumericParameter, Recipe,
+    AllowedCategory, CategoricalParameter, GenerationProfile, GenerationStatus, NumericParameter,
+    ParameterConstraints, Recipe,
 };
-use crate::Architecture;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -35,8 +35,8 @@ impl NumericBounds {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResolutionPreset {
     pub label: String,
     pub width: u32,
@@ -72,26 +72,38 @@ fn invalid<T>(message: impl Into<String>) -> Result<T, GenerationSettingsError> 
     Err(GenerationSettingsError(message.into()))
 }
 
-/// Returns the recipe's generation options, or an error when the recipe does
-/// not declare complete verified defaults and bounds.
-pub fn generation_options(recipe: &Recipe) -> Result<GenerationOptions, GenerationSettingsError> {
+/// Returns the recipe's generation options with the given resolution presets,
+/// or an error when the recipe does not declare complete verified defaults and
+/// bounds. Presets outside the recipe's bounds are dropped.
+pub fn generation_options(
+    recipe: &Recipe,
+    presets: &[ResolutionPreset],
+) -> Result<GenerationOptions, GenerationSettingsError> {
+    options_from(
+        &recipe.display_name,
+        &recipe.parameters,
+        &recipe.generation,
+        presets,
+    )
+}
+
+pub(crate) fn options_from(
+    display_name: &str,
+    parameters: &ParameterConstraints,
+    generation: &GenerationProfile,
+    presets: &[ResolutionPreset],
+) -> Result<GenerationOptions, GenerationSettingsError> {
     let unavailable = || {
         GenerationSettingsError(format!(
-            "{} has no verified generation defaults yet.",
-            recipe.display_name
+            "{display_name} has no verified generation defaults yet."
         ))
     };
-    if recipe.generation.status != GenerationStatus::Verified {
+    if generation.status != GenerationStatus::Verified {
         return Err(unavailable());
     }
-    let defaults = recipe
-        .generation
-        .defaults
-        .as_ref()
-        .ok_or_else(unavailable)?;
+    let defaults = generation.defaults.as_ref().ok_or_else(unavailable)?;
     let bounds = |parameter| {
-        recipe
-            .parameters
+        parameters
             .numeric
             .get(&parameter)
             .and_then(|range| {
@@ -103,8 +115,7 @@ pub fn generation_options(recipe: &Recipe) -> Result<GenerationOptions, Generati
             .ok_or_else(unavailable)
     };
     let allowed = |parameter| {
-        recipe
-            .parameters
+        parameters
             .categorical
             .get(&parameter)
             .cloned()
@@ -128,24 +139,19 @@ pub fn generation_options(recipe: &Recipe) -> Result<GenerationOptions, Generati
         samplers: allowed(CategoricalParameter::Sampler)?,
         schedulers: allowed(CategoricalParameter::Scheduler)?,
     };
-    validate_against(&options, &options.defaults)?;
-    let presets = architecture_presets(&recipe.architecture)
+    validate_generation_settings(&options, &options.defaults)?;
+    let mut presets = presets
         .iter()
-        .filter(|(_, width, height)| dimensions_valid(&options, *width, *height))
-        .map(|(label, width, height)| ResolutionPreset {
-            label: (*label).to_owned(),
-            width: *width,
-            height: *height,
-        })
+        .filter(|preset| dimensions_valid(&options, preset.width, preset.height))
+        .cloned()
         .collect::<Vec<_>>();
-    let mut presets = presets;
     if !presets.iter().any(|preset| {
         preset.width == options.defaults.width && preset.height == options.defaults.height
     }) {
         presets.insert(
             0,
             ResolutionPreset {
-                label: "Recipe default".to_owned(),
+                label: "Default".to_owned(),
                 width: options.defaults.width,
                 height: options.defaults.height,
             },
@@ -154,15 +160,8 @@ pub fn generation_options(recipe: &Recipe) -> Result<GenerationOptions, Generati
     Ok(GenerationOptions { presets, ..options })
 }
 
-/// Checks user-chosen settings against the recipe's declared bounds.
+/// Checks user-chosen settings against previously resolved generation options.
 pub fn validate_generation_settings(
-    recipe: &Recipe,
-    settings: &GenerationSettings,
-) -> Result<(), GenerationSettingsError> {
-    validate_against(&generation_options(recipe)?, settings)
-}
-
-fn validate_against(
     options: &GenerationOptions,
     settings: &GenerationSettings,
 ) -> Result<(), GenerationSettingsError> {
@@ -202,19 +201,4 @@ fn dimensions_valid(options: &GenerationOptions, width: u32, height: u32) -> boo
         && height.is_multiple_of(options.dimension_multiple)
         && options.width.contains(f64::from(width))
         && options.height.contains(f64::from(height))
-}
-
-fn architecture_presets(architecture: &Architecture) -> &'static [(&'static str, u32, u32)] {
-    match architecture {
-        Architecture::StableDiffusion15 => &[
-            ("Square", 512, 512),
-            ("Portrait", 512, 768),
-            ("Landscape", 768, 512),
-        ],
-        Architecture::StableDiffusionXl | Architecture::Flux1 => &[
-            ("Square", 1024, 1024),
-            ("Portrait", 832, 1216),
-            ("Landscape", 1216, 832),
-        ],
-    }
 }

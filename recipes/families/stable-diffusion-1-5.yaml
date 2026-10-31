@@ -1,0 +1,84 @@
+schema_version: 1
+id: stable-diffusion-1-5
+revision: 1
+display_name: Stable Diffusion 1.5
+architecture: stable-diffusion-1.5
+runtime_compatibility:
+  runtime: stable-diffusion-cpp
+  versions:
+    - e41fbcf455e0fbb45e08bd535b00d6cba865e921
+provenance:
+  basis: >-
+    DMS-043 family card. Defaults, ranges, and sampler/scheduler allowlists are
+    identical to the bundled stable-diffusion-1-5 recipe revision 2, whose
+    defaults (512x512, 20 steps, CFG 7, euler_a, discrete/normal schedule)
+    completed natively with the pinned runtime on the macOS Metal and Windows
+    CUDA baselines (DMS-024, DMS-026). They apply to any complete single-file
+    SD 1.5 checkpoint, including fine-tunes that share the architecture; they
+    are not output-quality or reference-parity claims (DMS-028). Detection
+    rules are the DMS-006/DMS-009-evaluated SD 1.5 signatures.
+  references:
+    - recipes/stable-diffusion-1-5.yaml
+    - docs/research/dms-010-hardware-fit.md
+detection:
+  minimum_matches: 2
+  rules:
+    - id: sd15-cross-attention-key-v1
+      all:
+        - kind: tensor_name_suffix
+          value: .attn2.to_k.weight
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 768
+    - id: sd15-cross-attention-value-v1
+      all:
+        - kind: tensor_name_suffix
+          value: .attn2.to_v.weight
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 768
+parameters:
+  numeric:
+    steps:
+      minimum: 1
+      maximum: 100
+    cfg_scale:
+      minimum: 1
+      maximum: 20
+    width:
+      minimum: 256
+      maximum: 1024
+    height:
+      minimum: 256
+      maximum: 1024
+  categorical:
+    sampler: [euler_a, euler, heun, dpmpp2m]
+    scheduler: [normal, karras, exponential, sgm_uniform]
+generation:
+  status: verified
+  defaults:
+    sampler: euler_a
+    scheduler: normal
+    steps: 20
+    cfg_scale: 7
+    width: 512
+    height: 512
+    flow_shift: null
+presets:
+  - label: Square
+    width: 512
+    height: 512
+  - label: Portrait
+    width: 512
+    height: 768
+  - label: Landscape
+    width: 768
+    height: 512
+checkpoint_requirements:
+  - id: sd15-text-to-image-unet-input-v1
+    all:
+      - kind: tensor_name_exact
+        value: model.diffusion_model.input_blocks.0.0.weight
+      - kind: shape_dimension_equals
+        axis: 1
+        value: 4

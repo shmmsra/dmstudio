@@ -106,6 +106,8 @@ If the project later requires credentials, document the variables in `docs/dev-s
 │   ├── dmstudio-data/       # Local registry, settings, and OS credential storage
 │   ├── dmstudio-resolver/   # Independent resolver contract/detection and tests
 │   └── dmstudio-worker/     # Versioned protocol and process supervisor
+├── recipes/                # Bundled setup recipes (embedded in the app)
+│   └── families/           # Per-family generation settings cards (ADR-020)
 ├── third_party/
 │   └── stable-diffusion.cpp/ # Pinned runtime git submodule (ADR-019); fetched by `make native`
 ├── spikes/

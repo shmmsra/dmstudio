@@ -104,7 +104,8 @@ export default function ModelSetup({
   hardwareFit: HardwareFitResponse | null;
   catalogCredentialAvailable: boolean | null;
   onOpenSettings: () => void;
-  onCreate: (recipeId: string) => void;
+  /** Opens Create with a model id: `setup:<recipe-id>` or `file:<sha256>`. */
+  onCreate: (modelId: string) => void;
 }) {
   const [mode, setMode] = useState<Mode>("library");
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -359,15 +360,15 @@ export default function ModelSetup({
       const added = response.imports.filter(
         (item) => !before.has(item.sourcePath),
       );
-      const recognized = added.filter(
-        (item) => item.status === "detected",
+      const ready = added.filter(
+        (item) => item.usability.status === "ready",
       ).length;
       setImports(response.imports);
       setPendingImport(null);
       setLibraryNotice(
         added.length === 0
           ? "Those files were already in My models."
-          : `Added ${added.length} ${added.length === 1 ? "file" : "files"}: ${recognized} recognized, ${added.length - recognized} not supported. Select a file to see details.`,
+          : `Added ${added.length} ${added.length === 1 ? "file" : "files"}: ${ready} ready to generate, ${added.length - ready} can't generate. Select a file to see details.`,
       );
       onFilesChanged();
     } catch (failure: unknown) {
@@ -906,7 +907,7 @@ export default function ModelSetup({
             hardwareFit={hardwareFit}
             key={selectedRecipe.id}
             onClose={() => setSelection(null)}
-            onCreate={() => onCreate(selectedRecipe.id)}
+            onCreate={() => onCreate(`setup:${selectedRecipe.id}`)}
             onQueued={(job) => onQueued([job])}
             onRefreshPlan={() => void refreshPlan(selectedRecipe.id)}
             plan={plans[selectedRecipe.id]}
@@ -918,14 +919,9 @@ export default function ModelSetup({
           <LocalFileDetail
             item={selectedFile}
             key={selectedFile.sourcePath}
-            matchingRecipes={
-              selectedFile.status === "detected"
-                ? (recipes ?? []).filter(
-                    (recipe) =>
-                      recipe.architecture === selectedFile.architecture,
-                  )
-                : []
-            }
+            onCreate={() => {
+              if (selectedFile.sha256) onCreate(`file:${selectedFile.sha256}`);
+            }}
             onClose={() => setSelection(null)}
             onOpenRecipe={(id) => setSelection({ kind: "recipe", id })}
             onRemoved={(message) => {

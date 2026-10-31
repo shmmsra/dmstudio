@@ -1,0 +1,230 @@
+//! Model-family settings cards (DMS-043): one set of generation defaults,
+//! ranges, and presets per architecture, applied to any complete single-file
+//! checkpoint the resolver identifies confidently as that family.
+
+use crate::generation::{options_from, DIMENSION_MULTIPLE};
+use crate::recipe::{
+    invalid, is_slug, is_unique, validate_detection, validate_generation, validate_parameters,
+    validate_provenance, validate_rules, validate_runtime_compatibility, DetectionRule,
+    DetectionSpec, GenerationProfile, GenerationStatus, NumericParameter, ParameterConstraints,
+    Provenance, RecipeError, RuntimeCompatibility,
+};
+use crate::{
+    Architecture, ComponentRole, Confidence, DetectionOutcome, GenerationOptions,
+    GenerationSettingsError, ResolutionPreset,
+};
+use serde::{Deserialize, Serialize};
+
+const FAMILY_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelFamily {
+    pub schema_version: u32,
+    pub id: String,
+    pub revision: u64,
+    pub display_name: String,
+    pub architecture: Architecture,
+    pub runtime_compatibility: RuntimeCompatibility,
+    pub provenance: Provenance,
+    pub detection: DetectionSpec,
+    pub parameters: ParameterConstraints,
+    pub generation: GenerationProfile,
+    pub presets: Vec<ResolutionPreset>,
+    /// Rules every ready checkpoint of this family must match, such as the
+    /// text-to-image UNet input width that excludes inpainting variants.
+    #[serde(default)]
+    pub checkpoint_requirements: Vec<DetectionRule>,
+}
+
+/// The detection rules of one recipe or family card.
+#[derive(Debug, Clone, Copy)]
+pub struct DetectionProfile<'a> {
+    pub id: &'a str,
+    pub architecture: &'a Architecture,
+    pub detection: &'a DetectionSpec,
+    /// Evaluated for the detected architecture and recorded as evidence.
+    pub checkpoint_requirements: &'a [DetectionRule],
+}
+
+impl ModelFamily {
+    pub fn detection_profile(&self) -> DetectionProfile<'_> {
+        DetectionProfile {
+            id: &self.id,
+            architecture: &self.architecture,
+            detection: &self.detection,
+            checkpoint_requirements: &self.checkpoint_requirements,
+        }
+    }
+}
+
+pub fn parse_model_family(yaml: &str) -> Result<ModelFamily, RecipeError> {
+    let family: ModelFamily = yaml_serde::from_str(yaml)
+        .map_err(|error| RecipeError(format!("invalid model family YAML: {error}")))?;
+    validate_family(&family)?;
+    Ok(family)
+}
+
+fn validate_family(family: &ModelFamily) -> Result<(), RecipeError> {
+    if family.schema_version != FAMILY_SCHEMA_VERSION {
+        return invalid("unsupported model family schema version");
+    }
+    if !is_slug(&family.id) || family.display_name.trim().is_empty() {
+        return invalid("model family id or display name is invalid");
+    }
+    if family.revision == 0 {
+        return invalid("model family revision must be a positive immutable revision");
+    }
+    validate_runtime_compatibility(&family.runtime_compatibility)?;
+    validate_provenance(&family.provenance)?;
+    validate_detection(&family.detection)?;
+    validate_rules(&family.checkpoint_requirements)?;
+    if !is_unique(
+        family
+            .detection
+            .rules
+            .iter()
+            .chain(&family.checkpoint_requirements)
+            .map(|rule| rule.id.as_str()),
+    ) {
+        return invalid("checkpoint requirement ids must differ from detection rule ids");
+    }
+    validate_parameters(&family.parameters)?;
+    validate_generation(&family.generation, &family.parameters)?;
+    if family.generation.status == GenerationStatus::Verified
+        && family.runtime_compatibility.versions.is_empty()
+    {
+        return invalid("verified family defaults require an exact runtime version");
+    }
+    if !is_unique(family.presets.iter().map(|preset| preset.label.as_str())) {
+        return invalid("model family preset labels must be unique");
+    }
+    let within = |parameter, value: u32| {
+        family
+            .parameters
+            .numeric
+            .get(&parameter)
+            .is_none_or(|range| {
+                range
+                    .minimum
+                    .is_none_or(|minimum| f64::from(value) >= minimum)
+                    && range
+                        .maximum
+                        .is_none_or(|maximum| f64::from(value) <= maximum)
+            })
+    };
+    for preset in &family.presets {
+        if preset.label.trim().is_empty()
+            || preset.width == 0
+            || preset.height == 0
+            || !preset.width.is_multiple_of(DIMENSION_MULTIPLE)
+            || !preset.height.is_multiple_of(DIMENSION_MULTIPLE)
+            || !within(NumericParameter::Width, preset.width)
+            || !within(NumericParameter::Height, preset.height)
+        {
+            return invalid(
+                "model family presets need a label and in-range sizes in multiples of 64",
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Returns the family's generation options, or an error when its defaults are
+/// not verified.
+pub fn family_generation_options(
+    family: &ModelFamily,
+) -> Result<GenerationOptions, GenerationSettingsError> {
+    options_from(
+        &family.display_name,
+        &family.parameters,
+        &family.generation,
+        &family.presets,
+    )
+}
+
+/// Whether a detected file can generate on its own with its family's defaults.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "status",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum FileUsability {
+    /// A confident, complete single-file checkpoint whose family has verified defaults.
+    Ready {
+        architecture: Architecture,
+        family_id: String,
+        family_revision: u64,
+    },
+    /// Not a model type DM Studio recognizes, or a file it cannot read safely.
+    Unrecognized { code: String, reason: String },
+    /// Detection could not identify the file confidently.
+    Ambiguous { reason: String },
+    /// A recognized part of a model (for example a VAE) that cannot generate alone.
+    Incomplete {
+        architecture: Architecture,
+        role: ComponentRole,
+    },
+    /// A recognized checkpoint whose family has no verified defaults yet.
+    FamilyNotSupported { architecture: Architecture },
+    /// A checkpoint of a supported family that fails one of its requirements,
+    /// for example an inpainting or instruct-edit variant.
+    VariantNotSupported {
+        architecture: Architecture,
+        requirement_id: String,
+    },
+}
+
+/// The single rule deciding whether a file is ready to generate. My models,
+/// pre-download compatibility checks, and the generation screen all use it.
+pub fn file_usability(outcome: &DetectionOutcome, families: &[ModelFamily]) -> FileUsability {
+    let detection = match outcome {
+        DetectionOutcome::Detected(detection) => detection,
+        DetectionOutcome::Ambiguous(ambiguity) => {
+            return FileUsability::Ambiguous {
+                reason: ambiguity.reason.clone(),
+            }
+        }
+        DetectionOutcome::Unsupported(reason) => {
+            return FileUsability::Unrecognized {
+                code: reason.code.clone(),
+                reason: reason.reason.clone(),
+            }
+        }
+    };
+    if detection.confidence != Confidence::High {
+        return FileUsability::Ambiguous {
+            reason: "The model type was not identified with high confidence.".to_owned(),
+        };
+    }
+    if detection.component_role != ComponentRole::Checkpoint {
+        return FileUsability::Incomplete {
+            architecture: detection.architecture.clone(),
+            role: detection.component_role.clone(),
+        };
+    }
+    let Some(family) = families.iter().find(|family| {
+        family.architecture == detection.architecture && family_generation_options(family).is_ok()
+    }) else {
+        return FileUsability::FamilyNotSupported {
+            architecture: detection.architecture.clone(),
+        };
+    };
+    if let Some(unmet) = family.checkpoint_requirements.iter().find(|requirement| {
+        !detection
+            .evidence
+            .iter()
+            .any(|evidence| evidence.rule_id == requirement.id)
+    }) {
+        return FileUsability::VariantNotSupported {
+            architecture: detection.architecture.clone(),
+            requirement_id: unmet.id.clone(),
+        };
+    }
+    FileUsability::Ready {
+        architecture: detection.architecture.clone(),
+        family_id: family.id.clone(),
+        family_revision: family.revision,
+    }
+}

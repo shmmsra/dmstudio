@@ -1,19 +1,27 @@
 //! Tauri adapter for text-to-image generation: readiness, the job queue, and
 //! output/preview images. Queue semantics live in `dmstudio_worker::queue`.
 
-use super::{bundled_recipes, local_components, StorageState, API_VERSION};
+use super::{
+    bundled_recipes, inspect_import_file, local_components, DetectionCatalog, StorageState,
+    API_VERSION,
+};
 use dmstudio_data::{ComponentStore, Registry};
 use dmstudio_resolver::{
-    generation_options, plan_catalog_dependencies, validate_generation_settings, AllowedCategory,
-    DependencyPlanStatus, DependencyRole, GenerationOptions, GenerationSettings, Recipe,
+    family_generation_options, generation_options, plan_catalog_dependencies,
+    validate_generation_settings, AllowedCategory, DependencyPlanStatus, DependencyRole,
+    FileUsability, GenerationOptions, GenerationSettings, Recipe,
 };
 use dmstudio_worker::protocol::{Sampler, SamplingOptions, Scheduler};
-use dmstudio_worker::queue::{GenerationExecutor, GenerationJob, GenerationQueue, GenerationSpec};
+use dmstudio_worker::queue::{
+    GenerationExecutor, GenerationJob, GenerationQueue, GenerationSpec, SettingsKind,
+    SettingsSource,
+};
 use dmstudio_worker::supervisor::{
     GenerationRequest, GenerationUpdate, WorkerError, WorkerSupervisor,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::RandomState;
+use std::collections::HashSet;
 use std::fs;
 use std::hash::{BuildHasher, Hasher};
 use std::io::BufWriter;
@@ -167,7 +175,7 @@ fn generation_request(
         preview_path: Some(preview.to_string_lossy().into_owned()),
         hardware_key: None,
         fit_query: dmstudio_resolver::FitQuery {
-            recipe_id: spec.recipe_id.clone(),
+            recipe_id: spec.settings.id.clone(),
             quantization: None,
             width: spec.width,
             height: spec.height,
@@ -178,7 +186,7 @@ fn generation_request(
 }
 
 /// Finds a present, registered model file by checksum: a managed copy first,
-/// then an import kept in its original location.
+/// then an import kept in its original location whose size is unchanged.
 fn model_file(store: &ComponentStore, registry: &Registry, sha256: &str) -> Option<PathBuf> {
     let stored = store.stored_component_path(sha256).ok()?;
     if stored.is_file() {
@@ -189,8 +197,13 @@ fn model_file(store: &ComponentStore, registry: &Registry, sha256: &str) -> Opti
         .ok()?
         .into_iter()
         .filter(|import| import.sha256.as_deref() == Some(sha256))
-        .filter_map(|import| store.local_import_path(&import).ok())
-        .find(|path| path.is_file())
+        .filter_map(|import| {
+            let path = store.local_import_path(&import).ok()?;
+            fs::metadata(&path)
+                .is_ok_and(|metadata| metadata.is_file() && metadata.len() == import.size_bytes)
+                .then_some(path)
+        })
+        .next()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -201,13 +214,28 @@ pub enum GenerationReadiness {
     Unavailable,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GenerationModelKind {
+    /// A bundled setup (recipe) with pinned files.
+    Setup,
+    /// A recognized file using its family's settings card.
+    File,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerationModel {
-    recipe_id: String,
-    recipe_revision: u64,
+    /// `setup:<recipe-id>` or `file:<sha256>`.
+    id: String,
+    kind: GenerationModelKind,
     display_name: String,
     architecture: String,
+    settings: SettingsSource,
+    /// Display name of the setup or family whose settings apply.
+    settings_name: String,
+    /// Checksum of the file a ready model generates with.
+    model_sha256: Option<String>,
     /// Combined size of every file the setup loads, for advisory fit estimates.
     weight_bytes: Option<u64>,
     readiness: GenerationReadiness,
@@ -248,7 +276,7 @@ pub struct GenerationJobsResponse {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GenerationInput {
-    recipe_id: String,
+    model_id: String,
     prompt: String,
     negative_prompt: String,
     settings: GenerationSettings,
@@ -263,36 +291,61 @@ pub enum GenerationImageKind {
     Preview,
 }
 
-/// A ready recipe resolved to its single checkpoint file.
+/// A ready model resolved to its single checkpoint file and settings.
 struct ReadyModel {
-    recipe: Recipe,
+    display_name: String,
+    settings: SettingsSource,
+    options: GenerationOptions,
     model_sha256: String,
 }
 
-fn model_readiness(
+fn setup_id(recipe_id: &str) -> String {
+    format!("setup:{recipe_id}")
+}
+
+fn file_id(sha256: &str) -> String {
+    format!("file:{sha256}")
+}
+
+fn setup_readiness(
     recipe: &Recipe,
-    storage: &StorageState,
+    catalog: &DetectionCatalog,
+    registry: &Registry,
+    store: &ComponentStore,
 ) -> Result<(GenerationModel, Option<ReadyModel>), String> {
+    let settings = SettingsSource {
+        kind: SettingsKind::Setup,
+        id: recipe.id.clone(),
+        revision: recipe.revision,
+    };
     let mut model = GenerationModel {
-        recipe_id: recipe.id.clone(),
-        recipe_revision: recipe.revision,
+        id: setup_id(&recipe.id),
+        kind: GenerationModelKind::Setup,
         display_name: recipe.display_name.clone(),
         architecture: recipe.architecture.as_str().to_owned(),
+        settings: settings.clone(),
+        settings_name: recipe.display_name.clone(),
+        model_sha256: None,
         weight_bytes: None,
         readiness: GenerationReadiness::Unavailable,
         message: None,
         options: None,
     };
-    let options = match generation_options(recipe) {
+    let presets = catalog
+        .families
+        .iter()
+        .find(|family| family.architecture == recipe.architecture)
+        .map(|family| family.presets.as_slice())
+        .unwrap_or_default();
+    let options = match generation_options(recipe, presets) {
         Ok(options) => options,
         Err(error) => {
             model.message = Some(error.to_string());
             return Ok((model, None));
         }
     };
-    model.options = Some(options);
-    let records = storage
-        .registry
+    model.options = Some(options.clone());
+    let records = registry
         .list_components()
         .map_err(|error| error.to_string())?;
     let plan = plan_catalog_dependencies(recipe, &local_components(records)?);
@@ -305,16 +358,20 @@ fn model_readiness(
             return Ok((model, None));
         }
     };
-    let present = checkpoint.local_sha256.as_deref().and_then(|sha| {
-        model_file(&storage.component_store, &storage.registry, sha).map(|_| sha.to_owned())
-    });
+    let present = checkpoint
+        .local_sha256
+        .as_deref()
+        .and_then(|sha| model_file(store, registry, sha).map(|_| sha.to_owned()));
     match (plan.status, present) {
         (DependencyPlanStatus::Complete, Some(model_sha256)) => {
             model.readiness = GenerationReadiness::Ready;
+            model.model_sha256 = Some(model_sha256.clone());
             Ok((
                 model,
                 Some(ReadyModel {
-                    recipe: recipe.clone(),
+                    display_name: recipe.display_name.clone(),
+                    settings,
+                    options,
                     model_sha256,
                 }),
             ))
@@ -326,6 +383,103 @@ fn model_readiness(
             Ok((model, None))
         }
     }
+}
+
+/// Recognized files that are ready with their family's settings card, one per
+/// checksum, excluding files a ready setup already uses.
+fn file_models(
+    catalog: &DetectionCatalog,
+    registry: &Registry,
+    store: &ComponentStore,
+    excluded: &HashSet<String>,
+) -> Result<Vec<(GenerationModel, ReadyModel)>, String> {
+    let mut seen = excluded.clone();
+    let mut models = Vec::new();
+    for imported in registry
+        .list_local_imports()
+        .map_err(|error| error.to_string())?
+    {
+        let Some(sha256) = imported.sha256.clone() else {
+            continue;
+        };
+        if seen.contains(&sha256) {
+            continue;
+        }
+        let file = inspect_import_file(imported, store, catalog)?;
+        let FileUsability::Ready {
+            architecture,
+            family_id,
+            family_revision,
+        } = &file.usability
+        else {
+            continue;
+        };
+        let Some(family) = catalog
+            .families
+            .iter()
+            .find(|family| family.id == *family_id && family.revision == *family_revision)
+        else {
+            continue;
+        };
+        if !file.available {
+            continue;
+        }
+        let Ok(options) = family_generation_options(family) else {
+            continue;
+        };
+        seen.insert(sha256.clone());
+        let settings = SettingsSource {
+            kind: SettingsKind::Family,
+            id: family.id.clone(),
+            revision: family.revision,
+        };
+        let display_name = file.imported.display_name.clone();
+        models.push((
+            GenerationModel {
+                id: file_id(&sha256),
+                kind: GenerationModelKind::File,
+                display_name: display_name.clone(),
+                architecture: architecture.as_str().to_owned(),
+                settings: settings.clone(),
+                settings_name: family.display_name.clone(),
+                model_sha256: Some(sha256.clone()),
+                weight_bytes: Some(file.imported.size_bytes),
+                readiness: GenerationReadiness::Ready,
+                message: None,
+                options: Some(options.clone()),
+            },
+            ReadyModel {
+                display_name,
+                settings,
+                options,
+                model_sha256: sha256,
+            },
+        ));
+    }
+    models.sort_by_key(|(model, _)| model.display_name.to_lowercase());
+    Ok(models)
+}
+
+/// Every bundled setup, followed by recognized files ready with family settings.
+fn generation_models(
+    registry: &Registry,
+    store: &ComponentStore,
+) -> Result<Vec<(GenerationModel, Option<ReadyModel>)>, String> {
+    let catalog = DetectionCatalog::bundled()?;
+    let mut models = Vec::new();
+    for bundled in bundled_recipes()? {
+        models.push(setup_readiness(&bundled.recipe, &catalog, registry, store)?);
+    }
+    let used_by_setups = models
+        .iter()
+        .filter_map(|(_, ready)| ready.as_ref().map(|ready| ready.model_sha256.clone()))
+        .collect::<HashSet<_>>();
+    models.extend(
+        file_models(&catalog, registry, store, &used_by_setups)?
+            .into_iter()
+            .map(|(model, ready)| (model, Some(ready))),
+    );
+    Ok(models)
 }
 
 /// Combined size of a plan's files, or `None` when any size is unknown.
@@ -361,14 +515,13 @@ pub fn get_generation_options(
     storage: State<'_, StorageState>,
     worker: State<'_, WorkerSupervisor>,
 ) -> Result<GenerationOptionsResponse, String> {
-    let mut models = Vec::new();
-    for bundled in bundled_recipes()? {
-        models.push(model_readiness(&bundled.recipe, &storage)?.0);
-    }
     Ok(GenerationOptionsResponse {
         api_version: API_VERSION,
         runtime: runtime_status(&worker),
-        models,
+        models: generation_models(&storage.registry, &storage.component_store)?
+            .into_iter()
+            .map(|(model, _)| model)
+            .collect(),
     })
 }
 
@@ -422,13 +575,12 @@ fn generation_spec(
     if seed > MAX_SEED {
         return Err(format!("Seed must be from 0 to {MAX_SEED}."));
     }
-    validate_generation_settings(&ready.recipe, &input.settings)
+    validate_generation_settings(&ready.options, &input.settings)
         .map_err(|error| error.to_string())?;
     let settings = input.settings;
     Ok(GenerationSpec {
-        recipe_id: ready.recipe.id.clone(),
-        recipe_revision: ready.recipe.revision,
-        model_display_name: ready.recipe.display_name.clone(),
+        settings: ready.settings.clone(),
+        model_display_name: ready.display_name.clone(),
         model_sha256: ready.model_sha256.clone(),
         prompt: prompt.to_owned(),
         negative_prompt: input.negative_prompt.trim().to_owned(),
@@ -457,12 +609,12 @@ pub fn enqueue_generation(
             runtime.recovery.unwrap_or_default()
         ));
     }
-    let recipe = bundled_recipes()?
+    let (model, ready) = generation_models(&storage.registry, &storage.component_store)?
         .into_iter()
-        .find(|bundled| bundled.recipe.id == input.recipe_id)
-        .ok_or_else(|| format!("Unknown model setup: {}", input.recipe_id))?
-        .recipe;
-    let (model, ready) = model_readiness(&recipe, &storage)?;
+        .find(|(model, _)| model.id == input.model_id)
+        .ok_or_else(|| {
+            "This model is no longer available. Refresh Create and choose a model.".to_owned()
+        })?;
     let ready = ready.ok_or_else(|| {
         model
             .message
@@ -695,18 +847,25 @@ mod tests {
 
     fn ready_sd15() -> ReadyModel {
         let recipe = bundled_recipes().unwrap().remove(0).recipe;
+        let catalog = DetectionCatalog::bundled().unwrap();
         ReadyModel {
-            recipe,
+            display_name: recipe.display_name.clone(),
+            settings: SettingsSource {
+                kind: SettingsKind::Setup,
+                id: recipe.id.clone(),
+                revision: recipe.revision,
+            },
+            options: generation_options(&recipe, &catalog.families[0].presets).unwrap(),
             model_sha256: "a".repeat(64),
         }
     }
 
     fn input(prompt: &str) -> GenerationInput {
         GenerationInput {
-            recipe_id: "stable-diffusion-1-5".to_owned(),
+            model_id: "setup:stable-diffusion-1-5".to_owned(),
             prompt: prompt.to_owned(),
             negative_prompt: "  blurry ".to_owned(),
-            settings: generation_options(&ready_sd15().recipe).unwrap().defaults,
+            settings: ready_sd15().options.defaults,
             seed: None,
         }
     }
@@ -724,7 +883,14 @@ mod tests {
             (Sampler::EulerA, Scheduler::Discrete)
         );
         assert_eq!(spec.seed, 42);
-        assert_eq!(spec.recipe_revision, 2);
+        assert_eq!(
+            spec.settings,
+            SettingsSource {
+                kind: SettingsKind::Setup,
+                id: "stable-diffusion-1-5".to_owned(),
+                revision: 2,
+            }
+        );
         assert_eq!(spec.model_sha256, "a".repeat(64));
 
         let mut custom = input("kite");
@@ -747,6 +913,158 @@ mod tests {
         let mut too_wide = input("kite");
         too_wide.settings.width = 2048;
         assert!(generation_spec(too_wide, &ready, 1).is_err());
+    }
+
+    fn storage(name: &str) -> (PathBuf, Registry, ComponentStore) {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tmp/dms043-desktop-tests")
+            .join(format!("{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let paths =
+            dmstudio_data::AppDataPaths::create(root.join("data"), root.join("cache")).unwrap();
+        let registry = Registry::open(paths.registry_path()).unwrap();
+        let store = ComponentStore::open(&paths, registry.clone()).unwrap();
+        (root, registry, store)
+    }
+
+    fn import_checkpoint(registry: &Registry, root: &Path, name: &str, header: &[u8]) -> String {
+        let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
+        bytes.extend_from_slice(header);
+        bytes.extend_from_slice(name.as_bytes());
+        let path = root.join(name);
+        fs::write(&path, &bytes).unwrap();
+        let catalog = DetectionCatalog::bundled().unwrap();
+        let outcome = super::super::detect_local_model_file(&path, &catalog).unwrap();
+        let (status, architecture, role, confident, format) =
+            super::super::local_detection_fields(&outcome);
+        let sha256 = dmstudio_worker::supervisor::file_sha256(&path).unwrap();
+        registry
+            .register_local_import(&dmstudio_data::LocalImportRecord {
+                display_name: name.to_owned(),
+                architecture,
+                status: status.to_owned(),
+                source_path: path.to_str().unwrap().to_owned(),
+                sha256: Some(sha256.clone()),
+                format,
+                size_bytes: bytes.len() as u64,
+                detection_json: serde_json::to_string(&outcome).unwrap(),
+                relative_path: None,
+                role,
+                confident,
+            })
+            .unwrap();
+        sha256
+    }
+
+    const REALISTIC_VISION: &[u8] = include_bytes!(
+        "../../../../crates/dmstudio-resolver/tests/fixtures/held-out/realistic-vision.header.json"
+    );
+    const SDXL_BASE: &[u8] = include_bytes!(
+        "../../../../crates/dmstudio-resolver/tests/fixtures/held-out/sdxl-base.header.json"
+    );
+
+    #[test]
+    fn recognized_sd15_files_are_ready_with_family_defaults_once_per_checksum() {
+        let (root, registry, store) = storage("file-models");
+        let fine_tune =
+            import_checkpoint(&registry, &root, "Realistic.safetensors", REALISTIC_VISION);
+        let duplicate = root.join("copy");
+        fs::create_dir_all(&duplicate).unwrap();
+        fs::copy(
+            root.join("Realistic.safetensors"),
+            duplicate.join("Realistic.safetensors"),
+        )
+        .unwrap();
+        import_checkpoint(
+            &registry,
+            &duplicate,
+            "Realistic.safetensors",
+            REALISTIC_VISION,
+        );
+        import_checkpoint(&registry, &root, "sdxl.safetensors", SDXL_BASE);
+        let other = import_checkpoint(&registry, &root, "another.safetensors", REALISTIC_VISION);
+        let catalog = DetectionCatalog::bundled().unwrap();
+
+        let models = file_models(&catalog, &registry, &store, &HashSet::new()).unwrap();
+        let ids = models
+            .iter()
+            .map(|(model, _)| model.id.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, [file_id(&other), file_id(&fine_tune)]);
+        let (model, ready) = &models[1];
+        assert_eq!(model.kind, GenerationModelKind::File);
+        assert_eq!(model.readiness, GenerationReadiness::Ready);
+        assert_eq!(model.settings_name, "Stable Diffusion 1.5");
+        assert_eq!(model.architecture, "stable-diffusion-1.5");
+        assert_eq!(model.options.as_ref().unwrap().defaults.width, 512);
+        let expected = SettingsSource {
+            kind: SettingsKind::Family,
+            id: "stable-diffusion-1-5".to_owned(),
+            revision: 1,
+        };
+        assert_eq!(ready.settings, expected);
+
+        let spec = generation_spec(
+            GenerationInput {
+                model_id: model.id.clone(),
+                prompt: "a lighthouse".to_owned(),
+                negative_prompt: String::new(),
+                settings: ready.options.defaults.clone(),
+                seed: None,
+            },
+            ready,
+            7,
+        )
+        .unwrap();
+        assert_eq!(spec.settings, expected);
+        assert_eq!(spec.model_sha256, fine_tune);
+        assert_eq!(spec.model_display_name, "Realistic.safetensors");
+        let json = serde_json::to_value(&spec).unwrap();
+        assert_eq!(
+            json["settings"],
+            serde_json::json!({"kind": "family", "id": "stable-diffusion-1-5", "revision": 1})
+        );
+
+        // Files already used by a ready setup are listed only as that setup.
+        let excluded = HashSet::from([fine_tune.clone()]);
+        let models = file_models(&catalog, &registry, &store, &excluded).unwrap();
+        assert_eq!(models.len(), 1);
+
+        // A changed file is neither offered nor loaded.
+        fs::write(root.join("another.safetensors"), b"changed").unwrap();
+        let models = file_models(&catalog, &registry, &store, &excluded).unwrap();
+        assert!(models.is_empty());
+        assert!(model_file(&store, &registry, &other).is_none());
+        assert!(model_file(&store, &registry, &fine_tune).is_some());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn create_lists_setups_before_ready_files() {
+        let (root, registry, store) = storage("all-models");
+        let fine_tune = import_checkpoint(&registry, &root, "tune.safetensors", REALISTIC_VISION);
+        let models = generation_models(&registry, &store).unwrap();
+        let summary = models
+            .iter()
+            .map(|(model, ready)| (model.id.clone(), model.readiness, ready.is_some()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            summary,
+            [
+                (
+                    "setup:stable-diffusion-1-5".to_owned(),
+                    GenerationReadiness::NeedsFiles,
+                    false
+                ),
+                (file_id(&fine_tune), GenerationReadiness::Ready, true),
+            ]
+        );
+        let json = serde_json::to_value(&models[1].0).unwrap();
+        assert_eq!(json["kind"], "file");
+        assert_eq!(json["modelSha256"], fine_tune);
+        assert_eq!(json["settings"]["kind"], "family");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

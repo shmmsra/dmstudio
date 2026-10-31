@@ -445,6 +445,116 @@ license confirmation was performed. These were automated native-app checks,
 not an owner visual review or a release-package test. Logs and screenshots are
 in `tmp/windows-validation-20261031-160027-255/`.
 
+## DMS-043 recognized files with family defaults
+
+**Test command(s)** (native macOS, repository root):
+
+```bash
+make check
+make native   # skip if target/native/bin already has the bridge
+npm run tauri dev
+```
+
+Native load-failure isolation (worker level, optional):
+
+```bash
+DMS_SD_BRIDGE="$PWD/target/native/bin/libdmstudio-sdcpp-bridge.dylib" \
+DMS_SD_MODEL="$PWD/tmp/dms021-sd15.safetensors" \
+  cargo test -p dmstudio-inference-worker --test native_smoke --locked -- \
+  --ignored a_model_that_fails_to_load
+```
+
+**Setup**: The bundled Stable Diffusion 1.5 setup files should already be in
+My models. About 2.2 GB free disk for the community fine-tune. The suggested
+fine-tune is public and ungated, licensed `creativeml-openrail-m`; confirm the
+license suits your use before downloading. No credentials are needed.
+
+**What to observe**:
+
+1. **Pre-download check.** Models → Find a model → search
+   `Realistic_Vision_V5.1_noVAE` and open `SG161222/Realistic_Vision_V5.1_noVAE`.
+   Choose **Check compatibility**.
+   - `Realistic_Vision_V5.1_fp16-no-ema.safetensors` shows **Compatible ·
+     ready to generate after download (Stable Diffusion 1.5 checkpoint)**.
+   - The `…-inpainting.safetensors` files show **Not supported yet · Stable
+     Diffusion 1.5 variant (for example inpainting)**. Selecting one shows
+     "1 selected file won't be ready to generate in DM Studio after download."
+2. **Other reasons.** Check these repositories' files the same way (do not
+   download them):
+   - `Lykon/dreamshaper-8` → `unet/diffusion_pytorch_model.fp16.safetensors`:
+     **Can't generate on its own · Stable Diffusion 1.5 diffusion model**.
+   - `stabilityai/stable-diffusion-xl-base-1.0` → `sd_xl_base_1.0.safetensors`:
+     **Not supported yet · Stable Diffusion XL generation isn't available.**
+3. **Download and library.** Download
+   `Realistic_Vision_V5.1_fp16-no-ema.safetensors`. When it completes, its My
+   models row reads **Ready to generate · Stable Diffusion 1.5 checkpoint**.
+   The bundled SD 1.5 file still reads **Used by Stable Diffusion 1.5**.
+   Open the fine-tune: the detail says it is a complete Stable Diffusion 1.5
+   checkpoint usable with the Stable Diffusion 1.5 default settings, shows a
+   memory estimate, and offers **Create with this file**. It offers no
+   **Open … setup** button; only a setup's own file (the bundled SD 1.5 file)
+   links to that setup.
+4. **Create with the file.** Choose **Create with this file**. Create opens
+   with the file selected under **Your files** (the setup is under
+   **Setups**) and "Uses the Stable Diffusion 1.5 default settings (revision
+   1)." Defaults are 512 × 512, 20 steps, CFG 7, Euler a, Normal. Generate a
+   prompt such as "a lighthouse on a cliff at sunset, photo". Progress,
+   previews, and a final image appear; the job's **Model** fact shows the file
+   name.
+5. **Other models unaffected.** Switch the model to **Stable Diffusion 1.5**
+   and generate again; it completes normally.
+6. **Load failure.** Make a damaged copy with a valid header:
+   `head -c 8388608 "<fine-tune path from Show in Finder>" > tmp/dms043-damaged.safetensors`.
+   Import it (Import files…, keep in place). It is listed as ready (only the
+   header is checked). Generate with it: the job fails with **DM Studio
+   couldn't load this model file.** and a recovery step to choose another
+   model or re-import. Then generate with the fine-tune or the setup again; it
+   succeeds. Remove the damaged file from the list afterwards.
+7. **Existing imports.** If a full SD 1.5 checkpoint was imported before this
+   change and showed "Not supported", reopen Models: it now reads **Ready to
+   generate** without re-importing (kept-in-place files are hashed once).
+
+**Pass criteria**: Only complete SD 1.5 text-to-image checkpoints are labeled
+compatible or ready; every other checked or stored file states one specific
+reason (unrecognized, couldn't identify, can't generate on its own, family not
+supported yet, or variant not supported yet). A file labeled compatible before
+download is ready after download and appears in Create with SD 1.5 defaults.
+Generation with the fine-tune produces an image. A load failure is explained
+with a next step and does not stop the next job with another model.
+
+**Fail indicators**: A compatible-labeled file is not ready after download; a
+VAE, UNet-only, SDXL, or inpainting file appears in Create; a ready file is
+missing from Create or the setup's own file appears twice; Create uses
+settings other than the SD 1.5 defaults for the fine-tune; a damaged file shows
+a generic error or later jobs keep failing; existing imports stay "Not
+supported"; console errors appear.
+
+**Coverage limits**: Only SD 1.5 has verified family defaults; SDXL (DMS-039)
+and FLUX.1 (DMS-040) files are recognized and explained only. Fine-tunes that
+need different settings (few-step or distilled models, v-prediction
+fine-tunes) still start from SD 1.5 defaults and may produce poor images; users
+can adjust Advanced settings. Inpainting and instruct-pix2pix variants are
+excluded by the 4-channel UNet requirement. GGUF SD 1.5 checkpoints follow the
+same rules but none has been verified natively. A job records the checksum
+taken at download or import; a kept-in-place file changed without a size
+change is not re-hashed before generating.
+
+**Recorded result (2026-10-31, agent, macOS M3 Max)**: `make check` passed
+(191 Rust, 58 UI). The native load-failure test passed: an 8 MiB truncated SD
+1.5 checkpoint failed with `model_load_failed`, and the same worker then
+generated 256 × 256 with the healthy checkpoint
+(`tmp/dms043-native-load.log`). Real Hub headers for about 30 files
+(`tmp/dms043-candidates/`) classified as designed: SD 1.5 fine-tunes ready;
+inpainting/pix2pix variants, SDXL, LoRA, and VAE files not ready.
+
+**Owner result (2026-10-31)**: The owner downloaded
+`Realistic_Vision_V5.1_fp16-no-ema.safetensors` natively; My models showed
+**Ready to generate · Stable Diffusion 1.5 checkpoint** and Create listed it
+under **Your files**. After review the owner asked that the unrelated
+**Open Stable Diffusion 1.5 setup** button be removed (done) and approved
+closure ("lgtm"). A step-by-step result for every runbook item, including the
+damaged-file check in the desktop app, was not reported.
+
 ## DMS-042 advisory fit estimates
 
 **Test command(s)** (native macOS, repository root):

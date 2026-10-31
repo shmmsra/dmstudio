@@ -591,7 +591,7 @@ Use the approved DMS-036 design foundation and gallery screen/state guidance.
 
 **Dependencies**: DMS-010, DMS-013, DMS-027, and DMS-028.
 
-#### DMS-043 · P1 · OPEN · Generate with recognized files via family defaults
+#### DMS-043 · P1 · DONE (2026-10-31) · Generate with recognized files via family defaults
 
 **Let any confidently recognized, complete model file generate without a hand-written setup**
 
@@ -603,12 +603,54 @@ file the resolver identifies confidently as that family.
 
 **Acceptance criteria**:
 
-- [ ] Define per-family generation defaults, ranges, and presets (SD 1.5 and SDXL first) as data, reusing the recipe parameter/default schema and its verified-defaults rules.
-- [ ] A downloaded or imported file appears in Create only when detection is confident, the file is a complete single-file checkpoint, and the family has defaults; otherwise My models states the specific reason (unrecognized, ambiguous, incomplete, or family not yet supported).
-- [ ] Keep pre-download Check compatibility consistent with the same rules, so a file labeled compatible becomes ready to generate after download.
-- [ ] Generation records the actual file checksum and family-defaults revision with each job, for DMS-027 metadata.
-- [ ] Load or runtime failures for a recognized file are shown as actionable errors and do not affect other models.
-- [ ] Add resolver, desktop-core, and UI tests plus a manual test with at least one community SD 1.5 fine-tune; document coverage limits.
+- [x] Define per-family generation defaults, ranges, and presets (SD 1.5 and SDXL first) as data, reusing the recipe parameter/default schema and its verified-defaults rules. (SD 1.5 verified; SDXL card is detection only until DMS-039 verifies defaults natively — owner decision 2026-10-31.)
+- [x] A downloaded or imported file appears in Create only when detection is confident, the file is a complete single-file checkpoint, and the family has defaults; otherwise My models states the specific reason (unrecognized, ambiguous, incomplete, or family not yet supported). (Also: SD 1.5 inpainting/instruct-edit variants are "variant not supported yet" — owner decision.)
+- [x] Keep pre-download Check compatibility consistent with the same rules, so a file labeled compatible becomes ready to generate after download.
+- [x] Generation records the actual file checksum and family-defaults revision with each job, for DMS-027 metadata.
+- [x] Load or runtime failures for a recognized file are shown as actionable errors and do not affect other models.
+- [x] Add resolver, desktop-core, and UI tests plus a manual test with at least one community SD 1.5 fine-tune; document coverage limits. (Owner downloaded Realistic Vision 5.1 fp16 natively; it was ready in My models and Create. Owner approved closure; a step-by-step runbook result was not reported.)
+
+**Implementation (2026-10-31)**: [ADR-020](decisions/0020-model-family-settings-cards.md);
+see the [DMS-043 manual test](manual-testing.md#dms-043-recognized-files-with-family-defaults).
+Owner review follow-up: a file's detail no longer offers an unrelated
+same-family setup; only a setup's own file links to it.
+
+#### DMS-044 · P2 · OPEN · Show setup and family settings
+
+**Let users see what settings a setup or family card applies and where they came from**
+
+Owner request (2026-10-31): setups (recipes) and family settings cards are
+bundled data the user cannot see, so it is unclear what "Uses the Stable
+Diffusion 1.5 default settings" means or why a setup and a file behave alike.
+
+**Acceptance criteria**:
+
+- [ ] Setup details, ready-file details, and Create show a read-only settings view: default size, steps, guidance, sampler, scheduler, allowed ranges, presets, and the setup or family name and revision.
+- [ ] Explain plainly whether settings come from a setup or a family card, what "verified" means (completed natively with the pinned runtime; not output-quality parity), and the provenance summary and references.
+- [ ] For setups, also show the pinned files (source, revision, checksum, size) and license hint; for family cards, the checkpoint requirements in plain language.
+- [ ] No editing of bundled data; per-image changes stay in Create → Advanced. Any user-editable or imported settings need a separate decision covering trust (DMS-029) and verified-defaults rules.
+- [ ] Add UI tests and a manual test; keep IPC read-only and versioned.
+
+**Dependencies**: DMS-043. Related: DMS-029, DMS-036.
+
+#### DMS-045 · P2 · OPEN · Disk space visibility
+
+**Show free disk space before downloads and in Settings**
+
+Owner request (2026-10-31): disk space is checked only when a transfer starts
+(the store reports "Insufficient disk space"), so users discover a shortfall
+after queueing. Model files are 2–13 GB.
+
+**Acceptance criteria**:
+
+- [ ] Download confirmation (Hub files and setup plans) shows the selected download size, free space on the storage volume, and space already reserved by queued and active downloads; warn when the total would not fit or would leave less than a small margin.
+- [ ] Settings → Storage shows the storage location, free space on its volume, and DM Studio's own usage (managed model files, partial downloads, generated images).
+- [ ] When free space is low, show a small app-level indicator (for example bottom-left) that opens Settings → Storage; show nothing when space is ample.
+- [ ] Keep disk space out of Check compatibility; it is device state, not model compatibility. Warnings are advisory except the existing start-of-transfer check, which still fails a download that cannot fit.
+- [ ] Space readings are taken by the Rust core for the actual storage volume; unavailable readings are shown as unknown, never as zero.
+- [ ] Add core and UI tests plus a manual test.
+
+**Dependencies**: DMS-038. Related: DMS-042 (advisory presentation), DMS-030 (storage location on install).
 
 **Dependencies**: DMS-026 and DMS-038. Related: DMS-039, DMS-040, DMS-042.
 
@@ -780,7 +822,7 @@ recipe.
 
 ---
 
-_Add new tickets to their phase section using the next sequential ID (next: DMS-044). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
+_Add new tickets to their phase section using the next sequential ID (next: DMS-046). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
 
 ---
 
@@ -788,6 +830,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-10-31 | DMS-043 · DONE | Model-family settings cards (`recipes/families/`); `checkpoint` role and one `file_usability` rule for My models, pre-download checks, and Create; any confident, complete SD 1.5 checkpoint generates with SD 1.5 family defaults; SDXL/FLUX.1 detection only; inpainting/pix2pix variants excluded; jobs record checksum and settings revision; `model_load_failed` (ADR-020). `make check` passed (191 Rust / 58 UI); native load-failure test passed; owner reviewed natively with Realistic Vision 5.1. | pending |
 | 2026-10-31 | DMS-041 · DONE | Pinned stable-diffusion.cpp as a `third_party/` git submodule; `make native` builds the bridge into `target/native/bin/` and the debug worker; debug builds find the bridge without `DMS_SD_BRIDGE` (still an override); CMake verifies the submodule and `ggml` pins (ADR-019); owner native macOS test and agent-driven Windows CUDA checks passed | 7a670ab |
 | 2026-10-31 | DMS-042 · DONE | Advisory size-based fit estimates (Likely fits / Tight / Likely too large / Can't estimate) in setup, local-file, Hub-file details and Create; never block actions; measured profiles optional; §13 OOM-rate gate removed (ADR-018 amends ADR-010). `make check` passed (170 Rust / 52 UI); owner native manual test passed. | 762b569 |
 | 2026-10-30 | DMS-026 · DONE | Create workspace with recipe defaults/presets, advanced overrides, single-active queue with progress, latent previews, cancel/retry, and actionable worker errors; SD 1.5 recipe revision 2; `dms_sd_generate_ex` bridge; macOS reference profile re-measured (8 GiB budget, 60/60 rated, ADR-017). `make check` passed (157 Rust / 49 UI); owner generated images natively. | d1a682e |
