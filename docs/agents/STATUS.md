@@ -57,7 +57,7 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
-**DMS-047 implemented (2026-10-31) — Worker crash diagnostics.** Failure
+**DMS-047 complete (2026-10-31; `77c4dda`) — Worker crash diagnostics.** Failure
 diagnostics now wait for worker termination and stderr collection, bounded to
 one second with an explicit error if collection fails. Stderr is retained as a
 32 KiB streaming tail, including unterminated lines; stdout reading stops on
@@ -66,8 +66,8 @@ classification even when writing the request encounters a broken pipe.
 A gated regression reproduced the missing diagnostic before the fix.
 `make check` passes (212 Rust / 71 UI), and 50 repetitions of the crash tests
 passed, including 1,000 unterminated-tail crash/retry cases. The owner confirmed
-native verification passed and approved the commit. Linux/Windows confirmation
-remains pending; see the
+native verification and all CI checks passed, including Linux. CI results are
+not a claim of native Windows-device verification; see the
 [DMS-047 runbook](../manual-testing.md#dms-047-worker-crash-diagnostics).
 
 **DMS-027 complete (2026-10-31) — Gallery.** Every new image embeds a
@@ -451,6 +451,7 @@ The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.
 
 | Date       | Ticket  | Summary                                                                                                                                            | Commit  |
 | ---------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-10-31 | DMS-047 | Bounded worker crash diagnostics; owner native verification and all CI checks passed | 77c4dda |
 | 2026-10-31 | DMS-027 | Gallery with embedded PNG generation metadata, checksum-only re-run into Create, and confirmed deletion (ADR-021); owner native review passed | 5662675 |
 | 2026-10-31 | DMS-041 | Pinned runtime git submodule; `make native` builds the bridge into `target/native/`; debug builds find it automatically (ADR-019)         | 7a670ab |
 | 2026-10-31 | DMS-042 | Advisory size-based fit estimates for every model; measured profiles optional; OOM-rate release gate removed (ADR-018); owner native test passed   | 762b569 |

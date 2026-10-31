@@ -291,7 +291,7 @@ style, navigation structure, or UI library.
 **Dependencies**: DMS-008 and DMS-012 (both complete). Complete before the
 feature UI work in DMS-013, DMS-026, and DMS-027.
 
-#### DMS-047 · P1 · IN PROGRESS (2026-10-31) · Worker crash diagnostics
+#### DMS-047 · P1 · DONE (2026-10-31; 77c4dda) · Worker crash diagnostics
 
 **Preserve worker stderr before reporting a crash**
 
@@ -305,11 +305,11 @@ snapshots diagnostics too early, losing the final crash message.
 - [x] Cover immediate crashes, unterminated stderr tails, delayed collection, and diagnostic-read failures without sleeps that mask the race. (Four collector tests and an immediate-crash/retry integration test; the gated regression failed before implementation.)
 - [x] Preserve crash classification, progress, retry/restart, cancellation, and timeout behavior; do not weaken assertions or add CI retries. (Supervisor and queue regression tests pass, including broken-pipe crash classification.)
 - [x] Complete owner native verification. Agent-run regression tests and `make check` pass on native macOS (212 Rust / 71 UI); 50 repetitions of crash tests passed. The owner confirmed the native verification command passed.
-- [ ] Confirm Linux CI; Linux/Windows results remain pending until supplied.
+- [x] Confirm Linux CI. The owner reported that all CI checks passed for `77c4dda`, including the Linux, macOS, and Windows CI matrix. This is not a claim of native Windows-device verification.
 
-**Implementation state**: Implemented; the owner confirmed
+**Closure**: Implemented in `77c4dda`; the owner confirmed
 [native verification](manual-testing.md#dms-047-worker-crash-diagnostics)
-passed and approved the commit. Closure awaits Linux CI confirmation.
+and all CI checks passed.
 
 **Dependencies**: DMS-024 and DMS-026 (complete). No UI, protocol, dependency,
 or runtime-backend changes.
@@ -883,7 +883,7 @@ recipe.
 
 ---
 
-_Add new tickets to their phase section using the next sequential ID (next: DMS-046). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
+_Add new tickets to their phase section using the next sequential ID (next: DMS-048). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
 
 ---
 
@@ -891,6 +891,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-10-31 | DMS-047 · DONE | Preserve bounded worker crash diagnostics before reporting failure; owner native verification and all CI checks passed. | 77c4dda |
 | 2026-10-31 | DMS-027 · DONE | Gallery: versioned `dmstudio` metadata and A1111 `parameters` chunks in every saved PNG; file-backed Gallery with checksum-only re-run checks, Create pre-fill, Show in Finder, and confirmed deletion (ADR-021) | 5662675 |
 | 2026-10-31 | DMS-043 · DONE | Model-family settings cards (`recipes/families/`); `checkpoint` role and one `file_usability` rule for My models, pre-download checks, and Create; any confident, complete SD 1.5 checkpoint generates with SD 1.5 family defaults; SDXL/FLUX.1 detection only; inpainting/pix2pix variants excluded; jobs record checksum and settings revision; `model_load_failed` (ADR-020). `make check` passed (191 Rust / 58 UI); native load-failure test passed; owner reviewed natively with Realistic Vision 5.1. | e0e97bd |
 | 2026-10-31 | DMS-041 · DONE | Pinned stable-diffusion.cpp as a `third_party/` git submodule; `make native` builds the bridge into `target/native/bin/` and the debug worker; debug builds find the bridge without `DMS_SD_BRIDGE` (still an override); CMake verifies the submodule and `ggml` pins (ADR-019); owner native macOS test and agent-driven Windows CUDA checks passed | 7a670ab |

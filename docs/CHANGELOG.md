@@ -28,10 +28,11 @@ Four collector tests cover synchronization, bounded unterminated tails, read
 errors, and a bounded wait; an integration test exercises immediate crash and
 retry 20 times. Fifty repetitions of the crash-focused integration tests
 passed, including 1,000 tail/retry cases. Logs are in ignored
-`tmp/ci-worker-diagnostics/`. The owner confirmed native verification passed;
-Linux/Windows confirmation remains pending.
+`tmp/ci-worker-diagnostics/`. The owner confirmed native verification and all
+CI checks passed for `77c4dda`, including the Linux, macOS, and Windows matrix.
+No native Windows-device verification is claimed.
 
-**Next**: Confirm the Linux CI result after the human pushes.
+**Next**: DMS-028 output parity.
 
 ## 2026-10-31 — DMS-027 gallery with embedded metadata and re-run
 

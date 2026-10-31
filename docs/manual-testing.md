@@ -1262,10 +1262,9 @@ or failures in existing cancellation/timeout tests.
 **Verification state**: The agent reproduced the missing text with a gated
 collector before implementation. Targeted tests, `make check` (212 Rust /
 71 UI), and 50 repetitions of the crash tests passed on native macOS on
-2026-10-31. The owner confirmed the native verification command passed.
-Linux/Windows results are pending. After commit and the human's push, rerun
-the Linux `make check` CI job to confirm the
-original reported failure is resolved; macOS results do not claim Linux
+2026-10-31. The owner confirmed the native verification command passed and
+reported that all CI checks passed for `77c4dda`, including the Linux, macOS,
+and Windows matrix. These CI results do not claim native Windows-device
 verification.
 
 ## DMS-024 worker protocol, supervisor, and native smoke test
