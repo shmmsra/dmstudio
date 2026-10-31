@@ -286,6 +286,26 @@ style, navigation structure, or UI library.
 **Dependencies**: DMS-008 and DMS-012 (both complete). Complete before the
 feature UI work in DMS-013, DMS-026, and DMS-027.
 
+#### DMS-042 · P1 · OPEN · Advisory fit estimates
+
+**Replace measured-only fit with size-based estimates; make measured profiles optional**
+
+Owner direction (2026-10-31): exact measured profiles (DMS-010) cover one
+model on one machine, cost about 40 minutes to refresh after each bridge
+rebuild, and give little value to other users. Like LM Studio, show an
+estimate for every model instead, keep measured profiles as optional extra
+evidence, and stop treating the measured OOM rate as a release gate.
+
+**Acceptance criteria**:
+
+- [ ] Estimate memory need from model file size(s), architecture, image size, and runtime overhead, and compare it with current available memory (unified or discrete VRAM plus RAM); show a plain-language result such as "Likely fits", "Tight", or "Likely too large", labeled as an estimate.
+- [ ] Show the estimate in model details, search results where file sizes are known, and Create; never block download or generation on it.
+- [ ] Keep measured profiles as optional evidence that can refine or confirm an estimate; a bridge rebuild that changes the digest no longer requires re-measurement.
+- [ ] Record the decision in an ADR amending ADR-010, and update the product vision (Phase 2 exit criteria and the §13 hardware-fit/OOM gate), DMS-015, DMS-035, and related docs to remove the measured OOM-rate release gate.
+- [ ] Add resolver, desktop-core, and UI tests for estimate thresholds and labels.
+
+**Dependencies**: DMS-010. Supersedes the activation work in DMS-035 unless the owner keeps it as optional evidence.
+
 #### DMS-037 · P3 · OPEN · Debug browser bridge for agent end-to-end testing
 
 **Let a normal browser drive the real Rust core during development**
@@ -544,6 +564,27 @@ Use the approved DMS-036 design foundation and gallery screen/state guidance.
 
 **Dependencies**: DMS-010, DMS-013, DMS-027, and DMS-028.
 
+#### DMS-043 · P1 · OPEN · Generate with recognized files via family defaults
+
+**Let any confidently recognized, complete model file generate without a hand-written setup**
+
+Owner direction (2026-10-31): move toward the LM Studio experience without its
+"downloads but cannot run" failure mode. Bundled setups combine a pinned file
+list with settings; the settings apply to a whole model family (for example,
+every SD 1.5 fine-tune). Keep one settings card per family and apply it to any
+file the resolver identifies confidently as that family.
+
+**Acceptance criteria**:
+
+- [ ] Define per-family generation defaults, ranges, and presets (SD 1.5 and SDXL first) as data, reusing the recipe parameter/default schema and its verified-defaults rules.
+- [ ] A downloaded or imported file appears in Create only when detection is confident, the file is a complete single-file checkpoint, and the family has defaults; otherwise My models states the specific reason (unrecognized, ambiguous, incomplete, or family not yet supported).
+- [ ] Keep pre-download Check compatibility consistent with the same rules, so a file labeled compatible becomes ready to generate after download.
+- [ ] Generation records the actual file checksum and family-defaults revision with each job, for DMS-027 metadata.
+- [ ] Load or runtime failures for a recognized file are shown as actionable errors and do not affect other models.
+- [ ] Add resolver, desktop-core, and UI tests plus a manual test with at least one community SD 1.5 fine-tune; document coverage limits.
+
+**Dependencies**: DMS-026 and DMS-038. Related: DMS-039, DMS-040, DMS-042.
+
 #### DMS-039 · P1 · OPEN · SDXL bundled setup
 
 **Add an experimental single-checkpoint SDXL setup that can generate**
@@ -712,7 +753,7 @@ recipe.
 
 ---
 
-_Add new tickets to their phase section using the next sequential ID (next: DMS-042). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
+_Add new tickets to their phase section using the next sequential ID (next: DMS-044). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
 
 ---
 
