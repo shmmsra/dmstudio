@@ -28,8 +28,9 @@
   -webkit-font-smoothing: antialiased;
 }
 
+/* An explicit Light or Dark choice overrides the OS; System follows it. */
 @media (prefers-color-scheme: light) {
-  :root {
+  :root:not([data-theme="dark"]) {
     color-scheme: light;
     --canvas: #f7f7f8;
     --sidebar: #eeeef0;
@@ -49,6 +50,27 @@
     --error-surface: #faebeb;
     --success: #276844;
   }
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --canvas: #f7f7f8;
+  --sidebar: #eeeef0;
+  --surface: #ffffff;
+  --surface-raised: #f2f1f5;
+  --surface-hover: #e6e5ec;
+  --border: #d7d6de;
+  --text: #242329;
+  --text-secondary: #5b5965;
+  --text-muted: #6b6876;
+  --accent: #6550a6;
+  --accent-text: #ffffff;
+  --accent-surface: #ebe6f6;
+  --warning: #78571d;
+  --warning-surface: #f4eddd;
+  --error: #a33535;
+  --error-surface: #faebeb;
+  --success: #276844;
 }
 
 * {
@@ -129,10 +151,10 @@ code {
 
 .skip-link {
   position: fixed;
-  z-index: 10;
-  top: 12px;
+  z-index: 30;
+  top: calc(var(--title-bar-height, 0px) + 12px);
   left: 12px;
-  transform: translateY(-180%);
+  transform: translateY(calc(-100% - var(--title-bar-height, 0px) - 24px));
   padding: 12px 20px;
   border-radius: var(--radius-control);
   color: var(--accent-text);
@@ -143,17 +165,41 @@ code {
 }
 
 .app-shell {
+  --title-bar-height: 0px;
   display: flex;
   min-height: 100vh;
+}
+.app-shell[data-title-bar="overlay"] {
+  --title-bar-height: 28px;
+  padding-top: var(--title-bar-height);
+}
+.window-title-bar {
+  position: fixed;
+  z-index: 20;
+  top: 0;
+  right: 0;
+  left: 0;
+  display: flex;
+  height: var(--title-bar-height);
+  align-items: center;
+  justify-content: center;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
+  background: var(--sidebar);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .sidebar {
   position: sticky;
-  top: 0;
+  top: var(--title-bar-height);
   display: flex;
   width: 208px;
-  height: 100vh;
-  height: 100dvh;
+  height: calc(100vh - var(--title-bar-height));
+  height: calc(100dvh - var(--title-bar-height));
   flex: 0 0 208px;
   flex-direction: column;
   padding: 30px 16px 18px;
@@ -235,26 +281,10 @@ code {
 }
 
 .main-content {
+  --main-padding-block: 36px;
   min-width: 0;
   width: 100%;
-  padding: 36px clamp(24px, 3.5vw, 56px);
-}
-.page-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 36px;
-}
-.page-header p {
-  margin-top: 6px;
-  color: var(--text-secondary);
-  font-size: 0.95rem;
-}
-.workspace-label {
-  color: var(--text-muted);
-  font-size: 0.8rem;
-  white-space: nowrap;
+  padding: var(--main-padding-block) clamp(24px, 3.5vw, 56px);
 }
 .section-heading {
   display: flex;
@@ -266,7 +296,6 @@ code {
 .model-browser {
   display: grid;
   grid-template-columns: minmax(240px, 0.85fr) minmax(0, 1.15fr);
-  height: clamp(440px, 68vh, 760px);
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -636,15 +665,6 @@ input[type="checkbox"] {
   color: var(--text-secondary);
 }
 
-.device-profile {
-  padding: 20px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-}
-.device-profile h2 {
-  font-size: 0.9rem;
-}
 .fit-badge {
   display: inline-block;
   padding: 3px 7px;
@@ -712,7 +732,7 @@ input[type="checkbox"] {
   margin-left: 8px;
 }
 .device-name {
-  margin-top: 24px;
+  margin-top: 16px;
   font-weight: 550;
 }
 .device-memory {
@@ -861,32 +881,89 @@ details > div > p {
 }
 .settings-workspace {
   display: grid;
-  max-width: 1080px;
-  gap: 28px;
+  max-width: 820px;
+  gap: 20px;
 }
 .settings-card {
-  padding: 28px;
+  padding: 24px 28px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
 }
 .settings-card h2 {
-  margin-top: 12px;
-  font-size: 1.25rem;
+  font-size: 1.05rem;
 }
-.settings-card > p:not(.eyebrow) {
-  margin-top: 14px;
-  color: var(--text-secondary);
+.settings-card h3 {
+  margin-top: 18px;
   font-size: 0.95rem;
 }
-.settings-card > .muted-copy {
-  color: var(--text-muted);
+.settings-card > p {
+  margin-top: 12px;
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+}
+.settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  margin-top: 16px;
+}
+.settings-label {
+  font-weight: 550;
+}
+.settings-row .muted-copy {
+  margin-top: 2px;
   font-size: 0.85rem;
 }
+.segmented-control {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--canvas);
+}
+.segmented-control label {
+  position: relative;
+  display: flex;
+}
+.segmented-control input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.segmented-control input:disabled {
+  cursor: not-allowed;
+}
+.segmented-control span {
+  min-width: 72px;
+  padding: 6px 14px;
+  border-radius: 5px;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  font-weight: 500;
+  text-align: center;
+}
+.segmented-control label:hover span {
+  color: var(--text);
+}
+.segmented-control input:checked + span {
+  color: var(--accent);
+  background: var(--accent-surface);
+}
+.segmented-control input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.segmented-control input:disabled + span {
+  opacity: 0.55;
+}
 .diagnostics {
-  margin-top: 28px;
-  padding-top: 24px;
-  border-top: 1px solid var(--border);
+  padding: 4px 4px 0;
   font-size: 0.85rem;
 }
 .connection-details {
@@ -899,8 +976,12 @@ details > div > p {
 }
 
 /* Models page: shared list/detail layout */
+/* Fill the window below the title bar, leaving only the page padding. */
 .model-browser {
-  height: clamp(520px, calc(100vh - 190px), 900px);
+  height: max(
+    440px,
+    calc(100dvh - var(--title-bar-height) - 2 * var(--main-padding-block))
+  );
 }
 .mode-switch {
   display: inline-flex;
@@ -1673,10 +1754,8 @@ span.gallery-detail-image {
     font-size: 0.7rem;
   }
   .main-content {
-    padding: 28px 24px;
-  }
-  .workspace-label {
-    display: none;
+    --main-padding-block: 28px;
+    padding: var(--main-padding-block) 24px;
   }
   .dependency-plan {
     padding-inline: 24px;
@@ -1713,10 +1792,8 @@ span.gallery-detail-image {
     margin-top: 0;
   }
   .main-content {
-    padding: 24px 18px;
-  }
-  .page-header {
-    margin-bottom: 28px;
+    --main-padding-block: 24px;
+    padding: var(--main-padding-block) 18px;
   }
   .reference-fit-summary {
     margin-inline: 22px;

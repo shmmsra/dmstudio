@@ -23,9 +23,9 @@
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
 **Current test counts**: 11 tests for the disposable DMS-021 spike. On
-2026-11-01, after DMS-029, the macOS gate passed 240 Rust tests (55
+2026-11-01, after DMS-046, the macOS gate passed 244 Rust tests (59
 Tauri-core, 46 local-data, 96 resolver, 38 worker protocol/supervisor/queue, 3
-native-sampler, and 2 worker-binary tests) and 77 UI tests, with 11 ignored
+native-sampler, and 2 worker-binary tests) and 83 UI tests, with 11 ignored
 integration tests. The ignored DMS-028 native parity and DMS-014 app-path
 parity tests passed on Metal. Earlier the same day, before DMS-014, the native
 Windows gate passed 233 Rust and 77 UI tests, with 12 ignored, using pinned
@@ -59,6 +59,19 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 ## What's next
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
+
+**DMS-046 complete (2026-11-01; `pending`) — UI enhancements and Settings polish.**
+The owner approved the native macOS result. Pages drop repeated titles and intro copy. On macOS,
+an overlay title bar shows a centered, draggable "DM Studio"; Windows and
+Linux keep native decorations. The window opens maximized with a 960×640
+minimum, and the app icon is the tilted "D". Settings → Appearance saves
+System, Light, or Dark. See
+[ADR-024](../decisions/0024-native-window-chrome-and-theme-choice.md) and the
+[manual test](../manual-testing.md#dms-046-window-chrome-icon-and-appearance).
+The Models and Gallery panels fill the window height. In dev mode the Dock
+shows `dmstudio`; the packaged app is "DM Studio". `make check` passed with
+244 Rust and 83 UI tests. Windows and Linux are pending. Recommended next:
+DMS-015.
 
 **DMS-029 complete (2026-11-01; `b61c6aa`) — Recipe trust.**
 The owner chose the bundled option ([ADR-023](../decisions/0023-bundled-recipes-and-recipe-lock.md)).

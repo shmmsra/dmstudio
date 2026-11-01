@@ -72,7 +72,7 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0011](0011-local-data-storage.md) | Local registry, settings, and credential storage | Accepted |
 | [0012](0012-download-and-component-store.md) | Verified downloads and content-addressed component store | Accepted |
 | [0013](0013-recipe-component-requirements.md) | Recipe component requirements and dependency planning | Accepted |
-| [0014](0014-creative-first-desktop-experience.md) | Creative-first desktop experience | Accepted |
+| [0014](0014-creative-first-desktop-experience.md) | Creative-first desktop experience | Accepted; extended by ADR-024 |
 | [0015](0015-model-file-lifecycle.md) | Reviewed model file removal and cooperative cancellation | Accepted |
 | [0016](0016-download-queue-and-header-checks.md) | Persistent download queue and header-only compatibility checks | Accepted |
 | [0017](0017-generation-queue-and-previews.md) | Text-to-image job queue, previews, and verified recipe defaults | Accepted; extended by ADR-020 |
@@ -82,6 +82,7 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0021](0021-generation-metadata-and-gallery.md) | Generation metadata in saved PNGs and a file-backed gallery | Accepted |
 | [0022](0022-output-parity-validation.md) | Fixed-seed output parity against ComfyUI references | Accepted |
 | [0023](0023-bundled-recipes-and-recipe-lock.md) | Bundled recipes pinned by a recipe lock for the first release | Accepted |
+| [0024](0024-native-window-chrome-and-theme-choice.md) | Native window chrome, window sizing, and explicit theme choice | Accepted |
 
 *Add new rows as ADRs accumulate.*
 

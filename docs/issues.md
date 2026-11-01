@@ -314,7 +314,7 @@ and all CI checks passed.
 **Dependencies**: DMS-024 and DMS-026 (complete). No UI, protocol, dependency,
 or runtime-backend changes.
 
-#### DMS-046 · P2 · OPEN · UI enhancements and Settings polish
+#### DMS-046 · P2 · DONE (2026-11-01) · UI enhancements and Settings polish
 
 **Reclaim content space, follow native window conventions, and make Settings useful**
 
@@ -326,17 +326,25 @@ of that ticket.
 
 **Acceptance criteria**:
 
-- [ ] Remove redundant page/tab headers, titles, and introductory copy across Models, Create, Gallery, and Settings (for example "Models", "A good image starts with the right model.", and "Local image studio"). Preserve functional subsection labels, controls, and accessible page identification.
-- [ ] Align "DM Studio" in the title bar according to each OS's native conventions: centered on macOS, with platform-appropriate title placement and window controls on Windows and Linux.
-- [ ] Replace the current "M." app icon with the existing tilted "D" from the top-left of the app window. Use it for the app and Dock/taskbar icons across supported platforms, with suitable icon sizes.
-- [ ] Open the app maximized by default using platform-appropriate window behavior, and establish a documented minimum window size that keeps navigation, content, and primary actions usable without clipping or overlap. Choose the dimensions during layout review and verify all tabs at that size.
-- [ ] Make Settings → Appearance actionable with Light, Dark, and System theme choices; apply changes throughout the app, persist the choice across launches, and follow OS theme changes when System is selected.
-- [ ] Review the overall Settings UI for professional grouping, hierarchy, spacing, and useful content. Remove or consolidate empty/redundant sections, keep advanced diagnostics secondary, and preserve existing settings, catalog credential controls, and device information.
+- [x] Remove redundant page/tab headers, titles, and introductory copy across Models, Create, Gallery, and Settings (for example "Models", "A good image starts with the right model.", and "Local image studio"). Preserve functional subsection labels, controls, and accessible page identification. (Each page keeps one visually hidden `<h1>`.)
+- [x] Align "DM Studio" in the title bar according to each OS's native conventions: centered on macOS, with platform-appropriate title placement and window controls on Windows and Linux. (macOS 26 left-aligns native titles, so macOS uses an overlay title bar with an app-drawn centered, draggable title; Windows/Linux keep native decorations. See [ADR-024](decisions/0024-native-window-chrome-and-theme-choice.md).)
+- [x] Replace the current "M." app icon with the existing tilted "D" from the top-left of the app window. Use it for the app and Dock/taskbar icons across supported platforms, with suitable icon sizes. (All sizes regenerated from `icons/icon.svg` with `npx tauri icon`; listed in `bundle.icon`.)
+- [x] Open the app maximized by default using platform-appropriate window behavior, and establish a documented minimum window size that keeps navigation, content, and primary actions usable without clipping or overlap. Choose the dimensions during layout review and verify all tabs at that size. (Maximized start; 1200×800 restore size; 960×640 minimum. All tabs checked at the minimum in a browser with simulated IPC; native check pending.)
+- [x] Make Settings → Appearance actionable with Light, Dark, and System theme choices; apply changes throughout the app, persist the choice across launches, and follow OS theme changes when System is selected. (Uses the existing `UserSettings.colorScheme`; also sets the native window theme.)
+- [x] Review the overall Settings UI for professional grouping, hierarchy, spacing, and useful content. Remove or consolidate empty/redundant sections, keep advanced diagnostics secondary, and preserve existing settings, catalog credential controls, and device information. (Appearance → Connected catalogs → Device profile → collapsed Advanced diagnostics; filler copy removed.)
 
 **Verification**: Add relevant UI/window-configuration regression coverage and
 native manual steps for title placement, app/Dock icon, startup/maximized
 behavior, minimum size, and theme selection/persistence. Verify macOS first;
 record other native OS results as pending until supplied.
+
+**Verification state**: `make check` passed on macOS with 244 Rust and 83 UI
+tests (6 new UI tests and 4 window-configuration tests). The owner approved
+the native macOS result on 2026-11-01 using the
+[DMS-046 runbook](manual-testing.md#dms-046-window-chrome-icon-and-appearance),
+after a follow-up that removed the empty band below the Models/Gallery panel.
+In `npm run tauri dev` the Dock shows the executable name `dmstudio`; the
+packaged app is named "DM Studio". Windows and Linux are pending.
 
 **Out of scope**: Implementing storage accounting (DMS-045), adding unrelated
 settings, or changing model/download/generation behavior.
@@ -960,6 +968,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-11-01 | DMS-046 · DONE | UI polish (ADR-024): no repeated page headers; centered, draggable macOS title over an overlay title bar; tilted "D" app icon; maximized start with a 960×640 minimum; persisted System/Light/Dark theme; reorganized Settings; full-height Models/Gallery panel. Owner approved on macOS; Windows/Linux pending. | pending |
 | 2026-11-01 | DMS-029 · DONE | Bundled-recipe trust (ADR-023): `recipes/index.lock.json` pins every released recipe and family-card revision by SHA-256; `make check` rejects tampered, stale, rolled-back, incompatible, and unbundled data. Remote updates and recipe import gated until DMS-019. | b61c6aa |
 | 2026-11-01 | DMS-014 · DONE | First image workflow validated: fixed-seed parity through the full app path (`app_path_parity`; six SD 1.5 cases 0.958–0.999, same as worker-only) and a new-user end-to-end runbook. Owner closed on the automated result; app walkthrough not run. | c8cd0a4 |
 | 2026-11-01 | DMS-048 · DONE | Refresh selected-image re-run eligibility after model removal/re-import; add async regression coverage; owner native Windows verification passed. | 1ae6bee |

@@ -3746,3 +3746,105 @@ mod tests {
         fs::remove_dir_all(directory).unwrap();
     }
 }
+
+#[cfg(test)]
+mod window_config_tests {
+    use serde_json::{json, Value};
+    use std::path::Path;
+
+    fn read_json(name: &str) -> Value {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap())
+            .unwrap_or_else(|error| panic!("{} is not valid JSON: {error}", path.display()))
+    }
+
+    fn main_window(config: &Value) -> &serde_json::Map<String, Value> {
+        let windows = config["app"]["windows"].as_array().unwrap();
+        assert_eq!(windows.len(), 1, "DM Studio has one main window");
+        windows[0].as_object().unwrap()
+    }
+
+    #[test]
+    fn main_window_opens_maximized_with_a_documented_minimum_size() {
+        let config = read_json("tauri.conf.json");
+        let window = main_window(&config);
+        assert_eq!(window["title"], "DM Studio");
+        assert_eq!(window["maximized"], true);
+        assert_eq!(window["width"], 1200);
+        assert_eq!(window["height"], 800);
+        assert_eq!(window["minWidth"], 960);
+        assert_eq!(window["minHeight"], 640);
+        assert!(window.get("titleBarStyle").is_none());
+        assert!(window.get("decorations").is_none());
+    }
+
+    #[test]
+    fn macos_window_overlays_a_hidden_native_title_and_keeps_shared_settings() {
+        let base = read_json("tauri.conf.json");
+        let macos = read_json("tauri.macos.conf.json");
+        let mut expected = main_window(&base).clone();
+        expected.insert("titleBarStyle".to_owned(), json!("Overlay"));
+        expected.insert("hiddenTitle".to_owned(), json!(true));
+        // Tauri replaces arrays when merging platform configuration, so the
+        // macOS window must repeat every shared window setting.
+        assert_eq!(main_window(&macos), &expected);
+        let mut keys: Vec<_> = macos.as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["$schema", "app"]);
+    }
+
+    #[test]
+    fn app_icons_are_listed_for_every_platform_and_exist() {
+        let config = read_json("tauri.conf.json");
+        let icons: Vec<&str> = config["bundle"]["icon"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|icon| icon.as_str().unwrap())
+            .collect();
+        // Tauri uses the first PNG as the window/taskbar icon and the ICNS
+        // file as the macOS Dock icon during development.
+        assert_eq!(
+            icons.iter().find(|icon| icon.ends_with(".png")),
+            Some(&"icons/icon.png")
+        );
+        for required in [
+            "icons/icon.icns",
+            "icons/icon.ico",
+            "icons/32x32.png",
+            "icons/128x128.png",
+            "icons/128x128@2x.png",
+        ] {
+            assert!(icons.contains(&required), "missing {required}");
+        }
+        for icon in icons {
+            assert!(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join(icon).is_file(),
+                "{icon} does not exist"
+            );
+        }
+        let source =
+            std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("icons/icon.svg"))
+                .unwrap();
+        assert!(
+            source.contains("rotate(-8"),
+            "the app icon is the tilted D brand mark"
+        );
+    }
+
+    #[test]
+    fn main_window_may_be_dragged_and_themed_from_the_interface() {
+        let capability = read_json("capabilities/default.json");
+        let permissions = capability["permissions"].as_array().unwrap();
+        for permission in [
+            "core:default",
+            "core:window:allow-start-dragging",
+            "core:window:allow-set-theme",
+        ] {
+            assert!(
+                permissions.contains(&json!(permission)),
+                "missing {permission}"
+            );
+        }
+    }
+}

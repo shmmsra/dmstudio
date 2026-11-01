@@ -19,10 +19,16 @@ import {
   getHardwareFit,
   type LocalImportsResponse,
 } from "./core";
+import { usesOverlayTitleBar } from "./desktopWindow";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
   isTauri: vi.fn(() => false),
+}));
+
+vi.mock("./desktopWindow", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./desktopWindow")>()),
+  usesOverlayTitleBar: vi.fn(() => false),
 }));
 
 const progressListeners: ((event: { payload: unknown }) => void)[] = [];
@@ -257,11 +263,20 @@ async function openSetup() {
   fireEvent.click(await screen.findByRole("button", { name: setupRowName }));
 }
 
+const savedSettings = {
+  colorScheme: "system",
+  defaultModelId: "stable-diffusion-1-5",
+  outputDirectory: null,
+};
+
 describe("application shell", () => {
   afterEach(() => {
     cleanup();
     progressListeners.length = 0;
     unlistenMock.mockReset();
+    vi.mocked(usesOverlayTitleBar).mockReturnValue(false);
+    delete document.documentElement.dataset.theme;
+    localStorage.clear();
   });
 
   beforeEach(() => {
@@ -277,6 +292,13 @@ describe("application shell", () => {
 
       if (command === "get_hardware_fit") {
         return hardwareFit;
+      }
+
+      if (command === "get_user_settings") {
+        return savedSettings;
+      }
+      if (command === "set_user_settings") {
+        return undefined;
       }
 
       if (command === "estimate_model_fit") {
@@ -396,6 +418,7 @@ describe("application shell", () => {
       screen.getByRole("heading", { name: "Models", level: 1 }),
     ).toBeInTheDocument();
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.queryByRole("banner")).not.toBeInTheDocument();
     expect(screen.getByText("DM Studio")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Models" })).toHaveAttribute(
       "aria-current",
@@ -2092,6 +2115,149 @@ describe("application shell", () => {
     expect(
       await screen.findByRole("heading", { name: "Settings" }),
     ).toBeInTheDocument();
+  });
+
+  it("identifies each page only to assistive technology, without repeated titles or intro copy", async () => {
+    render(<App />);
+    await screen.findByRole("region", { name: "My models" });
+
+    for (const [label, hiddenCopy] of [
+      ["Models", "A good image starts with the right model."],
+      ["Create", "A space for your next idea."],
+      ["Gallery", "Everything you've made, and how you made it."],
+      ["Settings", "Your workspace and what powers it."],
+    ] as const) {
+      fireEvent.click(screen.getByRole("button", { name: label }));
+      const heading = screen.getByRole("heading", { name: label, level: 1 });
+      expect(heading).toHaveClass("visually-hidden");
+      expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+      expect(screen.queryByText(hiddenCopy)).not.toBeInTheDocument();
+    }
+    expect(screen.queryByText("Local image studio")).not.toBeInTheDocument();
+  });
+
+  it("shows a centered, draggable window title only with the macOS overlay title bar", () => {
+    const { unmount } = render(<App />);
+    expect(screen.queryByTestId("window-title-bar")).not.toBeInTheDocument();
+    unmount();
+
+    vi.mocked(usesOverlayTitleBar).mockReturnValue(true);
+    render(<App />);
+    const titleBar = screen.getByTestId("window-title-bar");
+    expect(titleBar).toHaveAttribute("data-tauri-drag-region");
+    expect(titleBar).toHaveAttribute("aria-hidden", "true");
+    expect(titleBar).toHaveTextContent("DM Studio");
+    expect(document.querySelector(".app-shell")).toHaveAttribute(
+      "data-title-bar",
+      "overlay",
+    );
+  });
+
+  it("organizes Settings into appearance, catalogs, device, and collapsed diagnostics", async () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await screen.findByRole("heading", { name: "Device profile" });
+
+    const headings = screen
+      .getAllByRole("heading", { level: 2 })
+      .map((heading) => heading.textContent);
+    expect(headings).toEqual([
+      "Appearance",
+      "Connected catalogs",
+      "Device profile",
+    ]);
+    expect(
+      screen.getByText("Advanced diagnostics").closest("details"),
+    ).not.toHaveAttribute("open");
+    expect(
+      screen.queryByText("At home on your desktop."),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/not available in this version/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("applies the saved appearance at startup and persists a new theme choice", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, args) =>
+      command === "get_user_settings"
+        ? { ...savedSettings, colorScheme: "dark" }
+        : defaultInvoke(command, args),
+    );
+    render(<App />);
+
+    await waitFor(() =>
+      expect(document.documentElement.dataset.theme).toBe("dark"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const theme = screen.getByRole("radiogroup", { name: "Theme" });
+    expect(within(theme).getByRole("radio", { name: "Dark" })).toBeChecked();
+    expect(
+      within(theme)
+        .getAllByRole("radio")
+        .map((radio) => radio.getAttribute("value")),
+    ).toEqual(["system", "light", "dark"]);
+
+    fireEvent.click(within(theme).getByRole("radio", { name: "Light" }));
+
+    expect(document.documentElement.dataset.theme).toBe("light");
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("set_user_settings", {
+        settings: { ...savedSettings, colorScheme: "light" },
+      }),
+    );
+    expect(localStorage.getItem("dmstudio.colorScheme")).toBe("light");
+    await waitFor(() =>
+      expect(within(theme).getByRole("radio", { name: "Light" })).toBeEnabled(),
+    );
+
+    fireEvent.click(within(theme).getByRole("radio", { name: "System" }));
+    expect(document.documentElement.dataset.theme).toBe("system");
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("set_user_settings", {
+        settings: { ...savedSettings, colorScheme: "system" },
+      }),
+    );
+  });
+
+  it("restores the previous theme and explains when a choice cannot be saved", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "set_user_settings") throw "database is locked";
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const theme = screen.getByRole("radiogroup", { name: "Theme" });
+    await waitFor(() =>
+      expect(document.documentElement.dataset.theme).toBe("system"),
+    );
+
+    fireEvent.click(within(theme).getByRole("radio", { name: "Dark" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /appearance could not be saved/i,
+    );
+    expect(within(theme).getByRole("radio", { name: "System" })).toBeChecked();
+    expect(document.documentElement.dataset.theme).toBe("system");
+  });
+
+  it("starts with the last applied theme when saved settings are unreadable", async () => {
+    localStorage.setItem("dmstudio.colorScheme", "light");
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, args) =>
+      command === "get_user_settings"
+        ? { colorScheme: "sepia" }
+        : defaultInvoke(command, args),
+    );
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+
+    expect(
+      await screen.findByText(/saved appearance could not be read/i),
+    ).toBeInTheDocument();
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(screen.getByRole("radio", { name: "Light" })).toBeChecked();
   });
 
   it("labels the conservative shared budget separately from GPU measurements and exposes exact identity", async () => {

@@ -6,6 +6,37 @@
 
 ---
 
+## 2026-11-01 — DMS-046 window chrome, app icon, and appearance
+
+**What changed**: Pages no longer repeat their title, intro copy, or "Local
+image studio"; each keeps one visually hidden heading. On macOS, a new
+`tauri.macos.conf.json` uses an overlay title bar with a hidden native title,
+and the app draws a centered, draggable "DM Studio" strip. Windows and Linux
+keep native decorations. The window opens maximized with a 1200×800 restore
+size and a 960×640 minimum. The app icon is now the tilted "D" brand mark,
+regenerated for every size. Settings → Appearance offers System, Light, and
+Dark. The choice is saved in the existing `UserSettings.colorScheme`, applied
+to the interface and the native window, and cached to avoid a startup flash.
+Settings is ordered Appearance → Connected catalogs → Device profile →
+collapsed Advanced diagnostics. The Models and Gallery panels fill the window
+height instead of stopping at a fixed cap. See
+[ADR-024](decisions/0024-native-window-chrome-and-theme-choice.md).
+
+**Why**: Owner request (DMS-046). macOS 26 left-aligns native titles, and
+AppKit has no option to center them again. The stored theme preference had no
+control in the interface.
+
+**Rejected**: Frameless windows with custom controls on every OS; storing the
+theme only in `localStorage`; adding an OS-detection plugin.
+
+**Verification**: 6 new UI tests and 4 Rust window-configuration tests.
+`make check` passed on macOS with 244 Rust and 83 UI tests. A browser check
+with simulated IPC at 960×640 showed no horizontal overflow on any tab, and an
+explicit Dark choice overrode a light OS. The owner approved the native macOS
+result on 2026-11-01; Windows and Linux are pending. In `npm run tauri dev`
+the Dock shows the executable name `dmstudio`; the packaged app is named
+"DM Studio".
+
 ## 2026-11-01 — DMS-029 bundled recipes pinned by a recipe lock
 
 **What changed**: The first release uses DMS-029's bundled option

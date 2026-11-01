@@ -800,6 +800,42 @@ export function getCoreStatus(): Promise<CoreStatus> {
   return request("get_core_status", isCoreStatus);
 }
 
+export type ColorScheme = "system" | "light" | "dark";
+
+/** Persisted user preferences. Unknown fields are preserved when saving. */
+export interface UserSettings {
+  colorScheme: ColorScheme;
+  defaultModelId: string | null;
+  outputDirectory: string | null;
+}
+
+export function isColorScheme(value: unknown): value is ColorScheme {
+  return value === "system" || value === "light" || value === "dark";
+}
+
+function isUserSettings(value: unknown): value is UserSettings {
+  return (
+    isRecord(value) &&
+    isColorScheme(value.colorScheme) &&
+    (value.defaultModelId === null ||
+      typeof value.defaultModelId === "string") &&
+    (value.outputDirectory === null ||
+      typeof value.outputDirectory === "string")
+  );
+}
+
+export async function getUserSettings(): Promise<UserSettings> {
+  const settings = await invoke<unknown>("get_user_settings");
+  if (!isUserSettings(settings)) {
+    throw new Error("The desktop core returned invalid settings.");
+  }
+  return settings;
+}
+
+export async function setUserSettings(settings: UserSettings): Promise<void> {
+  await invoke("set_user_settings", { settings });
+}
+
 export function getCapabilities(): Promise<CoreCapabilities> {
   return request("get_capabilities", isCoreCapabilities);
 }

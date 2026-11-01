@@ -71,6 +71,97 @@ expected title and Models workspace, and closes cleanly.
 **Fail indicators**: The app does not launch, the window is blank, the title or
 Models content is missing, or the process crashes on close.
 
+## DMS-046 window chrome, icon, and appearance
+
+**Test command(s)** (from the repository root):
+
+```bash
+npm run tauri dev
+```
+
+**Setup**: Native macOS baseline with existing app data. Quit any running
+DM Studio dev instance first. Tauri reads window and icon configuration at
+startup, so hot reload doesn't apply it. If the Dock still shows the old icon,
+quit the app and run `killall Dock` to refresh the icon cache.
+
+**What to observe**:
+
+1. **Startup**: The window opens maximized (zoomed to fill the screen, not in
+   a separate full-screen Space). The Dock icon is the tilted "D" mark on a dark
+   rounded square, not the old "M.". In `npm run tauri dev`, the Dock label is
+   the executable name `dmstudio`. macOS takes the name from an app bundle, and
+   Cargo binary names can't contain spaces. Check the name with the packaged
+   app (see **App name** below).
+2. **Title bar (macOS)**: Native traffic lights sit at the top left inside a
+   thin strip, with "DM Studio" centered across the window width. Drag the
+   strip to move the window; double-click it to zoom and restore. The traffic
+   lights work and don't overlap the sidebar brand or navigation.
+3. **No repeated headers**: Models, Create, Gallery, and Settings start
+   directly with their content. On Models and Gallery (with images), the
+   list/detail panel fills the window; the space below it equals the space
+   above it, with no empty band at the bottom. "A good image starts with the right model.",
+   the other intro lines, and "Local image studio" are gone. Empty states and
+   subsection labels (for example *My models*, *Size*, *Images you create
+   appear here.*) remain. With VoiceOver (⌘F5), each page is still announced
+   by its name as a heading.
+4. **Minimum size**: Restore the window and drag it as small as possible. It
+   stops at 960×640. On each tab, navigation shows full labels, and Settings
+   stays at the bottom of the sidebar. Content and primary actions
+   (**Find a model**, **Generate**, **Go to Create**, theme buttons) are
+   visible or reachable by vertical scrolling, with no horizontal scrollbar,
+   clipping, or overlap.
+5. **Settings layout**: Settings shows **Appearance**, then **Connected
+   catalogs** (token controls unchanged), then **Device profile** (with
+   **Hardware details**), then a closed **Advanced diagnostics** disclosure.
+   "At home on your desktop." and "not available in this version" are gone.
+6. **Theme**: In Appearance, choose **Light**. The whole app and the native
+   title-bar strip turn light immediately. Choose **Dark**, then switch macOS
+   to Light in System Settings → Appearance. DM Studio stays dark. Choose
+   **System**. DM Studio follows the OS and changes live when macOS switches
+   between Light and Dark.
+7. **Persistence**: Choose **Dark**, quit (⌘Q), and relaunch. The app opens
+   dark with no light flash, and **Dark** is selected. Repeat with **Light** and
+   **System**.
+8. **Keyboard**: Tab to the theme control. A visible focus ring appears, arrow
+   keys move between System/Light/Dark, and the choice applies. **Skip to
+   content** stays hidden until focused and then appears below the title strip.
+
+**App name** (packaged app): Quit every running DM Studio instance; both share
+app data. Then run:
+
+```bash
+cd apps/desktop
+npx tauri build --debug --bundles app --config '{"bundle":{"active":true}}'
+open "../../target/debug/bundle/macos/DM Studio.app"
+```
+
+The Dock tooltip, the app menu, and ⌘Tab show **DM Studio** with the "D"
+icon. This is a debug bundle without the inference worker; Create reports the
+runtime as unavailable, which is expected. Quit it before returning to
+`npm run tauri dev`.
+
+**Pass criteria**: All observations hold on macOS. Downloads, generation,
+gallery, and catalog-token behavior are unchanged.
+
+**Fail indicators**: The title is left-aligned or missing. The window can't be
+dragged by the strip. The traffic lights overlap content. The old "M." icon
+still appears after a fresh launch. The window opens unmaximized or shrinks
+below 960×640. An empty band remains below the Models or Gallery panel. The
+packaged app's Dock name isn't "DM Studio". Content clips or scrolls horizontally at the minimum size. A
+theme choice doesn't apply everywhere, isn't restored after relaunch, or
+System doesn't follow OS changes. The app flashes the wrong theme at launch.
+Settings loses token or device controls.
+
+**Platform notes**: On Windows, expect the native title bar with the title on
+the left, controls on the right, a maximized start, the new taskbar icon, and
+the same minimum size. On Linux, expect the window manager's native
+decorations. Record those results separately.
+
+**Verification state**: Owner approved on native macOS on 2026-11-01, after
+the full-height panel fix. Windows and Linux are pending. Agent-run `make check` passed (244 Rust, 83 UI). A browser layout
+check with simulated IPC at 960×640 (`tmp/dms046-*.png`) covers layout and
+theme tokens only, not native window behavior.
+
 ## DMS-014 first image workflow (end to end)
 
 The whole first-release journey as a new user, from empty app data to a saved,

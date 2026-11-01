@@ -7,12 +7,20 @@ import {
   getHuggingFaceCredentialStatus,
   storeHuggingFaceCredential,
   removeHuggingFaceCredential,
+  getUserSettings,
+  setUserSettings,
+  type ColorScheme,
   type CoreCapabilities,
   type CoreStatus,
   type HardwareReport,
   type HardwareFitResponse,
 } from "./core";
 import Create, { type CreateRerun } from "./Create";
+import {
+  applyColorScheme,
+  readCachedColorScheme,
+  usesOverlayTitleBar,
+} from "./desktopWindow";
 import Gallery from "./Gallery";
 import ModelSetup from "./ModelSetup";
 
@@ -98,7 +106,10 @@ function formatMemory(bytes: number | null): string {
 
 function DeviceProfile({ hardware }: { hardware: HardwareReport }) {
   return (
-    <section aria-labelledby="device-profile-title" className="device-profile">
+    <section
+      aria-labelledby="device-profile-title"
+      className="settings-card device-profile"
+    >
       <h2 id="device-profile-title">Device profile</h2>
       <p className="device-name">
         {hardware.snapshot.gpu?.model ?? "GPU not identified"}
@@ -161,6 +172,64 @@ function DeviceProfile({ hardware }: { hardware: HardwareReport }) {
           </p>
         ))}
       </details>
+    </section>
+  );
+}
+
+const colorSchemeOptions: { value: ColorScheme; label: string }[] = [
+  { value: "system", label: "System" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+];
+
+function Appearance({
+  colorScheme,
+  saving,
+  error,
+  onChange,
+}: {
+  colorScheme: ColorScheme;
+  saving: boolean;
+  error: string | null;
+  onChange: (scheme: ColorScheme) => void;
+}) {
+  return (
+    <section className="settings-card" aria-labelledby="appearance-title">
+      <h2 id="appearance-title">Appearance</h2>
+      <div className="settings-row">
+        <div>
+          <span className="settings-label" id="theme-label">
+            Theme
+          </span>
+          <p className="muted-copy">
+            System follows your device's light or dark appearance.
+          </p>
+        </div>
+        <div
+          aria-labelledby="theme-label"
+          className="segmented-control"
+          role="radiogroup"
+        >
+          {colorSchemeOptions.map((option) => (
+            <label key={option.value}>
+              <input
+                checked={colorScheme === option.value}
+                disabled={saving}
+                name="color-scheme"
+                onChange={() => onChange(option.value)}
+                type="radio"
+                value={option.value}
+              />
+              <span>{option.label}</span>
+            </label>
+          ))}
+        </div>
+      </div>
+      {error && (
+        <p className="dependency-error" role="alert">
+          {error}
+        </p>
+      )}
     </section>
   );
 }
@@ -332,6 +401,34 @@ export default function App() {
   >(null);
   const [createModelId, setCreateModelId] = useState<string | null>(null);
   const [createRerun, setCreateRerun] = useState<CreateRerun | null>(null);
+  const [colorScheme, setColorScheme] = useState<ColorScheme>(
+    readCachedColorScheme,
+  );
+  const [savingColorScheme, setSavingColorScheme] = useState(false);
+  const [appearanceError, setAppearanceError] = useState<string | null>(null);
+  const colorSchemeChosen = useRef(false);
+  const [overlayTitleBar] = useState(usesOverlayTitleBar);
+
+  useEffect(() => {
+    applyColorScheme(colorScheme);
+  }, [colorScheme]);
+
+  const changeColorScheme = async (next: ColorScheme) => {
+    const previous = colorScheme;
+    colorSchemeChosen.current = true;
+    setColorScheme(next);
+    setAppearanceError(null);
+    setSavingColorScheme(true);
+    try {
+      const settings = await getUserSettings();
+      await setUserSettings({ ...settings, colorScheme: next });
+    } catch {
+      setColorScheme(previous);
+      setAppearanceError("Appearance could not be saved. Try again.");
+    } finally {
+      setSavingColorScheme(false);
+    }
+  };
 
   const requestCore = useCallback(
     () => Promise.all([getCoreStatus(), getCapabilities(), getHardwareFit()]),
@@ -375,11 +472,44 @@ export default function App() {
     };
   }, [requestCore]);
 
+  useEffect(() => {
+    let active = true;
+    void getUserSettings()
+      .then((settings) => {
+        if (active && !colorSchemeChosen.current) {
+          setColorScheme(settings.colorScheme);
+        }
+      })
+      .catch(() => {
+        if (active && !colorSchemeChosen.current) {
+          setAppearanceError(
+            "Your saved appearance could not be read. DM Studio is using the last theme applied on this device.",
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const activeLabel =
     sections.find((section) => section.id === activeSection)?.label ?? "Models";
 
   return (
-    <div className="app-shell">
+    <div
+      className="app-shell"
+      data-title-bar={overlayTitleBar ? "overlay" : undefined}
+    >
+      {overlayTitleBar && (
+        <div
+          aria-hidden="true"
+          className="window-title-bar"
+          data-tauri-drag-region
+          data-testid="window-title-bar"
+        >
+          <span data-tauri-drag-region>DM Studio</span>
+        </div>
+      )}
       <a className="skip-link" href="#main-content">
         Skip to content
       </a>
@@ -415,21 +545,7 @@ export default function App() {
         ref={mainRef}
         tabIndex={-1}
       >
-        <header className="page-header">
-          <div>
-            <h1>{activeLabel}</h1>
-            <p>
-              {activeSection === "models" &&
-                "A good image starts with the right model."}
-              {activeSection === "generation" && "A space for your next idea."}
-              {activeSection === "gallery" &&
-                "Everything you've made, and how you made it."}
-              {activeSection === "settings" &&
-                "Your workspace and what powers it."}
-            </p>
-          </div>
-          <span className="workspace-label">Local image studio</span>
-        </header>
+        <h1 className="visually-hidden">{activeLabel}</h1>
 
         {requestError && (
           <section
@@ -542,23 +658,13 @@ export default function App() {
         </section>
 
         {activeSection === "settings" && (
-          <section
-            className="settings-workspace"
-            aria-labelledby="workspace-title"
-          >
-            <div className="settings-card">
-              <p className="eyebrow">Appearance</p>
-              <h2 id="workspace-title">At home on your desktop.</h2>
-              <p>
-                DM Studio follows your system's light or dark appearance. Model
-                files stay on your device; downloading them requires your
-                confirmation.
-              </p>
-              <p className="muted-copy">
-                Additional workspace preferences are not available in this
-                version.
-              </p>
-            </div>
+          <section className="settings-workspace" aria-label="Settings">
+            <Appearance
+              colorScheme={colorScheme}
+              error={appearanceError}
+              onChange={(scheme) => void changeColorScheme(scheme)}
+              saving={savingColorScheme}
+            />
             {coreStatus && !requestError && (
               <CatalogAccess
                 onCredentialChange={setCatalogCredentialAvailable}
