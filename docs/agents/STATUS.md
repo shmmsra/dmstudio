@@ -60,7 +60,7 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
-**DMS-046 complete (2026-11-01; `pending`) — UI enhancements and Settings polish.**
+**DMS-046 complete (2026-11-01; `39739a7`) — UI enhancements and Settings polish.**
 The owner approved the native macOS result. Pages drop repeated titles and intro copy. On macOS,
 an overlay title bar shows a centered, draggable "DM Studio"; Windows and
 Linux keep native decorations. The window opens maximized with a 960×640
