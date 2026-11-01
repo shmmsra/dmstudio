@@ -600,9 +600,11 @@ pre-filled (owner decision); the gallery includes confirmed permanent deletion
 
 Use the approved DMS-036 design foundation and gallery screen/state guidance.
 
-#### DMS-048 · P2 · OPEN · Gallery re-run availability
+#### DMS-048 · P2 · IN PROGRESS · Gallery re-run availability
 
 **Refresh a selected image's re-run status when its model readiness changes**
+
+**Status**: In progress since 2026-11-01.
 
 **Observed on native Windows (2026-11-01)**: Select a recorded image while its
 imported model is ready, leave the details selected, remove the model in Models,
@@ -611,23 +613,35 @@ details still enable re-run. Clicking it opens Create, which warns that the
 model is no longer ready and queues nothing. Close and reopen the details to
 see the blocked state. Then leave those details selected, re-import the exact
 file, and return: the backend reports ready, but the details remain blocked.
-Closing and reopening refreshes them. The current gallery stays mounted across
-navigation and the check depends only on the image name and whether metadata is
-recorded. The re-import was performed through IPC, not the native picker.
+Closing and reopening refreshed them. Before the fix, Gallery stayed mounted
+across navigation and the check depended only on the image name and whether
+metadata was recorded. The re-import was performed through IPC, not the native
+picker.
 Evidence and screenshots are in
 `tmp\windows-validation-20261101\desktop-20261101-104502\`.
 
+**Implementation and verification**: Gallery now invalidates the old check when
+inactive, re-checks on return, and ignores obsolete responses without
+remounting the selected details. The regression tests failed before the fix;
+`make check` passed on native Windows with 233 Rust and 77 UI tests (12
+ignored). An isolated native run passed both transitions without reselecting
+and confirmed the re-run pre-fills Create without queueing; its re-import used
+IPC. The owner confirmed the native Windows manual test passed on 2026-11-01;
+commit approval remains pending. Evidence is in
+`tmp\windows-validation-20261101\desktop-dms048-20261101-112440\`.
+
 **Acceptance criteria**:
 
-- [ ] Re-check the selected image on return to Gallery after model availability
+- [x] Re-check the selected image on return to Gallery after model availability
   changes; show the current blocked/ready state without requiring the user to
   close and reopen details.
-- [ ] Do not leave an outdated enabled re-run actionable while a fresh check is
+- [x] Do not leave an outdated enabled re-run actionable while a fresh check is
   pending, and do not let an older asynchronous response replace a newer result.
-- [ ] Add regression tests for removal and re-import while details remain
+- [x] Add regression tests for removal and re-import while details remain
   selected, including an out-of-order check response.
-- [ ] Verify both transitions in the native desktop runbook and retain the
-  existing checksum-only model matching and explicit error behavior.
+- [x] Verify both transitions in the native desktop runbook and retain the
+  existing checksum-only model matching and explicit error behavior. (Agent
+  native check passed; owner confirmed the native Windows runbook passed.)
 
 **Dependencies**: DMS-027 and DMS-043.
 

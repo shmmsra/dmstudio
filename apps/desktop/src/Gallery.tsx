@@ -220,18 +220,22 @@ function MetadataFacts({ metadata }: { metadata: GenerationMetadata }) {
 }
 
 function ImageDetails({
+  active,
   image,
   load,
   onClose,
   onRerun,
   onDeleted,
 }: {
+  active: boolean;
   image: GalleryImage;
   load: (name: string) => Promise<string>;
   onClose: () => void;
   onRerun: (request: RerunRequest) => void;
   onDeleted: (name: string) => void;
 }) {
+  const recorded = image.metadata.state === "recorded";
+  const [checkScope, setCheckScope] = useState({ active, recorded });
   const [check, setCheck] = useState<{
     name: string;
     result: GalleryRerunResponse | null;
@@ -240,17 +244,22 @@ function ImageDetails({
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const recorded = image.metadata.state === "recorded";
+
+  // Invalidate the previous visit before its result can be used again.
+  if (checkScope.active !== active || checkScope.recorded !== recorded) {
+    setCheckScope({ active, recorded });
+    setCheck(null);
+  }
 
   useEffect(() => {
-    if (!recorded) return;
-    let active = true;
+    if (!active || !recorded) return;
+    let current = true;
     void checkGalleryRerun(image.name)
       .then((result) => {
-        if (active) setCheck({ name: image.name, result, error: null });
+        if (current) setCheck({ name: image.name, result, error: null });
       })
       .catch((failure: unknown) => {
-        if (active)
+        if (current)
           setCheck({
             name: image.name,
             result: null,
@@ -258,11 +267,11 @@ function ImageDetails({
           });
       });
     return () => {
-      active = false;
+      current = false;
     };
-  }, [image.name, recorded]);
+  }, [active, image.name, recorded]);
 
-  const current = check?.name === image.name ? check : null;
+  const current = active && check?.name === image.name ? check : null;
   const result = current?.result ?? null;
   const explanation = unrecordedExplanation(image);
 
@@ -581,6 +590,7 @@ export default function Gallery({
       <section aria-label="Image details" className="model-browser-detail">
         {selected ? (
           <ImageDetails
+            active={active}
             image={selected}
             key={selected.name}
             load={load}

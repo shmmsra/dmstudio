@@ -560,6 +560,49 @@ state. The fixture was imported/re-imported through IPC, not the native picker.
 File-manager reveal and owner visual review were not exercised. Evidence is
 in `tmp\windows-validation-20261101\desktop-20261101-104502\`.
 
+## DMS-048 gallery re-run refresh
+
+**Test command(s)** (repository root; use the pinned Node version):
+
+```powershell
+npm test --workspace @dmstudio/desktop -- src\Gallery.test.tsx src\App.test.tsx
+npm run tauri dev
+```
+
+**Setup**: Use the existing native bridge and a ready SD 1.5 file imported
+with **Keep files where they are**. Generate an image with that file and keep
+the original checkpoint available for re-import. On this Windows device the
+validation-only file is
+`tmp\windows-validation-20261101\recognized-sd15-fixture.safetensors`.
+
+**What to observe**:
+
+1. In Gallery, select the image and leave its details selected. In Models,
+   select the imported file, choose **Remove from list**, and confirm only
+   after the dialog says the original file will not be deleted.
+2. Return to Gallery without closing or reselecting the image. Re-run is
+   disabled and the missing-model explanation appears.
+3. In Models, import the same file again with **Keep files where they are**.
+   Return to Gallery without closing or reselecting the image. Re-run becomes
+   enabled; it opens Create with the recorded settings without queueing a job.
+
+**Pass criteria**: Both states update on return without reselecting, the
+recorded model is selected in Create, and the source checkpoint remains intact.
+
+**Fail indicators**: Re-run remains enabled for the missing model, remains
+blocked after re-import, substitutes another model, queues immediately, or
+removal deletes the original.
+
+**Recorded result (2026-11-01, Windows; agent-driven)**: The targeted tests
+and full `make check` passed. A fresh isolated native Tauri snapshot passed
+both model-readiness transitions and Create pre-fill without reselecting or
+queueing. The re-import used IPC rather than the native picker. Owner manual
+verification passed separately. Evidence is in
+`tmp\windows-validation-20261101\desktop-dms048-20261101-112440\`.
+
+**Recorded result (2026-11-01, Windows; owner)**: The owner confirmed the
+native manual test passed.
+
 ## DMS-043 recognized files with family defaults
 
 **Test command(s)** (native macOS, repository root):

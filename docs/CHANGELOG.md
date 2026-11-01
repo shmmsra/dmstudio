@@ -6,6 +6,33 @@
 
 ---
 
+## 2026-11-01 — DMS-048 refresh gallery re-run availability
+
+**What changed**: A selected image discards its previous re-run eligibility
+when Gallery is left and checks again on return. Re-run stays disabled while
+the new check is pending; failed checks are shown, and obsolete responses are
+ignored. Selection and other detail state are preserved.
+
+**Why**: The selected details stay mounted across workspace navigation, so the
+old result previously remained enabled after model removal or blocked after
+the same file was re-imported.
+
+**Rejected**: Remounting the whole details pane on navigation, which would
+discard unrelated state such as a pending deletion confirmation. The backend,
+IPC contract, and model-matching rules are unchanged.
+
+**Verification**: Regression tests failed before the fix and now pass for both
+readiness transitions, pending checks, failures, out-of-order results, preserved
+detail state, and application navigation. `make check` passed on native Windows
+with pinned Node 24.16.0 (233 Rust and 77 UI tests; 12 ignored). An isolated
+native Tauri check confirmed removal blocks and re-import enables the selected
+image without reselection, then pre-filled Create without queueing. Re-import
+was driven through IPC, not the native picker. Evidence is in
+`tmp\windows-validation-20261101\desktop-dms048-20261101-112440\`. The owner
+confirmed the native Windows manual test passed.
+
+**Next**: Commit approval remains pending.
+
 ## 2026-11-01 — Native Windows regression validation
 
 **What changed**: Validated the recent recognized-file generation, gallery,

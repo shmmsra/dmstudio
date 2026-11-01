@@ -196,8 +196,25 @@ function mockCore(
 function renderGallery() {
   const onRerun = vi.fn();
   const onOpenCreate = vi.fn();
-  render(<Gallery active onOpenCreate={onOpenCreate} onRerun={onRerun} />);
-  return { onRerun, onOpenCreate };
+  const view = render(
+    <Gallery active onOpenCreate={onOpenCreate} onRerun={onRerun} />,
+  );
+  const setActive = (active: boolean) => {
+    view.rerender(
+      <Gallery active={active} onOpenCreate={onOpenCreate} onRerun={onRerun} />,
+    );
+  };
+  return { onRerun, onOpenCreate, setActive };
+}
+
+function deferred<T>() {
+  let resolve: (value: T) => void = () => {
+    throw new Error("Promise resolver is unavailable.");
+  };
+  const promise = new Promise<T>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
 }
 
 describe("Gallery", () => {
@@ -323,6 +340,208 @@ describe("Gallery", () => {
     expect(rerun).toBeDisabled();
     fireEvent.click(rerun);
     expect(onRerun).not.toHaveBeenCalled();
+  });
+
+  it("blocks the selected image after its model is removed while Gallery is inactive", async () => {
+    let status: "ready" | "blocked" = "ready";
+    mockCore(undefined, {
+      check_gallery_rerun: () => rerunResponse(kite.name, status),
+    });
+    const { onRerun, setActive } = renderGallery();
+    const tile = await screen.findByRole("button", {
+      name: "a red paper kite",
+    });
+    fireEvent.click(tile);
+    const rerun = screen.getByRole("button", {
+      name: "Re-run with these settings",
+    });
+    await waitFor(() => expect(rerun).toBeEnabled());
+
+    setActive(false);
+    status = "blocked";
+    setActive(true);
+
+    await waitFor(() => expect(rerun).toBeDisabled());
+    expect(
+      await screen.findByRole("region", {
+        name: "Why this image can't be re-run",
+      }),
+    ).toHaveTextContent("won't use a different model");
+    expect(tile).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(rerun);
+    expect(onRerun).not.toHaveBeenCalled();
+    expect(
+      invokeMock.mock.calls.filter(
+        ([command]) => command === "check_gallery_rerun",
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("enables the selected image after its model is re-imported while Gallery is inactive", async () => {
+    let status: "ready" | "blocked" = "blocked";
+    mockCore(undefined, {
+      check_gallery_rerun: () => rerunResponse(kite.name, status),
+    });
+    const { onRerun, setActive } = renderGallery();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    );
+    await screen.findByRole("region", {
+      name: "Why this image can't be re-run",
+    });
+
+    setActive(false);
+    status = "ready";
+    setActive(true);
+
+    const rerun = screen.getByRole("button", {
+      name: "Re-run with these settings",
+    });
+    await waitFor(() => expect(rerun).toBeEnabled());
+    expect(
+      screen.queryByRole("region", {
+        name: "Why this image can't be re-run",
+      }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(rerun);
+    expect(onRerun).toHaveBeenCalledWith(rerunRequest);
+  });
+
+  it("disables a previously ready re-run while its new check is pending", async () => {
+    const pending = deferred<ReturnType<typeof rerunResponse>>();
+    let checks = 0;
+    mockCore(undefined, {
+      check_gallery_rerun: () => {
+        checks += 1;
+        return checks === 1 ? rerunResponse(kite.name) : pending.promise;
+      },
+    });
+    const { onRerun, setActive } = renderGallery();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    );
+    const rerun = screen.getByRole("button", {
+      name: "Re-run with these settings",
+    });
+    await waitFor(() => expect(rerun).toBeEnabled());
+
+    setActive(false);
+    expect(checks).toBe(1);
+    setActive(true);
+
+    expect(checks).toBe(2);
+    expect(rerun).toBeDisabled();
+    expect(
+      screen.getByText("Checking whether this image can be made again…"),
+    ).toBeVisible();
+    fireEvent.click(rerun);
+    expect(onRerun).not.toHaveBeenCalled();
+    await act(async () => {
+      pending.resolve(rerunResponse(kite.name, "blocked"));
+      await pending.promise;
+    });
+    expect(
+      await screen.findByRole("region", {
+        name: "Why this image can't be re-run",
+      }),
+    ).toBeVisible();
+  });
+
+  it("ignores an older check that resolves after a newer gallery visit", async () => {
+    const older = deferred<ReturnType<typeof rerunResponse>>();
+    const newer = deferred<ReturnType<typeof rerunResponse>>();
+    let checks = 0;
+    mockCore(undefined, {
+      check_gallery_rerun: () => {
+        checks += 1;
+        return checks === 1 ? older.promise : newer.promise;
+      },
+    });
+    const { onRerun, setActive } = renderGallery();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    );
+    await waitFor(() => expect(checks).toBe(1));
+    setActive(false);
+    setActive(true);
+    expect(checks).toBe(2);
+
+    await act(async () => {
+      newer.resolve(rerunResponse(kite.name, "blocked"));
+      await newer.promise;
+    });
+    expect(
+      await screen.findByRole("region", {
+        name: "Why this image can't be re-run",
+      }),
+    ).toBeVisible();
+    await act(async () => {
+      older.resolve(rerunResponse(kite.name, "ready"));
+      await older.promise;
+    });
+    const rerun = screen.getByRole("button", {
+      name: "Re-run with these settings",
+    });
+    expect(rerun).toBeDisabled();
+    fireEvent.click(rerun);
+    expect(onRerun).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed refresh and recovers on the next visit", async () => {
+    let checks = 0;
+    mockCore(undefined, {
+      check_gallery_rerun: () => {
+        checks += 1;
+        if (checks === 2) throw new Error("Could not check the saved model.");
+        return rerunResponse(kite.name);
+      },
+    });
+    const { setActive } = renderGallery();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    );
+    const rerun = screen.getByRole("button", {
+      name: "Re-run with these settings",
+    });
+    await waitFor(() => expect(rerun).toBeEnabled());
+
+    setActive(false);
+    setActive(true);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not check the saved model.",
+    );
+    expect(rerun).toBeDisabled();
+
+    setActive(false);
+    setActive(true);
+    await waitFor(() => expect(rerun).toBeEnabled());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("preserves the selected image and deletion confirmation across visits", async () => {
+    mockCore();
+    const { setActive } = renderGallery();
+    const tile = await screen.findByRole("button", {
+      name: "a red paper kite",
+    });
+    fireEvent.click(tile);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Re-run with these settings" }),
+      ).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete image" }));
+    setActive(false);
+    setActive(true);
+
+    expect(tile).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.getByRole("region", { name: "Confirm image deletion" }),
+    ).toBeVisible();
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "delete_gallery_image",
+      expect.anything(),
+    );
   });
 
   it("shows images without recorded settings but offers no re-run", async () => {

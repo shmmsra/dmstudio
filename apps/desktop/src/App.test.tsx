@@ -1910,8 +1910,9 @@ describe("application shell", () => {
     ).toBeInTheDocument();
   });
 
-  it("re-runs a saved image from the Gallery by opening Create with its settings", async () => {
+  it("refreshes a selected Gallery image across navigation before re-running it", async () => {
     const defaultInvoke = invokeMock.getMockImplementation()!;
+    let modelReady = true;
     const settings = {
       width: 512,
       height: 512,
@@ -1972,6 +1973,21 @@ describe("application shell", () => {
         case "get_gallery_image":
           return new Uint8Array([137, 80, 78, 71]).buffer;
         case "check_gallery_rerun":
+          if (!modelReady) {
+            return {
+              apiVersion: "1.0",
+              name: "gen-1-1.png",
+              status: "blocked",
+              differences: [
+                {
+                  code: "model_missing",
+                  blocking: true,
+                  message: "The recorded model is no longer ready.",
+                },
+              ],
+              request: null,
+            };
+          }
           return {
             apiVersion: "1.0",
             name: "gen-1-1.png",
@@ -2037,6 +2053,19 @@ describe("application shell", () => {
     const rerun = screen.getByRole("button", {
       name: "Re-run with these settings",
     });
+    await waitFor(() => expect(rerun).toBeEnabled());
+
+    fireEvent.click(screen.getByRole("button", { name: "Models" }));
+    modelReady = false;
+    fireEvent.click(screen.getByRole("button", { name: "Gallery" }));
+    await waitFor(() => expect(rerun).toBeDisabled());
+    expect(
+      await screen.findByText("The recorded model is no longer ready."),
+    ).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Models" }));
+    modelReady = true;
+    fireEvent.click(screen.getByRole("button", { name: "Gallery" }));
     await waitFor(() => expect(rerun).toBeEnabled());
     fireEvent.click(rerun);
 
