@@ -24,6 +24,8 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
+#[cfg(test)]
+mod app_path_parity;
 mod gallery;
 mod generation;
 mod hardware;
@@ -2294,23 +2296,33 @@ fn download_planned_components(
         let stored = session
             .download(&spec, cancellation.clone(), &mut report_progress)
             .map_err(|error| format!("{}: {error}", requirement.id))?;
-        let compatibility = if sha256.is_some() || revision.is_some() {
-            "verified"
-        } else {
-            "uncertain"
-        };
-        session
-            .store
-            .associate_recipe_component(
-                &recipe_revision,
-                &stored,
-                requirement.role.as_str(),
-                compatibility,
-            )
-            .map_err(|error| error.to_string())?;
+        record_setup_component(session.store, &recipe_revision, requirement, &stored)?;
         downloaded.push(stored);
     }
     Ok(downloaded)
+}
+
+/// Records a stored file as the setup requirement it satisfies, so readiness
+/// finds it by role. Files from a pinned source are recorded as verified.
+fn record_setup_component(
+    store: &ComponentStore,
+    recipe_revision: &str,
+    requirement: &dmstudio_resolver::ComponentRequirement,
+    stored: &StoredComponent,
+) -> Result<(), String> {
+    let pinned = matches!(
+        &requirement.source,
+        Some(SourceReference::HuggingFace { sha256, revision, .. })
+            if sha256.is_some() || revision.is_some()
+    );
+    store
+        .associate_recipe_component(
+            recipe_revision,
+            stored,
+            requirement.role.as_str(),
+            if pinned { "verified" } else { "uncertain" },
+        )
+        .map_err(|error| error.to_string())
 }
 
 fn hugging_face_resolve_url(repo_id: &str, revision: &str, file: &str) -> String {
@@ -2549,13 +2561,16 @@ pub fn run() {
                 idle_ttl: Duration::from_secs(10 * 60),
             });
             let storage = app.state::<StorageState>();
+            let queue_events = app.handle().clone();
             app.manage(generation::GenerationState::new(
-                app.handle().clone(),
                 supervisor.clone(),
                 storage.component_store.clone(),
                 storage.registry.clone(),
                 generation::GenerationPaths::create(paths.data_dir(), paths.cache_dir())?,
                 generation::RuntimeIdentity::new(backend, runtime_bridge_library),
+                move |job| {
+                    let _ = queue_events.emit(generation::GENERATION_QUEUE_EVENT, job);
+                },
             ));
             app.manage(supervisor);
             start_download_queue(app.handle().clone());
@@ -3079,6 +3094,60 @@ mod tests {
         assert!(gate.active().unwrap().is_none());
         assert!(!gate.cancel(&"a".repeat(64)).unwrap());
         assert!(gate.acquire().is_ok());
+    }
+
+    #[test]
+    fn setup_files_are_recorded_by_role_and_verified_only_from_pinned_sources() {
+        let directory = temp_dir();
+        let paths = AppDataPaths::create(directory.join("data"), directory.join("cache")).unwrap();
+        let registry = Registry::open(paths.registry_path()).unwrap();
+        let store = ComponentStore::open(&paths, registry.clone()).unwrap();
+        let revision = registry
+            .register_recipe_revision("test-recipe", 1, "test", "bundled")
+            .unwrap();
+        let requirement = |id: &str, sha256: Option<&str>, revision: Option<&str>| {
+            dmstudio_resolver::ComponentRequirement {
+                id: id.to_owned(),
+                role: DependencyRole::Checkpoint,
+                source: Some(SourceReference::HuggingFace {
+                    repo_id: "owner/model".to_owned(),
+                    file: format!("{id}.safetensors"),
+                    revision: revision.map(str::to_owned),
+                    sha256: sha256.map(str::to_owned),
+                }),
+                size_bytes: None,
+            }
+        };
+        let cases = [
+            ("by-hash", Some("a".repeat(64)), None, "verified"),
+            ("by-revision", None, Some("abc123"), "verified"),
+            ("floating", None, None, "uncertain"),
+        ];
+        for (id, sha256, source_revision, expected) in cases {
+            let original = directory.join(format!("{id}.safetensors"));
+            fs::write(&original, id.as_bytes()).unwrap();
+            let stored = store.import_local_copy(&original).unwrap();
+            super::record_setup_component(
+                &store,
+                &revision,
+                &requirement(id, sha256.as_deref(), source_revision),
+                &stored,
+            )
+            .unwrap();
+            let recorded = registry
+                .list_components()
+                .unwrap()
+                .into_iter()
+                .find(|component| component.sha256 == stored.sha256)
+                .unwrap();
+            assert_eq!(recorded.role.as_deref(), Some("checkpoint"), "{id}");
+            assert_eq!(
+                recorded.compatibility_status.as_deref(),
+                Some(expected),
+                "{id}"
+            );
+        }
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

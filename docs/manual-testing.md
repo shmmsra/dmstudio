@@ -71,6 +71,124 @@ expected title and Models workspace, and closes cleanly.
 **Fail indicators**: The app does not launch, the window is blank, the title or
 Models content is missing, or the process crashes on close.
 
+## DMS-014 first image workflow (end to end)
+
+The whole first-release journey as a new user, from empty app data to a saved,
+re-runnable image, including the failure and cancellation paths. Earlier
+sections test each area in depth; this one checks they connect.
+
+**Test command(s)** (macOS, repository root):
+
+```bash
+make check
+make native
+DMS_SD_MODEL="$PWD/tmp/dms021-sd15.safetensors" \
+  cargo test -p dmstudio --lib --locked app_path_parity -- --ignored --nocapture
+# Start as a new user: set existing app data aside (restored at the end).
+mv "$HOME/Library/Application Support/com.dmstudio.desktop" "$PWD/tmp/dms014-saved-app-data"
+mv "$HOME/Library/Caches/com.dmstudio.desktop" "$PWD/tmp/dms014-saved-app-cache"
+npm run tauri dev
+```
+
+To check the missing-engine path, quit the app and relaunch once with
+`DMS_SD_BRIDGE="$PWD/tmp/dms014-absent.dylib" npm run tauri dev`.
+
+Afterwards, quit the app and restore your data:
+
+```bash
+rm -rf "$HOME/Library/Application Support/com.dmstudio.desktop" "$HOME/Library/Caches/com.dmstudio.desktop"
+mv "$PWD/tmp/dms014-saved-app-data" "$HOME/Library/Application Support/com.dmstudio.desktop"
+mv "$PWD/tmp/dms014-saved-app-cache" "$HOME/Library/Caches/com.dmstudio.desktop"
+```
+
+**Setup**: The pinned SD 1.5 checkpoint (`6ce01616…fa2fa`) at
+`tmp/dms021-sd15.safetensors` for the automated test and the import step; about
+9 GiB free (the setup download is about 4 GiB, and the automated test copies the
+checkpoint temporarily); a network connection. A Hugging Face token is not
+needed. Skip the `mv` commands if you have no existing app data. Don't put
+valuable files in the new app data; the steps delete files.
+
+**What to observe**:
+
+1. **Automated app-path parity.** The ignored test prints
+   `DMS014 recipe=stable-diffusion-1-5 case=<id> ssim=<score>` for six cases and
+   passes. Starting from empty app data, it records the checkpoint the way a
+   completed setup download does. Each case then goes through Create's request
+   validation, the job queue, the worker, and PNG saving. Each saved image must
+   carry the case's settings and the runtime in its metadata, appear in the
+   gallery listing, and score at least 0.90 against the ComfyUI reference. The
+   images and `report.json` are kept in `tmp/dms014-app-path/`; the stored
+   checkpoint copy is deleted.
+2. **First launch.** The app opens on Models with **My models** empty except
+   the **Stable Diffusion 1.5** setup. Create says **No model is ready to create
+   with yet.**, and **Go to Models** returns to Models. Gallery is empty.
+3. **Understand the model before downloading.** Open the Stable Diffusion 1.5
+   setup. Its detail shows the required file with source, size, and license
+   hint; the memory estimate (for example **Likely fits**), labeled as an
+   estimate; and status `stable`.
+4. **Download, with cancellation and retry.** Confirm the license and **Add to
+   download queue**. While it transfers, **Cancel** it: it becomes
+   **Cancelled** and its partial data is deleted. Queue it again; the transfer
+   shows downloading and **Verifying checksum** stages. While it runs, **Find a
+   model** stays usable. Search `stable-diffusion-v1-5`, open
+   `stable-diffusion-v1-5/stable-diffusion-v1-5`, and choose **Check
+   compatibility**: `v1-5-pruned-emaonly.safetensors` shows **Compatible**.
+   When the download finishes, the setup row reads **Ready to generate**.
+5. **Import path.** **Import files…** → `tmp/dms021-sd15.safetensors` → **Keep
+   files where they are**. The file appears under Files and is recognized as
+   Stable Diffusion 1.5. Because it is the setup's own file, Create offers it
+   once, as the setup.
+6. **Generate.** Choose **Create with this model** on the setup detail. Create
+   opens with the setup selected and the defaults (Square 512 × 512, Advanced
+   collapsed). Enter `a red paper kite in a blue sky`, open Advanced, set seed
+   `42`, and **Generate**. The result moves through **Waiting in queue**,
+   **Loading model…**, and **Step N of 20** with a sharpening preview, to
+   **Done** with seed 42. It closely matches
+   `recipes/parity/stable-diffusion-1-5/defaults-kite.png`.
+7. **Generation cancellation.** Queue three prompts. **Cancel** a waiting job:
+   it becomes **Cancelled** without running. Cancel the running job midway: it
+   shows **Stopping…**, then **Cancelled**, and the next job runs.
+8. **Gallery and re-run.** Gallery lists the finished images, newest first.
+   Selecting the kite shows its prompt, seed 42, model, and settings.
+   **Re-run with these settings** opens Create pre-filled, including the seed;
+   generating again gives the same image. **Show in Finder** reveals the PNG.
+9. **Worker crash.** During a visible step, run
+   `kill -9 $(pgrep -f dmstudio-inference-worker)`. The job becomes **Failed**
+   with **The image engine stopped unexpectedly.**, a recovery step, and
+   **Technical details**. **Retry with the same settings** completes.
+10. **Missing engine.** With the absent bridge, Create keeps the form but
+    shows **The image engine isn't installed on this device yet.** and a next
+    step beside a disabled **Generate**. Models and Gallery still work.
+11. **Missing file.** In My models, delete the downloaded setup file. If the
+    kept-in-place import from step 5 is still listed, remove it from the list
+    (the original file is not changed). Create then says no model is ready,
+    the setup shows that it needs files, and Gallery images can no longer be
+    re-run, with the reason shown. Nothing crashes.
+
+**Pass criteria**: `make check` and the ignored app-path test pass, with every
+case at or above 0.90. A new user can get from empty app data to a saved,
+re-runnable image using only the app. Fit, license, and required files are
+shown before download. Download and generation cancellation, the worker
+crash, the missing engine, and the missing file each give a plain message with
+a next step and leave the rest of the app working.
+
+**Fail indicators**: Any case below 0.90 or a metadata mismatch in the
+automated test; a step that needs the terminal or knowledge of file locations
+(other than the developer-only `make native`); a model shown as ready before
+its file is present; a fixed-seed kite that doesn't match the reference; a
+cancelled download leaving partial data or a cancelled job affecting another;
+a raw error with no next step; or the app freezing after a failure.
+
+**Scope**: This is the macOS baseline with the developer build. Installing
+the image engine for ordinary users (signed installers, first-run backend
+download) is DMS-030; Windows CUDA is pending human verification.
+
+**Recorded result (2026-11-01)**: The agent and the owner each ran the ignored
+app-path test on macOS Metal: all six cases passed with identical scores
+(0.9583–0.9992), equal to the DMS-028 worker-only scores. `make check` passed.
+The owner closed DMS-014 on this result; steps 2–11 (the new-user app
+walkthrough) were not run.
+
 ## DMS-036 desktop design foundation
 
 **Test command(s)** (from the repository root):

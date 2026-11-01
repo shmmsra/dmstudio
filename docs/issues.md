@@ -686,17 +686,35 @@ the fix was committed as `1ae6bee`. Evidence is in
 
 **Dependencies**: DMS-005, DMS-023, and DMS-024.
 
-#### DMS-014 · P1 · OPEN · First image workflow
+#### DMS-014 · P1 · DONE (2026-11-01) · First image workflow
 
 **Deliver the first end-to-end desktop image-generation path**
 
 **Acceptance criteria**:
 
-- [ ] A new user on the supported matrix can import or discover a supported image model, understand fit/dependencies, obtain required files, and generate an image entirely through the desktop app.
-- [ ] Fixed-seed reference validation (DMS-028) passes through the full app path for each initial stable recipe.
-- [ ] `docs/manual-testing.md` covers the full workflow, including failure and cancellation paths.
+- [x] A new user on the supported matrix can import or discover a supported image model, understand fit/dependencies, obtain required files, and generate an image entirely through the desktop app. (Every step exists and the app path is covered by the test below. On 2026-11-01 the owner chose to close on the automated result; the [new-user walkthrough](manual-testing.md#dms-014-first-image-workflow-end-to-end) was not run.)
+- [x] Fixed-seed reference validation (DMS-028) passes through the full app path for each initial stable recipe. (Ignored native test `app_path_parity` drives Create's request validation (`enqueue_job`), the job queue, the worker, PNG saving with metadata, and the gallery listing from empty app data. On macOS Metal all six SD 1.5 cases passed, with the same scores as the worker-only DMS-028 run (0.9583–0.9992). Windows CUDA pending.)
+- [x] `docs/manual-testing.md` covers the full workflow, including failure and cancellation paths.
 
 **Dependencies**: DMS-010, DMS-013, DMS-027, and DMS-028.
+
+#### DMS-049 · P2 · OPEN · Imported setup files
+
+**Let an imported copy of a setup's pinned file satisfy the setup**
+
+Found during DMS-014 (2026-10-31): setup readiness counts only files recorded
+by a setup download. Importing the exact pinned SD 1.5 checkpoint (matching
+checksum) leaves the setup at "needs files" and offers the file in Create
+with the SD 1.5 family settings instead, so a user who already has the file
+may download 4 GiB again to use the stable setup.
+
+**Acceptance criteria**:
+
+- [ ] A registered import (kept in place or copied) whose checksum matches a setup's pinned file counts toward that setup's dependency plan, and Create offers it once, as the setup.
+- [ ] Removing or changing the import makes the setup need files again; downloads and other setups are unaffected.
+- [ ] Add desktop-core and UI tests and a manual test.
+
+**Dependencies**: DMS-012 and DMS-043.
 
 #### DMS-043 · P1 · DONE (2026-10-31) · Generate with recognized files via family defaults
 
@@ -929,7 +947,7 @@ recipe.
 
 ---
 
-_Add new tickets to their phase section using the next sequential ID (next: DMS-049). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
+_Add new tickets to their phase section using the next sequential ID (next: DMS-050). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
 
 ---
 
@@ -937,6 +955,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-11-01 | DMS-014 · DONE | First image workflow validated: fixed-seed parity through the full app path (`app_path_parity`; six SD 1.5 cases 0.958–0.999, same as worker-only) and a new-user end-to-end runbook. Owner closed on the automated result; app walkthrough not run. | pending |
 | 2026-11-01 | DMS-048 · DONE | Refresh selected-image re-run eligibility after model removal/re-import; add async regression coverage; owner native Windows verification passed. | 1ae6bee |
 | 2026-10-31 | DMS-028 · DONE | Fixed-seed SD 1.5 parity against ComfyUI references (SSIM ≥ 0.90; scores 0.958–0.999); torch-CPU-compatible noise; stable gate; SD 1.5 recipe revision 3 stable. | 418303f |
 | 2026-10-31 | DMS-047 · DONE | Preserve bounded worker crash diagnostics before reporting failure; owner native verification and all CI checks passed. | 77c4dda |

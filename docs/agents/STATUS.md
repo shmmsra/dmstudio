@@ -23,15 +23,17 @@
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
 **Current test counts**: 11 tests for the disposable DMS-021 spike. On
-2026-11-01, the native Windows gate passed 233 Rust and 77 UI tests, with 12
-ignored, using pinned Node 24.16.0. The latest macOS gate, before DMS-048,
-passed 225 Rust tests (52 Tauri-core, 46 local-data, 84 resolver, 38 worker
-protocol/supervisor/queue, 3 native-sampler, and 2 worker-binary tests) and 71
-UI tests, with ten ignored integration tests. The ignored DMS-028 native
-parity test passed on Metal; the live Hub integration and full-size download
-verification also passed separately. On Windows, three ignored native CUDA
-smoke tests, the native parity test, and the public live Hub integration
-passed separately. The earlier 2026-10-31 Windows validation also ran the
+2026-11-01, after DMS-014 and DMS-048, the macOS gate passed 226 Rust tests (53
+Tauri-core, 46 local-data, 84 resolver, 38 worker protocol/supervisor/queue, 3
+native-sampler, and 2 worker-binary tests) and 77 UI tests, with 11 ignored
+integration tests. The ignored DMS-028 native parity and DMS-014 app-path
+parity tests passed on Metal. Earlier the same day, before DMS-014, the native
+Windows gate passed 233 Rust and 77 UI tests, with 12 ignored, using pinned
+Node 24.16.0. The live Hub integration and full-size download verification
+also passed separately on macOS. On Windows, three ignored native CUDA smoke
+tests, the native parity test, and the public live Hub integration passed
+separately; the DMS-014 app-path test has not been run there.
+The earlier 2026-10-31 Windows validation also ran the
 credential-store, full-size verification, and WDDM counter tests. The 36-job
 and 60-job CUDA studies and two CUPTI tracing checks were not rerun in this
 validation.
@@ -57,6 +59,20 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 ## What's next
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
+
+**DMS-014 complete (2026-11-01) — First image workflow.** No user-facing
+change; this ticket validates that the earlier pieces connect. A new ignored
+native test (`cargo test -p dmstudio --lib app_path_parity -- --ignored`) starts
+from empty app data and records the SD 1.5 checkpoint as a setup download
+would. It then runs the six DMS-028 cases through Create's request handling
+(`enqueue_job`), the job queue, the worker, PNG saving with metadata, and the
+gallery listing. All six passed on macOS Metal with the same scores as the
+worker-only run. The new [DMS-014 runbook](../manual-testing.md#dms-014-first-image-workflow-end-to-end)
+walks a new user from empty app data to a re-runnable image, including
+failure and cancellation paths. The owner reran the test with identical scores
+and closed the ticket on that result; the walkthrough was not run. Filed DMS-049
+(an imported copy of a setup's pinned file doesn't satisfy the setup).
+Windows CUDA is pending. Recommended next: DMS-015.
 
 **DMS-048 complete (2026-11-01; `1ae6bee`) — Stale gallery re-run eligibility.** The
 selected image now invalidates its previous re-run check when Gallery becomes

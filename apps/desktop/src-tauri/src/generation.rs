@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, State};
+use tauri::State;
 
 pub const GENERATION_QUEUE_EVENT: &str = "generation-queue-changed";
 const MAX_PROMPT_CHARS: usize = 2_000;
@@ -128,13 +128,14 @@ pub struct GenerationState {
 }
 
 impl GenerationState {
+    /// `observer` receives every job change, for example to notify the UI.
     pub fn new(
-        app: AppHandle,
         supervisor: WorkerSupervisor,
         component_store: ComponentStore,
         registry: Registry,
         paths: GenerationPaths,
         runtime: RuntimeIdentity,
+        observer: impl Fn(&GenerationJob) + Send + Sync + 'static,
     ) -> Self {
         let runtime = Arc::new(runtime);
         let executor = DesktopExecutor {
@@ -144,9 +145,7 @@ impl GenerationState {
             paths: paths.clone(),
             runtime: Arc::clone(&runtime),
         };
-        let queue = GenerationQueue::new(executor, move |job: &GenerationJob| {
-            let _ = app.emit(GENERATION_QUEUE_EVENT, job);
-        });
+        let queue = GenerationQueue::new(executor, observer);
         Self {
             queue,
             paths,
@@ -734,7 +733,28 @@ pub fn enqueue_generation(
     worker: State<'_, WorkerSupervisor>,
     generation: State<'_, GenerationState>,
 ) -> Result<GenerationJobResponse, String> {
-    let runtime = runtime_status(&worker);
+    Ok(GenerationJobResponse {
+        api_version: API_VERSION,
+        job: enqueue_job(
+            input,
+            &storage.registry,
+            &storage.component_store,
+            &worker,
+            &generation.queue,
+        )?,
+    })
+}
+
+/// Validates a Create request against the model's current readiness and settings
+/// and queues it.
+pub(crate) fn enqueue_job(
+    input: GenerationInput,
+    registry: &Registry,
+    store: &ComponentStore,
+    worker: &WorkerSupervisor,
+    queue: &GenerationQueue,
+) -> Result<GenerationJob, String> {
+    let runtime = runtime_status(worker);
     if !runtime.available {
         return Err(format!(
             "{} {}",
@@ -742,7 +762,7 @@ pub fn enqueue_generation(
             runtime.recovery.unwrap_or_default()
         ));
     }
-    let (model, ready) = generation_models(&storage.registry, &storage.component_store)?
+    let (model, ready) = generation_models(registry, store)?
         .into_iter()
         .find(|(model, _)| model.id == input.model_id)
         .ok_or_else(|| {
@@ -755,10 +775,7 @@ pub fn enqueue_generation(
     })?;
     let seed = input.seed.unwrap_or_else(random_seed);
     let spec = generation_spec(input, &ready, seed)?;
-    Ok(GenerationJobResponse {
-        api_version: API_VERSION,
-        job: generation.queue.enqueue(spec),
-    })
+    Ok(queue.enqueue(spec))
 }
 
 #[tauri::command]

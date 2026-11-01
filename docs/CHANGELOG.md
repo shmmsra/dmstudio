@@ -6,6 +6,42 @@
 
 ---
 
+## 2026-11-01 — DMS-014 first image workflow validation
+
+**What changed**: A new ignored native test, `app_path_parity` in the desktop
+crate, runs the DMS-028 fixed-seed cases through the app's own path instead of
+the bare worker. Starting from empty app data, it records the checkpoint as a
+setup download does and checks that the setup becomes ready. It then queues
+each case through Create's request handling, waits for the saved PNG, checks
+its embedded metadata and gallery listing, and scores it against the ComfyUI
+reference. To make that possible:
+
+- `enqueue_generation`'s body is now `enqueue_job`.
+- `GenerationState::new` takes a job observer instead of an `AppHandle`.
+- The setup-download role/compatibility recording is now
+  `record_setup_component`, with its own unit test.
+
+App behavior is unchanged. `docs/manual-testing.md` gained a new-user
+walkthrough covering discovery, import, fit, download, generation, gallery
+re-run, and the failure and cancellation paths.
+
+**Why**: DMS-028 validated the worker alone. Request validation, the queue,
+PNG conversion, and metadata sit between the worker and the user, and each
+earlier ticket was tested in isolation. DMS-014 confirms they connect.
+
+**Rejected**: Driving the test through Tauri IPC or a browser (needs a running
+app and window; the IPC layer is a thin wrapper), and repeating the
+wrong-seed controls (DMS-028 already calibrated them).
+
+**Verification**: On macOS Metal all six cases passed, with scores equal to
+the DMS-028 worker-only scores to four decimals (0.9583–0.9992). This shows the
+app path adds no drift. The owner reran the test with identical scores and
+closed DMS-014 on that result on 2026-11-01; the new-user walkthrough was not
+run. Windows CUDA is pending. Filed DMS-049: an imported copy of a setup's
+pinned file doesn't satisfy the setup.
+
+**Next**: DMS-015 first release readiness.
+
 ## 2026-11-01 — DMS-048 refresh gallery re-run availability
 
 **What changed**: A selected image discards its previous re-run eligibility

@@ -71,7 +71,8 @@
 - [x] Validate recipes against fixed-seed reference outputs (DMS-028; SSIM against ComfyUI references per [ADR-022](decisions/0022-output-parity-validation.md). SD 1.5 recipe revision 3 is stable; macOS Metal verified, Windows CUDA pending)
 - [ ] Implement minimum recipe-index trust and rollback, or gate remote recipe updates (DMS-029)
 - [ ] Package, sign, and update the desktop app (DMS-030)
-- [ ] Deliver and validate the end-to-end desktop image-generation workflow (DMS-014)
+- [x] Deliver and validate the end-to-end desktop image-generation workflow (DMS-014; app-path parity passed on macOS Metal for the owner and the agent; closed 2026-11-01 on that result, new-user walkthrough not run — see the [DMS-014 manual test](manual-testing.md#dms-014-first-image-workflow-end-to-end))
+- [ ] Let an imported copy of a setup's pinned file satisfy the setup (DMS-049)
 - [ ] Complete first-release reliability, support-boundary, and distribution gates (DMS-015)
 
 ### Phase 4 — Catalog expansion
