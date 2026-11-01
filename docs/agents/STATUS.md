@@ -60,7 +60,7 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
-**DMS-029 complete (2026-11-01) — Recipe trust.**
+**DMS-029 complete (2026-11-01; `b61c6aa`) — Recipe trust.**
 The owner chose the bundled option ([ADR-023](../decisions/0023-bundled-recipes-and-recipe-lock.md)).
 The first release ships only recipes and family cards compiled into the app,
 with no remote recipe updates or recipe import. The new
@@ -516,7 +516,7 @@ The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.
 
 | Date       | Ticket  | Summary                                                                                                                                            | Commit  |
 | ---------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| 2026-11-01 | DMS-029 | Bundled-recipe trust: recipe lock pins every released recipe/family-card revision by SHA-256; `make check` rejects tampered, stale, rolled-back, incompatible, and unbundled data; remote updates and import gated until DMS-019 (ADR-023) | pending |
+| 2026-11-01 | DMS-029 | Bundled-recipe trust: recipe lock pins every released recipe/family-card revision by SHA-256; `make check` rejects tampered, stale, rolled-back, incompatible, and unbundled data; remote updates and import gated until DMS-019 (ADR-023) | b61c6aa |
 | 2026-10-31 | DMS-028 | Fixed-seed SD 1.5 parity against ComfyUI (SSIM ≥ 0.90; 0.958–0.999); torch-CPU-compatible noise; stable gate; SD 1.5 recipe revision 3 stable (ADR-022) | 418303f |
 | 2026-10-31 | DMS-047 | Bounded worker crash diagnostics; owner native verification and all CI checks passed | 77c4dda |
 | 2026-10-31 | DMS-027 | Gallery with embedded PNG generation metadata, checksum-only re-run into Create, and confirmed deletion (ADR-021); owner native review passed | 5662675 |
