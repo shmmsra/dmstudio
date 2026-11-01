@@ -81,6 +81,7 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0020](0020-model-family-settings-cards.md) | Model-family settings cards and complete-checkpoint readiness | Accepted |
 | [0021](0021-generation-metadata-and-gallery.md) | Generation metadata in saved PNGs and a file-backed gallery | Accepted |
 | [0022](0022-output-parity-validation.md) | Fixed-seed output parity against ComfyUI references | Accepted |
+| [0023](0023-bundled-recipes-and-recipe-lock.md) | Bundled recipes pinned by a recipe lock for the first release | Accepted |
 
 *Add new rows as ADRs accumulate.*
 

@@ -28,8 +28,9 @@ and values outside the enums below are rejected.
 - A `stable` status requires passing schema, detection, dependency,
   compatibility, and reference-generation validation records plus verified
   generation defaults and at least one exact runtime version identifier.
-  These fields are recipe metadata, not cryptographic proof; DMS-029 owns
-  signed-index verification and rollback.
+  These fields are recipe metadata, not cryptographic proof. The
+  [recipe lock](#recipe-lock-dms-029) pins bundled revisions; a signed index
+  is deferred to DMS-019.
 - `deprecated` recipes require a reason and may name a replacement recipe.
   Other statuses must not include deprecation details.
 
@@ -65,8 +66,9 @@ cached component is reused only when its checksum matches.
 ## Bundled recipes
 
 [`recipes/`](../recipes/) holds the recipes shipped inside the desktop app.
-They are embedded at build time; the app never fetches or accepts arbitrary
-recipe YAML over IPC, and remote recipe updates remain gated on DMS-029. The
+They are embedded at build time and pinned by the
+[recipe lock](#recipe-lock-dms-029); the app never fetches or accepts arbitrary
+recipe YAML over IPC and has no remote recipe updates or recipe import. The
 only bundled recipe is the stable
 [`stable-diffusion-1-5.yaml`](../recipes/stable-diffusion-1-5.yaml), which pins
 `v1-5-pruned-emaonly.safetensors` (4,265,146,304 bytes) from
@@ -138,14 +140,44 @@ signatures; a test reproduces the held-out labels with the bundled cards.
 Bundled setups take their resolution presets from the family card of the same
 architecture; presets outside a recipe's bounds are not offered.
 
+## Recipe lock (DMS-029)
+
+The first release ships only bundled recipes and family cards
+([ADR-023](decisions/0023-bundled-recipes-and-recipe-lock.md)).
+[`recipes/index.lock.json`](../recipes/index.lock.json) pins them.
+`parse_recipe_lock` validates schema version `1` and rejects unknown fields:
+
+| Field | Contract |
+|---|---|
+| `entries` | Append-only history of every released revision. Each entry has a `kind` (`recipe` or `family`), a slug `id`, a positive `revision`, and the lowercase hex `sha256` of the exact YAML bytes. A `(kind, id, revision)` appears once. |
+
+`check_bundled_data` requires each bundled document to:
+
+- parse with this resolver;
+- be the newest locked revision for its kind and ID;
+- hash to that revision's locked SHA-256;
+- list the app's pinned runtime whenever it lists runtime versions.
+
+It also rejects documents bundled twice and locked IDs the app does not
+bundle. A `make check` test applies it to the app's embedded data, and
+another requires every YAML file in `recipes/` and `recipes/families/` to be
+embedded.
+
+To change a bundled recipe or family card, raise its `revision`, then append
+an entry with `shasum -a 256 <file>` (or `Get-FileHash` on Windows; the
+repository checks text out with LF line endings). Never edit or remove
+existing entries.
+
 ## Trust boundary
 
 A parser-valid recipe is not automatically trusted. Imported local recipes must
 be presented as untrusted content, with no silent promotion based on their
 `status` field. Consumers must not execute a recipe or use its metadata as
 authorization to fetch arbitrary locations. Only a verified recipe index may
-establish trusted distribution; index signatures, hashes, pinning, and rollback
-are intentionally deferred to DMS-029.
+establish trusted distribution. Until DMS-019 delivers one, the app accepts
+no recipe that is not compiled in and pinned by the recipe lock; index
+signatures, last-verified snapshots, rollback, and local import are
+deferred to DMS-019.
 
 ## Initial candidate fixtures
 
@@ -165,10 +197,14 @@ Run the schema and fixture tests from the repository root:
 cargo test -p dmstudio-resolver --test recipe --locked
 cargo test -p dmstudio-resolver --test dependencies --locked
 cargo test -p dmstudio-resolver --test parity --locked
+cargo test -p dmstudio-resolver --test recipe_lock --locked
+cargo test -p dmstudio --lib recipe_lock --locked
 ```
 
 The tests cover all three candidate fixtures, strict field/value allowlists,
 duplicate runtime flags, compatibility ranges, parameter bounds, stable-status
 requirements, Hugging Face source-path validation, deterministic planning,
 cache reuse, uncertainty, and ambiguity. The parity tests cover SSIM,
-manifest validation, the stable gate, and committed reference digests.
+manifest validation, the stable gate, and committed reference digests. The
+recipe-lock tests cover tampered, stale, rolled-back, incompatible, and
+unbundled data and strict lock parsing.

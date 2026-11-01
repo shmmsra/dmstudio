@@ -9,6 +9,7 @@ mod generation;
 mod header;
 mod parity;
 mod recipe;
+mod recipe_lock;
 
 pub use dependency::{
     plan_catalog_dependencies, plan_dependencies, DependencyPlan, DependencyPlanStatus,
@@ -38,6 +39,10 @@ pub use recipe::{
     GenerationProfile, GenerationStatus, NumericParameter, NumericRange, ParameterConstraints,
     Provenance, Recipe, RecipeError, RecipeStatus, Runtime, RuntimeCompatibility, RuntimeFlag,
     SourceReference, ValidationEvidence, VersionRange,
+};
+pub use recipe_lock::{
+    check_bundled_data, parse_recipe_lock, BundledData, BundledKind, RecipeLock, RecipeLockEntry,
+    RecipeLockError,
 };
 
 pub const RESOLVER_API_VERSION: &str = "1.0";

@@ -6,6 +6,7 @@ use std::fmt;
 
 const RECIPE_SCHEMA_VERSION: u32 = 2;
 const VALID_RESOLVER_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(crate) const RESOLVER_INCOMPATIBLE: &str = "recipe is incompatible with this resolver version";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -284,7 +285,7 @@ fn validate(recipe: &Recipe) -> Result<(), RecipeError> {
         .transpose()
         .map_err(|_| RecipeError("resolver maximum version is invalid".into()))?;
     if current_version < minimum || maximum.is_some_and(|max| current_version > max) {
-        return invalid("recipe is incompatible with this resolver version");
+        return invalid(RESOLVER_INCOMPATIBLE);
     }
 
     validate_runtime_compatibility(&recipe.runtime_compatibility)?;

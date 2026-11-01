@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "kind": "recipe",
+      "id": "stable-diffusion-1-5",
+      "revision": 1,
+      "sha256": "568f07336e866accc327fb425c7782513116a99631f7acab20ef8024cef46e98"
+    },
+    {
+      "kind": "recipe",
+      "id": "stable-diffusion-1-5",
+      "revision": 2,
+      "sha256": "fa73b66613a733f7254315687e7b9068459cb25c993a24d958aa8db4068a0d10"
+    },
+    {
+      "kind": "recipe",
+      "id": "stable-diffusion-1-5",
+      "revision": 3,
+      "sha256": "3bbf91df7dc97226f961129bf009b5578b652f5ff701d9bbe9908c37fa44d116"
+    },
+    {
+      "kind": "family",
+      "id": "stable-diffusion-1-5",
+      "revision": 1,
+      "sha256": "8ce64bd2da9442c40799eb777b2cddeb0ea879cf60025a902929a01eb2928d24"
+    },
+    {
+      "kind": "family",
+      "id": "stable-diffusion-xl",
+      "revision": 1,
+      "sha256": "33e643b66418459f7d52b43df6cd98988b0675bc4425a9e683a080acc8f080a3"
+    },
+    {
+      "kind": "family",
+      "id": "flux-1",
+      "revision": 1,
+      "sha256": "23c7791d5e84271504928c11a115667d85adcac68c362511a925a07fae423ed7"
+    }
+  ]
+}

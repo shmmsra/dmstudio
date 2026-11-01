@@ -23,8 +23,8 @@
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
 **Current test counts**: 11 tests for the disposable DMS-021 spike. On
-2026-11-01, after DMS-014 and DMS-048, the macOS gate passed 226 Rust tests (53
-Tauri-core, 46 local-data, 84 resolver, 38 worker protocol/supervisor/queue, 3
+2026-11-01, after DMS-029, the macOS gate passed 240 Rust tests (55
+Tauri-core, 46 local-data, 96 resolver, 38 worker protocol/supervisor/queue, 3
 native-sampler, and 2 worker-binary tests) and 77 UI tests, with 11 ignored
 integration tests. The ignored DMS-028 native parity and DMS-014 app-path
 parity tests passed on Metal. Earlier the same day, before DMS-014, the native
@@ -59,6 +59,20 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 ## What's next
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
+
+**DMS-029 complete (2026-11-01) — Recipe trust.**
+The owner chose the bundled option ([ADR-023](../decisions/0023-bundled-recipes-and-recipe-lock.md)).
+The first release ships only recipes and family cards compiled into the app,
+with no remote recipe updates or recipe import. The new
+`recipes/index.lock.json` is an append-only history of every released
+revision and its SHA-256, including SD 1.5 recipe revisions 1–3. A `make
+check` test rejects bundled data that was edited without a revision bump, is
+missing from the lock, is older than a locked revision, or doesn't work with
+this resolver or the pinned runtime. It also rejects lock entries the app
+doesn't bundle, and every recipe file must be embedded. No user-facing change.
+The signed index, snapshots, rollback, and recipe import move to DMS-019. See
+the [manual test](../manual-testing.md#dms-029-bundled-recipe-lock), which
+the owner confirmed passed. Recommended next: DMS-015.
 
 **DMS-014 complete (2026-11-01; `c8cd0a4`) — First image workflow.** No user-facing
 change; this ticket validates that the earlier pieces connect. A new ignored
@@ -502,6 +516,7 @@ The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.
 
 | Date       | Ticket  | Summary                                                                                                                                            | Commit  |
 | ---------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-11-01 | DMS-029 | Bundled-recipe trust: recipe lock pins every released recipe/family-card revision by SHA-256; `make check` rejects tampered, stale, rolled-back, incompatible, and unbundled data; remote updates and import gated until DMS-019 (ADR-023) | pending |
 | 2026-10-31 | DMS-028 | Fixed-seed SD 1.5 parity against ComfyUI (SSIM ≥ 0.90; 0.958–0.999); torch-CPU-compatible noise; stable gate; SD 1.5 recipe revision 3 stable (ADR-022) | 418303f |
 | 2026-10-31 | DMS-047 | Bounded worker crash diagnostics; owner native verification and all CI checks passed | 77c4dda |
 | 2026-10-31 | DMS-027 | Gallery with embedded PNG generation metadata, checksum-only re-run into Create, and confirmed deletion (ADR-021); owner native review passed | 5662675 |

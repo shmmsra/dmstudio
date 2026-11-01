@@ -69,7 +69,7 @@
 - [x] Move the pinned runtime source and native bridge dev build out of `tmp/` with automatic debug discovery (DMS-041; a `third_party/stable-diffusion.cpp` submodule and `make native` into `target/native/` per [ADR-019](decisions/0019-native-runtime-submodule-and-dev-build.md). Complete 2026-10-31; owner native macOS test and agent-driven RTX A1000 Windows CUDA checks passed.)
 - [x] Show size-based advisory fit estimates for every model; make measured profiles optional and drop the measured OOM-rate release gate (DMS-042; ADR-018. Complete 2026-10-31; owner native test passed.)
 - [x] Validate recipes against fixed-seed reference outputs (DMS-028; SSIM against ComfyUI references per [ADR-022](decisions/0022-output-parity-validation.md). SD 1.5 recipe revision 3 is stable; macOS Metal verified, Windows CUDA pending)
-- [ ] Implement minimum recipe-index trust and rollback, or gate remote recipe updates (DMS-029)
+- [x] Implement minimum recipe-index trust and rollback, or gate remote recipe updates (DMS-029; bundled option per [ADR-023](decisions/0023-bundled-recipes-and-recipe-lock.md): recipes are compiled in and pinned by `recipes/index.lock.json`, remote updates and recipe import are gated until DMS-019 — see the [DMS-029 manual test](manual-testing.md#dms-029-bundled-recipe-lock))
 - [ ] Package, sign, and update the desktop app (DMS-030)
 - [x] Deliver and validate the end-to-end desktop image-generation workflow (DMS-014; app-path parity passed on macOS Metal for the owner and the agent; closed 2026-11-01 on that result, new-user walkthrough not run — see the [DMS-014 manual test](manual-testing.md#dms-014-first-image-workflow-end-to-end))
 - [ ] Let an imported copy of a setup's pinned file satisfy the setup (DMS-049)

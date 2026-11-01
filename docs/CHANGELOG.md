@@ -6,6 +6,39 @@
 
 ---
 
+## 2026-11-01 — DMS-029 bundled recipes pinned by a recipe lock
+
+**What changed**: The first release uses DMS-029's bundled option
+([ADR-023](decisions/0023-bundled-recipes-and-recipe-lock.md)). The new
+`recipes/index.lock.json` records every released recipe and family-card
+revision with the SHA-256 of its YAML. It includes SD 1.5 recipe revisions
+1–3, taken from git history. `dmstudio-resolver` gained `parse_recipe_lock`
+and `check_bundled_data`, and `sha2` became a regular dependency. Two desktop
+tests in `make check` apply the lock:
+
+- The embedded data must match the lock and the worker's pinned runtime.
+- Every YAML file under `recipes/` and `recipes/families/` must be embedded.
+
+`recipe-format.md` documents the lock and the steps for changing a bundled
+recipe. App behavior is unchanged.
+
+**Why**: Recipe revisions were declared immutable, but nothing enforced it. A
+bundled recipe could be edited in place, reverted, or left behind a runtime
+update without any check failing. Recipes ship inside the signed app, so a
+separate index signature adds nothing until recipes ship on their own, and no
+hosting or signing keys exist yet.
+
+**Rejected**: A signed-index verification library with nothing using it; full
+remote updates with rollback UI and recipe import (Phase 7 work, DMS-019); a
+startup check of compiled-in data; and a manual lock revision counter.
+
+**Verification**: 12 new resolver tests cover a valid lock, tampered, stale,
+rolled-back, resolver- and runtime-incompatible, unbundled, and duplicate data,
+and strict lock parsing. Appending a comment to the SD 1.5 recipe made the
+desktop gate fail with a clear message. `make check` passed on macOS with 240
+Rust and 77 UI tests. The owner confirmed the manual test passed on
+2026-11-01.
+
 ## 2026-11-01 — DMS-014 first image workflow validation
 
 **What changed**: A new ignored native test, `app_path_parity` in the desktop

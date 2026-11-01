@@ -659,19 +659,24 @@ the fix was committed as `1ae6bee`. Evidence is in
 
 **Dependencies**: DMS-007 and DMS-024.
 
-#### DMS-029 · P1 · OPEN · Recipe trust
+#### DMS-029 · P1 · DONE (2026-11-01) · Recipe trust
 
 **Implement the minimum recipe-index trust and rollback for the first release**
 
+The owner chose the bundled option on 2026-11-01
+([ADR-023](decisions/0023-bundled-recipes-and-recipe-lock.md)). The first three
+criteria describe the signed-index option and move to DMS-019.
+
 **Acceptance criteria**:
 
-- [ ] Verify the signature and hashes of a versioned recipe index, and pin each app release to a known-good revision.
-- [ ] Keep the last verified local snapshot; reject updates that fail signature, schema, or compatibility checks with an explanation; support rollback.
-- [ ] Allow local recipe import only with an explicit untrusted-content warning.
-- [ ] Alternatively, bundle recipes with the app and gate remote updates until this is complete; record which option the release uses.
-- [ ] Add tests for tampered, stale, incompatible, and rolled-back indexes.
+- [ ] ~~Verify the signature and hashes of a versioned recipe index, and pin each app release to a known-good revision.~~ Signed index deferred to DMS-019. Hashes and release pinning are covered by the recipe lock below.
+- [ ] ~~Keep the last verified local snapshot; reject updates that fail signature, schema, or compatibility checks with an explanation; support rollback.~~ Deferred to DMS-019; the release has no remote updates.
+- [ ] ~~Allow local recipe import only with an explicit untrusted-content warning.~~ Deferred to DMS-019; the release has no recipe import.
+- [x] Alternatively, bundle recipes with the app and gate remote updates until this is complete; record which option the release uses. (Bundled option, recorded in ADR-023. Recipes and family cards are compiled in; `recipes/index.lock.json` pins every released revision and SHA-256.)
+- [x] Add tests for tampered, stale, incompatible, and rolled-back indexes. (`crates/dmstudio-resolver/tests/recipe_lock.rs` also covers unbundled entries and strict lock parsing. A `make check` desktop test checks the embedded data against the lock and the pinned runtime, and another requires every recipe file to be embedded.)
+- [x] Owner verification ([manual test](manual-testing.md#dms-029-bundled-recipe-lock)). The owner confirmed it passed on 2026-11-01.
 
-**Dependencies**: DMS-007. DMS-019 owns the broader public ecosystem process.
+**Dependencies**: DMS-007. DMS-019 owns the broader public ecosystem process, including the signed index.
 
 #### DMS-030 · P1 · OPEN · Distribution
 
@@ -924,7 +929,7 @@ recipe.
 **Acceptance criteria**:
 
 - [ ] Publish the resolver library and language-neutral specification with compatibility and versioning guarantees.
-- [ ] Establish signed-index release, verification, pinning, rollback, review, deprecation, and vulnerability-reporting processes.
+- [ ] Establish signed-index release, verification, pinning, rollback, review, deprecation, and vulnerability-reporting processes. Include the DMS-029 deferrals: index signature and hash verification, last-verified local snapshots, rejection with an explanation, rollback, and local recipe import with an untrusted-content warning. Build on the recipe lock history ([ADR-023](decisions/0023-bundled-recipes-and-recipe-lock.md)).
 - [ ] Provide contribution guidance and CI for schema, fixture, dependency, runtime-compatibility, and reference-generation validation.
 - [ ] Demonstrate one independent integration or external recipe contribution without requiring a desktop-app release.
 - [ ] Track adoption, recipe review latency, and stale/deprecated recipe rate.
@@ -955,6 +960,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-11-01 | DMS-029 · DONE | Bundled-recipe trust (ADR-023): `recipes/index.lock.json` pins every released recipe and family-card revision by SHA-256; `make check` rejects tampered, stale, rolled-back, incompatible, and unbundled data. Remote updates and recipe import gated until DMS-019. | pending |
 | 2026-11-01 | DMS-014 · DONE | First image workflow validated: fixed-seed parity through the full app path (`app_path_parity`; six SD 1.5 cases 0.958–0.999, same as worker-only) and a new-user end-to-end runbook. Owner closed on the automated result; app walkthrough not run. | c8cd0a4 |
 | 2026-11-01 | DMS-048 · DONE | Refresh selected-image re-run eligibility after model removal/re-import; add async regression coverage; owner native Windows verification passed. | 1ae6bee |
 | 2026-10-31 | DMS-028 · DONE | Fixed-seed SD 1.5 parity against ComfyUI references (SSIM ≥ 0.90; scores 0.958–0.999); torch-CPU-compatible noise; stable gate; SD 1.5 recipe revision 3 stable. | 418303f |

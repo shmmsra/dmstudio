@@ -34,13 +34,15 @@ const API_VERSION: &str = "1.0";
 const DOWNLOAD_QUEUE_EVENT: &str = "download-queue-changed";
 const PROGRESS_EVENT_INTERVAL: Duration = Duration::from_millis(250);
 
-/// Recipes compiled into the app. Remote recipe updates stay gated until
-/// DMS-029 implements index signing and rollback.
+/// Recipes compiled into the app, pinned by `recipes/index.lock.json`
+/// (DMS-029, ADR-023). The app accepts no remote or imported recipes until a
+/// signed recipe index exists (DMS-019).
 const BUNDLED_RECIPES: &[&str] = &[include_str!(
     "../../../../recipes/stable-diffusion-1-5.yaml"
 )];
 
-/// Per-family generation settings cards compiled into the app (DMS-043).
+/// Per-family generation settings cards compiled into the app (DMS-043),
+/// pinned by the same recipe lock.
 const BUNDLED_FAMILIES: &[&str] = &[
     include_str!("../../../../recipes/families/stable-diffusion-1-5.yaml"),
     include_str!("../../../../recipes/families/stable-diffusion-xl.yaml"),
@@ -2636,8 +2638,8 @@ mod tests {
         AppDataPaths, ComponentStore, DownloadCancellation, LocalImportRecord, Registry,
     };
     use dmstudio_resolver::{
-        Architecture, DependencyPlan, DependencyPlanStatus, DependencyRole, DependencyStatus,
-        FileUsability, PlannedComponent, SourceReference,
+        Architecture, BundledData, BundledKind, DependencyPlan, DependencyPlanStatus,
+        DependencyRole, DependencyStatus, FileUsability, PlannedComponent, SourceReference,
     };
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -3063,6 +3065,58 @@ mod tests {
             .err()
             .unwrap()
             .contains("Unknown catalog recipe"));
+    }
+
+    #[test]
+    fn bundled_recipes_and_family_cards_match_the_recipe_lock() {
+        let lock = dmstudio_resolver::parse_recipe_lock(include_str!(
+            "../../../../recipes/index.lock.json"
+        ))
+        .unwrap();
+        let bundled: Vec<_> = super::BUNDLED_RECIPES
+            .iter()
+            .map(|yaml| BundledData {
+                kind: BundledKind::Recipe,
+                yaml,
+            })
+            .chain(super::BUNDLED_FAMILIES.iter().map(|yaml| BundledData {
+                kind: BundledKind::Family,
+                yaml,
+            }))
+            .collect();
+        dmstudio_resolver::check_bundled_data(
+            &lock,
+            &bundled,
+            dmstudio_worker::PINNED_RUNTIME_VERSION,
+        )
+        .unwrap_or_else(|error| panic!("recipes/index.lock.json: {error}"));
+    }
+
+    #[test]
+    fn every_recipe_file_is_bundled_under_the_recipe_lock() {
+        let recipes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../recipes");
+        for (directory, bundled) in [
+            (recipes.clone(), super::BUNDLED_RECIPES),
+            (recipes.join("families"), super::BUNDLED_FAMILIES),
+        ] {
+            let files: Vec<_> = std::fs::read_dir(&directory)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| {
+                    path.extension()
+                        .is_some_and(|extension| extension == "yaml")
+                })
+                .collect();
+            assert_eq!(files.len(), bundled.len(), "{}", directory.display());
+            for path in files {
+                let yaml = std::fs::read_to_string(&path).unwrap();
+                assert!(
+                    bundled.contains(&yaml.as_str()),
+                    "{} is not bundled",
+                    path.display()
+                );
+            }
+        }
     }
 
     #[test]

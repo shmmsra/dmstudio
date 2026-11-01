@@ -107,6 +107,7 @@ If the project later requires credentials, document the variables in `docs/dev-s
 │   ├── dmstudio-resolver/   # Independent resolver contract/detection and tests
 │   └── dmstudio-worker/     # Versioned protocol and process supervisor
 ├── recipes/                # Bundled setup recipes (embedded in the app)
+│   ├── index.lock.json     # Pinned revisions and SHA-256 of bundled data (ADR-023)
 │   ├── families/           # Per-family generation settings cards (ADR-020)
 │   └── parity/             # Fixed-seed reference images and parity records (ADR-022)
 ├── third_party/

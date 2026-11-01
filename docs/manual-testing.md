@@ -1426,6 +1426,53 @@ ability to navigate.
 stuck, a false claim that the worker is available, missing navigation, or an
 incompatible contract response presented as a successful connection.
 
+## DMS-029 bundled recipe lock
+
+**Test command(s)** (from the repository root):
+
+```bash
+cargo test -p dmstudio-resolver --test recipe_lock --locked
+cargo test -p dmstudio --lib recipe_lock --locked
+mkdir -p tmp && cp recipes/stable-diffusion-1-5.yaml tmp/dms029-recipe.yaml
+echo "# edited" >> recipes/stable-diffusion-1-5.yaml
+cargo test -p dmstudio --lib recipe_lock --locked   # expect failure
+cp tmp/dms029-recipe.yaml recipes/stable-diffusion-1-5.yaml
+sed -i.bak 's/^revision: 3$/revision: 2/' recipes/stable-diffusion-1-5.yaml
+cargo test -p dmstudio --lib recipe_lock --locked   # expect failure
+cp tmp/dms029-recipe.yaml recipes/stable-diffusion-1-5.yaml
+rm -f recipes/stable-diffusion-1-5.yaml.bak
+git status --short recipes
+npm run tauri dev
+```
+
+**Setup**: None. Restore the recipe with the `cp` lines even if a step fails.
+
+**What to observe**:
+
+- The resolver suite reports 12 passing tests, and the first desktop run
+  reports 2 passing tests.
+- After the appended comment, `bundled_recipes_and_family_cards_match_the_recipe_lock`
+  fails with `recipe stable-diffusion-1-5 revision 3 does not match its locked
+  SHA-256`.
+- After lowering the revision to 2, it fails with a message that revision 2 is
+  older than locked revision 3. Changing the revision field also changes the
+  hash, but the rollback check runs first.
+- `git status --short recipes` shows no modified recipe files.
+- In the app, Discover and Model details still show Stable Diffusion 1.5 as
+  `stable`, and Create generates as before. The app offers no way to import or
+  update a recipe.
+
+**Pass criteria**: The unmodified runs pass, both modified runs fail with the
+messages above, the recipe file is restored, and the app is unchanged.
+
+**Fail indicators**: Either modified run passes; a message that doesn't name
+the recipe and the problem; `make check` failing on a clean checkout; any UI
+change.
+
+**Verification state**: On 2026-11-01 the agent ran every command except the
+app on macOS; each behaved as above. The owner confirmed the manual test passed
+on 2026-11-01.
+
 ## DMS-028 output parity against ComfyUI references
 
 **Test command(s)** (from the repository root, macOS):

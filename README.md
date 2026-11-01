@@ -37,6 +37,7 @@ make check   # verify baseline
 │   ├── dmstudio-resolver/       # Independent Rust resolver and fixtures
 │   └── dmstudio-worker/         # Worker protocol and process supervisor
 ├── recipes/                    # Bundled setup recipes, embedded in the app
+│   ├── index.lock.json         # Pinned revisions and hashes of bundled data
 │   ├── families/               # Per-family generation settings cards
 │   └── parity/                 # Fixed-seed reference images and parity records
 ├── third_party/
