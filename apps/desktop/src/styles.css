@@ -1494,6 +1494,7 @@ details > div > p {
   width: 100%;
   max-width: min(100%, 640px);
   height: auto;
+  margin-inline: auto;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface-raised);

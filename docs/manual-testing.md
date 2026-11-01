@@ -71,6 +71,109 @@ expected title and Models workspace, and closes cleanly.
 **Fail indicators**: The app does not launch, the window is blank, the title or
 Models content is missing, or the process crashes on close.
 
+## DMS-039 SDXL setup and family defaults
+
+**Test command(s)** (native macOS, repository root):
+
+```bash
+make check
+make native
+# Pinned SDXL base 1.0 checkpoint (6.9 GB); skip if already present.
+mkdir -p tmp/dms039 && curl -L --fail -C - -o tmp/dms039/sd_xl_base_1.0.safetensors \
+  "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/462165984030d82259a11f4367a4eed129e94a7b/sd_xl_base_1.0.safetensors"
+shasum -a 256 tmp/dms039/sd_xl_base_1.0.safetensors
+DMS_SDXL_MODEL="$PWD/tmp/dms039/sd_xl_base_1.0.safetensors" \
+  cargo test -p dmstudio --lib --locked sdxl_app_path -- --ignored --nocapture
+npm run tauri dev
+```
+
+**Setup**: The checksum must be
+`31e35c80fc4829d14f90153f4c74cd59c90b779f6afe05a74cd6120b893f7e5b`. Free disk:
+about 14 GB for the automated test (it copies the checkpoint temporarily) and
+about 7 GB for the in-app download. The checkpoint is public and ungated,
+licensed `openrail++`; confirm the license suits your use. No credentials are
+needed. The automated test takes about 5 minutes on an M3 Max.
+
+**What to observe**:
+
+1. **Automated app path.** The test prints
+   `DMS039 case=<square|portrait|landscape|draft> size=<W>x<H> seconds=<s> preview_step=Some(<n>) …`
+   four times and passes. Starting from empty app data, it records the
+   checkpoint the way a completed setup download does. Create rejects a
+   1600-pixel-wide request. Each case goes through Create's request validation,
+   the queue, the worker, and PNG saving with SDXL setup revision 1 metadata. A
+   fourth job is cancelled after two steps without saving an image, and a short
+   job afterwards completes. Images and `report.json` are kept in
+   `tmp/dms039-app-path/`; open the four PNGs and confirm they show the prompts
+   (lighthouse, astronaut, misty valley, fox) and are not black, noise, or
+   washed out.
+2. **Setup before download.** In Models → **My models**, a **Stable Diffusion
+   XL** setup is listed after Stable Diffusion 1.5. Its detail shows
+   `sd_xl_base_1.0.safetensors` from `stabilityai/stable-diffusion-xl-base-1.0`,
+   about 6.5 GiB, license hint `openrail++`, status `experimental`, and a memory
+   estimate labeled as an estimate. Create lists it under **Setups** as needing
+   files.
+3. **Pre-download check.** **Find a model** → open
+   `stabilityai/stable-diffusion-xl-base-1.0` → **Check compatibility**:
+   `sd_xl_base_1.0.safetensors` shows **Compatible · ready to generate after
+   download (Stable Diffusion XL checkpoint)**.
+4. **Download and generate.** Download the setup (or import
+   `tmp/dms039/sd_xl_base_1.0.safetensors` and keep it in place). The setup row
+   reads **Ready to generate**. In Create, choose **Stable Diffusion XL**:
+   defaults are 1024 × 1024, 20 steps, CFG 7, Euler a, Normal, and the size
+   presets are Square 1024 × 1024, Portrait 832 × 1216, Landscape 1216 × 832,
+   and Draft (lower quality) 768 × 768. Generate one image at each preset; the
+   image is centered horizontally in the result panel, and Draft is noticeably
+   faster. Progress and previews update, and each
+   image appears in Gallery with the setup's settings.
+5. **Cancellation.** Start another image and **Cancel** it mid-run: it
+   becomes cancelled and saves no image. The next image completes. (Create
+   offers sizes only through the presets; the automated test covers the
+   refusal of out-of-range sizes.)
+6. **Community checkpoint (optional, about 6.9 GB).** Check compatibility on
+   `SG161222/RealVisXL_V4.0` → `RealVisXL_V4.0.safetensors`; it shows
+   **Compatible**. If downloaded, it reads **Ready to generate · Stable
+   Diffusion XL checkpoint**, appears in Create under **Your files** with
+   "Uses the Stable Diffusion XL default settings (revision 2)", and generates.
+7. **Still excluded.** Check compatibility on
+   `stabilityai/stable-diffusion-xl-refiner-1.0` → `sd_xl_refiner_1.0.safetensors`
+   and `diffusers/stable-diffusion-xl-1.0-inpainting-0.1` →
+   `unet/diffusion_pytorch_model.fp16.safetensors`; neither is compatible. SD
+   1.5 generation still works.
+
+**Pass criteria**: The automated test passes with four visibly correct images.
+The SDXL setup and recognized SDXL checkpoints generate in Create with the
+defaults and presets above; previews, cancellation, and out-of-range errors
+behave as for SD 1.5. Expect about a minute per 1024-pixel image on an M3 Max
+(roughly 5× an SD 1.5 512-pixel image) and about 40 s for Draft.
+
+**Fail indicators**: Black, grey, or noise images (fp16 VAE overflow); a worker
+crash or out-of-memory failure at 1024 pixels; the setup or a recognized SDXL
+checkpoint missing from Create; SD 1.5 presets or limits on an SDXL model; an
+SDXL refiner or inpainting file labeled compatible; SD 1.5 behaviour changed.
+
+**Coverage limits**: macOS Metal only; Windows CUDA is pending (the 4 GB A1000
+will rely on offload and may be slow or fail). Distilled checkpoints (Turbo,
+Lightning) and fine-tunes that expect other settings start from these defaults
+and may give poor images. No reference parity, measured fit profile, refiner,
+or separate VAE.
+
+**Recorded result (2026-11-01, agent, macOS M3 Max 48 GB, Metal)**: The
+checkpoint downloaded with the pinned checksum. `sdxl_app_path` passed twice
+with identical images (fixed seeds): square 71.9/70.9 s, portrait 67.0/65.8 s,
+landscape 66.6/68.9 s (20 steps each), with previews through step 20. The cancellation and follow-up job behaved as expected, and
+all three images were visually correct. The worker's physical footprint,
+sampled with `footprint(1)`, peaked at about 7.6 GiB (7,751 MB). Log:
+`tmp/dms039/app-path.log`. After the owner asked for a smaller size, a 768 × 768
+Draft preset was added and the test passed again with four presets
+(`tmp/dms039/app-path-draft.log`; the draft image was visually correct). With
+the pinned runtime's `sd-cli` on an otherwise idle GPU, 20 steps took: SD 1.5
+512 × 512 about 14 s; SDXL 768 × 768 about 39 s; SDXL 1024 × 1024 about 61–67 s,
+of which VAE decoding is about 10 s. Flash attention on saved about 8% and
+CPU-compatible noise made no measurable difference. App-path runs were slower
+when the GPU was shared (draft 55 s, landscape 85 s). The owner's desktop
+check found the result image left-aligned; it is now centered.
+
 ## DMS-046 window chrome, icon, and appearance
 
 **Test command(s)** (from the repository root):
@@ -850,8 +953,9 @@ license suits your use before downloading. No credentials are needed.
    download them):
    - `Lykon/dreamshaper-8` → `unet/diffusion_pytorch_model.fp16.safetensors`:
      **Can't generate on its own · Stable Diffusion 1.5 diffusion model**.
-   - `stabilityai/stable-diffusion-xl-base-1.0` → `sd_xl_base_1.0.safetensors`:
-     **Not supported yet · Stable Diffusion XL generation isn't available.**
+   - `Comfy-Org/flux1-schnell` → `flux1-schnell-fp8.safetensors`:
+     **Not supported yet · FLUX.1 generation isn't available.** (Before
+     DMS-039 this step used the SDXL base checkpoint; SDXL is now compatible.)
 3. **Download and library.** Download
    `Realistic_Vision_V5.1_fp16-no-ema.safetensors`. When it completes, its My
    models row reads **Ready to generate · Stable Diffusion 1.5 checkpoint**.
@@ -890,14 +994,14 @@ Generation with the fine-tune produces an image. A load failure is explained
 with a next step and does not stop the next job with another model.
 
 **Fail indicators**: A compatible-labeled file is not ready after download; a
-VAE, UNet-only, SDXL, or inpainting file appears in Create; a ready file is
+VAE, UNet-only, FLUX.1, or inpainting file appears in Create; a ready file is
 missing from Create or the setup's own file appears twice; Create uses
 settings other than the SD 1.5 defaults for the fine-tune; a damaged file shows
 a generic error or later jobs keep failing; existing imports stay "Not
 supported"; console errors appear.
 
-**Coverage limits**: Only SD 1.5 has verified family defaults; SDXL (DMS-039)
-and FLUX.1 (DMS-040) files are recognized and explained only. Fine-tunes that
+**Coverage limits**: SD 1.5 and, since DMS-039, SDXL have verified family
+defaults; FLUX.1 (DMS-040) files are recognized and explained only. Fine-tunes that
 need different settings (few-step or distilled models, v-prediction
 fine-tunes) still start from SD 1.5 defaults and may produce poor images; users
 can adjust Advanced settings. Inpainting and instruct-pix2pix variants are

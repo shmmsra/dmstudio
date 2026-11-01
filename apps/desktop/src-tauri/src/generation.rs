@@ -1192,7 +1192,7 @@ mod tests {
     );
 
     #[test]
-    fn recognized_sd15_files_are_ready_with_family_defaults_once_per_checksum() {
+    fn recognized_files_are_ready_with_family_defaults_once_per_checksum() {
         let (root, registry, store) = storage("file-models");
         let fine_tune =
             import_checkpoint(&registry, &root, "Realistic.safetensors", REALISTIC_VISION);
@@ -1209,7 +1209,7 @@ mod tests {
             "Realistic.safetensors",
             REALISTIC_VISION,
         );
-        import_checkpoint(&registry, &root, "sdxl.safetensors", SDXL_BASE);
+        let sdxl = import_checkpoint(&registry, &root, "sdxl.safetensors", SDXL_BASE);
         let other = import_checkpoint(&registry, &root, "another.safetensors", REALISTIC_VISION);
         let catalog = DetectionCatalog::bundled().unwrap();
 
@@ -1218,7 +1218,24 @@ mod tests {
             .iter()
             .map(|(model, _)| model.id.clone())
             .collect::<Vec<_>>();
-        assert_eq!(ids, [file_id(&other), file_id(&fine_tune)]);
+        assert_eq!(ids, [file_id(&other), file_id(&fine_tune), file_id(&sdxl)]);
+        let (sdxl_model, sdxl_ready) = &models[2];
+        assert_eq!(sdxl_model.architecture, "stable-diffusion-xl");
+        assert_eq!(sdxl_model.settings_name, "Stable Diffusion XL");
+        assert_eq!(
+            sdxl_ready.settings,
+            SettingsSource {
+                kind: SettingsKind::Family,
+                id: "stable-diffusion-xl".to_owned(),
+                revision: 2,
+            }
+        );
+        let sdxl_options = sdxl_model.options.as_ref().unwrap();
+        assert_eq!(
+            (sdxl_options.defaults.width, sdxl_options.defaults.height),
+            (1024, 1024)
+        );
+        assert_eq!(sdxl_options.presets.len(), 4);
         let (model, ready) = &models[1];
         assert_eq!(model.kind, GenerationModelKind::File);
         assert_eq!(model.readiness, GenerationReadiness::Ready);
@@ -1256,12 +1273,18 @@ mod tests {
         // Files already used by a ready setup are listed only as that setup.
         let excluded = HashSet::from([fine_tune.clone()]);
         let models = file_models(&catalog, &registry, &store, &excluded).unwrap();
-        assert_eq!(models.len(), 1);
+        assert_eq!(models.len(), 2);
 
         // A changed file is neither offered nor loaded.
         fs::write(root.join("another.safetensors"), b"changed").unwrap();
         let models = file_models(&catalog, &registry, &store, &excluded).unwrap();
-        assert!(models.is_empty());
+        assert_eq!(
+            models
+                .iter()
+                .map(|(model, _)| model.id.clone())
+                .collect::<Vec<_>>(),
+            [file_id(&sdxl)]
+        );
         assert!(model_file(&store, &registry, &other).is_none());
         assert!(model_file(&store, &registry, &fine_tune).is_some());
         fs::remove_dir_all(root).unwrap();
@@ -1284,13 +1307,116 @@ mod tests {
                     GenerationReadiness::NeedsFiles,
                     false
                 ),
+                (
+                    "setup:stable-diffusion-xl".to_owned(),
+                    GenerationReadiness::NeedsFiles,
+                    false
+                ),
                 (file_id(&fine_tune), GenerationReadiness::Ready, true),
             ]
         );
-        let json = serde_json::to_value(&models[1].0).unwrap();
+        let json = serde_json::to_value(&models[2].0).unwrap();
         assert_eq!(json["kind"], "file");
         assert_eq!(json["modelSha256"], fine_tune);
         assert_eq!(json["settings"]["kind"], "family");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_sdxl_setup_is_ready_with_sdxl_presets_once_its_pinned_file_is_present() {
+        let (root, registry, store) = storage("sdxl-setup");
+        let bundled = bundled_recipes()
+            .unwrap()
+            .into_iter()
+            .find(|bundled| bundled.recipe.id == "stable-diffusion-xl")
+            .unwrap();
+        assert_eq!(
+            bundled.recipe.status,
+            dmstudio_resolver::RecipeStatus::Experimental
+        );
+        assert_eq!(bundled.recipe.license_hint.as_deref(), Some("openrail++"));
+        let catalog = DetectionCatalog::bundled().unwrap();
+
+        let (model, ready) = setup_readiness(&bundled.recipe, &catalog, &registry, &store).unwrap();
+        assert_eq!(model.readiness, GenerationReadiness::NeedsFiles);
+        assert!(ready.is_none());
+        assert_eq!(model.weight_bytes, Some(6_938_078_334));
+        let options = model.options.unwrap();
+        assert_eq!(
+            (
+                options.defaults.width,
+                options.defaults.height,
+                options.defaults.steps,
+                options.defaults.cfg_scale,
+                options.defaults.sampler,
+                options.defaults.scheduler
+            ),
+            (
+                1024,
+                1024,
+                20,
+                7.0,
+                AllowedCategory::EulerA,
+                AllowedCategory::Normal
+            )
+        );
+        assert_eq!(
+            options
+                .presets
+                .iter()
+                .map(|preset| (preset.width, preset.height))
+                .collect::<Vec<_>>(),
+            [(1024, 1024), (832, 1216), (1216, 832), (768, 768)]
+        );
+
+        // A stand-in file takes the place of the 6.9 GB pinned checkpoint.
+        let original = root.join("sd_xl_base_1.0.safetensors");
+        fs::write(&original, b"sdxl stand-in").unwrap();
+        let stored = store.import_local_copy(&original).unwrap();
+        let pinned = "31e35c80fc4829d14f90153f4c74cd59c90b779f6afe05a74cd6120b893f7e5b";
+        let recipe =
+            dmstudio_resolver::parse_recipe(&bundled.yaml.replace(pinned, &stored.sha256).replace(
+                "size_bytes: 6938078334",
+                &format!("size_bytes: {}", stored.size_bytes),
+            ))
+            .unwrap();
+        let revision = registry
+            .register_recipe_revision(&recipe.id, recipe.revision, bundled.yaml, "bundled")
+            .unwrap();
+        super::super::record_setup_component(&store, &revision, &recipe.dependencies[0], &stored)
+            .unwrap();
+
+        let (model, ready) = setup_readiness(&recipe, &catalog, &registry, &store).unwrap();
+        assert_eq!(model.readiness, GenerationReadiness::Ready);
+        let ready = ready.unwrap();
+        assert_eq!(ready.architecture, "stable-diffusion-xl");
+        assert_eq!(ready.model_sha256, stored.sha256);
+        let mut portrait = ready.options.defaults.clone();
+        (portrait.width, portrait.height) = (832, 1216);
+        let spec = generation_spec(
+            GenerationInput {
+                model_id: model.id.clone(),
+                prompt: "a lighthouse".to_owned(),
+                negative_prompt: String::new(),
+                settings: portrait.clone(),
+                seed: Some(1),
+            },
+            &ready,
+            1,
+        )
+        .unwrap();
+        assert_eq!(
+            (spec.settings.id.as_str(), spec.settings.revision),
+            ("stable-diffusion-xl", 1)
+        );
+        for (width, height) in [(1600, 1024), (448, 1024), (1000, 1024)] {
+            let mut invalid = portrait.clone();
+            (invalid.width, invalid.height) = (width, height);
+            assert!(
+                validate_generation_settings(&ready.options, &invalid).is_err(),
+                "{width}x{height}"
+            );
+        }
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -4,7 +4,7 @@ use dmstudio_resolver::{
 use sha2::{Digest, Sha256};
 
 const RECIPE: &str = include_str!("../../../recipes/stable-diffusion-1-5.yaml");
-const FAMILY: &str = include_str!("../../../recipes/families/stable-diffusion-xl.yaml");
+const FAMILY: &str = include_str!("../../../recipes/families/flux-1.yaml");
 const RUNTIME: &str = "e41fbcf455e0fbb45e08bd535b00d6cba865e921";
 const OTHER_RUNTIME: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -32,7 +32,7 @@ fn recipe_entry(revision: u64, digest: &str) -> String {
 }
 
 fn family_entry() -> String {
-    entry("family", "stable-diffusion-xl", 1, &sha256(FAMILY))
+    entry("family", "flux-1", 1, &sha256(FAMILY))
 }
 
 fn bundled<'a>(recipe: &'a str) -> [BundledData<'a>; 2] {
@@ -135,11 +135,11 @@ fn rejects_a_locked_entry_that_is_not_bundled() {
     let lock = lock(&[
         recipe_entry(3, &sha256(RECIPE)),
         family_entry(),
-        entry("family", "flux-1", 1, &"c".repeat(64)),
+        entry("family", "stable-diffusion-xl", 1, &"c".repeat(64)),
     ]);
     let error = check_bundled_data(&lock, &bundled(RECIPE), RUNTIME).unwrap_err();
     assert!(
-        matches!(&error, RecipeLockError::NotBundled { kind: BundledKind::Family, id } if id == "flux-1"),
+        matches!(&error, RecipeLockError::NotBundled { kind: BundledKind::Family, id } if id == "stable-diffusion-xl"),
         "{error}"
     );
 }

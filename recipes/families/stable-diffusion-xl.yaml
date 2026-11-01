@@ -1,18 +1,28 @@
 schema_version: 1
 id: stable-diffusion-xl
-revision: 1
+revision: 2
 display_name: Stable Diffusion XL
 architecture: stable-diffusion-xl
 runtime_compatibility:
   runtime: stable-diffusion-cpp
-  versions: []
+  versions:
+    - e41fbcf455e0fbb45e08bd535b00d6cba865e921
 provenance:
   basis: >-
-    DMS-043 family card for detection only. Rules are the DMS-006/DMS-009-
-    evaluated SDXL signatures. Generation defaults are unknown until a native
-    run with the pinned runtime verifies them (DMS-039), so SDXL files are
-    reported as not yet supported for generation.
-  references: []
+    DMS-043 family card; revision 2 (DMS-039) adds generation settings.
+    Defaults, ranges, and sampler/scheduler allowlists are identical to the
+    bundled stable-diffusion-xl recipe revision 1, whose defaults (1024x1024,
+    20 steps, CFG 7, euler_a, discrete/normal schedule) and presets completed
+    natively with the pinned runtime on the macOS Metal baseline. The 768x768
+    draft preset is about twice as fast; SDXL is trained near one megapixel, so
+    smaller images lose detail and composition quality. They apply
+    to any complete single-file SDXL text-to-image checkpoint, including
+    fine-tunes that share the architecture; they are not output-quality or
+    reference-parity claims, and distilled checkpoints (Turbo, Lightning) or
+    fine-tunes that expect other settings may give poor results with them.
+    Detection rules are the DMS-006/DMS-009-evaluated SDXL signatures.
+  references:
+    - recipes/stable-diffusion-xl.yaml
 detection:
   minimum_matches: 2
   rules:
@@ -31,9 +41,50 @@ detection:
           axis: 1
           value: 2048
 parameters:
-  numeric: {}
-  categorical: {}
+  numeric:
+    steps:
+      minimum: 1
+      maximum: 100
+    cfg_scale:
+      minimum: 1
+      maximum: 20
+    width:
+      minimum: 512
+      maximum: 1536
+    height:
+      minimum: 512
+      maximum: 1536
+  categorical:
+    sampler: [euler_a, euler, heun, dpmpp2m]
+    scheduler: [normal, karras, exponential, sgm_uniform]
 generation:
-  status: unknown
-  defaults: null
-presets: []
+  status: verified
+  defaults:
+    sampler: euler_a
+    scheduler: normal
+    steps: 20
+    cfg_scale: 7
+    width: 1024
+    height: 1024
+    flow_shift: null
+presets:
+  - label: Square
+    width: 1024
+    height: 1024
+  - label: Portrait
+    width: 832
+    height: 1216
+  - label: Landscape
+    width: 1216
+    height: 832
+  - label: Draft (lower quality)
+    width: 768
+    height: 768
+checkpoint_requirements:
+  - id: sdxl-text-to-image-unet-input-v1
+    all:
+      - kind: tensor_name_exact
+        value: model.diffusion_model.input_blocks.0.0.weight
+      - kind: shape_dimension_equals
+        axis: 1
+        value: 4

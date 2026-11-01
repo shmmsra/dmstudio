@@ -68,9 +68,9 @@ cached component is reused only when its checksum matches.
 [`recipes/`](../recipes/) holds the recipes shipped inside the desktop app.
 They are embedded at build time and pinned by the
 [recipe lock](#recipe-lock-dms-029); the app never fetches or accepts arbitrary
-recipe YAML over IPC and has no remote recipe updates or recipe import. The
-only bundled recipe is the stable
-[`stable-diffusion-1-5.yaml`](../recipes/stable-diffusion-1-5.yaml), which pins
+recipe YAML over IPC and has no remote recipe updates or recipe import. Two
+recipes are bundled. The stable
+[`stable-diffusion-1-5.yaml`](../recipes/stable-diffusion-1-5.yaml) pins
 `v1-5-pruned-emaonly.safetensors` (4,265,146,304 bytes) from
 `stable-diffusion-v1-5/stable-diffusion-v1-5` at revision
 `451f4fe16113bff5a5d2269ed5ad43b0592e9a14` with its SHA-256 and the
@@ -85,6 +85,20 @@ settings completed on the native baselines; it is not reference-output parity
 (DMS-028) is `stable`: it passed fixed-seed output parity (see below). The generation
 screen offers only settings within these ranges, in multiples of 64 pixels,
 plus the family card's resolution presets filtered by them.
+
+The experimental
+[`stable-diffusion-xl.yaml`](../recipes/stable-diffusion-xl.yaml) (DMS-039,
+revision 1) pins `sd_xl_base_1.0.safetensors` (6,938,078,334 bytes) from
+`stabilityai/stable-diffusion-xl-base-1.0` at revision
+`462165984030d82259a11f4367a4eed129e94a7b` with its SHA-256 and the
+`openrail++` license hint. Its `verified` defaults are the pinned runtime's
+defaults at SDXL's native size (1024×1024, 20 steps, CFG 7, `euler_a`,
+`normal` schedule); sizes range from 512 to 1536 pixels. These defaults and the
+SDXL family card's 832×1216, 1216×832, and 768×768 presets completed natively through
+the app path on the macOS Metal baseline using the checkpoint's built-in VAE.
+The runtime applies its SDXL VAE convolution scale when no separate VAE is
+given, which avoids fp16 overflow. The recipe has no parity record, so it
+stays `experimental`.
 
 ## Output parity (DMS-028)
 
@@ -131,11 +145,18 @@ single-file `checkpoint`, its family's `generation.status` is `verified`, and
 it meets every checkpoint requirement. The SD 1.5 card requires
 `model.diffusion_model.input_blocks.0.0.weight` with 4 input channels, which
 excludes inpainting (9) and instruct-pix2pix (8) variants.
+The SDXL card has the same requirement with its own rule id, which excludes
+SDXL inpainting (9 channels).
 Bundled cards: `stable-diffusion-1-5` revision 1 (verified; settings,
-detection, and runtime identical to the SD 1.5 recipe revision 2, enforced by
-a test), and `stable-diffusion-xl` and `flux-1` revision 1 (detection only,
-generation `unknown`). SDXL and FLUX.1 detection rules are the DMS-009-evaluated
-signatures; a test reproduces the held-out labels with the bundled cards.
+detection, and runtime identical to the SD 1.5 recipe revision 2), and
+`stable-diffusion-xl` revision 2 (DMS-039; verified; settings, detection, and
+runtime identical to the SDXL recipe revision 1, with Square 1024×1024,
+Portrait 832×1216, Landscape 1216×832, and Draft (lower quality) 768×768
+presets). A test enforces that each
+bundled recipe and its family card share one set of settings. `flux-1`
+revision 1 is detection only (generation `unknown`). SDXL and FLUX.1 detection
+rules are the DMS-009-evaluated signatures; a test reproduces the held-out
+labels with the bundled cards.
 
 Bundled setups take their resolution presets from the family card of the same
 architecture; presets outside a recipe's bounds are not offered.

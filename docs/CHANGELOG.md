@@ -6,6 +6,51 @@
 
 ---
 
+## 2026-11-01 — DMS-039 SDXL setup and family defaults
+
+**What changed**: A bundled, experimental **Stable Diffusion XL** setup
+(`recipes/stable-diffusion-xl.yaml`, revision 1). It pins
+`stabilityai/stable-diffusion-xl-base-1.0` / `sd_xl_base_1.0.safetensors` by
+commit, SHA-256, and size, with the `openrail++` license hint. Its verified
+defaults are 1024×1024, 20 steps, CFG 7, `euler_a`/`normal`, and sizes range
+from 512 to 1536 pixels. The SDXL family card moves to revision 2. It has the
+same verified settings, Square/Portrait/Landscape presets (1024×1024,
+832×1216, 1216×832), a 768×768 "Draft (lower quality)" preset the owner asked
+for after review, and a 4-channel UNet requirement that excludes
+inpainting variants. Recognized single-file SDXL checkpoints, such as
+community fine-tunes, are now ready to generate. Both revisions are appended to
+`recipes/index.lock.json`. There are no pipeline or UI code changes: the
+existing single-checkpoint path and data-driven Create screen handle SDXL.
+The Create result image is now centered horizontally (owner review).
+
+**Why**: Owner priority (more model families, ahead of CivitAI). The owner
+chose to include the family card so most SDXL-based community checkpoints
+become usable, not only the base model.
+
+**Rejected**: A separate fp16-fix VAE dependency. The runtime applies its
+SDXL VAE convolution scale when no VAE is given, and native images were
+correct; a VAE would need DMS-040's multi-file support. Also rejected: SDXL
+refiner support, Turbo/Lightning-specific defaults, a measured fit profile
+(ADR-018 advisory estimates already cover SDXL), and stable status (no parity
+references yet).
+
+**Verification**: New resolver tests check that the bundled setup and card
+share settings, the real `sd_xl_base_1.0` header meets the UNet requirement,
+and a 9-channel SDXL inpainting UNet is not ready. Desktop-core tests check
+SDXL setup readiness with presets and size limits, and that SDXL files are
+ready with family revision 2. The FLUX.1 checkpoint fixture now covers
+"family not supported", and the recipe-lock tests use the FLUX.1 card as
+their detection-only fixture. A new ignored native test (`sdxl_app_path`) runs
+the app path from empty app data on macOS Metal. All four presets completed
+with previews and correct images. On an idle GPU, `sd-cli` took about 61–67 s
+at 1024×1024 and 39 s at 768×768, against about 14 s for SD 1.5 at 512×512.
+That matches SDXL's larger UNet and pixel count; CPU-compatible noise costs
+nothing, and flash attention would save about 8%. Cancellation mid-run and recovery
+also passed. The peak worker footprint was about 7.6 GiB. Windows CUDA is
+pending.
+
+**What's next**: DMS-040 (FLUX.1 multi-file setup), then DMS-016 (CivitAI).
+
 ## 2026-11-01 — DMS-046 window chrome, app icon, and appearance
 
 **What changed**: Pages no longer repeat their title, intro copy, or "Local

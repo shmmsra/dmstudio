@@ -20,6 +20,12 @@
       "sha256": "3bbf91df7dc97226f961129bf009b5578b652f5ff701d9bbe9908c37fa44d116"
     },
     {
+      "kind": "recipe",
+      "id": "stable-diffusion-xl",
+      "revision": 1,
+      "sha256": "8389bcd56c5d0d8026eeb8fcad617c172830049cca18fbdb492d782f503c232b"
+    },
+    {
       "kind": "family",
       "id": "stable-diffusion-1-5",
       "revision": 1,
@@ -36,6 +42,12 @@
       "id": "flux-1",
       "revision": 1,
       "sha256": "23c7791d5e84271504928c11a115667d85adcac68c362511a925a07fae423ed7"
+    },
+    {
+      "kind": "family",
+      "id": "stable-diffusion-xl",
+      "revision": 2,
+      "sha256": "9ad4a9b8b94c8a7b39bf586eb8f74462f733dee41e139397a97efcd372b2df0a"
     }
   ]
 }

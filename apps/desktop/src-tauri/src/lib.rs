@@ -29,6 +29,8 @@ mod app_path_parity;
 mod gallery;
 mod generation;
 mod hardware;
+#[cfg(test)]
+mod sdxl_app_path;
 
 const API_VERSION: &str = "1.0";
 const DOWNLOAD_QUEUE_EVENT: &str = "download-queue-changed";
@@ -37,9 +39,10 @@ const PROGRESS_EVENT_INTERVAL: Duration = Duration::from_millis(250);
 /// Recipes compiled into the app, pinned by `recipes/index.lock.json`
 /// (DMS-029, ADR-023). The app accepts no remote or imported recipes until a
 /// signed recipe index exists (DMS-019).
-const BUNDLED_RECIPES: &[&str] = &[include_str!(
-    "../../../../recipes/stable-diffusion-1-5.yaml"
-)];
+const BUNDLED_RECIPES: &[&str] = &[
+    include_str!("../../../../recipes/stable-diffusion-1-5.yaml"),
+    include_str!("../../../../recipes/stable-diffusion-xl.yaml"),
+];
 
 /// Per-family generation settings cards compiled into the app (DMS-043),
 /// pinned by the same recipe lock.
@@ -3058,9 +3061,11 @@ mod tests {
         assert!(recipes
             .iter()
             .any(|bundled| bundled.recipe.id == "stable-diffusion-1-5"));
-        let sd15 = bundled_recipe("stable-diffusion-1-5").unwrap();
-        let plan = plan_for(&sd15.recipe, None, &[]);
-        assert_eq!(plan.status, DependencyPlanStatus::ReadyToDownload);
+        for id in ["stable-diffusion-1-5", "stable-diffusion-xl"] {
+            let bundled = bundled_recipe(id).unwrap();
+            let plan = plan_for(&bundled.recipe, None, &[]);
+            assert_eq!(plan.status, DependencyPlanStatus::ReadyToDownload, "{id}");
+        }
         assert!(bundled_recipe("unknown-recipe")
             .err()
             .unwrap()
@@ -3465,6 +3470,9 @@ mod tests {
     const DREAMSHAPER8_UNET: &[u8] = include_bytes!(
         "../../../../crates/dmstudio-resolver/tests/fixtures/held-out/dreamshaper8.header.json"
     );
+    const FLUX_FP8: &[u8] = include_bytes!(
+        "../../../../crates/dmstudio-resolver/tests/fixtures/held-out/flux-fp8.header.json"
+    );
 
     /// A SafeTensors file with a real model header and placeholder weights.
     fn model_file(directory: &Path, name: &str, header: &[u8]) -> PathBuf {
@@ -3509,10 +3517,11 @@ mod tests {
             ("a-realistic-vision.safetensors", REALISTIC_VISION),
             ("b-sdxl.safetensors", SDXL_BASE),
             ("c-unet.safetensors", DREAMSHAPER8_UNET),
+            ("d-flux.safetensors", FLUX_FP8),
         ] {
             import_in_place(&registry, &catalog, &model_file(&directory, name, header));
         }
-        let unknown = directory.join("d-unknown.safetensors");
+        let unknown = directory.join("e-unknown.safetensors");
         fs::write(&unknown, b"\x02\0\0\0\0\0\0\0{}").unwrap();
         import_in_place(&registry, &catalog, &unknown);
 
@@ -3532,8 +3541,10 @@ mod tests {
         assert_eq!(
             imports[1]["usability"],
             serde_json::json!({
-                "status": "family_not_supported",
-                "architecture": "stable-diffusion-xl"
+                "status": "ready",
+                "architecture": "stable-diffusion-xl",
+                "familyId": "stable-diffusion-xl",
+                "familyRevision": 2
             })
         );
         assert_eq!(
@@ -3544,7 +3555,14 @@ mod tests {
                 "role": "diffusion-model"
             })
         );
-        assert_eq!(imports[3]["usability"]["status"], "unrecognized");
+        assert_eq!(
+            imports[3]["usability"],
+            serde_json::json!({
+                "status": "family_not_supported",
+                "architecture": "flux.1"
+            })
+        );
+        assert_eq!(imports[4]["usability"]["status"], "unrecognized");
         let components = registry.list_components().unwrap();
         assert!(components.iter().any(|component| {
             component.role.as_deref() == Some("checkpoint")
@@ -3636,6 +3654,7 @@ mod tests {
             ("ready.safetensors", REALISTIC_VISION),
             ("sdxl.safetensors", SDXL_BASE),
             ("unet.safetensors", DREAMSHAPER8_UNET),
+            ("flux.safetensors", FLUX_FP8),
         ] {
             let path = model_file(&directory, name, header);
             let bytes = fs::read(&path).unwrap();

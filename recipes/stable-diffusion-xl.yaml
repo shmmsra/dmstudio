@@ -1,0 +1,96 @@
+schema_version: 2
+id: stable-diffusion-xl
+revision: 1
+display_name: Stable Diffusion XL
+status: experimental
+architecture: stable-diffusion-xl
+resolver_compatibility:
+  min: 0.1.0
+  max: 0.1.0
+runtime_compatibility:
+  runtime: stable-diffusion-cpp
+  versions:
+    - e41fbcf455e0fbb45e08bd535b00d6cba865e921
+sources:
+  - kind: hugging_face
+    repo_id: stabilityai/stable-diffusion-xl-base-1.0
+    file: sd_xl_base_1.0.safetensors
+    revision: 462165984030d82259a11f4367a4eed129e94a7b
+    sha256: 31e35c80fc4829d14f90153f4c74cd59c90b779f6afe05a74cd6120b893f7e5b
+dependencies:
+  - id: sdxl-checkpoint
+    role: checkpoint
+    source:
+      kind: hugging_face
+      repo_id: stabilityai/stable-diffusion-xl-base-1.0
+      file: sd_xl_base_1.0.safetensors
+      revision: 462165984030d82259a11f4367a4eed129e94a7b
+      sha256: 31e35c80fc4829d14f90153f4c74cd59c90b779f6afe05a74cd6120b893f7e5b
+    size_bytes: 6938078334
+provenance:
+  basis: >-
+    Single-file SDXL base 1.0 checkpoint pinned from the Hugging Face model API
+    (commit, LFS SHA-256, and size) on 2026-11-01; DMS-006/DMS-009 detection
+    signatures, confirmed against the real file header (held-out case
+    sdxl-base). DMS-039 declares the pinned runtime's defaults at SDXL's native
+    size (1024x1024, 20 steps, CFG 7, euler_a, discrete/normal schedule) as
+    verified: these settings and the 832x1216, 1216x832, and 768x768 presets
+    completed
+    natively through the app path on the macOS Metal baseline with the
+    file's built-in VAE (the runtime applies its SDXL VAE conv scale when no
+    separate VAE is given). On 2026-11-01 (M3 Max, 48 GB) each 20-step image
+    took 66-72 s through the app and the worker's sampled physical footprint
+    peaked at about 7.6 GiB; these are observations, not a fit profile.
+    Parameter ranges bound the UI; they do not claim quality or support for
+    every value. Experimental until reference parity (DMS-028) is established.
+  references:
+    - https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/tree/462165984030d82259a11f4367a4eed129e94a7b
+    - crates/dmstudio-resolver/tests/fixtures/held-out/manifest.json
+license_hint: openrail++
+deprecation: null
+detection:
+  minimum_matches: 2
+  rules:
+    - id: sdxl-cross-attention-key-v1
+      all:
+        - kind: tensor_name_suffix
+          value: .attn2.to_k.weight
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 2048
+    - id: sdxl-cross-attention-value-v1
+      all:
+        - kind: tensor_name_suffix
+          value: .attn2.to_v.weight
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 2048
+parameters:
+  numeric:
+    steps:
+      minimum: 1
+      maximum: 100
+    cfg_scale:
+      minimum: 1
+      maximum: 20
+    width:
+      minimum: 512
+      maximum: 1536
+    height:
+      minimum: 512
+      maximum: 1536
+  categorical:
+    sampler: [euler_a, euler, heun, dpmpp2m]
+    scheduler: [normal, karras, exponential, sgm_uniform]
+generation:
+  status: verified
+  defaults:
+    sampler: euler_a
+    scheduler: normal
+    steps: 20
+    cfg_scale: 7
+    width: 1024
+    height: 1024
+    flow_shift: null
+runtime_flags: []
+validation: null

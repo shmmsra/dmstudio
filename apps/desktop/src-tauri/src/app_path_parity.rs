@@ -26,9 +26,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-const JOB_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+pub(super) const JOB_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
-fn repository() -> PathBuf {
+pub(super) fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(3)
@@ -36,7 +36,7 @@ fn repository() -> PathBuf {
         .to_path_buf()
 }
 
-fn read_saved_png(path: &Path) -> RgbImage {
+pub(super) fn read_saved_png(path: &Path) -> RgbImage {
     let decoder = png::Decoder::new(std::io::BufReader::new(
         fs::File::open(path).unwrap_or_else(|error| panic!("{}: {error}", path.display())),
     ));
@@ -57,7 +57,7 @@ fn read_saved_png(path: &Path) -> RgbImage {
     }
 }
 
-fn worker_executable() -> PathBuf {
+pub(super) fn worker_executable() -> PathBuf {
     std::env::var_os("DMS_WORKER").map_or_else(
         || {
             repository().join("target/debug").join(if cfg!(windows) {
@@ -70,7 +70,7 @@ fn worker_executable() -> PathBuf {
     )
 }
 
-fn bridge_library() -> PathBuf {
+pub(super) fn bridge_library() -> PathBuf {
     std::env::var_os("DMS_SD_BRIDGE").map_or_else(
         || {
             native_development_dir().join(if cfg!(target_os = "macos") {

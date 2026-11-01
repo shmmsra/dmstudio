@@ -12,6 +12,7 @@ const SD15_FAMILY: &str = include_str!("../../../recipes/families/stable-diffusi
 const SDXL_FAMILY: &str = include_str!("../../../recipes/families/stable-diffusion-xl.yaml");
 const FLUX_FAMILY: &str = include_str!("../../../recipes/families/flux-1.yaml");
 const SD15_RECIPE: &str = include_str!("../../../recipes/stable-diffusion-1-5.yaml");
+const SDXL_RECIPE: &str = include_str!("../../../recipes/stable-diffusion-xl.yaml");
 
 fn families() -> Vec<ModelFamily> {
     [SD15_FAMILY, SDXL_FAMILY, FLUX_FAMILY]
@@ -94,27 +95,52 @@ fn bundled_family_cards_cover_each_architecture_once() {
     let sd15 = family_generation_options(&families[0]).unwrap();
     assert_eq!((sd15.defaults.width, sd15.defaults.steps), (512, 20));
     assert_eq!(sd15.presets.len(), 3);
-    for family in &families[1..] {
-        let error = family_generation_options(family).unwrap_err();
-        assert!(error
-            .to_string()
-            .contains("no verified generation defaults"));
-    }
+    let sdxl = family_generation_options(&families[1]).unwrap();
+    assert_eq!(
+        (
+            sdxl.defaults.width,
+            sdxl.defaults.height,
+            sdxl.defaults.steps,
+            sdxl.defaults.cfg_scale
+        ),
+        (1024, 1024, 20, 7.0)
+    );
+    assert_eq!(
+        sdxl.presets
+            .iter()
+            .map(|preset| (preset.label.as_str(), preset.width, preset.height))
+            .collect::<Vec<_>>(),
+        [
+            ("Square", 1024, 1024),
+            ("Portrait", 832, 1216),
+            ("Landscape", 1216, 832),
+            ("Draft (lower quality)", 768, 768)
+        ]
+    );
+    assert_eq!((sdxl.width.minimum, sdxl.width.maximum), (512.0, 1536.0));
+    let error = family_generation_options(&families[2]).unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("no verified generation defaults"));
 }
 
 #[test]
-fn the_bundled_sd15_setup_and_family_card_share_one_set_of_settings() {
-    let family = parse_model_family(SD15_FAMILY).unwrap();
-    let recipe = parse_recipe(SD15_RECIPE).unwrap();
-    assert_eq!(family.architecture, recipe.architecture);
-    assert_eq!(family.runtime_compatibility, recipe.runtime_compatibility);
-    assert_eq!(family.detection, recipe.detection);
-    assert_eq!(family.parameters, recipe.parameters);
-    assert_eq!(family.generation, recipe.generation);
-    assert_eq!(
-        generation_options(&recipe, &family.presets).unwrap(),
-        family_generation_options(&family).unwrap()
-    );
+fn each_bundled_setup_and_its_family_card_share_one_set_of_settings() {
+    for (family, recipe) in [(SD15_FAMILY, SD15_RECIPE), (SDXL_FAMILY, SDXL_RECIPE)] {
+        let family = parse_model_family(family).unwrap();
+        let recipe = parse_recipe(recipe).unwrap();
+        assert_eq!(family.architecture, recipe.architecture, "{}", recipe.id);
+        assert_eq!(family.runtime_compatibility, recipe.runtime_compatibility);
+        assert_eq!(family.detection, recipe.detection, "{}", recipe.id);
+        assert_eq!(family.parameters, recipe.parameters, "{}", recipe.id);
+        assert_eq!(family.generation, recipe.generation, "{}", recipe.id);
+        assert_eq!(
+            generation_options(&recipe, &family.presets).unwrap(),
+            family_generation_options(&family).unwrap(),
+            "{}",
+            recipe.id
+        );
+    }
 }
 
 #[test]
@@ -251,7 +277,7 @@ fn complete_single_file_checkpoints_are_recognized_as_checkpoints() {
 }
 
 #[test]
-fn only_complete_sd15_checkpoints_are_ready_with_family_defaults() {
+fn only_complete_text_to_image_checkpoints_are_ready_with_family_defaults() {
     let families = families();
     let usability = |id: &str| file_usability(&detect_case(&case(id), &families), &families);
     for id in ["sd15-base", "sd15-full", "realistic-vision"] {
@@ -268,12 +294,20 @@ fn only_complete_sd15_checkpoints_are_ready_with_family_defaults() {
     for id in ["sdxl-base", "realvis-xl", "sdxl-lightning"] {
         assert_eq!(
             usability(id),
-            FileUsability::FamilyNotSupported {
-                architecture: Architecture::StableDiffusionXl
+            FileUsability::Ready {
+                architecture: Architecture::StableDiffusionXl,
+                family_id: "stable-diffusion-xl".to_owned(),
+                family_revision: 2,
             },
             "{id}"
         );
     }
+    assert_eq!(
+        usability("flux-fp8"),
+        FileUsability::FamilyNotSupported {
+            architecture: Architecture::Flux1
+        }
+    );
     assert_eq!(
         usability("dreamshaper8"),
         FileUsability::Incomplete {
@@ -419,6 +453,28 @@ fn complete_sd15_checkpoint(input_channels: u64) -> Vec<TensorSignature> {
     ]
 }
 
+fn complete_sdxl_checkpoint(input_channels: u64) -> Vec<TensorSignature> {
+    vec![
+        tensor(
+            "model.diffusion_model.input_blocks.0.0.weight",
+            &[320, input_channels, 3, 3],
+        ),
+        tensor(
+            "model.diffusion_model.input_blocks.4.1.transformer_blocks.0.attn2.to_k.weight",
+            &[640, 2048],
+        ),
+        tensor(
+            "model.diffusion_model.input_blocks.4.1.transformer_blocks.0.attn2.to_v.weight",
+            &[640, 2048],
+        ),
+        tensor("first_stage_model.decoder.conv_in.weight", &[512, 4, 3, 3]),
+        tensor(
+            "conditioner.embedders.0.transformer.text_model.embeddings.token_embedding.weight",
+            &[49408, 768],
+        ),
+    ]
+}
+
 #[test]
 fn inpainting_and_instruct_edit_variants_are_recognized_but_not_ready() {
     let families = families();
@@ -447,6 +503,32 @@ fn inpainting_and_instruct_edit_variants_are_recognized_but_not_ready() {
             "{input_channels}-channel UNet"
         );
     }
+    let sdxl_usability = |input_channels| {
+        file_usability(
+            &detect_tensor_signatures_with(
+                "variant.safetensors",
+                FileFormat::SafeTensors,
+                &complete_sdxl_checkpoint(input_channels),
+                &profiles,
+            ),
+            &families,
+        )
+    };
+    assert!(matches!(
+        sdxl_usability(4),
+        FileUsability::Ready {
+            architecture: Architecture::StableDiffusionXl,
+            ..
+        }
+    ));
+    assert_eq!(
+        sdxl_usability(9),
+        FileUsability::VariantNotSupported {
+            architecture: Architecture::StableDiffusionXl,
+            requirement_id: "sdxl-text-to-image-unet-input-v1".to_owned(),
+        },
+        "9-channel SDXL inpainting UNet"
+    );
     // Recipe-only detection records no family requirement evidence, so the
     // family rule is applied only when its card took part in detection.
     let outcome = detect_tensor_signatures(

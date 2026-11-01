@@ -792,7 +792,7 @@ after queueing. Model files are 2–13 GB.
 
 **Dependencies**: DMS-026 and DMS-038. Related: DMS-039, DMS-040, DMS-042.
 
-#### DMS-039 · P1 · OPEN · SDXL bundled setup
+#### DMS-039 · P1 · DONE (2026-11-01) · SDXL bundled setup
 
 **Add an experimental single-checkpoint SDXL setup that can generate**
 
@@ -800,13 +800,24 @@ The DMS-026 generation path supports bundled single-checkpoint setups; only
 SD 1.5 exists. SDXL base is distributed as a single checkpoint, so it should
 need a recipe and native validation rather than new pipeline code.
 
+Owner decision (2026-11-01): also make the SDXL family card generation-ready
+(revision 2), so recognized community SDXL checkpoints generate with the same
+verified defaults, as DMS-043 did for SD 1.5.
+
 **Acceptance criteria**:
 
-- [ ] Add a bundled SDXL recipe pinned to a Hugging Face revision, SHA-256, and size, with license hint, detection rules validated against the real file, parameter ranges, and SDXL resolution presets (1024×1024, 832×1216, 1216×832).
-- [ ] Declare `verified` defaults only for settings that completed natively on the macOS baseline with the pinned runtime; record the evidence in the recipe provenance. Keep the recipe experimental until DMS-028.
-- [ ] Download, plan, and generate it through the existing Models and Create flows; confirm previews, cancellation, and errors work at SDXL sizes.
-- [ ] Report fit as Unknown unless an SDXL profile is separately measured and evaluated under the DMS-010 procedure (out of scope unless the owner asks).
-- [ ] Add recipe/resolver tests and a native smoke test; update the manual-testing runbook and recipe-format documentation.
+- [x] Add a bundled SDXL recipe pinned to a Hugging Face revision, SHA-256, and size, with license hint, detection rules validated against the real file, parameter ranges, and SDXL resolution presets (1024×1024, 832×1216, 1216×832). (Owner added a 768×768 "Draft (lower quality)" preset after review. `recipes/stable-diffusion-xl.yaml` revision 1: `stabilityai/stable-diffusion-xl-base-1.0` @ `4621659…`, `sd_xl_base_1.0.safetensors`, `31e35c80…7e5b`, 6,938,078,334 bytes, `openrail++`; 512–1536 px. Presets come from SDXL family card revision 2, which also requires a 4-channel UNet input to exclude inpainting variants.)
+- [x] Declare `verified` defaults only for settings that completed natively on the macOS baseline with the pinned runtime; record the evidence in the recipe provenance. Keep the recipe experimental until DMS-028. (1024×1024, 20 steps, CFG 7, `euler_a`/`normal`, plus both non-square presets, completed natively on Metal with the file's built-in VAE; 66–72 s per image; peak worker footprint about 7.6 GiB.)
+- [x] Download, plan, and generate it through the existing Models and Create flows; confirm previews, cancellation, and errors work at SDXL sizes. (Ignored native test `sdxl_app_path` drives Create's request validation, the queue, the worker, PNG saving with metadata, and the gallery from empty app data: three presets, previews, an oversized-request rejection, cancellation mid-run, and a following job. The desktop walkthrough is in the [manual test](manual-testing.md#dms-039-sdxl-setup-and-family-defaults).)
+- [x] ~~Report fit as Unknown unless an SDXL profile is separately measured and evaluated under the DMS-010 procedure.~~ Superseded by ADR-018 (DMS-042): fit is an advisory estimate that already covers SDXL; no measured profile was added.
+- [x] Add recipe/resolver tests and a native smoke test; update the manual-testing runbook and recipe-format documentation.
+
+Owner review also centered the Create result image horizontally (CSS only).
+
+**Coverage limits**: Windows CUDA not run. Distilled SDXL checkpoints (Turbo,
+Lightning) and fine-tunes expecting other settings (for example Pony's
+clip-skip) start from these defaults and may give poor images. The refiner,
+separate VAEs, and SDXL inpainting are not supported.
 
 **Dependencies**: DMS-026. DMS-028 for stable status.
 
@@ -968,6 +979,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-11-01 | DMS-039 · DONE | Experimental SDXL base 1.0 setup (pinned, `openrail++`) and SDXL family card revision 2 with verified 1024×1024 defaults, SDXL presets (plus a 768×768 draft), and an inpainting-excluding UNet requirement; recognized SDXL checkpoints now generate. Native Metal app-path test passed at all four presets with previews and cancellation. Windows pending. | pending |
 | 2026-11-01 | DMS-046 · DONE | UI polish (ADR-024): no repeated page headers; centered, draggable macOS title over an overlay title bar; tilted "D" app icon; maximized start with a 960×640 minimum; persisted System/Light/Dark theme; reorganized Settings; full-height Models/Gallery panel. Owner approved on macOS; Windows/Linux pending. | 39739a7 |
 | 2026-11-01 | DMS-029 · DONE | Bundled-recipe trust (ADR-023): `recipes/index.lock.json` pins every released recipe and family-card revision by SHA-256; `make check` rejects tampered, stale, rolled-back, incompatible, and unbundled data. Remote updates and recipe import gated until DMS-019. | b61c6aa |
 | 2026-11-01 | DMS-014 · DONE | First image workflow validated: fixed-seed parity through the full app path (`app_path_parity`; six SD 1.5 cases 0.958–0.999, same as worker-only) and a new-user end-to-end runbook. Owner closed on the automated result; app walkthrough not run. | c8cd0a4 |

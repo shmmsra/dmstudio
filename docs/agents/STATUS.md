@@ -23,11 +23,12 @@
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
 **Current test counts**: 11 tests for the disposable DMS-021 spike. On
-2026-11-01, after DMS-046, the macOS gate passed 244 Rust tests (59
+2026-11-01, after DMS-039, the macOS gate passed 245 Rust tests (60
 Tauri-core, 46 local-data, 96 resolver, 38 worker protocol/supervisor/queue, 3
-native-sampler, and 2 worker-binary tests) and 83 UI tests, with 11 ignored
+native-sampler, and 2 worker-binary tests) and 83 UI tests, with 12 ignored
 integration tests. The ignored DMS-028 native parity and DMS-014 app-path
-parity tests passed on Metal. Earlier the same day, before DMS-014, the native
+parity tests passed on Metal (before DMS-039), as did the new DMS-039 SDXL
+app-path test. Earlier the same day, before DMS-014, the native
 Windows gate passed 233 Rust and 77 UI tests, with 12 ignored, using pinned
 Node 24.16.0. The live Hub integration and full-size download verification
 also passed separately on macOS. On Windows, three ignored native CUDA smoke
@@ -59,6 +60,24 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 ## What's next
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
+
+**DMS-039 complete (2026-11-01; pending) — SDXL setup and family defaults.**
+A bundled, experimental Stable Diffusion XL setup pins
+`sd_xl_base_1.0.safetensors` (`openrail++`). Its verified defaults are
+1024×1024, 20 steps, CFG 7, `euler_a`/`normal`, and sizes range from 512 to
+1536 pixels. The SDXL family card revision 2 carries the same settings, the
+Square/Portrait/Landscape presets (1024×1024, 832×1216, 1216×832), a 768×768
+Draft (lower quality) preset, and a
+4-channel UNet requirement. Recognized single-file SDXL checkpoints, including
+community fine-tunes, now generate; refiner and inpainting files stay
+excluded. No pipeline or UI code changed. A new ignored native test
+(`cargo test -p dmstudio --lib sdxl_app_path -- --ignored`, with
+`DMS_SDXL_MODEL` set) passed on macOS Metal at all four presets (about a
+minute per 1024-pixel image, about 40 s for Draft), with previews,
+cancellation, and recovery. The Create result image is now centered. The peak worker footprint was about
+7.6 GiB. Windows CUDA and the desktop walkthrough are pending. See the
+[manual test](../manual-testing.md#dms-039-sdxl-setup-and-family-defaults).
+Recommended next: DMS-040 (FLUX.1), then DMS-016 (CivitAI).
 
 **DMS-046 complete (2026-11-01; `39739a7`) — UI enhancements and Settings polish.**
 The owner approved the native macOS result. Pages drop repeated titles and intro copy. On macOS,
