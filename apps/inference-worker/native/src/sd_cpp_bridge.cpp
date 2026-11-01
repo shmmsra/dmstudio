@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <atomic>
 #include <cctype>
+#include <cstring>
 #include <exception>
 #include <fstream>
 #include <string>
@@ -123,6 +124,55 @@ void preview_callback(int step, int frame_count, sd_image_t* frames, bool, void*
     }
 }
 
+// Runtime slots a request may name (ADR-025). A new kind of model file is
+// one row here plus the matching worker-protocol slot.
+struct ModelSlot {
+    const char* name;
+    const char* sd_ctx_params_t::*field;
+};
+constexpr ModelSlot kModelSlots[] = {
+    {"model", &sd_ctx_params_t::model_path},
+    {"diffusion_model", &sd_ctx_params_t::diffusion_model_path},
+    {"clip_l", &sd_ctx_params_t::clip_l_path},
+    {"t5xxl", &sd_ctx_params_t::t5xxl_path},
+    {"vae", &sd_ctx_params_t::vae_path},
+};
+constexpr size_t kModelSlotCount = sizeof(kModelSlots) / sizeof(kModelSlots[0]);
+
+// Sets each file's runtime path; returns an error message, or nullptr.
+const char* assign_model_files(
+    sd_ctx_params_t* params,
+    const dms_sd_model_file* files,
+    size_t file_count) {
+    if (files == nullptr || file_count == 0) {
+        return "at least one model file is required";
+    }
+    bool assigned[kModelSlotCount] = {};
+    for (size_t index = 0; index < file_count; ++index) {
+        const dms_sd_model_file& file = files[index];
+        if (file.slot == nullptr || file.path == nullptr || file.path[0] == '\0') {
+            return "model files need a slot and a path";
+        }
+        size_t slot = 0;
+        while (slot < kModelSlotCount && std::strcmp(kModelSlots[slot].name, file.slot) != 0) {
+            ++slot;
+        }
+        if (slot == kModelSlotCount) {
+            return "unsupported model file slot";
+        }
+        if (assigned[slot]) {
+            return "each model file slot may appear only once";
+        }
+        assigned[slot] = true;
+        params->*(kModelSlots[slot].field) = file.path;
+    }
+    // Slots 0 and 1 are "model" and "diffusion_model".
+    if (assigned[0] == assigned[1]) {
+        return "exactly one of a full checkpoint or a diffusion model is required";
+    }
+    return nullptr;
+}
+
 bool parse_sample_method(const char* name, sample_method_t* method) {
     if (name == nullptr) {
         return true;
@@ -141,22 +191,26 @@ bool parse_scheduler(const char* name, scheduler_t* scheduler) {
 
 }  // namespace
 
-extern "C" dms_sd_context* dms_sd_create(
-    const char* model_path,
+extern "C" dms_sd_context* dms_sd_create_ex(
+    const dms_sd_model_file* files,
+    size_t file_count,
     const char* backend,
     int offload_to_cpu,
     int threads,
     char* error,
     size_t error_capacity) {
-    if (model_path == nullptr || backend == nullptr) {
-        set_error(error, error_capacity, "model path and backend are required");
+    if (backend == nullptr) {
+        set_error(error, error_capacity, "a backend is required");
         return nullptr;
     }
 
     try {
         sd_ctx_params_t params;
         sd_ctx_params_init(&params);
-        params.model_path = model_path;
+        if (const char* invalid = assign_model_files(&params, files, file_count)) {
+            set_error(error, error_capacity, invalid);
+            return nullptr;
+        }
         params.backend = backend;
         if (offload_to_cpu != 0) {
             params.params_backend = "*=cpu";
@@ -190,6 +244,21 @@ extern "C" dms_sd_context* dms_sd_create(
         set_error(error, error_capacity, "unknown exception while loading model");
         return nullptr;
     }
+}
+
+extern "C" dms_sd_context* dms_sd_create(
+    const char* model_path,
+    const char* backend,
+    int offload_to_cpu,
+    int threads,
+    char* error,
+    size_t error_capacity) {
+    if (model_path == nullptr) {
+        set_error(error, error_capacity, "model path is required");
+        return nullptr;
+    }
+    const dms_sd_model_file file{"model", model_path};
+    return dms_sd_create_ex(&file, 1, backend, offload_to_cpu, threads, error, error_capacity);
 }
 
 extern "C" int dms_sd_generate(

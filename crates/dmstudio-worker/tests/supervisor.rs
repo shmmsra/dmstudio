@@ -3,7 +3,7 @@ use dmstudio_resolver::{
     MemoryRequirement,
 };
 use dmstudio_worker::backend::Backend;
-use dmstudio_worker::protocol::{Sampler, SamplingOptions};
+use dmstudio_worker::protocol::{ComponentSlot, ModelComponent, Sampler, SamplingOptions};
 use dmstudio_worker::supervisor::{
     GenerationRequest, GenerationUpdate, WorkerConfig, WorkerError, WorkerSupervisor,
 };
@@ -67,7 +67,96 @@ fn request() -> GenerationRequest {
             workload: None,
         },
         offload_retry_profile: None,
+        components: Vec::new(),
     }
+}
+
+fn component_request() -> GenerationRequest {
+    let mut request = request();
+    request.model_path.clear();
+    request.components = vec![
+        ModelComponent {
+            slot: ComponentSlot::DiffusionModel,
+            path: "/models/flux.gguf".to_owned(),
+        },
+        ModelComponent {
+            slot: ComponentSlot::ClipL,
+            path: "/models/clip_l.safetensors".to_owned(),
+        },
+        ModelComponent {
+            slot: ComponentSlot::T5xxl,
+            path: "/models/t5xxl.safetensors".to_owned(),
+        },
+        ModelComponent {
+            slot: ComponentSlot::Vae,
+            path: "/models/ae.safetensors".to_owned(),
+        },
+    ];
+    request
+}
+
+#[test]
+fn forwards_role_specific_components_to_the_worker_without_a_model_path() {
+    let log = test_marker();
+    let mut configuration = config("normal", None);
+    configuration.environment.push((
+        OsString::from("DMS_FAKE_WORKER_REQUEST_LOG"),
+        log.clone().into_os_string(),
+    ));
+    let supervisor = WorkerSupervisor::new(configuration);
+    supervisor
+        .generate(&component_request(), &AtomicBool::new(false), |_, _| {})
+        .unwrap();
+    let sent: serde_json::Value =
+        serde_json::from_str(std::fs::read_to_string(&log).unwrap().trim()).unwrap();
+    assert!(sent.get("model_path").is_none());
+    assert_eq!(sent["components"][0]["slot"], "diffusion_model");
+    assert_eq!(sent["components"][0]["path"], "/models/flux.gguf");
+    assert_eq!(sent["components"][3]["slot"], "vae");
+    assert_eq!(sent["components"].as_array().unwrap().len(), 4);
+}
+
+#[test]
+fn rejects_requests_without_exactly_one_model_form_before_starting_a_worker() {
+    let starts = test_marker();
+    let supervisor = WorkerSupervisor::new(config("normal", Some(starts.clone())));
+    let mut both = component_request();
+    both.model_path = "/models/test.safetensors".to_owned();
+    let mut neither = component_request();
+    neither.components.clear();
+    let mut missing_diffusion_model = component_request();
+    missing_diffusion_model.components.remove(0);
+    for invalid in [both, neither, missing_diffusion_model] {
+        assert!(matches!(
+            supervisor.generate(&invalid, &AtomicBool::new(false), |_, _| {}),
+            Err(WorkerError::Configuration(_))
+        ));
+    }
+    assert!(
+        !starts.exists(),
+        "no worker should start for an invalid request"
+    );
+}
+
+#[test]
+fn measured_workload_identities_apply_only_to_single_checkpoint_requests() {
+    use dmstudio_worker::supervisor::EXECUTION_POLICY;
+    let mut configuration = config("normal", None);
+    configuration.bridge_library = Some(test_marker());
+    let supervisor = WorkerSupervisor::new(configuration.clone());
+    let mut measured = component_request();
+    measured.fit_query.workload = Some(dmstudio_resolver::WorkloadIdentity {
+        model_sha256: "0".repeat(64),
+        bridge_sha256: "0".repeat(64),
+        execution_policy: EXECUTION_POLICY.to_owned(),
+        backend: configuration.backend.as_str().to_owned(),
+        steps: measured.steps,
+        prompt: measured.prompt.clone(),
+    });
+    assert!(matches!(
+        supervisor.generate(&measured, &AtomicBool::new(false), |_, _| {}),
+        Err(WorkerError::Configuration(message)) if message.contains("single checkpoint")
+    ));
 }
 
 #[test]

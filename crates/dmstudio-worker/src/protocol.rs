@@ -67,11 +67,90 @@ impl SamplingOptions {
     }
 }
 
+/// Runtime slots a separately distributed model file is loaded into (DMS-040).
+/// A new slot is a variant here plus a row in the native bridge's slot table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComponentSlot {
+    DiffusionModel,
+    ClipL,
+    T5xxl,
+    Vae,
+}
+
+impl ComponentSlot {
+    /// The slot name on the wire and in the native bridge's slot table.
+    pub fn runtime_name(self) -> &'static str {
+        match self {
+            Self::DiffusionModel => "diffusion_model",
+            Self::ClipL => "clip_l",
+            Self::T5xxl => "t5xxl",
+            Self::Vae => "vae",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::DiffusionModel => "diffusion model",
+            Self::ClipL => "CLIP-L text encoder",
+            Self::T5xxl => "T5-XXL text encoder",
+            Self::Vae => "VAE",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelComponent {
+    pub slot: ComponentSlot,
+    pub path: String,
+}
+
+/// A generation loads either one full checkpoint (`model_path`) or a set of
+/// role-specific components that includes a diffusion model, never both.
+pub fn validate_model_files(
+    model_path: &str,
+    components: &[ModelComponent],
+) -> Result<(), &'static str> {
+    if components.is_empty() {
+        return if model_path.is_empty() {
+            Err("a model path or model components are required")
+        } else {
+            Ok(())
+        };
+    }
+    if !model_path.is_empty() {
+        return Err("a request cannot set both a model path and model components");
+    }
+    if components.iter().any(|component| component.path.is_empty()) {
+        return Err("model component paths must not be empty");
+    }
+    let mut slots = components
+        .iter()
+        .map(|component| component.slot)
+        .collect::<Vec<_>>();
+    slots.sort();
+    slots.dedup();
+    if slots.len() != components.len() {
+        return Err("each model component slot may appear only once");
+    }
+    if !slots.contains(&ComponentSlot::DiffusionModel) {
+        return Err("model components must include a diffusion model");
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+// One command per job crosses the pipe, so the variant size is irrelevant and
+// boxing fields would only complicate every request literal.
+#[allow(clippy::large_enum_variant)]
 pub enum WorkerCommand {
     Generate {
         job_id: String,
+        /// A full single-file checkpoint; empty (and omitted) when
+        /// `components` is used.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
         model_path: String,
         output_path: String,
         prompt: String,
@@ -87,6 +166,9 @@ pub enum WorkerCommand {
         /// and sends `preview` events.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         preview_path: Option<String>,
+        /// Role-specific files for models split across several files.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        components: Vec<ModelComponent>,
     },
     Shutdown,
 }

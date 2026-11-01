@@ -281,6 +281,44 @@ describe("Gallery", () => {
     });
   });
 
+  it("lists every file of a multi-file model by role", async () => {
+    const flux: GalleryImage = {
+      ...kite,
+      metadata: {
+        state: "recorded",
+        metadata: metadata({
+          model: {
+            displayName: "FLUX.1 schnell",
+            architecture: "flux.1",
+            components: [
+              { role: "diffusion-model", sha256: "d".repeat(64) },
+              { role: "text-encoder-clip-l", sha256: "c".repeat(64) },
+              { role: "text-encoder-t5-xxl", sha256: "e".repeat(64) },
+              { role: "vae", sha256: "f".repeat(64) },
+            ],
+          },
+        }),
+      },
+    };
+    mockCore([flux]);
+    renderGallery();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    );
+    const facts = within(screen.getByRole("region", { name: "Image details" }));
+    for (const [label, digit] of [
+      ["Diffusion model checksum", "d"],
+      ["CLIP-L text encoder checksum", "c"],
+      ["T5-XXL text encoder checksum", "e"],
+      ["VAE checksum", "f"],
+    ]) {
+      expect(facts.getByText(label).nextSibling).toHaveTextContent(
+        digit.repeat(64),
+      );
+    }
+    expect(facts.queryByText("Model file checksum")).not.toBeInTheDocument();
+  });
+
   it("re-runs with the exact recorded request when nothing changed", async () => {
     mockCore();
     const { onRerun } = renderGallery();

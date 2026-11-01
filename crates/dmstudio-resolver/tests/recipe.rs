@@ -1,4 +1,4 @@
-use dmstudio_resolver::{parse_recipe, Architecture, RecipeStatus};
+use dmstudio_resolver::{parse_recipe, Architecture, ModelSlot, RecipeStatus, TextEncoderKind};
 
 #[test]
 fn parses_experimental_recipes_for_the_initial_candidate_architectures() {
@@ -129,4 +129,92 @@ fn stable_recipes_require_complete_validation_evidence() {
         "versions: [e41fbcf455e0fbb45e08bd535b00d6cba865e921]",
     );
     assert!(parse_recipe(&runtime_validated).is_ok());
+}
+
+fn flux_dependencies() -> String {
+    let pinned = |id: &str, role: &str, extra: &str, file: &str| {
+        format!("  - id: {id}\n    role: {role}\n{extra}    source:\n      kind: hugging_face\n      repo_id: owner/model\n      file: {file}\n      revision: 0123456789abcdef0123456789abcdef01234567\n      sha256: null\n    size_bytes: 4096\n")
+    };
+    format!(
+        "dependencies:\n{}{}{}{}",
+        pinned("flux-diffusion-model", "diffusion-model", "", "flux.gguf"),
+        pinned(
+            "clip-l",
+            "text-encoder",
+            "    text_encoder: clip-l\n",
+            "clip_l.safetensors"
+        ),
+        pinned(
+            "t5-xxl",
+            "text-encoder",
+            "    text_encoder: t5-xxl\n",
+            "t5xxl.safetensors"
+        ),
+        pinned("flux-vae", "vae", "", "ae.safetensors"),
+    )
+}
+
+#[test]
+fn multi_file_recipes_name_each_text_encoder_and_map_every_file_to_a_slot() {
+    let template = include_str!("fixtures/recipes/flux1.yaml");
+    let recipe =
+        parse_recipe(&template.replace("dependencies: []\n", &flux_dependencies())).unwrap();
+    let slots = recipe
+        .dependencies
+        .iter()
+        .map(|dependency| dependency.slot().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        slots,
+        [
+            ModelSlot::DiffusionModel,
+            ModelSlot::ClipL,
+            ModelSlot::T5Xxl,
+            ModelSlot::Vae
+        ]
+    );
+    let encoders = recipe
+        .dependencies
+        .iter()
+        .filter_map(|dependency| dependency.text_encoder)
+        .collect::<Vec<_>>();
+    assert_eq!(encoders, [TextEncoderKind::ClipL, TextEncoderKind::T5Xxl]);
+
+    // Which files a family needs is family-card data, so a partial bundle
+    // still parses; the family check reports what is missing.
+    let without_vae = flux_dependencies();
+    let start = without_vae.find("  - id: flux-vae\n").unwrap();
+    assert!(parse_recipe(&template.replace("dependencies: []\n", &without_vae[..start])).is_ok());
+
+    let text_encoder_only = flux_dependencies();
+    let start = text_encoder_only.find("  - id: clip-l\n").unwrap();
+    let end = text_encoder_only.find("  - id: t5-xxl\n").unwrap();
+    let encoders_only = format!("dependencies:\n{}", &text_encoder_only[start..end]);
+    let vae_and_encoder = format!(
+        "{encoders_only}{}",
+        &text_encoder_only[text_encoder_only.find("  - id: flux-vae\n").unwrap()..]
+    );
+    assert!(
+        parse_recipe(&template.replace("dependencies: []\n", &vae_and_encoder)).is_err(),
+        "a multi-file recipe without a diffusion model must be rejected"
+    );
+}
+
+#[test]
+fn text_encoder_kinds_are_required_for_text_encoders_and_unique_per_slot() {
+    let template = include_str!("fixtures/recipes/flux1.yaml");
+    let complete = flux_dependencies();
+    for invalid in [
+        complete.replace("    text_encoder: clip-l\n", ""),
+        complete.replace("    text_encoder: clip-l\n", "    text_encoder: t5-xxl\n"),
+        complete.replace("    text_encoder: clip-l\n", "    text_encoder: clip-g\n"),
+        complete.replace(
+            "    role: vae\n",
+            "    role: vae\n    text_encoder: clip-l\n",
+        ),
+        complete.replace("role: vae", "role: diffusion-model"),
+        complete.replace("role: vae", "role: checkpoint"),
+    ] {
+        assert!(parse_recipe(&template.replace("dependencies: []\n", &invalid)).is_err());
+    }
 }

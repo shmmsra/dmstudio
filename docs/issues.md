@@ -821,7 +821,7 @@ separate VAEs, and SDXL inpainting are not supported.
 
 **Dependencies**: DMS-026. DMS-028 for stable status.
 
-#### DMS-040 · P1 · OPEN · FLUX.1 multi-file setup
+#### DMS-040 · P1 · DONE (2026-11-01; pending) · FLUX.1 multi-file setup
 
 **Generate with recipes whose model is split across several files**
 
@@ -832,13 +832,61 @@ recipe.
 
 **Acceptance criteria**:
 
-- [ ] Extend the worker protocol (additively), bridge, and supervisor to pass role-specific component paths (diffusion model, text encoders, VAE) to the runtime; keep single-checkpoint requests unchanged.
-- [ ] Resolve every planned component to a present, checksum-matched file before queuing; explain which component is missing otherwise.
-- [ ] Add a bundled experimental FLUX.1 recipe (variant chosen with the owner, considering license terms and memory), pinned components, verified defaults (including flow shift where applicable), and presets.
-- [ ] Generate natively on the macOS baseline with progress, previews where the runtime supports them, cancellation, and actionable errors; record memory observations without claiming fit.
-- [ ] Add protocol, supervisor, resolver, desktop-core, and UI tests plus native smoke and manual tests; record the design in an ADR if the protocol or bridge contract changes.
+- [x] Extend the worker protocol (additively), bridge, and supervisor to pass role-specific component paths (diffusion model, text encoders, VAE) to the runtime; keep single-checkpoint requests unchanged. (Optional `components` list with `diffusion_model`, `clip_l`, `t5xxl`, `vae` slots, protocol still `1.0`; `dms_sd_create_ex`; recipes name each text encoder with `text_encoder: clip-l | t5-xxl`. See [ADR-025](decisions/0025-multi-file-model-components.md).)
+- [x] Resolve every planned component to a present, checksum-matched file before queuing; explain which component is missing otherwise. (Create says, for example, "Missing: T5-XXL text encoder."; the job runner and worker name a vanished file by role.)
+- [x] Add a bundled experimental FLUX.1 recipe (variant chosen with the owner, considering license terms and memory), pinned components, verified defaults (including flow shift where applicable), and presets. (Owner chose FLUX.1 schnell Q8_0 GGUF: `recipes/flux-1-schnell.yaml` revision 1, four Apache-2.0 ungated files, about 23.2 GB. Defaults 1024×1024, 4 steps, guidance fixed at 1, `euler`/`normal`, the runtime's FLUX.1 flow shift. FLUX.1 family card revision 2 adds Square/Portrait/Landscape/Draft presets and stays detection-only.)
+- [x] Generate natively on the macOS baseline with progress, previews where the runtime supports them, cancellation, and actionable errors; record memory observations without claiming fit. (Ignored native test `flux_app_path` passed on Metal at all four presets with previews, a missing-component error, cancellation, and recovery; 51–96 s per image plus about 40 s first load; peak worker footprint about 23 GiB.)
+- [x] Add protocol, supervisor, resolver, desktop-core, and UI tests plus native smoke and manual tests; record the design in an ADR if the protocol or bridge contract changes.
+
+Create disables the negative prompt and shows guidance as fixed for models
+whose guidance range is a single value of 1 (FLUX.1 schnell).
+
+The owner tested FLUX.1 schnell in the desktop app on 2026-11-01 and approved
+it, noting it is slow (about as slow as SDXL or slower); filed DMS-051.
+
+**Coverage limits**: Windows CUDA not run. FLUX.1
+dev, distilled guidance, a flow-shift override, LoRA, and generating with a
+recognized FLUX.1 file on its own (it needs companion files) are not
+supported.
 
 **Dependencies**: DMS-026. DMS-028 for stable status.
+
+#### DMS-050 · P2 · OPEN · FLUX.1 files with companion files
+
+**Generate with a recognized FLUX.1 diffusion model using companion files**
+
+Found during DMS-040 (2026-11-01): the FLUX.1 schnell setup generates, but a
+FLUX.1 diffusion model found in Hub or imported (for example a FLUX.1 dev or
+fine-tuned GGUF) stays "incomplete" because it needs CLIP-L, T5-XXL, and a VAE.
+The FLUX.1 family card is detection-only.
+
+**Acceptance criteria**:
+
+- [ ] Decide (with the owner) how companion files are chosen for a recognized diffusion model, for example reusing the FLUX.1 schnell setup's pinned encoders and VAE when present, and how licensing differences (FLUX.1 dev is non-commercial and gated) are shown.
+- [ ] Decide whether FLUX.1 dev's distilled guidance becomes a setting; it needs protocol, bridge, and UI support.
+- [ ] Ready files generate through the ADR-025 component path with verified family defaults; add resolver, desktop-core, UI, native, and manual tests.
+
+**Dependencies**: DMS-040. Related: DMS-049.
+
+#### DMS-051 · P2 · OPEN · FLUX.1 generation speed
+
+**Make FLUX.1 schnell images faster on the macOS baseline**
+
+Owner feedback (2026-11-01, DMS-040 review): FLUX.1 schnell feels slower than
+SDXL. Measured on the M3 Max: 75–90 s per 1024 × 1024 image (4 steps) and about
+45 s at 768 × 768, against 61–72 s for SDXL at 20 steps, plus about 40 s to
+load 23 GB for the first job or after the worker's 10-minute idle unload. The
+FLUX transformer (about 12B parameters) costs far more per step than the SDXL
+UNet (2.6B), and T5-XXL encodes each new prompt.
+
+**Acceptance criteria**:
+
+- [ ] Profile one FLUX.1 schnell image with the pinned runtime and report text encoding, per-step sampling, and VAE decode times, on an otherwise idle GPU.
+- [ ] Measure diffusion flash attention, and Q8_0 against at least one smaller quantization (for example Q4_K), for speed, memory, and visible quality; adopt an option only if images stay correct, with owner approval of any quality trade-off.
+- [ ] Decide whether a large model should stay loaded longer than the idle timeout, weighing memory held against reload time.
+- [ ] Record results; update the recipe (new revision and lock entry) or runtime flags only for changes that are verified natively.
+
+**Dependencies**: DMS-040.
 
 #### DMS-015 · P1 · OPEN · First release readiness
 
@@ -971,7 +1019,7 @@ recipe.
 
 ---
 
-_Add new tickets to their phase section using the next sequential ID (next: DMS-050). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
+_Add new tickets to their phase section using the next sequential ID (next: DMS-052). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
 
 ---
 
@@ -979,6 +1027,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-11-01 | DMS-040 · DONE | Multi-file setups (ADR-025): additive worker-protocol `components`, `dms_sd_create_ex`, `text_encoder` recipe field, per-component readiness, metadata, and exact-set re-run. Experimental FLUX.1 schnell setup (Q8_0 GGUF + CLIP-L + T5-XXL fp16 + VAE, Apache-2.0, ungated) with fixed guidance 1 and FLUX.1 family card revision 2 presets. Native Metal app-path test passed at all four presets. Windows pending. | pending |
 | 2026-11-01 | DMS-039 · DONE | Experimental SDXL base 1.0 setup (pinned, `openrail++`) and SDXL family card revision 2 with verified 1024×1024 defaults, SDXL presets (plus a 768×768 draft), and an inpainting-excluding UNet requirement; recognized SDXL checkpoints now generate. Native Metal app-path test passed at all four presets with previews and cancellation. Windows pending. | 68c0279 |
 | 2026-11-01 | DMS-046 · DONE | UI polish (ADR-024): no repeated page headers; centered, draggable macOS title over an overlay title bar; tilted "D" app icon; maximized start with a 960×640 minimum; persisted System/Light/Dark theme; reorganized Settings; full-height Models/Gallery panel. Owner approved on macOS; Windows/Linux pending. | 39739a7 |
 | 2026-11-01 | DMS-029 · DONE | Bundled-recipe trust (ADR-023): `recipes/index.lock.json` pins every released recipe and family-card revision by SHA-256; `make check` rejects tampered, stale, rolled-back, incompatible, and unbundled data. Remote updates and recipe import gated until DMS-019. | b61c6aa |

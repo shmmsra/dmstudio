@@ -1244,6 +1244,27 @@ export interface GenerationOptionsResponse {
 export type GenerationJobStatus =
   "queued" | "running" | "completed" | "failed" | "cancelled";
 
+export type ComponentSlot = "diffusion_model" | "clip_l" | "t5xxl" | "vae";
+const COMPONENT_SLOTS: readonly string[] = [
+  "diffusion_model",
+  "clip_l",
+  "t5xxl",
+  "vae",
+];
+
+function isSpecComponents(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (Array.isArray(value) &&
+      value.every(
+        (component) =>
+          isRecord(component) &&
+          COMPONENT_SLOTS.includes(component.slot as string) &&
+          typeof component.sha256 === "string",
+      ))
+  );
+}
+
 export interface GenerationJob {
   id: string;
   spec: {
@@ -1251,6 +1272,8 @@ export interface GenerationJob {
     modelDisplayName: string;
     architecture: string;
     modelSha256: string;
+    /** Every file of a multi-file model; empty for a single checkpoint. */
+    components?: { slot: ComponentSlot; sha256: string }[];
     prompt: string;
     negativePrompt: string;
     width: number;
@@ -1408,6 +1431,7 @@ export function isGenerationJob(value: unknown): value is GenerationJob {
     typeof spec.modelDisplayName === "string" &&
     typeof spec.architecture === "string" &&
     typeof spec.modelSha256 === "string" &&
+    isSpecComponents(spec.components) &&
     typeof spec.prompt === "string" &&
     typeof spec.negativePrompt === "string" &&
     isCount(spec.width) &&

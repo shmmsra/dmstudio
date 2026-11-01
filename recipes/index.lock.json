@@ -48,6 +48,18 @@
       "id": "stable-diffusion-xl",
       "revision": 2,
       "sha256": "9ad4a9b8b94c8a7b39bf586eb8f74462f733dee41e139397a97efcd372b2df0a"
+    },
+    {
+      "kind": "recipe",
+      "id": "flux-1-schnell",
+      "revision": 1,
+      "sha256": "64b9d58577a197edaa9f3df56be9b29dd079c76b111928e127b1932e272d53f5"
+    },
+    {
+      "kind": "family",
+      "id": "flux-1",
+      "revision": 2,
+      "sha256": "a559e1a8f03c4e38142ceed5cf7de69c8f12b051e171d47debe42f8314e166b0"
     }
   ]
 }

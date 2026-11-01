@@ -32,7 +32,7 @@ fn recipe_entry(revision: u64, digest: &str) -> String {
 }
 
 fn family_entry() -> String {
-    entry("family", "flux-1", 1, &sha256(FAMILY))
+    entry("family", "flux-1", 2, &sha256(FAMILY))
 }
 
 fn bundled<'a>(recipe: &'a str) -> [BundledData<'a>; 2] {

@@ -1,7 +1,7 @@
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::protocol::{
-    read_frame, write_frame, SamplingOptions, WorkerCommand, WorkerEvent, WorkerEventKind,
-    WorkerRequest, PROTOCOL_VERSION,
+    read_frame, validate_model_files, write_frame, ComponentSlot, ModelComponent, SamplingOptions,
+    WorkerCommand, WorkerEvent, WorkerEventKind, WorkerRequest, PROTOCOL_VERSION,
 };
 use libloading::Library;
 use std::ffi::{c_char, c_void, CStr, CString};
@@ -9,8 +9,23 @@ use std::io::{self, BufReader};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-type Create =
-    unsafe extern "C" fn(*const c_char, *const c_char, i32, i32, *mut c_char, usize) -> *mut c_void;
+/// Mirrors `dms_sd_model_file` in `native/src/sd_cpp_bridge.h`.
+#[repr(C)]
+struct NativeModelFile {
+    slot: *const c_char,
+    path: *const c_char,
+}
+/// The bridge's slot for a full checkpoint.
+const CHECKPOINT_SLOT: &str = "model";
+type Create = unsafe extern "C" fn(
+    *const NativeModelFile,
+    usize,
+    *const c_char,
+    i32,
+    i32,
+    *mut c_char,
+    usize,
+) -> *mut c_void;
 /// Mirrors `dms_sd_generation_params` in `native/src/sd_cpp_bridge.h`.
 #[repr(C)]
 struct NativeGenerationParams {
@@ -45,7 +60,7 @@ struct LoadedModel {
     context: *mut c_void,
     generate: Generate,
     destroy: Destroy,
-    model_path: PathBuf,
+    files: ModelFiles,
     backend: Backend,
     offload_to_cpu: bool,
     #[cfg(target_os = "macos")]
@@ -64,10 +79,79 @@ struct ProgressSink {
     job_id: String,
 }
 
+/// The files a resident model was loaded from: one checkpoint, or
+/// role-specific components sorted by slot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ModelFiles {
+    model_path: Option<PathBuf>,
+    components: Vec<(ComponentSlot, PathBuf)>,
+}
+
+impl ModelFiles {
+    fn new(model_path: &str, components: &[ModelComponent]) -> Result<Self, String> {
+        validate_model_files(model_path, components).map_err(str::to_owned)?;
+        let mut components = components
+            .iter()
+            .map(|component| (component.slot, PathBuf::from(&component.path)))
+            .collect::<Vec<_>>();
+        components.sort();
+        Ok(Self {
+            model_path: (!model_path.is_empty()).then(|| PathBuf::from(model_path)),
+            components,
+        })
+    }
+
+    /// Names the first file that is not present, by role.
+    fn missing(&self) -> Option<String> {
+        if let Some(path) = &self.model_path {
+            return (!path.is_file())
+                .then(|| format!("the model file is missing: {}", path.display()));
+        }
+        self.components
+            .iter()
+            .find(|(_, path)| !path.is_file())
+            .map(|(slot, path)| format!("the {} file is missing: {}", slot.label(), path.display()))
+    }
+
+    /// `(slot, path)` pairs for the bridge, which maps slot names to runtime
+    /// inputs.
+    fn native_strings(&self) -> Result<NativeModelStrings, String> {
+        let text = |value: &str| CString::new(value).map_err(|error| error.to_string());
+        let pairs = match &self.model_path {
+            Some(path) => vec![(CHECKPOINT_SLOT, path)],
+            None => self
+                .components
+                .iter()
+                .map(|(slot, path)| (slot.runtime_name(), path))
+                .collect(),
+        };
+        pairs
+            .into_iter()
+            .map(|(slot, path)| Ok((text(slot)?, text(&path.to_string_lossy())?)))
+            .collect::<Result<Vec<_>, String>>()
+            .map(NativeModelStrings)
+    }
+}
+
+/// Owns the C strings `NativeModelFile` entries point into.
+struct NativeModelStrings(Vec<(CString, CString)>);
+
+impl NativeModelStrings {
+    fn files(&self) -> Vec<NativeModelFile> {
+        self.0
+            .iter()
+            .map(|(slot, path)| NativeModelFile {
+                slot: slot.as_ptr(),
+                path: path.as_ptr(),
+            })
+            .collect()
+    }
+}
+
 struct GenerationInput {
     request_id: u64,
     job_id: String,
-    model_path: String,
+    files: ModelFiles,
     output_path: String,
     prompt: String,
     width: u32,
@@ -130,7 +214,7 @@ fn c_string_pointer(value: &Option<CString>) -> *const c_char {
 }
 
 fn load_model(
-    model_path: &str,
+    files: &ModelFiles,
     backend: Backend,
     offload_to_cpu: bool,
 ) -> Result<LoadedModel, String> {
@@ -138,7 +222,7 @@ fn load_model(
         std::env::var_os("DMS_SD_BRIDGE").ok_or("native inference bridge is not configured")?;
     let library = unsafe { Library::new(bridge_path) }.map_err(|error| error.to_string())?;
     let create: Create =
-        *unsafe { library.get(b"dms_sd_create\0") }.map_err(|error| error.to_string())?;
+        *unsafe { library.get(b"dms_sd_create_ex\0") }.map_err(|error| error.to_string())?;
     let generate: Generate =
         *unsafe { library.get(b"dms_sd_generate_ex\0") }.map_err(|error| error.to_string())?;
     let destroy: Destroy =
@@ -148,12 +232,14 @@ fn load_model(
         *unsafe { library.get(b"dms_sd_process_memory_footprint\0") }
             .map_err(|error| error.to_string())?;
 
-    let model_path = CString::new(model_path).map_err(|error| error.to_string())?;
+    let model_strings = files.native_strings()?;
+    let model_files = model_strings.files();
     let backend_name = CString::new(backend.as_str()).map_err(|error| error.to_string())?;
     let mut error = vec![0 as c_char; 2048];
     let context = unsafe {
         create(
-            model_path.as_ptr(),
+            model_files.as_ptr(),
+            model_files.len(),
             backend_name.as_ptr(),
             i32::from(offload_to_cpu),
             0,
@@ -170,7 +256,7 @@ fn load_model(
         context,
         generate,
         destroy,
-        model_path: PathBuf::from(model_path.to_string_lossy().into_owned()),
+        files: files.clone(),
         backend,
         offload_to_cpu,
         #[cfg(target_os = "macos")]
@@ -209,25 +295,25 @@ fn handle_generate(
     loaded: &mut Option<LoadedModel>,
     output: &Arc<Mutex<io::Stdout>>,
 ) -> Result<(), String> {
-    let requested_model_path = PathBuf::from(&generation.model_path);
     if loaded.as_ref().is_some_and(|model| {
-        model.model_path != requested_model_path
+        model.files != generation.files
             || model.backend != backend
             || model.offload_to_cpu != generation.offload_to_cpu
     }) {
         *loaded = None;
     }
     if loaded.is_none() {
+        if let Some(missing) = generation.files.missing() {
+            return Err(format!("model_load_failed:{missing}"));
+        }
         *loaded = Some(
-            load_model(&generation.model_path, backend, generation.offload_to_cpu).map_err(
-                |error| {
-                    if error.starts_with("out_of_memory:") {
-                        error
-                    } else {
-                        format!("model_load_failed:{error}")
-                    }
-                },
-            )?,
+            load_model(&generation.files, backend, generation.offload_to_cpu).map_err(|error| {
+                if error.starts_with("out_of_memory:") {
+                    error
+                } else {
+                    format!("model_load_failed:{error}")
+                }
+            })?,
         );
     }
     let model = loaded.as_mut().expect("model is loaded");
@@ -368,7 +454,23 @@ fn run() -> Result<(), String> {
                 offload_to_cpu,
                 sampling,
                 preview_path,
+                components,
             } => {
+                let files = match ModelFiles::new(&model_path, &components) {
+                    Ok(files) => files,
+                    Err(message) => {
+                        emit(
+                            &output,
+                            request.request_id,
+                            WorkerEventKind::Failed {
+                                job_id,
+                                code: "invalid_request".to_owned(),
+                                message,
+                            },
+                        )?;
+                        continue;
+                    }
+                };
                 if width == 0
                     || height == 0
                     || steps == 0
@@ -390,7 +492,7 @@ fn run() -> Result<(), String> {
                 let generation = GenerationInput {
                     request_id: request.request_id,
                     job_id: job_id.clone(),
-                    model_path,
+                    files,
                     output_path,
                     prompt,
                     width,
@@ -446,7 +548,129 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::failure_code;
+    use super::{failure_code, ModelFiles};
+    use dmstudio_worker::protocol::{ComponentSlot, ModelComponent};
+    use std::ffi::CStr;
+
+    fn component(slot: ComponentSlot, path: &str) -> ModelComponent {
+        ModelComponent {
+            slot,
+            path: path.to_owned(),
+        }
+    }
+
+    fn native_pairs(files: &ModelFiles) -> Vec<(String, String)> {
+        let strings = files.native_strings().unwrap();
+        strings
+            .files()
+            .iter()
+            .map(|file| {
+                let text = |pointer| {
+                    unsafe { CStr::from_ptr(pointer) }
+                        .to_str()
+                        .unwrap()
+                        .to_owned()
+                };
+                (text(file.slot), text(file.path))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn sends_each_file_with_its_bridge_slot_name() {
+        let files = ModelFiles::new(
+            "",
+            &[
+                component(ComponentSlot::Vae, "/m/ae.safetensors"),
+                component(ComponentSlot::T5xxl, "/m/t5.safetensors"),
+                component(ComponentSlot::DiffusionModel, "/m/flux.gguf"),
+                component(ComponentSlot::ClipL, "/m/clip_l.safetensors"),
+            ],
+        )
+        .unwrap();
+        let pairs = native_pairs(&files);
+        let expected = [
+            ("diffusion_model", "/m/flux.gguf"),
+            ("clip_l", "/m/clip_l.safetensors"),
+            ("t5xxl", "/m/t5.safetensors"),
+            ("vae", "/m/ae.safetensors"),
+        ]
+        .map(|(slot, path)| (slot.to_owned(), path.to_owned()));
+        assert_eq!(pairs, expected);
+
+        let checkpoint = ModelFiles::new("/m/sd15.safetensors", &[]).unwrap();
+        assert_eq!(
+            native_pairs(&checkpoint),
+            [("model".to_owned(), "/m/sd15.safetensors".to_owned())]
+        );
+    }
+
+    #[test]
+    fn resident_models_match_only_the_same_component_set_in_any_order() {
+        let forward = ModelFiles::new(
+            "",
+            &[
+                component(ComponentSlot::DiffusionModel, "/m/flux.gguf"),
+                component(ComponentSlot::Vae, "/m/ae.safetensors"),
+            ],
+        )
+        .unwrap();
+        let reversed = ModelFiles::new(
+            "",
+            &[
+                component(ComponentSlot::Vae, "/m/ae.safetensors"),
+                component(ComponentSlot::DiffusionModel, "/m/flux.gguf"),
+            ],
+        )
+        .unwrap();
+        let other_vae = ModelFiles::new(
+            "",
+            &[
+                component(ComponentSlot::DiffusionModel, "/m/flux.gguf"),
+                component(ComponentSlot::Vae, "/m/other.safetensors"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(forward, reversed);
+        assert_ne!(forward, other_vae);
+        assert!(
+            ModelFiles::new("/m/a.safetensors", &[component(ComponentSlot::Vae, "/v")]).is_err()
+        );
+    }
+
+    #[test]
+    fn names_the_missing_component_by_role() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tmp/dms040-worker-tests");
+        std::fs::create_dir_all(&root).unwrap();
+        let present = root.join("present.gguf");
+        std::fs::write(&present, b"x").unwrap();
+        let files = ModelFiles::new(
+            "",
+            &[
+                component(ComponentSlot::DiffusionModel, present.to_str().unwrap()),
+                component(
+                    ComponentSlot::T5xxl,
+                    root.join("absent-t5.safetensors").to_str().unwrap(),
+                ),
+            ],
+        )
+        .unwrap();
+        let missing = files.missing().unwrap();
+        assert!(
+            missing.starts_with("the T5-XXL text encoder file is missing"),
+            "{missing}"
+        );
+        let complete = ModelFiles::new(
+            "",
+            &[component(
+                ComponentSlot::DiffusionModel,
+                present.to_str().unwrap(),
+            )],
+        )
+        .unwrap();
+        assert_eq!(complete.missing(), None);
+    }
 
     #[test]
     fn classifies_prefixed_failures_and_defaults_to_inference_failed() {

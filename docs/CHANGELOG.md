@@ -6,6 +6,75 @@
 
 ---
 
+## 2026-11-01 — DMS-040 FLUX.1 schnell multi-file setup
+
+**What changed**: Setups whose model is split across several files now work
+end to end ([ADR-025](decisions/0025-multi-file-model-components.md)). The
+worker protocol's `generate` command takes an optional `components` list of
+`{slot, path}` (`diffusion_model`, `clip_l`, `t5xxl`, `vae`) instead of
+`model_path`. The version stays `1.0`, and single-checkpoint requests are
+unchanged. The native bridge adds `dms_sd_create_ex`, which takes a list of
+`{slot, path}` pairs and maps slot names through one table to the runtime's
+inputs, so a new kind of file is one row, not an ABI change. The worker keeps a
+model resident only while the whole file set is unchanged. Recipes must name
+each text encoder (`text_encoder: clip-l | t5-xxl`), declare at most one file
+per slot, and not combine a checkpoint with other files. Which files a family
+needs is family-card data: the new `required_components` list (FLUX.1:
+diffusion model, CLIP-L, T5-XXL, VAE), so no family rule lives in code.
+Setup readiness checks every component's checksum and file and names the
+missing ones. Jobs carry `components`, saved images record each one by role,
+the A1111 "Model hash" uses the diffusion model, and a Gallery re-run requires
+the exact recorded set. A new bundled, experimental **FLUX.1 schnell** setup
+(`recipes/flux-1-schnell.yaml`, revision 1) pins
+`leejet/FLUX.1-schnell-gguf` `flux1-schnell-q8_0.gguf`,
+`comfyanonymous/flux_text_encoders` `clip_l.safetensors` and
+`t5xxl_fp16.safetensors`, and the FLUX VAE from `Comfy-Org/Z-Image-Turbo`.
+That VAE is byte-identical to the gated Black Forest Labs copy. All four are
+Apache-2.0, ungated, and about 23.2 GB in total. Its verified defaults are
+1024×1024, 4 steps (1–8), guidance fixed at 1, `euler`/`normal`, and the
+runtime's FLUX.1 flow shift; sizes range from 512 to 1536 pixels. The FLUX.1
+family card moves to revision 2 with Square, Portrait, Landscape, and Draft
+presets and its required components, and stays detection-only. Create shows guidance as fixed and disables
+the negative prompt when a model's guidance is fixed at 1. Gallery lists each
+component's checksum. Filed DMS-050 (recognized FLUX.1 files with companion
+files) and DMS-051 (FLUX.1 speed).
+
+**Why**: Owner priority (more model families). The owner chose FLUX.1
+schnell Q8_0: permissive license, no gated download, near-full quality, and it
+fits the 48 GB baseline.
+
+**Rejected**: FLUX.1 dev (non-commercial, gated, needs a distilled-guidance
+setting); the original bf16 schnell weights (gated, about 34 GB); Q4_0 (lower
+quality); an fp8 T5; inferring text encoders from tensor headers; boxing
+protocol fields to satisfy Clippy's large-variant lint (allowed with a comment
+instead); a fixed-field bridge struct and a FLUX-specific completeness rule in
+code (both replaced during owner review so new families are data plus additive
+slots); a recipe schema v3 (recipes are bundled only); making FLUX.1 files
+generate through the family card (DMS-050).
+
+**Verification**: New protocol tests (multi-file round trip, unknown slots,
+model-form validation), supervisor tests (components forwarded, invalid
+forms rejected before starting a worker, measured workloads limited to
+checkpoints), worker-binary tests (slot-to-path mapping, order-independent
+resident model, missing component named by role), resolver tests (FLUX.1
+composition, text-encoder kinds, family `required_components` validation and
+completeness checks, the pinned GGUF header detected by the bundled recipe,
+presets and fixed guidance), desktop-core tests (readiness per
+component, job file resolution, multi-file requests and metadata, exact-set
+re-run), a data-crate test (model identity), and UI tests (fixed guidance,
+negative prompt skipped, component checksums). A new ignored native test
+(`flux_app_path`) runs from empty app data on macOS Metal, reading the four
+files in place. All four presets completed with previews through step 4 and
+correct images: square 135 s (including about 40 s first load), portrait 96 s,
+landscape 94 s, draft 51 s. The missing-component error, cancellation, and
+recovery also passed. The worker's peak physical footprint, sampled with
+`footprint(1)`, was about 23 GiB. After the owner-requested refactor the native test passed again with
+identical images. `make check` passed with 265 Rust and 86 UI tests. The owner
+tested it in the desktop app and approved it, noting that it is slow (filed
+DMS-051, FLUX.1 speed). Windows CUDA is pending.
+
+**What's next**: DMS-016 (CivitAI).
+
 ## 2026-11-01 — DMS-039 SDXL setup and family defaults
 
 **What changed**: A bundled, experimental **Stable Diffusion XL** setup

@@ -40,7 +40,7 @@ and values outside the enums below are rejected.
 |---|---|
 | `architecture` | `stable-diffusion-1.5`, `stable-diffusion-xl`, or `flux.1` |
 | `sources` | General provenance references, limited to Hugging Face references with a two-part `repo_id`, relative `file` path, and optional 40-hex commit revision and 64-hex SHA-256. No free-form URL or local path. |
-| `dependencies` | Required bundle components, each with a unique slug `id`, role (`checkpoint` for a single-file full checkpoint, `diffusion-model`, `text-encoder`, or `vae`), optional Hugging Face `source`, and optional positive `size_bytes`. `source: null` or an empty list is unresolved, not permission to infer a source. |
+| `dependencies` | Required bundle components, each with a unique slug `id`, role (`checkpoint` for a single-file full checkpoint, `diffusion-model`, `text-encoder`, or `vae`), optional Hugging Face `source`, and optional positive `size_bytes`. `text-encoder` dependencies must name `text_encoder: clip-l` or `t5-xxl`; other roles must not (DMS-040). Each dependency maps to one runtime slot (`checkpoint`, `diffusion-model`, `clip-l`, `t5-xxl`, `vae`). A recipe has at most one file per slot, a `checkpoint` cannot be combined with other files, and a multi-file recipe must include a `diffusion-model`. Which slots a family needs is family-card data (`required_components`). `source: null` or an empty list is unresolved, not permission to infer a source. |
 | `detection.rules` | A rule has a unique slug ID and non-empty `all` list. Predicates are exact/prefix/suffix tensor-name matches or a tensor dimension equality. Regexes, scripts, and arbitrary expressions are not part of v1. `minimum_matches` must be positive and no greater than the rule count. |
 | `parameters.numeric` | Keys are `steps`, `cfg_scale`, `width`, `height`, and `flow_shift`; each has finite ordered bounds. Schema limits are 1–150 steps, 0–100 CFG/flow shift, and 64–8192 for each dimension. |
 | `parameters.categorical` | Keys are `sampler` and `scheduler`. Samplers: `euler`, `euler_a`, `heun`, `dpmpp2m`. Schedulers: `normal`, `karras`, `exponential`, `sgm_uniform`. Lists must be non-empty and cannot mix values from the two categories. |
@@ -68,7 +68,7 @@ cached component is reused only when its checksum matches.
 [`recipes/`](../recipes/) holds the recipes shipped inside the desktop app.
 They are embedded at build time and pinned by the
 [recipe lock](#recipe-lock-dms-029); the app never fetches or accepts arbitrary
-recipe YAML over IPC and has no remote recipe updates or recipe import. Two
+recipe YAML over IPC and has no remote recipe updates or recipe import. Three
 recipes are bundled. The stable
 [`stable-diffusion-1-5.yaml`](../recipes/stable-diffusion-1-5.yaml) pins
 `v1-5-pruned-emaonly.safetensors` (4,265,146,304 bytes) from
@@ -99,6 +99,27 @@ the app path on the macOS Metal baseline using the checkpoint's built-in VAE.
 The runtime applies its SDXL VAE convolution scale when no separate VAE is
 given, which avoids fp16 overflow. The recipe has no parity record, so it
 stays `experimental`.
+
+The experimental
+[`flux-1-schnell.yaml`](../recipes/flux-1-schnell.yaml) (DMS-040, revision 1)
+is the first multi-file setup
+([ADR-025](decisions/0025-multi-file-model-components.md)). It pins four
+Apache-2.0, ungated files by commit, SHA-256, and size:
+
+| Role | Source | Size |
+|---|---|---|
+| `diffusion-model` | `leejet/FLUX.1-schnell-gguf` `flux1-schnell-q8_0.gguf` | 12,801,721,248 |
+| `text-encoder` (`clip-l`) | `comfyanonymous/flux_text_encoders` `clip_l.safetensors` | 246,144,152 |
+| `text-encoder` (`t5-xxl`) | `comfyanonymous/flux_text_encoders` `t5xxl_fp16.safetensors` | 9,787,841,024 |
+| `vae` | `Comfy-Org/Z-Image-Turbo` `split_files/vae/ae.safetensors` | 335,304,388 |
+
+The VAE is byte-identical to `black-forest-labs` `ae.safetensors`, which is
+gated. Its `verified` defaults are FLUX.1 schnell's distilled settings: 4
+steps (range 1–8), guidance fixed at 1 (so no negative prompt), `euler`,
+`normal` schedule, 1024×1024, and the runtime's FLUX.1 flow shift
+(`flow_shift: null`). Sizes range from 512 to 1536 pixels. These defaults and
+the FLUX.1 family card's presets completed natively through the app path on
+the macOS Metal baseline. The recipe stays `experimental` without parity.
 
 ## Output parity (DMS-028)
 
@@ -139,6 +160,7 @@ validates schema version `1` and rejects unknown fields:
 | `parameters`, `generation` | Exactly the recipe blocks, validated by the same code and verified-defaults rules |
 | `presets` | Resolution presets (`label`, `width`, `height`) with unique labels, sizes in multiples of 64, and inside the declared width/height ranges |
 | `checkpoint_requirements` | Optional rules (same predicates as detection rules, ids distinct from them) that a ready checkpoint must match; detection records evidence for each one met |
+| `required_components` | Optional list of runtime slots a multi-file setup of this family must declare exactly (DMS-040, [ADR-025](decisions/0025-multi-file-model-components.md)); unique, including `diffusion-model` and never `checkpoint`. Without it, the family has no multi-file setups. |
 
 A recognized file is ready to generate only when it is a confident, complete
 single-file `checkpoint`, its family's `generation.status` is `verified`, and
@@ -153,8 +175,12 @@ detection, and runtime identical to the SD 1.5 recipe revision 2), and
 runtime identical to the SDXL recipe revision 1, with Square 1024×1024,
 Portrait 832×1216, Landscape 1216×832, and Draft (lower quality) 768×768
 presets). A test enforces that each
-bundled recipe and its family card share one set of settings. `flux-1`
-revision 1 is detection only (generation `unknown`). SDXL and FLUX.1 detection
+bundled recipe and its verified family card share one set of settings.
+`flux-1` is detection only (generation `unknown`): a FLUX.1 file needs
+companion files, so recognized FLUX.1 files cannot generate on their own.
+Revision 2 (DMS-040) adds the presets the FLUX.1 schnell setup uses (the same
+four sizes as SDXL) and `required_components: [diffusion-model, clip-l,
+t5-xxl, vae]`. SDXL and FLUX.1 detection
 rules are the DMS-009-evaluated signatures; a test reproduces the held-out
 labels with the bundled cards.
 

@@ -10,15 +10,18 @@ use dmstudio_data::gallery::{
 };
 use dmstudio_data::{ComponentStore, Registry};
 use dmstudio_resolver::{
-    family_generation_options, generation_options, plan_catalog_dependencies,
-    validate_generation_settings, AllowedCategory, DependencyPlanStatus, DependencyRole,
-    FileUsability, GenerationOptions, GenerationSettings, Recipe,
+    family_generation_options, generation_options, missing_required_components,
+    plan_catalog_dependencies, validate_generation_settings, AllowedCategory, ComponentRequirement,
+    DependencyPlanStatus, DependencyRole, FileUsability, GenerationOptions, GenerationSettings,
+    ModelSlot, Recipe,
 };
 use dmstudio_worker::backend::Backend;
-use dmstudio_worker::protocol::{Sampler, SamplingOptions, Scheduler};
+use dmstudio_worker::protocol::{
+    ComponentSlot, ModelComponent, Sampler, SamplingOptions, Scheduler,
+};
 use dmstudio_worker::queue::{
     GenerationExecutor, GenerationJob, GenerationQueue, GenerationSpec, SettingsKind,
-    SettingsSource,
+    SettingsSource, SpecComponent,
 };
 use dmstudio_worker::supervisor::{
     file_sha256, GenerationRequest, GenerationUpdate, WorkerError, WorkerSupervisor,
@@ -173,26 +176,17 @@ impl GenerationExecutor for DesktopExecutor {
         // observed half-done. The lock is not held while generating: download
         // cleanup needs it exclusively, and a loaded model stays usable if its
         // file is removed later.
-        let model_path = {
+        let files = {
             let _inventory = self
                 .component_store
                 .inventory_lock()
                 .map_err(|error| WorkerError::Configuration(error.to_string()))?;
-            model_file(
-                &self.component_store,
-                &self.registry,
-                &job.spec.model_sha256,
-            )
+            job_files(&self.component_store, &self.registry, &job.spec)
         }
-        .ok_or_else(|| {
-            WorkerError::Configuration(
-                "The model file is no longer on this device. Download it again from Models."
-                    .to_owned(),
-            )
-        })?;
+        .map_err(WorkerError::Configuration)?;
         let raw_output = self.paths.raw_output(&job.id);
         let preview = self.paths.preview(&job.id);
-        let request = generation_request(job, &model_path, &raw_output, &preview);
+        let request = generation_request(job, files, &raw_output, &preview);
         let result = self
             .supervisor
             .generate_with_updates(&request, cancelled, on_update)
@@ -251,10 +245,7 @@ fn output_metadata(
         model: ModelInfo {
             display_name: spec.model_display_name.clone(),
             architecture: spec.architecture.clone(),
-            components: vec![ComponentInfo {
-                role: "checkpoint".to_owned(),
-                sha256: spec.model_sha256.clone(),
-            }],
+            components: metadata_components(&spec.model_sha256, &spec.components),
         },
         settings: SettingsInfo {
             kind: match spec.settings.kind {
@@ -278,16 +269,82 @@ fn output_metadata(
     }
 }
 
+/// How a saved image names its model files: one `checkpoint`, or each
+/// component of a multi-file model by role.
+pub(crate) fn metadata_components(
+    model_sha256: &str,
+    components: &[SpecComponent],
+) -> Vec<ComponentInfo> {
+    if components.is_empty() {
+        return vec![ComponentInfo {
+            role: "checkpoint".to_owned(),
+            sha256: model_sha256.to_owned(),
+        }];
+    }
+    components
+        .iter()
+        .map(|component| ComponentInfo {
+            role: match component.slot {
+                ComponentSlot::DiffusionModel => "diffusion-model",
+                ComponentSlot::ClipL => "text-encoder-clip-l",
+                ComponentSlot::T5xxl => "text-encoder-t5-xxl",
+                ComponentSlot::Vae => "vae",
+            }
+            .to_owned(),
+            sha256: component.sha256.clone(),
+        })
+        .collect()
+}
+
+/// A job's files on this device: one checkpoint path, or role-specific
+/// component paths.
+type JobFiles = (Option<PathBuf>, Vec<ModelComponent>);
+
+/// Finds every file a job loads; names the first missing one by role.
+fn job_files(
+    store: &ComponentStore,
+    registry: &Registry,
+    spec: &GenerationSpec,
+) -> Result<JobFiles, String> {
+    if spec.components.is_empty() {
+        return model_file(store, registry, &spec.model_sha256)
+            .map(|path| (Some(path), Vec::new()))
+            .ok_or_else(|| {
+                "The model file is no longer on this device. Download it again from Models."
+                    .to_owned()
+            });
+    }
+    spec.components
+        .iter()
+        .map(|component| {
+            model_file(store, registry, &component.sha256)
+                .map(|path| ModelComponent {
+                    slot: component.slot,
+                    path: path.to_string_lossy().into_owned(),
+                })
+                .ok_or_else(|| {
+                    format!(
+                        "This setup's {} file is no longer on this device. Download the setup's files again from Models.",
+                        component.slot.label()
+                    )
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(|components| (None, components))
+}
+
 fn generation_request(
     job: &GenerationJob,
-    model_path: &Path,
+    (model_path, components): JobFiles,
     raw_output: &Path,
     preview: &Path,
 ) -> GenerationRequest {
     let spec = &job.spec;
     GenerationRequest {
         job_id: job.id.clone(),
-        model_path: model_path.to_string_lossy().into_owned(),
+        model_path: model_path
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default(),
         output_path: raw_output.to_string_lossy().into_owned(),
         prompt: spec.prompt.clone(),
         width: spec.width,
@@ -310,6 +367,7 @@ fn generation_request(
             workload: None,
         },
         offload_retry_profile: None,
+        components,
     }
 }
 
@@ -419,13 +477,16 @@ pub enum GenerationImageKind {
     Preview,
 }
 
-/// A ready model resolved to its single checkpoint file and settings.
+/// A ready model resolved to its files and settings.
 pub(crate) struct ReadyModel {
     display_name: String,
     architecture: String,
     pub(crate) settings: SettingsSource,
     pub(crate) options: GenerationOptions,
+    /// The checkpoint, or the diffusion model of a multi-file setup.
     pub(crate) model_sha256: String,
+    /// Every file of a multi-file setup; empty for a single checkpoint.
+    pub(crate) components: Vec<SpecComponent>,
 }
 
 fn setup_id(recipe_id: &str) -> String {
@@ -460,10 +521,11 @@ fn setup_readiness(
         message: None,
         options: None,
     };
-    let presets = catalog
+    let family = catalog
         .families
         .iter()
-        .find(|family| family.architecture == recipe.architecture)
+        .find(|family| family.architecture == recipe.architecture);
+    let presets = family
         .map(|family| family.presets.as_slice())
         .unwrap_or_default();
     let options = match generation_options(recipe, presets) {
@@ -479,39 +541,119 @@ fn setup_readiness(
         .map_err(|error| error.to_string())?;
     let plan = plan_catalog_dependencies(recipe, &local_components(records)?);
     model.weight_bytes = plan_weight_bytes(&plan);
-    let checkpoint = match plan.components.as_slice() {
-        [component] if component.role == DependencyRole::Checkpoint => component,
-        _ => {
-            model.message =
-                Some("Setups with several model files can't generate in this version.".to_owned());
-            return Ok((model, None));
+    if let [checkpoint] = plan.components.as_slice() {
+        if checkpoint.role == DependencyRole::Checkpoint {
+            let present = checkpoint
+                .local_sha256
+                .as_deref()
+                .and_then(|sha| model_file(store, registry, sha).map(|_| sha.to_owned()));
+            return Ok(match (plan.status, present) {
+                (DependencyPlanStatus::Complete, Some(model_sha256)) => {
+                    model.readiness = GenerationReadiness::Ready;
+                    model.model_sha256 = Some(model_sha256.clone());
+                    let ready = ReadyModel {
+                        display_name: recipe.display_name.clone(),
+                        architecture: recipe.architecture.as_str().to_owned(),
+                        settings,
+                        options,
+                        model_sha256,
+                        components: Vec::new(),
+                    };
+                    (model, Some(ready))
+                }
+                _ => {
+                    model.readiness = GenerationReadiness::NeedsFiles;
+                    model.message = Some(
+                        "Download this setup's files in Models before creating images.".to_owned(),
+                    );
+                    (model, None)
+                }
+            });
         }
+    }
+
+    // A multi-file setup must declare every file its family card requires,
+    // and every planned component must be a present, checksum-matched file.
+    let unsupported = match family.map(|family| missing_required_components(family, recipe)) {
+        Some(Ok(missing)) if missing.is_empty() => None,
+        Some(Ok(_)) => Some("This setup is missing files its model family needs.".to_owned()),
+        Some(Err(reason)) => Some(reason),
+        None => Some("This setup's model family isn't supported in this version.".to_owned()),
     };
-    let present = checkpoint
-        .local_sha256
-        .as_deref()
-        .and_then(|sha| model_file(store, registry, sha).map(|_| sha.to_owned()));
-    match (plan.status, present) {
-        (DependencyPlanStatus::Complete, Some(model_sha256)) => {
+    if let Some(reason) = unsupported {
+        model.message = Some(format!("{reason} It can't generate in this version."));
+        return Ok((model, None));
+    }
+    let mut components = Vec::new();
+    let mut missing = Vec::new();
+    for planned in &plan.components {
+        let Some(slot) = recipe
+            .dependencies
+            .iter()
+            .find(|requirement| requirement.id == planned.requirement_id)
+            .and_then(component_slot)
+        else {
+            model.message = Some("This setup's files can't generate in this version.".to_owned());
+            return Ok((model, None));
+        };
+        match planned
+            .local_sha256
+            .as_deref()
+            .filter(|_| planned.status == dmstudio_resolver::DependencyStatus::Cached)
+            .filter(|sha| model_file(store, registry, sha).is_some())
+        {
+            Some(sha256) => components.push(SpecComponent {
+                slot,
+                sha256: sha256.to_owned(),
+            }),
+            None => missing.push(slot),
+        }
+    }
+    components.sort_by_key(|component| component.slot);
+    let diffusion_model = components
+        .iter()
+        .find(|component| component.slot == ComponentSlot::DiffusionModel)
+        .map(|component| component.sha256.clone());
+    match diffusion_model {
+        Some(model_sha256)
+            if missing.is_empty() && plan.status == DependencyPlanStatus::Complete =>
+        {
             model.readiness = GenerationReadiness::Ready;
             model.model_sha256 = Some(model_sha256.clone());
-            Ok((
-                model,
-                Some(ReadyModel {
-                    display_name: recipe.display_name.clone(),
-                    architecture: recipe.architecture.as_str().to_owned(),
-                    settings,
-                    options,
-                    model_sha256,
-                }),
-            ))
+            let ready = ReadyModel {
+                display_name: recipe.display_name.clone(),
+                architecture: recipe.architecture.as_str().to_owned(),
+                settings,
+                options,
+                model_sha256,
+                components,
+            };
+            Ok((model, Some(ready)))
         }
         _ => {
+            missing.sort();
             model.readiness = GenerationReadiness::NeedsFiles;
-            model.message =
-                Some("Download this setup's files in Models before creating images.".to_owned());
+            model.message = Some(format!(
+                "Download this setup's files in Models before creating images. Missing: {}.",
+                missing
+                    .iter()
+                    .map(|slot| slot.label())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
             Ok((model, None))
         }
+    }
+}
+
+/// The worker-protocol slot a multi-file setup's requirement loads into.
+fn component_slot(requirement: &ComponentRequirement) -> Option<ComponentSlot> {
+    match requirement.slot()? {
+        ModelSlot::Checkpoint => None,
+        ModelSlot::DiffusionModel => Some(ComponentSlot::DiffusionModel),
+        ModelSlot::ClipL => Some(ComponentSlot::ClipL),
+        ModelSlot::T5Xxl => Some(ComponentSlot::T5xxl),
+        ModelSlot::Vae => Some(ComponentSlot::Vae),
     }
 }
 
@@ -584,6 +726,7 @@ fn file_models(
                 settings,
                 options,
                 model_sha256: sha256,
+                components: Vec::new(),
             },
         ));
     }
@@ -714,6 +857,7 @@ pub(crate) fn generation_spec(
         model_display_name: ready.display_name.clone(),
         architecture: ready.architecture.clone(),
         model_sha256: ready.model_sha256.clone(),
+        components: ready.components.clone(),
         prompt: prompt.to_owned(),
         negative_prompt: input.negative_prompt.trim().to_owned(),
         width: settings.width,
@@ -947,6 +1091,7 @@ pub(crate) mod tests_support {
                 settings,
                 options,
                 model_sha256: sha256.to_owned(),
+                components: Vec::new(),
             }),
         )
     }
@@ -1084,6 +1229,7 @@ mod tests {
             },
             options: generation_options(&recipe, &catalog.families[0].presets).unwrap(),
             model_sha256: "a".repeat(64),
+            components: Vec::new(),
         }
     }
 
@@ -1119,6 +1265,7 @@ mod tests {
             }
         );
         assert_eq!(spec.model_sha256, "a".repeat(64));
+        assert!(spec.components.is_empty());
 
         let mut custom = input("kite");
         custom.settings.width = 768;
@@ -1312,10 +1459,15 @@ mod tests {
                     GenerationReadiness::NeedsFiles,
                     false
                 ),
+                (
+                    "setup:flux-1-schnell".to_owned(),
+                    GenerationReadiness::NeedsFiles,
+                    false
+                ),
                 (file_id(&fine_tune), GenerationReadiness::Ready, true),
             ]
         );
-        let json = serde_json::to_value(&models[2].0).unwrap();
+        let json = serde_json::to_value(&models[3].0).unwrap();
         assert_eq!(json["kind"], "file");
         assert_eq!(json["modelSha256"], fine_tune);
         assert_eq!(json["settings"]["kind"], "family");
@@ -1420,6 +1572,295 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    const FLUX_PINS: [(&str, &str, u64); 4] = [
+        (
+            "flux-schnell-diffusion-model",
+            "098c424cfa97526d9227da984563ad1509298f7573458ed210cd5ba0220ab635",
+            12_801_721_248,
+        ),
+        (
+            "flux-clip-l",
+            "660c6f5b1abae9dc498ac2d21e1347d2abdb0cf6c0c0c8576cd796491d9a6cdd",
+            246_144_152,
+        ),
+        (
+            "flux-t5-xxl",
+            "6e480b09fae049a72d2a8c5fbccb8d3e92febeb233bbe9dfe7256958a9167635",
+            9_787_841_024,
+        ),
+        (
+            "flux-vae",
+            "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38",
+            335_304_388,
+        ),
+    ];
+
+    /// The bundled FLUX.1 schnell recipe with stand-in files in place of its
+    /// 23 GB of pinned components, keyed by requirement id.
+    fn flux_stand_ins(
+        root: &Path,
+        store: &ComponentStore,
+    ) -> (Recipe, Vec<(String, dmstudio_data::StoredComponent)>) {
+        let bundled = bundled_recipes()
+            .unwrap()
+            .into_iter()
+            .find(|bundled| bundled.recipe.id == "flux-1-schnell")
+            .unwrap();
+        let mut yaml = bundled.yaml.to_owned();
+        let mut stored = Vec::new();
+        for (id, sha256, size) in FLUX_PINS {
+            let original = root.join(format!("{id}.bin"));
+            fs::write(&original, format!("{id} stand-in")).unwrap();
+            let component = store.import_local_copy(&original).unwrap();
+            yaml = yaml.replace(sha256, &component.sha256).replace(
+                &format!("size_bytes: {size}"),
+                &format!("size_bytes: {}", component.size_bytes),
+            );
+            stored.push((id.to_owned(), component));
+        }
+        (dmstudio_resolver::parse_recipe(&yaml).unwrap(), stored)
+    }
+
+    fn record_flux_component(
+        registry: &Registry,
+        store: &ComponentStore,
+        recipe: &Recipe,
+        id: &str,
+        stored: &dmstudio_data::StoredComponent,
+    ) {
+        let revision = registry
+            .register_recipe_revision(&recipe.id, recipe.revision, "flux stand-in", "bundled")
+            .unwrap();
+        let requirement = recipe
+            .dependencies
+            .iter()
+            .find(|requirement| requirement.id == id)
+            .unwrap();
+        super::super::record_setup_component(store, &revision, requirement, stored).unwrap();
+    }
+
+    #[test]
+    fn the_flux_setup_is_ready_only_when_every_component_is_present() {
+        let (root, registry, store) = storage("flux-setup");
+        let catalog = DetectionCatalog::bundled().unwrap();
+        let bundled = bundled_recipes()
+            .unwrap()
+            .into_iter()
+            .find(|bundled| bundled.recipe.id == "flux-1-schnell")
+            .unwrap();
+        assert_eq!(
+            bundled.recipe.status,
+            dmstudio_resolver::RecipeStatus::Experimental
+        );
+        assert_eq!(bundled.recipe.license_hint.as_deref(), Some("apache-2.0"));
+        let (model, ready) = setup_readiness(&bundled.recipe, &catalog, &registry, &store).unwrap();
+        assert_eq!(model.readiness, GenerationReadiness::NeedsFiles);
+        assert!(ready.is_none());
+        assert_eq!(model.weight_bytes, Some(23_171_010_812));
+        let options = model.options.unwrap();
+        assert_eq!(
+            (
+                options.defaults.width,
+                options.defaults.height,
+                options.defaults.steps,
+                options.defaults.cfg_scale,
+                options.defaults.sampler,
+                options.defaults.scheduler
+            ),
+            (
+                1024,
+                1024,
+                4,
+                1.0,
+                AllowedCategory::Euler,
+                AllowedCategory::Normal
+            )
+        );
+        assert_eq!(
+            (options.cfg_scale.minimum, options.cfg_scale.maximum),
+            (1.0, 1.0)
+        );
+        assert_eq!(
+            options
+                .presets
+                .iter()
+                .map(|preset| (preset.width, preset.height))
+                .collect::<Vec<_>>(),
+            [(1024, 1024), (832, 1216), (1216, 832), (768, 768)]
+        );
+
+        let (recipe, stored) = flux_stand_ins(&root, &store);
+        for (id, component) in &stored {
+            if id != "flux-t5-xxl" {
+                record_flux_component(&registry, &store, &recipe, id, component);
+            }
+        }
+        let (model, ready) = setup_readiness(&recipe, &catalog, &registry, &store).unwrap();
+        assert_eq!(model.readiness, GenerationReadiness::NeedsFiles);
+        assert!(ready.is_none());
+        let message = model.message.unwrap();
+        assert!(message.contains("T5-XXL text encoder"), "{message}");
+        assert!(!message.contains("CLIP-L"), "{message}");
+
+        let (_, t5) = stored.iter().find(|(id, _)| id == "flux-t5-xxl").unwrap();
+        record_flux_component(&registry, &store, &recipe, "flux-t5-xxl", t5);
+        let (model, ready) = setup_readiness(&recipe, &catalog, &registry, &store).unwrap();
+        assert_eq!(
+            model.readiness,
+            GenerationReadiness::Ready,
+            "{:?}",
+            model.message
+        );
+        let ready = ready.unwrap();
+        let sha = |id: &str| {
+            stored
+                .iter()
+                .find(|(stored_id, _)| stored_id == id)
+                .unwrap()
+                .1
+                .sha256
+                .clone()
+        };
+        assert_eq!(ready.architecture, "flux.1");
+        assert_eq!(ready.model_sha256, sha("flux-schnell-diffusion-model"));
+        assert_eq!(
+            ready
+                .components
+                .iter()
+                .map(|component| (component.slot, component.sha256.clone()))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    ComponentSlot::DiffusionModel,
+                    sha("flux-schnell-diffusion-model")
+                ),
+                (ComponentSlot::ClipL, sha("flux-clip-l")),
+                (ComponentSlot::T5xxl, sha("flux-t5-xxl")),
+                (ComponentSlot::Vae, sha("flux-vae")),
+            ]
+        );
+        let spec = generation_spec(
+            GenerationInput {
+                model_id: model.id.clone(),
+                prompt: "a lighthouse".to_owned(),
+                negative_prompt: String::new(),
+                settings: ready.options.defaults.clone(),
+                seed: Some(1),
+            },
+            &ready,
+            1,
+        )
+        .unwrap();
+        assert_eq!(spec.components, ready.components);
+        assert_eq!((spec.steps, spec.cfg_scale), (4, 1.0));
+        let mut guided = ready.options.defaults.clone();
+        guided.cfg_scale = 3.5;
+        assert!(validate_generation_settings(&ready.options, &guided).is_err());
+
+        let files = job_files(&store, &registry, &spec).unwrap();
+        assert_eq!(files.0, None);
+        assert_eq!(files.1.len(), 4);
+        assert_eq!(files.1[2].slot, ComponentSlot::T5xxl);
+        assert!(Path::new(&files.1[2].path).is_file());
+
+        fs::remove_file(store.stored_component_path(&sha("flux-vae")).unwrap()).unwrap();
+        let (model, _) = setup_readiness(&recipe, &catalog, &registry, &store).unwrap();
+        assert_eq!(model.readiness, GenerationReadiness::NeedsFiles);
+        assert!(model.message.unwrap().contains("VAE"));
+        let error = job_files(&store, &registry, &spec).unwrap_err();
+        assert!(error.contains("VAE") && error.contains("Models"), "{error}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn multi_file_setups_missing_a_file_their_family_requires_cannot_generate() {
+        let (root, registry, store) = storage("flux-incomplete");
+        let catalog = DetectionCatalog::bundled().unwrap();
+        let (mut recipe, stored) = flux_stand_ins(&root, &store);
+        for (id, component) in &stored {
+            record_flux_component(&registry, &store, &recipe, id, component);
+        }
+        recipe
+            .dependencies
+            .retain(|requirement| requirement.id != "flux-vae");
+        let (model, ready) = setup_readiness(&recipe, &catalog, &registry, &store).unwrap();
+        assert_eq!(model.readiness, GenerationReadiness::Unavailable);
+        assert!(ready.is_none());
+        assert!(model
+            .message
+            .unwrap()
+            .contains("missing files its model family needs"));
+
+        // A family without required components supports no multi-file setup.
+        let (mut sdxl_bundle, _) = flux_stand_ins(&root, &store);
+        sdxl_bundle.architecture = dmstudio_resolver::Architecture::StableDiffusionXl;
+        let (model, ready) = setup_readiness(&sdxl_bundle, &catalog, &registry, &store).unwrap();
+        assert_eq!(model.readiness, GenerationReadiness::Unavailable);
+        assert!(ready.is_none());
+        assert!(model.message.unwrap().contains("no multi-file setups"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn flux_spec() -> GenerationSpec {
+        let mut spec = generation_spec(input("kite"), &ready_sd15(), 9).unwrap();
+        spec.architecture = "flux.1".to_owned();
+        spec.model_sha256 = "d".repeat(64);
+        spec.components = [
+            (ComponentSlot::DiffusionModel, "d"),
+            (ComponentSlot::ClipL, "c"),
+            (ComponentSlot::T5xxl, "e"),
+            (ComponentSlot::Vae, "f"),
+        ]
+        .into_iter()
+        .map(|(slot, digit)| SpecComponent {
+            slot,
+            sha256: digit.repeat(64),
+        })
+        .collect();
+        spec
+    }
+
+    #[test]
+    fn multi_file_jobs_send_components_instead_of_a_model_path() {
+        let job = completed_job(flux_spec());
+        let components = vec![ModelComponent {
+            slot: ComponentSlot::DiffusionModel,
+            path: "/m/flux.gguf".to_owned(),
+        }];
+        let request = generation_request(
+            &job,
+            (None, components.clone()),
+            Path::new("/w/o.ppm"),
+            Path::new("/w/p.ppm"),
+        );
+        assert!(request.model_path.is_empty());
+        assert_eq!(request.components, components);
+    }
+
+    #[test]
+    fn multi_file_outputs_record_every_component_by_role() {
+        let job = completed_job(flux_spec());
+        let runtime = RuntimeIdentity::new(Backend::Metal, None).info();
+        let metadata = output_metadata(&job, runtime, UNIX_EPOCH);
+        assert_eq!(
+            metadata
+                .model
+                .components
+                .iter()
+                .map(|component| (component.role.as_str(), &component.sha256[..1]))
+                .collect::<Vec<_>>(),
+            [
+                ("diffusion-model", "d"),
+                ("text-encoder-clip-l", "c"),
+                ("text-encoder-t5-xxl", "e"),
+                ("vae", "f"),
+            ]
+        );
+        assert_eq!(metadata.checkpoint_sha256(), None);
+        let expected = "d".repeat(64);
+        assert_eq!(metadata.model_sha256(), Some(expected.as_str()));
+    }
+
     #[test]
     fn random_seeds_fit_in_thirty_two_bits() {
         assert!((0..100).map(|_| random_seed()).all(|seed| seed <= MAX_SEED));
@@ -1443,7 +1884,7 @@ mod tests {
         };
         let request = generation_request(
             &job,
-            Path::new("/m.safetensors"),
+            (Some(PathBuf::from("/m.safetensors")), Vec::new()),
             Path::new("/w/o.ppm"),
             Path::new("/w/p.ppm"),
         );
@@ -1452,12 +1893,14 @@ mod tests {
         assert_eq!(request.sampling.cfg_scale, Some(7.0));
         assert_eq!(request.preview_path.as_deref(), Some("/w/p.ppm"));
         assert!(request.fit_query.workload.is_none());
+        assert_eq!(request.model_path, "/m.safetensors");
+        assert!(request.components.is_empty());
 
         let mut no_negative = job.clone();
         no_negative.spec.negative_prompt.clear();
         let request = generation_request(
             &no_negative,
-            Path::new("/m"),
+            (Some(PathBuf::from("/m")), Vec::new()),
             Path::new("/o"),
             Path::new("/p"),
         );

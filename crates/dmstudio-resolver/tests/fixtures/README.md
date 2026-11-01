@@ -25,5 +25,13 @@ The corpus includes synthetic canonical SD 1.5, SDXL, and FLUX.1 signatures,
 one real SDXL-derived signature, a partial signature, contradictory signatures,
 and malformed JSON. Tests exercise renamed inputs and `.ckpt`, `.pt`, and `.bin`
 rejection without deserialization. GGUF parser tests use synthetic in-memory
-headers and add no model-derived fixture. Add provenance and license/permission
+headers and add no model-derived fixture, except the DMS-040 file below. Add provenance and license/permission
 details for any future third-party checkpoint-derived fixture before including it.
+
+`flux1-schnell-q8.header.hex` (DMS-040) hex-encodes the unmodified first 53,912
+bytes of `leejet/FLUX.1-schnell-gguf` at revision
+`c7f665ddaf9f197ff493f41fc211f5480f5f19ac`, file `flux1-schnell-q8_0.gguf`
+(SHA-256 `098c424c…ab635`, the bundled FLUX.1 schnell setup's pinned diffusion
+model): the GGUF magic, version, counts, and every tensor-info entry (names,
+shapes, types, offsets), with no alignment padding or weights. The repository
+declares `apache-2.0`.

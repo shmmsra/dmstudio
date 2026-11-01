@@ -26,6 +26,8 @@ use tauri_plugin_opener::OpenerExt;
 
 #[cfg(test)]
 mod app_path_parity;
+#[cfg(test)]
+mod flux_app_path;
 mod gallery;
 mod generation;
 mod hardware;
@@ -42,6 +44,7 @@ const PROGRESS_EVENT_INTERVAL: Duration = Duration::from_millis(250);
 const BUNDLED_RECIPES: &[&str] = &[
     include_str!("../../../../recipes/stable-diffusion-1-5.yaml"),
     include_str!("../../../../recipes/stable-diffusion-xl.yaml"),
+    include_str!("../../../../recipes/flux-1-schnell.yaml"),
 ];
 
 /// Per-family generation settings cards compiled into the app (DMS-043),
@@ -3168,6 +3171,7 @@ mod tests {
             dmstudio_resolver::ComponentRequirement {
                 id: id.to_owned(),
                 role: DependencyRole::Checkpoint,
+                text_encoder: None,
                 source: Some(SourceReference::HuggingFace {
                     repo_id: "owner/model".to_owned(),
                     file: format!("{id}.safetensors"),

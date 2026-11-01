@@ -164,6 +164,7 @@ impl NativeWorker {
                     offload_to_cpu: offload,
                     sampling: SamplingOptions::default(),
                     preview_path: None,
+                    components: Vec::new(),
                 },
             },
         )

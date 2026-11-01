@@ -179,6 +179,7 @@ fn generated_images_match_the_fixed_seed_references() {
                         workload: None,
                     },
                     offload_retry_profile: None,
+                    components: Vec::new(),
                 },
                 &AtomicBool::new(false),
                 |_, _| {},

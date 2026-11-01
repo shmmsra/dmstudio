@@ -76,6 +76,10 @@ pub enum SourceReference {
 pub struct ComponentRequirement {
     pub id: String,
     pub role: DependencyRole,
+    /// Which runtime text encoder a `text-encoder` dependency is; required for
+    /// that role and absent for others (DMS-040).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_encoder: Option<TextEncoderKind>,
     pub source: Option<SourceReference>,
     pub size_bytes: Option<u64>,
 }
@@ -96,6 +100,62 @@ impl DependencyRole {
             Self::DiffusionModel => "diffusion-model",
             Self::TextEncoder => "text-encoder",
             Self::Vae => "vae",
+        }
+    }
+}
+
+impl ComponentRequirement {
+    /// The runtime slot this file loads into; `None` only for a text encoder
+    /// without a kind, which validation rejects.
+    pub fn slot(&self) -> Option<ModelSlot> {
+        match (self.role, self.text_encoder) {
+            (DependencyRole::Checkpoint, None) => Some(ModelSlot::Checkpoint),
+            (DependencyRole::DiffusionModel, None) => Some(ModelSlot::DiffusionModel),
+            (DependencyRole::Vae, None) => Some(ModelSlot::Vae),
+            (DependencyRole::TextEncoder, Some(TextEncoderKind::ClipL)) => Some(ModelSlot::ClipL),
+            (DependencyRole::TextEncoder, Some(TextEncoderKind::T5Xxl)) => Some(ModelSlot::T5Xxl),
+            _ => None,
+        }
+    }
+}
+
+/// Where the runtime loads a model file. A new kind of file (for example
+/// another text encoder) is a new slot here, in the worker protocol, and in
+/// the native bridge's slot table (ADR-025).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ModelSlot {
+    Checkpoint,
+    DiffusionModel,
+    ClipL,
+    T5Xxl,
+    Vae,
+}
+
+impl ModelSlot {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Checkpoint => "checkpoint",
+            Self::DiffusionModel => "diffusion-model",
+            Self::ClipL => "clip-l",
+            Self::T5Xxl => "t5-xxl",
+            Self::Vae => "vae",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TextEncoderKind {
+    ClipL,
+    T5Xxl,
+}
+
+impl TextEncoderKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ClipL => "clip-l",
+            Self::T5Xxl => "t5-xxl",
         }
     }
 }
@@ -291,6 +351,7 @@ fn validate(recipe: &Recipe) -> Result<(), RecipeError> {
     validate_runtime_compatibility(&recipe.runtime_compatibility)?;
     validate_sources(&recipe.sources)?;
     validate_dependencies(&recipe.dependencies)?;
+    validate_composition(&recipe.dependencies)?;
     validate_provenance(&recipe.provenance)?;
     if recipe
         .license_hint
@@ -459,6 +520,31 @@ fn validate_dependencies(dependencies: &[ComponentRequirement]) -> Result<(), Re
         if let Some(source) = &dependency.source {
             validate_sources(std::slice::from_ref(source))?;
         }
+        if (dependency.role == DependencyRole::TextEncoder) != dependency.text_encoder.is_some() {
+            return invalid(
+                "text-encoder dependencies, and only they, must name their text encoder",
+            );
+        }
+    }
+    Ok(())
+}
+
+/// A bundle is either one full checkpoint or a diffusion model with at most
+/// one file per runtime slot. Which slots a family needs is family-card data
+/// (`required_components`), not code.
+fn validate_composition(dependencies: &[ComponentRequirement]) -> Result<(), RecipeError> {
+    let slots = dependencies
+        .iter()
+        .filter_map(ComponentRequirement::slot)
+        .collect::<Vec<_>>();
+    if !is_unique(slots.iter().map(|slot| slot.as_str())) {
+        return invalid("a recipe may declare at most one component per runtime slot");
+    }
+    if slots.contains(&ModelSlot::Checkpoint) && slots.len() > 1 {
+        return invalid("a full checkpoint cannot be combined with other components");
+    }
+    if slots.len() > 1 && !slots.contains(&ModelSlot::DiffusionModel) {
+        return invalid("a multi-file recipe must include a diffusion model");
     }
     Ok(())
 }

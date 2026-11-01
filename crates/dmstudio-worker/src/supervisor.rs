@@ -1,7 +1,7 @@
 use crate::backend::Backend;
 use crate::protocol::{
-    read_frame, write_frame, SamplingOptions, WorkerCommand, WorkerEvent, WorkerEventKind,
-    WorkerRequest, PROTOCOL_VERSION,
+    read_frame, validate_model_files, write_frame, ModelComponent, SamplingOptions, WorkerCommand,
+    WorkerEvent, WorkerEventKind, WorkerRequest, PROTOCOL_VERSION,
 };
 use dmstudio_resolver::{FitQuery, ValidatedOffloadProfile};
 use sha2::{Digest, Sha256};
@@ -68,6 +68,9 @@ pub struct GenerationRequest {
     pub hardware_key: Option<String>,
     pub fit_query: FitQuery,
     pub offload_retry_profile: Option<ValidatedOffloadProfile>,
+    /// Role-specific files for a multi-file model; `model_path` is empty when
+    /// these are set (DMS-040).
+    pub components: Vec<ModelComponent>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,6 +226,11 @@ impl WorkerSupervisor {
             return Err(WorkerError::Cancelled);
         }
         if let Some(workload) = &request.fit_query.workload {
+            if !request.components.is_empty() {
+                return Err(WorkerError::Configuration(
+                    "measured workload identities apply only to a single checkpoint".to_owned(),
+                ));
+            }
             let bridge = self.inner.config.bridge_library.as_ref().ok_or_else(|| {
                 WorkerError::Configuration("workload identity requires a native bridge".to_owned())
             })?;
@@ -334,6 +342,7 @@ impl WorkerSupervisor {
                 offload_to_cpu,
                 sampling: request.sampling.clone(),
                 preview_path: request.preview_path.clone(),
+                components: request.components.clone(),
             },
         };
         if let Err(error) = write_frame(&mut process.stdin, &protocol_request) {
@@ -444,8 +453,9 @@ impl WorkerSupervisor {
 }
 
 fn validate_generation(request: &GenerationRequest) -> Result<(), WorkerError> {
+    validate_model_files(&request.model_path, &request.components)
+        .map_err(|message| WorkerError::Configuration(message.to_owned()))?;
     if request.job_id.is_empty()
-        || request.model_path.is_empty()
         || request.output_path.is_empty()
         || request.prompt.trim().is_empty()
         || request.width == 0

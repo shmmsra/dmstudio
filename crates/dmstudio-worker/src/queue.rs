@@ -1,7 +1,7 @@
 //! In-memory text-to-image job queue: one active job, FIFO order, cancellation,
 //! and retry. Jobs do not survive an app restart; saved outputs do.
 
-use crate::protocol::{Sampler, Scheduler};
+use crate::protocol::{ComponentSlot, Sampler, Scheduler};
 use crate::supervisor::{GenerationUpdate, WorkerError};
 use serde::Serialize;
 use std::fmt;
@@ -32,6 +32,14 @@ pub struct SettingsSource {
     pub revision: u64,
 }
 
+/// One file of a multi-file model, identified by checksum.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpecComponent {
+    pub slot: ComponentSlot,
+    pub sha256: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerationSpec {
@@ -39,8 +47,12 @@ pub struct GenerationSpec {
     pub model_display_name: String,
     /// Resolver architecture id of the model, for example `stable-diffusion-1.5`.
     pub architecture: String,
-    /// Checksum of the model file the job loads.
+    /// Checksum of the model file the job loads: the checkpoint, or the
+    /// diffusion model of a multi-file model.
     pub model_sha256: String,
+    /// Every file of a multi-file model, including the diffusion model; empty
+    /// for a single checkpoint.
+    pub components: Vec<SpecComponent>,
     pub prompt: String,
     pub negative_prompt: String,
     pub width: u32,

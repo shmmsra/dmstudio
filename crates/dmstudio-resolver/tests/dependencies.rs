@@ -10,12 +10,14 @@ fn recipe() -> Recipe {
         ComponentRequirement {
             id: "vae".to_owned(),
             role: DependencyRole::Vae,
+            text_encoder: None,
             source: Some(source("vae.safetensors", "b")),
             size_bytes: Some(200),
         },
         ComponentRequirement {
             id: "diffusion".to_owned(),
             role: DependencyRole::DiffusionModel,
+            text_encoder: None,
             source: Some(source("model.safetensors", "a")),
             size_bytes: Some(100),
         },

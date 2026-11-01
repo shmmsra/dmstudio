@@ -3,11 +3,13 @@
 //! outputs directory are the only source of truth.
 
 use super::generation::{
-    generation_models, generation_spec, GenerationInput, GenerationModel, GenerationState,
-    ReadyModel, MAX_SEED,
+    generation_models, generation_spec, metadata_components, GenerationInput, GenerationModel,
+    GenerationState, ReadyModel, MAX_SEED,
 };
 use super::{StorageState, API_VERSION};
-use dmstudio_data::gallery::{self, GalleryError, GalleryImage, GenerationMetadata, RuntimeInfo};
+use dmstudio_data::gallery::{
+    self, ComponentInfo, GalleryError, GalleryImage, GenerationMetadata, RuntimeInfo,
+};
 use dmstudio_resolver::{AllowedCategory, GenerationSettings};
 use dmstudio_worker::queue::SettingsKind;
 use serde::Serialize;
@@ -142,7 +144,7 @@ fn rerun_check(
     runtime: &RuntimeInfo,
 ) -> (RerunStatus, Vec<RerunDifference>, Option<GenerationInput>) {
     let blocked = |differences| (RerunStatus::Blocked, differences, None);
-    let Some(sha256) = metadata.checkpoint_sha256() else {
+    let Some(sha256) = metadata.model_sha256() else {
         return blocked(vec![difference(
             "model_not_recorded",
             true,
@@ -153,7 +155,13 @@ fn rerun_check(
     let candidates = models
         .iter()
         .filter_map(|(model, ready)| Some((model, ready.as_ref()?)))
-        .filter(|(_, ready)| ready.model_sha256 == sha256)
+        .filter(|(_, ready)| {
+            ready.model_sha256 == sha256
+                && same_components(
+                    &metadata_components(&ready.model_sha256, &ready.components),
+                    &metadata.model.components,
+                )
+        })
         .collect::<Vec<_>>();
     let Some((model, ready)) = candidates
         .iter()
@@ -266,6 +274,24 @@ fn rerun_check(
     (status, differences, Some(input))
 }
 
+/// Whether two component lists name the same files in the same roles.
+fn same_components(left: &[ComponentInfo], right: &[ComponentInfo]) -> bool {
+    let key = |components: &[ComponentInfo]| {
+        let mut key = components
+            .iter()
+            .map(|component| {
+                (
+                    component.role.clone(),
+                    component.sha256.to_ascii_lowercase(),
+                )
+            })
+            .collect::<Vec<_>>();
+        key.sort();
+        key
+    };
+    key(left) == key(right)
+}
+
 fn gallery_error(error: GalleryError) -> String {
     error.to_string()
 }
@@ -361,7 +387,9 @@ pub fn delete_gallery_image(
 mod tests {
     use super::*;
     use crate::generation::GenerationModelKind;
-    use dmstudio_data::gallery::{AppInfo, ComponentInfo, ModelInfo, SettingsInfo};
+    use dmstudio_data::gallery::{AppInfo, ModelInfo, SettingsInfo};
+    use dmstudio_worker::protocol::ComponentSlot;
+    use dmstudio_worker::queue::SpecComponent;
 
     const SHA: &str = "6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa";
 
@@ -469,6 +497,51 @@ mod tests {
         let (status, differences, _) = rerun_check(&unrecorded, &ready_setup(SHA), &runtime());
         assert_eq!(status, RerunStatus::Blocked);
         assert_eq!(codes(&differences), ["model_not_recorded"]);
+    }
+
+    #[test]
+    fn multi_file_reruns_require_every_recorded_component_unchanged() {
+        let slots = [
+            (ComponentSlot::DiffusionModel, "diffusion-model", "d"),
+            (ComponentSlot::ClipL, "text-encoder-clip-l", "c"),
+            (ComponentSlot::T5xxl, "text-encoder-t5-xxl", "e"),
+            (ComponentSlot::Vae, "vae", "f"),
+        ];
+        let mut recorded = metadata();
+        recorded.model.components = slots
+            .iter()
+            .map(|(_, role, digit)| ComponentInfo {
+                role: (*role).to_owned(),
+                sha256: digit.repeat(64),
+            })
+            .collect();
+        let models = |vae: &str| {
+            let mut models = ready_setup(&"d".repeat(64));
+            models[0].1.as_mut().unwrap().components = slots
+                .iter()
+                .map(|(slot, _, digit)| SpecComponent {
+                    slot: *slot,
+                    sha256: if *slot == ComponentSlot::Vae {
+                        vae.repeat(64)
+                    } else {
+                        digit.repeat(64)
+                    },
+                })
+                .collect();
+            models
+        };
+        let (status, differences, request) = rerun_check(&recorded, &models("f"), &runtime());
+        assert_eq!(status, RerunStatus::Ready, "{differences:?}");
+        assert_eq!(request.unwrap().model_id, "setup:stable-diffusion-1-5");
+
+        let (status, differences, request) = rerun_check(&recorded, &models("9"), &runtime());
+        assert_eq!(status, RerunStatus::Blocked);
+        assert!(request.is_none());
+        assert_eq!(codes(&differences), ["model_missing"]);
+
+        // A single checkpoint with the diffusion model's checksum is not a substitute.
+        let (status, _, _) = rerun_check(&recorded, &ready_setup(&"d".repeat(64)), &runtime());
+        assert_eq!(status, RerunStatus::Blocked);
     }
 
     #[test]

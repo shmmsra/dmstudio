@@ -17,8 +17,8 @@ pub use dependency::{
 };
 pub use estimate::{estimate_memory, EstimateQuery, EstimateStatus, FitEstimate};
 pub use family::{
-    family_generation_options, file_usability, parse_model_family, DetectionProfile, FileUsability,
-    ModelFamily,
+    family_generation_options, file_usability, missing_required_components, parse_model_family,
+    DetectionProfile, FileUsability, ModelFamily,
 };
 pub use fit::{
     estimate_fit, parse_measured_profiles, FitProfile, FitQuery, FitResult, FitStatus, GpuMemory,
@@ -36,9 +36,10 @@ pub use parity::{
 pub use recipe::{
     parse_recipe, AllowedCategory, CategoricalParameter, ComponentRequirement, DependencyRole,
     Deprecation, DetectionPredicate, DetectionRule, DetectionSpec, GenerationDefaults,
-    GenerationProfile, GenerationStatus, NumericParameter, NumericRange, ParameterConstraints,
-    Provenance, Recipe, RecipeError, RecipeStatus, Runtime, RuntimeCompatibility, RuntimeFlag,
-    SourceReference, ValidationEvidence, VersionRange,
+    GenerationProfile, GenerationStatus, ModelSlot, NumericParameter, NumericRange,
+    ParameterConstraints, Provenance, Recipe, RecipeError, RecipeStatus, Runtime,
+    RuntimeCompatibility, RuntimeFlag, SourceReference, TextEncoderKind, ValidationEvidence,
+    VersionRange,
 };
 pub use recipe_lock::{
     check_bundled_data, parse_recipe_lock, BundledData, BundledKind, RecipeLock, RecipeLockEntry,

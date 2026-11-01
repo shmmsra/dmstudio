@@ -58,6 +58,19 @@ fn main() {
         if request.protocol_version != PROTOCOL_VERSION {
             std::process::exit(88);
         }
+        if let Some(log) = std::env::var_os("DMS_FAKE_WORKER_REQUEST_LOG") {
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(log)
+            {
+                let _ = writeln!(
+                    file,
+                    "{}",
+                    serde_json::to_string(&request.command).unwrap_or_default()
+                );
+            }
+        }
         match request.command {
             WorkerCommand::Generate {
                 job_id,

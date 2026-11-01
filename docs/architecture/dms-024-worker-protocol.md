@@ -48,6 +48,28 @@ unchanged:
 
 Unknown sampler or scheduler names are rejected when the request is parsed.
 
+DMS-040 added `components` for models split across several files, again
+without changing the protocol version
+([ADR-025](../decisions/0025-multi-file-model-components.md)):
+
+- `components`: a list of `{ "slot": ..., "path": ... }` with slots
+  `diffusion_model`, `clip_l`, `t5xxl`, and `vae`. Unknown slots are rejected
+  when the request is parsed.
+- A request names exactly one of `model_path` (a full checkpoint) or
+  `components`. Components need unique slots, non-empty paths, and a
+  `diffusion_model`. `model_path` is omitted when `components` is used.
+- The worker reports a missing component file by role (`model_load_failed`)
+  and keeps a model resident only while the whole file set is unchanged.
+
+```json
+"components": [
+  { "slot": "diffusion_model", "path": "/models/flux1-schnell-q8_0.gguf" },
+  { "slot": "clip_l", "path": "/models/clip_l.safetensors" },
+  { "slot": "t5xxl", "path": "/models/t5xxl_fp16.safetensors" },
+  { "slot": "vae", "path": "/models/ae.safetensors" }
+]
+```
+
 Events for a generation use that request ID and include:
 
 - `progress`: `job_id`, completed `step`, and `total_steps`.
@@ -71,7 +93,8 @@ fits. If standard mode is measured not to fit but offload mode does, it starts
 with offload rather than attempting the known-insufficient mode. Both paths use
 a fresh worker and model context with `params_backend: "*=cpu"`; arbitrary
 failures are not retried. Jobs are serialized per worker. The worker keeps one model resident and
-reuses it for subsequent jobs using that model; a different model replaces it.
+reuses it for subsequent jobs using the same model files; a different model
+or component set replaces it.
 After the configured idle TTL, the supervisor terminates the worker process to
 release model memory.
 

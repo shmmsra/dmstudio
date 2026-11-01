@@ -1,8 +1,9 @@
 use dmstudio_resolver::{
     detect_gguf_header_with, detect_safetensors_header_with, detect_tensor_signatures,
     detect_tensor_signatures_with, family_generation_options, file_usability, generation_options,
-    parse_model_family, parse_recipe, Architecture, ComponentRole, DetectionOutcome,
-    DetectionProfile, FileFormat, FileUsability, ModelFamily, TensorSignature,
+    missing_required_components, parse_model_family, parse_recipe, Architecture, ComponentRole,
+    DetectionOutcome, DetectionProfile, FileFormat, FileUsability, ModelFamily, ModelSlot,
+    TensorSignature,
 };
 use serde::Deserialize;
 use std::fs;
@@ -13,6 +14,7 @@ const SDXL_FAMILY: &str = include_str!("../../../recipes/families/stable-diffusi
 const FLUX_FAMILY: &str = include_str!("../../../recipes/families/flux-1.yaml");
 const SD15_RECIPE: &str = include_str!("../../../recipes/stable-diffusion-1-5.yaml");
 const SDXL_RECIPE: &str = include_str!("../../../recipes/stable-diffusion-xl.yaml");
+const FLUX_SCHNELL_RECIPE: &str = include_str!("../../../recipes/flux-1-schnell.yaml");
 
 fn families() -> Vec<ModelFamily> {
     [SD15_FAMILY, SDXL_FAMILY, FLUX_FAMILY]
@@ -140,6 +142,106 @@ fn each_bundled_setup_and_its_family_card_share_one_set_of_settings() {
             "{}",
             recipe.id
         );
+    }
+}
+
+#[test]
+fn the_flux_schnell_setup_detects_its_pinned_diffusion_model_and_uses_the_family_presets() {
+    let recipe = parse_recipe(FLUX_SCHNELL_RECIPE).unwrap();
+    let family = parse_model_family(FLUX_FAMILY).unwrap();
+    assert_eq!(family.revision, 2);
+    assert_eq!(recipe.architecture, family.architecture);
+    assert_eq!(recipe.runtime_compatibility.versions.len(), 1);
+    // Unmodified header bytes of the pinned file, through its last tensor-info entry.
+    let hex = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/flux1-schnell-q8.header.hex"),
+    )
+    .unwrap();
+    let hex = hex.trim();
+    let header = (0..hex.len())
+        .step_by(2)
+        .map(|offset| u8::from_str_radix(&hex[offset..offset + 2], 16).unwrap())
+        .collect::<Vec<_>>();
+    let DetectionOutcome::Detected(detection) = detect_gguf_header_with(
+        "flux1-schnell-q8_0.gguf",
+        &header,
+        &[recipe.detection_profile()],
+    ) else {
+        panic!("the pinned FLUX.1 schnell GGUF is not detected by its recipe");
+    };
+    assert_eq!(detection.architecture, Architecture::Flux1);
+    assert_eq!(detection.component_role, ComponentRole::DiffusionModel);
+    assert_eq!(detection.format, FileFormat::Gguf);
+
+    // The family card says which files a FLUX.1 setup needs.
+    assert_eq!(
+        family.required_components,
+        [
+            ModelSlot::DiffusionModel,
+            ModelSlot::ClipL,
+            ModelSlot::T5Xxl,
+            ModelSlot::Vae
+        ]
+    );
+    assert_eq!(
+        missing_required_components(&family, &recipe),
+        Ok(Vec::new())
+    );
+    let mut without_vae = recipe.clone();
+    without_vae
+        .dependencies
+        .retain(|dependency| dependency.slot() != Some(ModelSlot::Vae));
+    assert_eq!(
+        missing_required_components(&family, &without_vae),
+        Ok(vec![ModelSlot::Vae])
+    );
+    let sdxl = parse_model_family(SDXL_FAMILY).unwrap();
+    assert!(sdxl.required_components.is_empty());
+    assert!(missing_required_components(&sdxl, &recipe).is_err());
+
+    // The family card stays detection-only, but supplies the setup's presets.
+    assert!(family_generation_options(&family).is_err());
+    let options = generation_options(&recipe, &family.presets).unwrap();
+    assert_eq!(
+        options
+            .presets
+            .iter()
+            .map(|preset| (preset.label.as_str(), preset.width, preset.height))
+            .collect::<Vec<_>>(),
+        [
+            ("Square", 1024, 1024),
+            ("Portrait", 832, 1216),
+            ("Landscape", 1216, 832),
+            ("Draft (lower quality)", 768, 768)
+        ]
+    );
+    assert_eq!(
+        (
+            options.defaults.steps,
+            options.defaults.cfg_scale,
+            options.cfg_scale.minimum,
+            options.cfg_scale.maximum
+        ),
+        (4, 1.0, 1.0, 1.0)
+    );
+}
+
+#[test]
+fn required_components_need_a_diffusion_model_unique_slots_and_no_checkpoint() {
+    let with = |slots: &str| {
+        FLUX_FAMILY.replace(
+            "required_components: [diffusion-model, clip-l, t5-xxl, vae]",
+            &format!("required_components: [{slots}]"),
+        )
+    };
+    assert!(parse_model_family(&with("diffusion-model, vae")).is_ok());
+    for invalid in [
+        with("clip-l, vae"),
+        with("diffusion-model, vae, vae"),
+        with("checkpoint, diffusion-model"),
+        with("diffusion-model, clip-g"),
+    ] {
+        assert!(parse_model_family(&invalid).is_err(), "{invalid}");
     }
 }
 

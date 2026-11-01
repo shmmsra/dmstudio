@@ -35,8 +35,24 @@ typedef struct dms_sd_generation_params {
     long long seed;
 } dms_sd_generation_params;
 
+/* One file to load into a runtime slot: "model" (a full checkpoint), or
+ * "diffusion_model" with optional "clip_l", "t5xxl", and "vae". A request
+ * names exactly one of "model" or "diffusion_model" and each slot once. */
+typedef struct dms_sd_model_file {
+    const char* slot;
+    const char* path;
+} dms_sd_model_file;
+
 DMS_SD_EXPORT dms_sd_context* dms_sd_create(
     const char* model_path,
+    const char* backend,
+    int offload_to_cpu,
+    int threads,
+    char* error,
+    size_t error_capacity);
+DMS_SD_EXPORT dms_sd_context* dms_sd_create_ex(
+    const dms_sd_model_file* files,
+    size_t file_count,
     const char* backend,
     int offload_to_cpu,
     int threads,

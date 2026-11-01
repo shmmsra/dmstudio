@@ -10,8 +10,8 @@ use crate::recipe::{
     Provenance, RecipeError, RuntimeCompatibility,
 };
 use crate::{
-    Architecture, ComponentRole, Confidence, DetectionOutcome, GenerationOptions,
-    GenerationSettingsError, ResolutionPreset,
+    Architecture, ComponentRequirement, ComponentRole, Confidence, DetectionOutcome,
+    GenerationOptions, GenerationSettingsError, ModelSlot, Recipe, ResolutionPreset,
 };
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +35,10 @@ pub struct ModelFamily {
     /// text-to-image UNet input width that excludes inpainting variants.
     #[serde(default)]
     pub checkpoint_requirements: Vec<DetectionRule>,
+    /// Files a multi-file model of this family must provide, by runtime slot
+    /// (DMS-040). Empty when the family has no multi-file setups.
+    #[serde(default)]
+    pub required_components: Vec<ModelSlot>,
 }
 
 /// The detection rules of one recipe or family card.
@@ -89,6 +93,17 @@ fn validate_family(family: &ModelFamily) -> Result<(), RecipeError> {
     ) {
         return invalid("checkpoint requirement ids must differ from detection rule ids");
     }
+    if !is_unique(family.required_components.iter().map(|slot| slot.as_str())) {
+        return invalid("required component slots must be unique");
+    }
+    if !family.required_components.is_empty()
+        && (family.required_components.contains(&ModelSlot::Checkpoint)
+            || !family
+                .required_components
+                .contains(&ModelSlot::DiffusionModel))
+    {
+        return invalid("required components must include a diffusion model and no checkpoint");
+    }
     validate_parameters(&family.parameters)?;
     validate_generation(&family.generation, &family.parameters)?;
     if family.generation.status == GenerationStatus::Verified
@@ -128,6 +143,42 @@ fn validate_family(family: &ModelFamily) -> Result<(), RecipeError> {
         }
     }
     Ok(())
+}
+
+/// The slots a multi-file recipe still has to declare to be complete for its
+/// family. Errors when the family has no multi-file setups or the recipe
+/// declares a slot the family does not use.
+pub fn missing_required_components(
+    family: &ModelFamily,
+    recipe: &Recipe,
+) -> Result<Vec<ModelSlot>, String> {
+    if family.required_components.is_empty() {
+        return Err(format!(
+            "{} has no multi-file setups in this version.",
+            family.display_name
+        ));
+    }
+    let declared = recipe
+        .dependencies
+        .iter()
+        .filter_map(ComponentRequirement::slot)
+        .collect::<Vec<_>>();
+    if let Some(extra) = declared
+        .iter()
+        .find(|slot| !family.required_components.contains(slot))
+    {
+        return Err(format!(
+            "{} setups don't use a {} file in this version.",
+            family.display_name,
+            extra.as_str()
+        ));
+    }
+    Ok(family
+        .required_components
+        .iter()
+        .copied()
+        .filter(|slot| !declared.contains(slot))
+        .collect())
 }
 
 /// Returns the family's generation options, or an error when its defaults are

@@ -231,6 +231,7 @@ fn records_repeatable_cold_and_resident_memory_evidence() {
                             offload_to_cpu: offload,
                             sampling: SamplingOptions::default(),
                             preview_path: None,
+                            components: Vec::new(),
                         },
                     };
                     // Persist the attempt before sending so interruptions cannot erase its denominator.
@@ -440,6 +441,7 @@ fn evaluates_frozen_fit_profile_on_sixty_native_jobs() {
                         offload_to_cpu: false,
                         sampling: SamplingOptions::default(),
                         preview_path: None,
+                        components: Vec::new(),
                     },
                 })
                 .and_then(|()| {
@@ -556,6 +558,7 @@ fn applies_sampling_overrides_and_streams_previews_through_the_native_worker() {
                         workload: None,
                     },
                     offload_retry_profile: None,
+                    components: Vec::new(),
                 },
                 &AtomicBool::new(false),
                 |update| updates.push(update),
@@ -659,6 +662,7 @@ fn generates_an_image_through_the_supervisor_and_native_worker() {
                     workload: Some(workload),
                 },
                 offload_retry_profile: None,
+                components: Vec::new(),
             },
             &AtomicBool::new(false),
             |step, total| progress.lock().unwrap().push((step, total)),
@@ -732,6 +736,7 @@ fn a_model_that_fails_to_load_is_reported_and_does_not_affect_the_next_model() {
             workload: None,
         },
         offload_retry_profile: None,
+        components: Vec::new(),
     };
     let error = supervisor
         .generate(
@@ -813,6 +818,7 @@ fn records_native_memory_profiles_for_standard_and_cpu_offload_runs() {
                                 offload_to_cpu,
                                 sampling: SamplingOptions::default(),
                                 preview_path: None,
+                                components: Vec::new(),
                             },
                         },
                     )

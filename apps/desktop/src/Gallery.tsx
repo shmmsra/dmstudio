@@ -136,6 +136,14 @@ function SavedImage({
   );
 }
 
+const componentChecksumLabels: Record<string, string> = {
+  checkpoint: "Model file checksum",
+  "diffusion-model": "Diffusion model checksum",
+  "text-encoder-clip-l": "CLIP-L text encoder checksum",
+  "text-encoder-t5-xxl": "T5-XXL text encoder checksum",
+  vae: "VAE checksum",
+};
+
 function MetadataFacts({ metadata }: { metadata: GenerationMetadata }) {
   const sampler =
     samplerLabels[metadata.sampler as keyof typeof samplerLabels] ??
@@ -143,9 +151,11 @@ function MetadataFacts({ metadata }: { metadata: GenerationMetadata }) {
   const scheduler =
     jobSchedulerLabels[metadata.scheduler as keyof typeof jobSchedulerLabels] ??
     metadata.scheduler;
-  const checkpoint = metadata.model.components.find(
-    (component) => component.role === "checkpoint",
-  );
+  const componentFacts = metadata.model.components.map((component) => ({
+    label:
+      componentChecksumLabels[component.role] ?? `${component.role} checksum`,
+    sha256: component.sha256,
+  }));
   return (
     <dl className="create-job-facts gallery-facts">
       <div className="gallery-fact-wide">
@@ -199,12 +209,12 @@ function MetadataFacts({ metadata }: { metadata: GenerationMetadata }) {
           {metadata.runtime.backend.toUpperCase()}
         </dd>
       </div>
-      {checkpoint && (
-        <div className="gallery-fact-wide">
-          <dt>Model file checksum</dt>
-          <dd className="gallery-checksum">{checkpoint.sha256}</dd>
+      {componentFacts.map((fact) => (
+        <div className="gallery-fact-wide" key={fact.label}>
+          <dt>{fact.label}</dt>
+          <dd className="gallery-checksum">{fact.sha256}</dd>
         </div>
-      )}
+      ))}
       <div>
         <dt>Created</dt>
         <dd>{formatDate(metadata.createdAtUnixMs)}</dd>

@@ -23,12 +23,12 @@
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
 **Current test counts**: 11 tests for the disposable DMS-021 spike. On
-2026-11-01, after DMS-039, the macOS gate passed 245 Rust tests (60
-Tauri-core, 46 local-data, 96 resolver, 38 worker protocol/supervisor/queue, 3
-native-sampler, and 2 worker-binary tests) and 83 UI tests, with 12 ignored
+2026-11-01, after DMS-040, the macOS gate passed 265 Rust tests (65
+Tauri-core, 47 local-data, 101 resolver, 45 worker protocol/supervisor/queue, 3
+native-sampler, and 4 worker-binary tests) and 86 UI tests, with 13 ignored
 integration tests. The ignored DMS-028 native parity and DMS-014 app-path
-parity tests passed on Metal (before DMS-039), as did the new DMS-039 SDXL
-app-path test. Earlier the same day, before DMS-014, the native
+parity tests passed on Metal (before DMS-039), as did the DMS-039 SDXL and
+DMS-040 FLUX.1 app-path tests. Earlier the same day, before DMS-014, the native
 Windows gate passed 233 Rust and 77 UI tests, with 12 ignored, using pinned
 Node 24.16.0. The live Hub integration and full-size download verification
 also passed separately on macOS. On Windows, three ignored native CUDA smoke
@@ -60,6 +60,34 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 ## What's next
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
+
+**DMS-040 complete (2026-11-01; pending) — FLUX.1 schnell multi-file setup.**
+Setups can now use several files
+([ADR-025](../decisions/0025-multi-file-model-components.md)). The worker
+protocol (still v1) accepts an optional `components` list with
+`diffusion_model`, `clip_l`, `t5xxl`, and `vae` slots. The bridge's new
+`dms_sd_create_ex` takes `{slot, path}` pairs through one slot table, recipes
+name each text encoder (`text_encoder: clip-l | t5-xxl`), and family cards
+list the files a family needs (`required_components`). Adding a family is
+data plus, at most, a new slot in four places. A multi-file setup is ready only when every
+component is present with a matching checksum; otherwise Create names the
+missing parts. Saved images record every component, and a re-run needs the
+exact same set. The owner chose an experimental **FLUX.1 schnell** setup: the
+runtime author's Q8_0 GGUF, CLIP-L, T5-XXL fp16, and the FLUX VAE, all
+Apache-2.0 and ungated (about 23.2 GB). Its verified defaults are 1024×1024, 4
+steps, guidance fixed at 1, `euler`/`normal`, and the runtime's flow shift.
+Create shows guidance as fixed and disables the negative prompt. The FLUX.1
+family card revision 2 adds four presets and stays detection-only, so a FLUX.1
+file alone still can't generate (follow-up DMS-050). A new ignored native test
+(`cargo test -p dmstudio --lib flux_app_path -- --ignored`, with
+`DMS_FLUX_DIR` set) passed on macOS Metal at all four presets with previews,
+a missing-component error, cancellation, and recovery. Images took 51–96 s
+plus about 40 s for the first model load; the peak worker footprint was about
+23 GiB. The owner tested it in the desktop app and approved it, noting it is
+slow; DMS-051 covers speed. Windows CUDA is pending. See the
+[manual test](../manual-testing.md#dms-040-flux1-schnell-multi-file-setup).
+Recommended next: DMS-016 (CivitAI); DMS-051 (FLUX.1 speed) and DMS-050
+(FLUX.1 files with companion files) are follow-ups.
 
 **DMS-039 complete (2026-11-01; `68c0279`) — SDXL setup and family defaults.**
 A bundled, experimental Stable Diffusion XL setup pins

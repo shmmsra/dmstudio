@@ -83,6 +83,37 @@ const fileModel = {
   options: sd15Options,
 };
 
+const fluxModel = {
+  id: "setup:flux-1-schnell",
+  kind: "setup",
+  displayName: "FLUX.1 schnell",
+  architecture: "flux.1",
+  settings: { kind: "setup", id: "flux-1-schnell", revision: 1 },
+  settingsName: "FLUX.1 schnell",
+  modelSha256: "d".repeat(64),
+  weightBytes: 23_171_010_812,
+  readiness: "ready",
+  message: null,
+  options: {
+    defaults: {
+      width: 1024,
+      height: 1024,
+      steps: 4,
+      cfgScale: 1,
+      sampler: "euler",
+      scheduler: "normal",
+    },
+    presets: [{ label: "Square", width: 1024, height: 1024 }],
+    steps: { minimum: 1, maximum: 8 },
+    cfgScale: { minimum: 1, maximum: 1 },
+    width: { minimum: 512, maximum: 1536 },
+    height: { minimum: 512, maximum: 1536 },
+    dimensionMultiple: 64,
+    samplers: ["euler"],
+    schedulers: ["normal"],
+  },
+};
+
 function optionsResponse({
   runtime = true,
   readiness = "ready",
@@ -415,6 +446,62 @@ describe("Create", () => {
         },
       ],
     });
+  });
+
+  it("fixes guidance and skips the negative prompt for models without guidance", async () => {
+    mockCore({}, optionsResponse({ files: [fluxModel] }));
+    renderCreate(vi.fn(), fluxModel.id);
+    const select = await screen.findByLabelText("Model");
+    await waitFor(() => expect(select).toHaveValue(fluxModel.id));
+    fireEvent.click(screen.getByText("Advanced"));
+    const guidance = screen.getByLabelText("Guidance (CFG)");
+    await waitFor(() => expect(guidance).toHaveValue(1));
+    expect(guidance).toHaveAttribute("readonly");
+    expect(screen.getByText("Fixed at 1 for this model.")).toBeVisible();
+    expect(screen.getByLabelText("Negative prompt")).toBeDisabled();
+    expect(
+      screen.getByText("This model doesn't use a negative prompt."),
+    ).toBeVisible();
+
+    fireEvent.change(screen.getByLabelText("Prompt"), {
+      target: { value: "a lighthouse" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("enqueue_generation", {
+        input: {
+          modelId: fluxModel.id,
+          prompt: "a lighthouse",
+          negativePrompt: "",
+          settings: fluxModel.options.defaults,
+          seed: null,
+        },
+      }),
+    );
+  });
+
+  it("keeps a typed negative prompt out of models that ignore it", async () => {
+    mockCore({}, optionsResponse({ files: [fluxModel] }));
+    renderCreate();
+    fireEvent.click(await screen.findByText("Advanced"));
+    fireEvent.change(screen.getByLabelText("Negative prompt"), {
+      target: { value: "blurry" },
+    });
+    fireEvent.change(screen.getByLabelText("Model"), {
+      target: { value: fluxModel.id },
+    });
+    fireEvent.change(screen.getByLabelText("Prompt"), {
+      target: { value: "a lighthouse" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "enqueue_generation",
+        expect.objectContaining({
+          input: expect.objectContaining({ negativePrompt: "" }),
+        }),
+      ),
+    );
   });
 
   it("shows only ready files when no setup is ready", async () => {

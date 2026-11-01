@@ -358,6 +358,13 @@ export default function Create({
   );
   const model =
     readyModels.find((candidate) => candidate.id === modelId) ?? null;
+  // At guidance 1 the runtime skips the unconditional pass, so a negative
+  // prompt has no effect.
+  const guidanceFixed =
+    model !== null &&
+    model.options.cfgScale.minimum === model.options.cfgScale.maximum;
+  const usesNegativePrompt =
+    model === null || model.options.cfgScale.maximum > 1;
   const [fitEstimate] =
     useFitEstimates(
       model && settings
@@ -449,7 +456,7 @@ export default function Create({
       const { job } = await enqueueGeneration({
         modelId: model.id,
         prompt,
-        negativePrompt,
+        negativePrompt: usesNegativePrompt ? negativePrompt : "",
         settings,
         seed: randomSeed ? null : seedValue,
       });
@@ -624,11 +631,20 @@ export default function Create({
             <label htmlFor="create-negative">Negative prompt</label>
             <textarea
               id="create-negative"
+              aria-describedby={
+                usesNegativePrompt ? undefined : "create-negative-unused"
+              }
+              disabled={!usesNegativePrompt}
               placeholder="What to avoid"
               rows={2}
-              value={negativePrompt}
+              value={usesNegativePrompt ? negativePrompt : ""}
               onChange={(event) => setNegativePrompt(event.target.value)}
             />
+            {!usesNegativePrompt && (
+              <p className="muted-copy" id="create-negative-unused">
+                This model doesn't use a negative prompt.
+              </p>
+            )}
             <div className="create-advanced-grid">
               <div>
                 <label htmlFor="create-steps">Steps</label>
@@ -649,14 +665,23 @@ export default function Create({
                 <input
                   id="create-cfg"
                   type="number"
+                  aria-describedby={
+                    guidanceFixed ? "create-cfg-fixed" : undefined
+                  }
                   min={model.options.cfgScale.minimum}
                   max={model.options.cfgScale.maximum}
+                  readOnly={guidanceFixed}
                   step={0.5}
                   value={settings.cfgScale}
                   onChange={(event) =>
                     updateSetting("cfgScale", Number(event.target.value))
                   }
                 />
+                {guidanceFixed && (
+                  <small id="create-cfg-fixed">
+                    Fixed at {model.options.cfgScale.minimum} for this model.
+                  </small>
+                )}
               </div>
               <div>
                 <label htmlFor="create-sampler">Sampler</label>

@@ -93,6 +93,18 @@ impl GenerationMetadata {
             .find(|component| component.role == "checkpoint")
             .map(|component| component.sha256.as_str())
     }
+
+    /// The file that identifies the model: its checkpoint, or the diffusion
+    /// model of a multi-file model.
+    pub fn model_sha256(&self) -> Option<&str> {
+        self.checkpoint_sha256().or_else(|| {
+            self.model
+                .components
+                .iter()
+                .find(|component| component.role == "diffusion-model")
+                .map(|component| component.sha256.as_str())
+        })
+    }
 }
 
 /// What a saved image says about how it was made.
@@ -210,7 +222,7 @@ pub fn a1111_parameters(metadata: &GenerationMetadata) -> String {
     fields.push(format!("CFG scale: {}", metadata.cfg_scale));
     fields.push(format!("Seed: {}", metadata.seed));
     fields.push(format!("Size: {}x{}", metadata.width, metadata.height));
-    if let Some(sha256) = metadata.checkpoint_sha256() {
+    if let Some(sha256) = metadata.model_sha256() {
         fields.push(format!(
             "Model hash: {}",
             sha256.get(..10).unwrap_or(sha256)
@@ -490,6 +502,29 @@ mod tests {
                 .map(|chunk| (chunk.keyword.clone(), chunk.get_text().unwrap()))
                 .collect(),
         )
+    }
+
+    #[test]
+    fn multi_file_models_are_identified_by_their_diffusion_model() {
+        let mut metadata = sample_metadata();
+        assert!(metadata.checkpoint_sha256().is_some());
+        assert_eq!(metadata.model_sha256(), metadata.checkpoint_sha256());
+        metadata.model.components = [
+            ("diffusion-model", "d"),
+            ("text-encoder-clip-l", "c"),
+            ("text-encoder-t5-xxl", "e"),
+            ("vae", "f"),
+        ]
+        .into_iter()
+        .map(|(role, digit)| ComponentInfo {
+            role: role.to_owned(),
+            sha256: digit.repeat(64),
+        })
+        .collect();
+        assert_eq!(metadata.checkpoint_sha256(), None);
+        let diffusion_model = "d".repeat(64);
+        assert_eq!(metadata.model_sha256(), Some(diffusion_model.as_str()));
+        assert!(a1111_parameters(&metadata).contains("Model hash: dddddddddd"));
     }
 
     #[test]

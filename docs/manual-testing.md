@@ -71,6 +71,118 @@ expected title and Models workspace, and closes cleanly.
 **Fail indicators**: The app does not launch, the window is blank, the title or
 Models content is missing, or the process crashes on close.
 
+## DMS-040 FLUX.1 schnell multi-file setup
+
+**Test command(s)** (native macOS, repository root):
+
+```bash
+make check
+make native
+# The four pinned FLUX.1 schnell files (about 23.2 GB); skips verified files.
+mkdir -p tmp/dms040 && for f in \
+  "comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/clip_l.safetensors" \
+  "comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp16.safetensors" \
+  "Comfy-Org/Z-Image-Turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/vae/ae.safetensors" \
+  "leejet/FLUX.1-schnell-gguf/resolve/c7f665ddaf9f197ff493f41fc211f5480f5f19ac/flux1-schnell-q8_0.gguf"; do
+  curl -L --fail -C - -o "tmp/dms040/${f##*/}" "https://huggingface.co/$f"; done
+shasum -a 256 tmp/dms040/*.safetensors tmp/dms040/*.gguf
+DMS_FLUX_DIR="$PWD/tmp/dms040" \
+  cargo test -p dmstudio --lib --locked flux_app_path -- --ignored --nocapture
+npm run tauri dev
+```
+
+**Setup**: Expected checksums: `clip_l.safetensors`
+`660c6f5b1abae9dc498ac2d21e1347d2abdb0cf6c0c0c8576cd796491d9a6cdd`,
+`t5xxl_fp16.safetensors`
+`6e480b09fae049a72d2a8c5fbccb8d3e92febeb233bbe9dfe7256958a9167635`,
+`ae.safetensors`
+`afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38`,
+`flux1-schnell-q8_0.gguf`
+`098c424cfa97526d9227da984563ad1509298f7573458ed210cd5ba0220ab635`. All four
+are public, ungated, and Apache-2.0; no credentials are needed. The automated
+test reads the files in place (no copy), so it needs only the 23.2 GB in
+`tmp/dms040/`. The in-app download needs about another 23.2 GB free; delete
+`tmp/dms040/` first if space is short. Expect about 10 minutes for the
+automated test and roughly 24 GB of unified memory while generating.
+
+**What to observe**:
+
+1. **Automated app path.** The test prints the partial-setup message
+   (`… Missing: CLIP-L text encoder, T5-XXL text encoder, VAE.`), the
+   missing-VAE error (`… Missing: VAE.`), then
+   `DMS040 case=<square|portrait|landscape|draft> size=<W>x<H> seconds=<s> preview_step=Some(4) …`
+   four times, `DMS040 previews streamed: true`, and `after-cancel`, and
+   passes. From empty app data it records the four files the way a completed
+   setup download does. Create rejects guidance 3.5. Hiding the VAE file makes
+   the setup unready and names the VAE. Each case runs through Create's
+   validation, the queue, the worker loading the four components, and PNG
+   saving with all four components in the metadata. An 8-step job is cancelled
+   after its first step without an image, and a following job completes.
+   Open the four PNGs in `tmp/dms040-app-path/outputs/` and confirm they show
+   the prompts (lighthouse, astronaut, misty valley, fox) and are not black,
+   noise, or washed out.
+2. **Setup before download.** In Models → **My models**, a **FLUX.1 schnell**
+   setup is listed after Stable Diffusion XL, `experimental`, license hint
+   `apache-2.0`. Its plan lists four files with their roles and sources, about
+   21.6 GiB in total, and a memory estimate labeled as an estimate. Create lists
+   it under **Setups** as needing files.
+3. **Download.** Confirm the setup download. All four files download with
+   per-file progress and checksum verification. Pause or cancel one file and
+   check that Create says which part is missing (for example **Missing: T5-XXL
+   text encoder.**); resume and finish.
+4. **Create.** Select **FLUX.1 schnell**: 1024 × 1024 (Square), Portrait,
+   Landscape, and Draft presets; Advanced shows 4 steps, **Guidance (CFG)** 1
+   read-only with "Fixed at 1 for this model.", sampler Euler, scheduler
+   Normal, and a disabled negative prompt with "This model doesn't use a
+   negative prompt." Generate a square image: progress reaches 4/4, previews
+   update, and the image matches the prompt. Cancel a running job; the next
+   job works.
+5. **Gallery.** The FLUX.1 image lists **Diffusion model**, **CLIP-L text
+   encoder**, **T5-XXL text encoder**, and **VAE** checksums instead of one
+   model-file checksum. **Re-run with these settings** is ready and reproduces
+   the same image with the same seed.
+6. **Missing file.** Quit the app, move one of the setup's stored files (for
+   example the VAE) out of app data, and restart. Create shows the setup as
+   needing files and names the VAE; the Gallery re-run is blocked as the model
+   isn't ready. Restore the file.
+7. **Regression.** SD 1.5 and SDXL setups and recognized single-file
+   checkpoints still generate; a recognized FLUX.1 file in My models remains
+   incomplete (a diffusion model alone can't generate).
+
+**Pass criteria**: The automated test passes with four visibly correct images.
+The FLUX.1 schnell setup downloads, names missing parts, generates every preset
+with previews and cancellation, records every component, and re-runs exactly.
+Guidance is fixed at 1 and the negative prompt is unavailable. Expect about 50 s
+for Draft and 90–100 s for a 1024-pixel image on an M3 Max, plus about 40 s to
+load the model for the first job.
+
+**Fail indicators**: Black, noise, or garbled images; a worker crash or
+out-of-memory failure; a ready setup with a missing component, or a generic
+"model file" error instead of the component's name; the negative prompt or
+guidance editable for FLUX.1; a re-run allowed after a component changed;
+single-checkpoint setups or files behaving differently.
+
+**Coverage limits**: macOS Metal only; Windows CUDA is pending (the 4 GB A1000
+will rely on offload and may fail). FLUX.1 dev, distilled guidance, a
+flow-shift override, LoRA, an fp8 T5, and generating with recognized FLUX.1
+files (which need companion files) are not supported. No reference parity or
+measured fit profile.
+
+**Recorded result (2026-11-01, agent, macOS M3 Max 48 GB, Metal)**: All four
+files downloaded with the pinned checksums. `flux_app_path` passed in 582 s
+(`tmp/dms040/app-path.log`): square 135.3 s (including the first model load),
+portrait 96.2 s, landscape 93.5 s, draft 51.3 s, each with previews through
+step 4; cancellation and a following job (126.9 s) behaved as expected. All
+four images were visually correct. The worker's physical footprint, sampled with
+`footprint(1)` at GB resolution, peaked at about 23 GiB
+(`tmp/dms040/footprint.log`). After the owner-requested refactor (slot-list
+bridge, family `required_components`), the test passed again in 454 s with
+identical images (same luma statistics): square 90.1 s, portrait 74.0 s,
+landscape 75.8 s, draft 44.9 s, after-cancel 101.2 s
+(`tmp/dms040/app-path-2.log`; a warm file cache likely explains the faster
+times). The owner then tested FLUX.1 schnell in the desktop app and approved
+it, noting it feels slow (about as slow as SDXL or slower); speed is DMS-051.
+
 ## DMS-039 SDXL setup and family defaults
 
 **Test command(s)** (native macOS, repository root):
@@ -1001,7 +1113,8 @@ a generic error or later jobs keep failing; existing imports stay "Not
 supported"; console errors appear.
 
 **Coverage limits**: SD 1.5 and, since DMS-039, SDXL have verified family
-defaults; FLUX.1 (DMS-040) files are recognized and explained only. Fine-tunes that
+defaults; FLUX.1 files are recognized and explained only (the DMS-040 FLUX.1
+schnell setup generates; a FLUX.1 file alone can't). Fine-tunes that
 need different settings (few-step or distilled models, v-prediction
 fine-tunes) still start from SD 1.5 defaults and may produce poor images; users
 can adjust Advanced settings. Inpainting and instruct-pix2pix variants are

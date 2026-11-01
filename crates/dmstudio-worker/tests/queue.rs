@@ -39,6 +39,7 @@ fn spec(prompt: &str) -> GenerationSpec {
         model_display_name: "Stable Diffusion 1.5".to_owned(),
         architecture: "stable-diffusion-1.5".to_owned(),
         model_sha256: "0".repeat(64),
+        components: Vec::new(),
         prompt: prompt.to_owned(),
         negative_prompt: String::new(),
         width: 64,
@@ -214,6 +215,7 @@ impl GenerationExecutor for SupervisorExecutor {
                 workload: None,
             },
             offload_retry_profile: None,
+            components: Vec::new(),
         };
         self.supervisor
             .generate_with_updates(&request, cancelled, on_update)

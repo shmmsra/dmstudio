@@ -1,6 +1,7 @@
 use dmstudio_worker::protocol::{
-    read_frame, write_frame, Sampler, SamplingOptions, Scheduler, WorkerCommand, WorkerEvent,
-    WorkerEventKind, WorkerRequest, MAX_FRAME_BYTES, PROTOCOL_VERSION,
+    read_frame, validate_model_files, write_frame, ComponentSlot, ModelComponent, Sampler,
+    SamplingOptions, Scheduler, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerRequest,
+    MAX_FRAME_BYTES, PROTOCOL_VERSION,
 };
 use std::io::Cursor;
 
@@ -21,6 +22,7 @@ fn round_trips_versioned_worker_messages() {
             offload_to_cpu: false,
             sampling: SamplingOptions::default(),
             preview_path: None,
+            components: Vec::new(),
         },
     };
     let mut bytes = Vec::new();
@@ -84,8 +86,9 @@ fn accepts_older_generation_requests_without_the_optional_offload_field() {
             offload_to_cpu: false,
             ref sampling,
             preview_path: None,
+            ref components,
             ..
-        } if sampling.is_default()
+        } if sampling.is_default() && components.is_empty()
     ));
 }
 
@@ -111,6 +114,7 @@ fn round_trips_sampling_overrides_and_preview_requests_as_flat_fields() {
                 scheduler: Some(Scheduler::Karras),
             },
             preview_path: Some("/output/image.preview.ppm".to_owned()),
+            components: Vec::new(),
         },
     };
     let json = serde_json::to_value(&request).unwrap();
@@ -141,6 +145,7 @@ fn omits_default_sampling_fields_so_reference_requests_stay_unchanged() {
         offload_to_cpu: false,
         sampling: SamplingOptions::default(),
         preview_path: None,
+        components: Vec::new(),
     };
     let json = serde_json::to_value(&request).unwrap();
     for field in [
@@ -149,6 +154,7 @@ fn omits_default_sampling_fields_so_reference_requests_stay_unchanged() {
         "sampler",
         "scheduler",
         "preview_path",
+        "components",
     ] {
         assert!(json.get(field).is_none(), "{field} should be omitted");
     }
@@ -191,4 +197,100 @@ fn round_trips_preview_events() {
     write_frame(&mut bytes, &event).unwrap();
     let decoded: WorkerEvent = read_frame(&mut Cursor::new(bytes)).unwrap();
     assert_eq!(decoded, event);
+}
+
+fn flux_components() -> Vec<ModelComponent> {
+    [
+        (ComponentSlot::DiffusionModel, "/models/flux.gguf"),
+        (ComponentSlot::ClipL, "/models/clip_l.safetensors"),
+        (ComponentSlot::T5xxl, "/models/t5xxl.safetensors"),
+        (ComponentSlot::Vae, "/models/ae.safetensors"),
+    ]
+    .into_iter()
+    .map(|(slot, path)| ModelComponent {
+        slot,
+        path: path.to_owned(),
+    })
+    .collect()
+}
+
+#[test]
+fn round_trips_multi_file_requests_with_role_specific_components_and_no_model_path() {
+    let request = WorkerRequest {
+        protocol_version: PROTOCOL_VERSION.to_owned(),
+        request_id: 4,
+        command: WorkerCommand::Generate {
+            job_id: "job-3".to_owned(),
+            model_path: String::new(),
+            output_path: "/output/image.ppm".to_owned(),
+            prompt: "a red kite".to_owned(),
+            width: 1024,
+            height: 1024,
+            steps: 4,
+            seed: 9,
+            offload_to_cpu: false,
+            sampling: SamplingOptions::default(),
+            preview_path: None,
+            components: flux_components(),
+        },
+    };
+    let json = serde_json::to_value(&request).unwrap();
+    let command = &json["command"];
+    assert!(command.get("model_path").is_none());
+    let slots = command["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|component| component["slot"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(slots, ["diffusion_model", "clip_l", "t5xxl", "vae"]);
+    assert_eq!(
+        command["components"][2]["path"],
+        "/models/t5xxl.safetensors"
+    );
+
+    let mut bytes = Vec::new();
+    write_frame(&mut bytes, &request).unwrap();
+    let decoded: WorkerRequest = read_frame(&mut Cursor::new(bytes)).unwrap();
+    assert_eq!(decoded, request);
+}
+
+#[test]
+fn component_slot_wire_names_match_the_native_bridge_slot_names() {
+    for slot in [
+        ComponentSlot::DiffusionModel,
+        ComponentSlot::ClipL,
+        ComponentSlot::T5xxl,
+        ComponentSlot::Vae,
+    ] {
+        assert_eq!(serde_json::to_value(slot).unwrap(), slot.runtime_name());
+    }
+}
+
+#[test]
+fn rejects_unknown_component_slots() {
+    let json = br#"{"protocol_version":"1.0","request_id":1,"command":{"type":"generate",
+        "job_id":"j","output_path":"/o","prompt":"p","width":512,"height":512,"steps":4,
+        "seed":1,"components":[{"slot":"clip_g","path":"/m"}]}}"#;
+    assert!(serde_json::from_slice::<WorkerRequest>(json).is_err());
+}
+
+#[test]
+fn model_files_are_either_one_checkpoint_or_a_complete_component_set() {
+    assert!(validate_model_files("/models/sd15.safetensors", &[]).is_ok());
+    assert!(validate_model_files("", &flux_components()).is_ok());
+
+    assert!(validate_model_files("", &[]).is_err());
+    assert!(validate_model_files("/models/sd15.safetensors", &flux_components()).is_err());
+
+    let mut duplicate = flux_components();
+    duplicate[1].slot = ComponentSlot::T5xxl;
+    assert!(validate_model_files("", &duplicate).is_err());
+
+    let mut empty_path = flux_components();
+    empty_path[3].path.clear();
+    assert!(validate_model_files("", &empty_path).is_err());
+
+    let without_diffusion_model = flux_components()[1..].to_vec();
+    assert!(validate_model_files("", &without_diffusion_model).is_err());
 }

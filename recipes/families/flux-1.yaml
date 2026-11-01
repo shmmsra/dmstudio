@@ -1,6 +1,6 @@
 schema_version: 1
 id: flux-1
-revision: 1
+revision: 2
 display_name: FLUX.1
 architecture: flux.1
 runtime_compatibility:
@@ -9,9 +9,13 @@ runtime_compatibility:
 provenance:
   basis: >-
     DMS-043 family card for detection only. Rules are the DMS-009-evaluated
-    FLUX.1 signatures, including the prefixed FP8 namespace. FLUX.1 needs
-    several files and a multi-file pipeline (DMS-040), so it has no
-    generation defaults here.
+    FLUX.1 signatures, including the prefixed FP8 namespace. A FLUX.1 file
+    needs companion text encoders and a VAE, so the card has no generation
+    defaults and recognized files cannot generate on their own. Revision 2
+    (DMS-040) adds the resolution presets the bundled FLUX.1 schnell setup
+    offers, which completed natively with that setup, and the four files a
+    FLUX.1 setup must provide (the runtime's diffusion model, CLIP-L, T5-XXL,
+    and VAE inputs).
   references: []
 detection:
   minimum_matches: 2
@@ -58,10 +62,23 @@ detection:
         - kind: shape_dimension_equals
           axis: 1
           value: 3072
+required_components: [diffusion-model, clip-l, t5-xxl, vae]
 parameters:
   numeric: {}
   categorical: {}
 generation:
   status: unknown
   defaults: null
-presets: []
+presets:
+  - label: Square
+    width: 1024
+    height: 1024
+  - label: Portrait
+    width: 832
+    height: 1216
+  - label: Landscape
+    width: 1216
+    height: 832
+  - label: Draft (lower quality)
+    width: 768
+    height: 768

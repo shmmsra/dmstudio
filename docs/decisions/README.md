@@ -83,6 +83,7 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0022](0022-output-parity-validation.md) | Fixed-seed output parity against ComfyUI references | Accepted |
 | [0023](0023-bundled-recipes-and-recipe-lock.md) | Bundled recipes pinned by a recipe lock for the first release | Accepted |
 | [0024](0024-native-window-chrome-and-theme-choice.md) | Native window chrome, window sizing, and explicit theme choice | Accepted |
+| [0025](0025-multi-file-model-components.md) | Multi-file model components across protocol, bridge, recipes, and metadata | Accepted |
 
 *Add new rows as ADRs accumulate.*
 
