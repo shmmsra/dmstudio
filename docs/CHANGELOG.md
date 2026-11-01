@@ -6,6 +6,42 @@
 
 ---
 
+## 2026-11-01 — Native Windows regression validation
+
+**What changed**: Validated the recent recognized-file generation, gallery,
+worker-crash diagnostics, and output-parity changes on the Windows target.
+Recorded the selected-image re-run refresh defect as DMS-048; no product code
+was changed.
+
+**Why**: These commits had previously been validated on macOS but not on the
+native Windows device.
+
+**Verification**: On Windows 11 Enterprise build 26200.9711, RTX A1000 Laptop
+GPU (4 GiB, driver 610.60), and CUDA 12.6, `make check` passed with pinned
+Node 24.16.0 (233 Rust and 71 UI tests; 12 ignored). `make native`, three
+separately enabled CUDA smoke tests, the public live Hub integration, and 50
+repetitions of two crash tests passed. Six matched parity cases scored
+0.9584–0.9988 against ComfyUI; all wrong-seed controls scored below 0.90. A
+native desktop image matched the corresponding CUDA worker output pixel for
+pixel. Isolated desktop checks covered generation and previews, PNG metadata,
+same-seed re-run, restart persistence, legacy images, model removal, confirmed
+image deletion, worker-crash retry, and missing-bridge guidance. The
+selected-image re-run state did not refresh after model removal or re-import
+(DMS-048); the backend reported the correct state and Create warned before
+queueing. Closing and reopening details worked around it.
+
+**Limits and evidence**: These were agent-driven native checks, not owner visual
+approval. The recognized-file fixture has the same tensor weights as the
+pinned checkpoint, with only JSON-header whitespace changed; it is not a
+community fine-tune. Local imports used IPC rather than the native picker, and
+no full community model download or file-manager reveal was exercised. Logs,
+screenshots, and the approximately 4.27 GB fixture remain in ignored
+`tmp\windows-validation-20261101\`; parity outputs are in
+`tmp\dms028-parity\`.
+
+**Next**: Address DMS-048 under the project's plan-and-approval workflow; owner
+Windows visual verification remains pending.
+
 ## 2026-10-31 — DMS-028 fixed-seed output parity
 
 **What changed**: The native bridge now creates contexts with

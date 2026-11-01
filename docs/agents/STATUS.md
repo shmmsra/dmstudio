@@ -1,6 +1,6 @@
 # DM Studio — Current Status & Backlog
 
-> Updated: 2026-10-31
+> Updated: 2026-11-01
 > For the full feature history see [`docs/CHANGELOG.md`](../CHANGELOG.md).
 > For per-ticket detail see [`docs/issues.md`](../issues.md).
 > For the full phase breakdown see [`docs/requirements.md`](../requirements.md).
@@ -28,12 +28,13 @@ local-data, 84 resolver, 38 worker protocol/supervisor/queue, 3
 native-sampler, and 2 worker-binary tests), plus ten ignored integration tests
 on macOS, including the DMS-028 native parity test (passed on Metal). The live Hub integration was
 additionally rerun successfully after the DMS-038 header-inspection changes. The full-size download
-verification test additionally passed when explicitly enabled. On 2026-10-31,
-the native Windows gate passed 184 Rust and 52 UI tests, with 10 ignored.
-Six ignored checks were then run successfully: the credential-store and
-full-size verification tests, live Hub integration, WDDM counter test, and
-both native CUDA smoke tests. The 36-job and 60-job CUDA studies and two CUPTI
-tracing checks were not run.
+verification test additionally passed when explicitly enabled. On 2026-11-01,
+the native Windows gate passed 233 Rust and 71 UI tests, with 12 ignored, using
+pinned Node 24.16.0. Three ignored native CUDA smoke tests, the native parity
+test, and the public live Hub integration passed separately. The earlier
+2026-10-31 Windows validation also ran the credential-store, full-size
+verification, and WDDM counter tests. The 36-job and 60-job CUDA studies and
+two CUPTI tracing checks were not rerun in this validation.
 The DMS-010 macOS sampler now records the worker's
 `rusage_info_v4` physical-footprint lifetime maximum; measurements remain
 historical exploratory data. Exact-workload activation now uses separately
@@ -57,6 +58,17 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
+**DMS-048 open (2026-11-01) — Stale gallery re-run eligibility.** Native
+Windows validation found that a selected image's re-run state can stay enabled
+after its model is removed, or stay blocked after the exact model is
+re-imported. The backend returned the correct status in both cases; clicking
+the stale enabled action showed a missing-model warning in Create and queued
+nothing. Closing and reopening the image details refreshes the state. The
+gallery remains mounted across navigation, while the check depends only on the
+image name and whether metadata is recorded. See the
+[DMS-048 issue](../issues.md#dms-048--p2--open--gallery-re-run-availability)
+and [Windows runbook result](../manual-testing.md#dms-027-gallery-embedded-metadata-and-re-run).
+
 **DMS-028 complete (2026-10-31; `418303f`) — Output parity.** The SD 1.5 recipe now
 matches ComfyUI at the same seed. The bridge uses stable-diffusion.cpp's
 torch-CPU-compatible noise (`CPU_RNG`), so a DM Studio seed starts from the
@@ -71,7 +83,9 @@ is 0.90 ([ADR-022](../decisions/0022-output-parity-validation.md)). A `make
 check` gate refuses any bundled stable recipe without a passing record for its
 exact revision, runtime, checkpoint, and defaults; the ignored native test
 regenerates every case. SD 1.5 recipe revision 3 is `stable`. `make check`
-passes (225 Rust / 71 UI). Windows CUDA parity is pending human verification; see the
+passes (225 Rust / 71 UI on macOS). Agent-driven native Windows CUDA parity
+also passed all six cases on 2026-11-01; Windows owner visual verification
+remains pending. See the
 [DMS-028 manual test](../manual-testing.md#dms-028-output-parity-against-comfyui-references).
 Recommended next: DMS-014 first end-to-end image workflow (now unblocked).
 
@@ -84,8 +98,9 @@ classification even when writing the request encounters a broken pipe.
 A gated regression reproduced the missing diagnostic before the fix.
 `make check` passes (212 Rust / 71 UI), and 50 repetitions of the crash tests
 passed, including 1,000 unterminated-tail crash/retry cases. The owner confirmed
-native verification and all CI checks passed, including Linux. CI results are
-not a claim of native Windows-device verification; see the
+native verification and all CI checks passed, including Linux. On 2026-11-01
+the agent also ran the targeted tests and 50 crash-test repetitions on the
+native Windows device; see the
 [DMS-047 runbook](../manual-testing.md#dms-047-worker-crash-diagnostics).
 
 **DMS-027 complete (2026-10-31) — Gallery.** Every new image embeds a
@@ -104,7 +119,8 @@ passes (207 Rust / 71 UI). After an owner-requested details-pane layout
 change (no title, floating close, image sized to fit without scrolling), the
 owner approved it natively; see the
 [DMS-027 manual test](../manual-testing.md#dms-027-gallery-embedded-metadata-and-re-run).
-Recommended next: DMS-028 output parity, which with DMS-027 unblocks DMS-014.
+Native Windows validation later found the stale selected-image state tracked
+as DMS-048.
 
 **DMS-043 complete (2026-10-31) — Generate with recognized files.** Any confident, complete single-file SD 1.5 checkpoint
 (for example a community fine-tune) now appears in Create and generates with

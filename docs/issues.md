@@ -600,6 +600,37 @@ pre-filled (owner decision); the gallery includes confirmed permanent deletion
 
 Use the approved DMS-036 design foundation and gallery screen/state guidance.
 
+#### DMS-048 · P2 · OPEN · Gallery re-run availability
+
+**Refresh a selected image's re-run status when its model readiness changes**
+
+**Observed on native Windows (2026-11-01)**: Select a recorded image while its
+imported model is ready, leave the details selected, remove the model in Models,
+and return to Gallery. The backend reports the image blocked, but the selected
+details still enable re-run. Clicking it opens Create, which warns that the
+model is no longer ready and queues nothing. Close and reopen the details to
+see the blocked state. Then leave those details selected, re-import the exact
+file, and return: the backend reports ready, but the details remain blocked.
+Closing and reopening refreshes them. The current gallery stays mounted across
+navigation and the check depends only on the image name and whether metadata is
+recorded. The re-import was performed through IPC, not the native picker.
+Evidence and screenshots are in
+`tmp\windows-validation-20261101\desktop-20261101-104502\`.
+
+**Acceptance criteria**:
+
+- [ ] Re-check the selected image on return to Gallery after model availability
+  changes; show the current blocked/ready state without requiring the user to
+  close and reopen details.
+- [ ] Do not leave an outdated enabled re-run actionable while a fresh check is
+  pending, and do not let an older asynchronous response replace a newer result.
+- [ ] Add regression tests for removal and re-import while details remain
+  selected, including an out-of-order check response.
+- [ ] Verify both transitions in the native desktop runbook and retain the
+  existing checksum-only model matching and explicit error behavior.
+
+**Dependencies**: DMS-027 and DMS-043.
+
 #### DMS-028 · P1 · DONE (2026-10-31; 418303f) · Output parity
 
 **Validate recipes against fixed-seed reference outputs**
@@ -608,7 +639,7 @@ Use the approved DMS-036 design foundation and gallery screen/state guidance.
 
 - [x] Produce fixed-seed reference outputs (ComfyUI or upstream) for each initial stable recipe, with documented provenance. (Six SD 1.5 cases from ComfyUI 0.42.5, MPS fp32, in `recipes/parity/stable-diffusion-1-5/` with provenance and image digests; the app now uses torch-CPU-compatible noise so seeds match.)
 - [x] Define and document the comparison method and perceptual-similarity threshold (NFR-4). (Mean luma SSIM, 11×11 Gaussian window; threshold 0.90 calibrated from matched pairs at 0.958–0.999 and wrong-seed controls at 0.23–0.83; [ADR-022](decisions/0022-output-parity-validation.md).)
-- [x] Automate the comparison where hardware is available; record hardware, runtime, and recipe versions. (Ignored native test `apps/inference-worker/tests/parity.rs`; acceptance record holds recipe revision, runtime commit, backend, and bridge digest. macOS Metal passed; Windows CUDA pending human verification.)
+- [x] Automate the comparison where hardware is available; record hardware, runtime, and recipe versions. (Ignored native test `apps/inference-worker/tests/parity.rs`; acceptance record holds recipe revision, runtime commit, backend, and bridge digest. macOS Metal and agent-driven Windows CUDA passed; Windows owner visual verification remains pending.)
 - [x] Prevent a recipe from being marked stable unless it passes. (`check_stable_parity`; a `make check` test applies it to every bundled stable recipe. SD 1.5 recipe revision 3 is stable.)
 - [x] Owner native verification ([manual test](manual-testing.md#dms-028-output-parity-against-comfyui-references)). The owner ran both test commands (identical scores) and confirmed the app checks on 2026-10-31.
 
@@ -884,7 +915,7 @@ recipe.
 
 ---
 
-_Add new tickets to their phase section using the next sequential ID (next: DMS-048). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
+_Add new tickets to their phase section using the next sequential ID (next: DMS-049). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
 
 ---
 

@@ -447,7 +447,8 @@ in `tmp/windows-validation-20261031-160027-255/`.
 
 ## DMS-027 gallery, embedded metadata, and re-run
 
-**Test command(s)** (native macOS, repository root):
+**Test command(s)** (native OS, repository root; on Windows use a CUDA-enabled
+x64 Visual Studio developer shell for `make native`):
 
 ```bash
 make check
@@ -471,11 +472,13 @@ while data:
 PY
 ```
 
-(If the outputs folder is elsewhere, use **Show in Finder** from the gallery.)
+(If the outputs folder is elsewhere, use **Show in Finder** on macOS or
+**Show in file manager** on Windows from the gallery.)
 
 **Setup**: At least one ready model (the bundled Stable Diffusion 1.5 setup or
-a recognized SD 1.5 file) and the native bridge from `make native`. Images
-created before this change may already exist in `outputs/`.
+a recognized SD 1.5 file) and the native bridge from `make native`. For the
+removal check, use an expendable kept-in-place import so the original file is
+preserved. Images created before this change may already exist in `outputs/`.
 
 **What to observe**:
 
@@ -488,8 +491,9 @@ created before this change may already exist in `outputs/`.
    the detail pane shows the image, prompt, negative prompt (if any), model
    and architecture, 768 × 512, seed 1234, "25 steps · CFG 6.5 · DPM++ 2M ·
    Karras", the setup or family id and revision, image engine
-   `stable-diffusion.cpp e41fbcf455e0 · METAL`, the model file checksum,
-   created time, and DM Studio version. No "What's different now" notice.
+   `stable-diffusion.cpp e41fbcf455e0 · METAL` on macOS or `· CUDA` on
+   Windows, the model file checksum, created time, and DM Studio version. No
+   "What's different now" notice.
 3. **Embedded chunks.** Run the optional command on that file: an `iTXt
    dmstudio` chunk with JSON (`"schema":"dmstudio.generation","version":1`,
    the same values, and a `bridgeSha256`), and a `tEXt parameters` chunk
@@ -507,16 +511,19 @@ created before this change may already exist in `outputs/`.
    shows "DM Studio didn't record how this image was made…" and no re-run
    button.
 7. **Missing model.** Generate an image with a recognized SD 1.5 file (not the
-   setup), then remove that file in Models (or remove it from the list if it
-   was kept in place). In Gallery, select the image: "This image can't be
-   re-run right now." explains that the model isn't ready and that DM Studio
-   won't use a different model; **Re-run with these settings** is disabled.
-   Re-import or re-download the same file: re-run is enabled again.
+   setup), select it in Gallery, then leave its details selected while removing
+   that file in Models (or removing it from the list if kept in place). Return
+   to Gallery: "This image can't be re-run right now." explains that the model
+   isn't ready and that DM Studio won't use a different model; **Re-run with
+   these settings** is disabled. Leave the details selected, re-import or
+   re-download the same file, and return: re-run is enabled again without
+   closing and reopening the details. Also check both states after explicitly
+   closing and reopening the details.
 8. **Delete.** Select an image → **Delete image**: a confirmation states its
    size will be permanently deleted. **Keep image** keeps it. Delete again →
    **Confirm deletion**: the tile disappears, "Image deleted." appears, and the
-   file is gone from the outputs folder. **Show in Finder** reveals a selected
-   image's file.
+   file is gone from the outputs folder. **Show in Finder** on macOS or **Show
+   in file manager** on Windows reveals a selected image's file.
 9. **Live refresh and layout.** With Gallery open in one place, start a job in
    Create, return to Gallery after it finishes: the new image is listed. The
    details pane has no title and no scrollbar at common window sizes: the
@@ -538,6 +545,20 @@ images missing from the list or crashing the page; deletion without
 confirmation or affecting other files; Create, Models, or downloads regressing.
 
 **Recorded result** (2026-10-31, macOS): The owner reviewed it natively on 2026-10-31, requested a details-pane layout change (no title, floating close, image sized to fit without scrolling), and approved the result ("lgtm"); step-by-step runbook results were not reported.
+
+**Recorded result (2026-11-01, Windows; agent-driven)**: An isolated native
+Tauri app on the RTX A1000 CUDA target generated a 512 × 512 image with
+progress and previews; metadata, re-run pre-fill, and identical same-seed
+pixels passed. Gallery persistence across restart, an older image without
+metadata, safe model removal, and confirmed deletion of only the selected
+image also passed. Step 7 exposed DMS-048: keeping details selected leaves
+re-run incorrectly enabled after removal and incorrectly blocked after
+re-import, although `check_gallery_rerun` reported blocked and ready,
+respectively. The stale enabled action showed a missing-model warning in
+Create and queued nothing; closing and reopening details refreshed either
+state. The fixture was imported/re-imported through IPC, not the native picker.
+File-manager reveal and owner visual review were not exercised. Evidence is
+in `tmp\windows-validation-20261101\desktop-20261101-104502\`.
 
 ## DMS-043 recognized files with family defaults
 
@@ -648,6 +669,17 @@ under **Your files**. After review the owner asked that the unrelated
 **Open Stable Diffusion 1.5 setup** button be removed (done) and approved
 closure ("lgtm"). A step-by-step result for every runbook item, including the
 damaged-file check in the desktop app, was not reported.
+
+**Recorded result (2026-11-01, Windows; agent-driven)**: The native CUDA
+load-failure test rejected a damaged checkpoint and successfully generated with
+the healthy one afterward. An isolated desktop generated with a recognized
+file and SD 1.5 family defaults. That fixture has the pinned checkpoint's
+tensor weights and differs only in JSON-header whitespace, producing a
+different checksum; it is not a community fine-tune. It was imported through
+IPC, not the native file picker. A separate public Hugging Face integration
+test passed search, inspection, download, detection, and registration of its
+test file; a full community checkpoint download was not exercised. Logs are
+in `tmp\windows-validation-20261101\`.
 
 ## DMS-042 advisory fit estimates
 
@@ -1246,6 +1278,18 @@ DMS_SD_BRIDGE="$PWD/target/native/bin/libdmstudio-sdcpp-bridge.dylib" \
 npm run tauri dev
 ```
 
+For Windows CUDA, from a Visual Studio developer PowerShell with CUDA and the
+pinned checkpoint available:
+
+```powershell
+make native
+cargo test -p dmstudio-resolver --test parity --locked
+$env:DMS_SD_BRIDGE = (Resolve-Path .\target\native\bin\dmstudio-sdcpp-bridge.dll).Path
+$env:DMS_SD_MODEL = (Resolve-Path .\tmp\dms021-sd15.safetensors).Path
+cargo test -p dmstudio-inference-worker --test parity --locked -- --ignored --nocapture
+npm run tauri dev
+```
+
 **Optional, only when references must be regenerated** (ComfyUI installed; see
 [dev setup](dev-setup.md#optional-comfyui-for-output-parity-references)):
 
@@ -1289,7 +1333,13 @@ SD 1.5 still shown as experimental.
 **Verification state**: On 2026-10-31 the agent generated the references with
 ComfyUI 0.42.5 (MPS, fp32), confirmed ComfyUI reproduced two of them bit for
 bit, and ran the native test on the macOS Metal baseline twice with identical
-scores. Windows CUDA parity is pending human verification.
+scores. On 2026-11-01 the agent ran all six cases on the native Windows RTX
+A1000 CUDA device: matched SSIM was 0.9584–0.9988 and wrong-seed controls were
+0.2296–0.8282. The desktop-generated kite image matched the CUDA worker output
+pixel for pixel; that output scored 0.9814 against the ComfyUI reference.
+See `tmp\dms028-parity\report.json` and
+`tmp\windows-validation-20261101\full-app-parity.log`. Windows owner visual
+verification remains pending.
 
 ## DMS-047 worker crash diagnostics
 
@@ -1322,8 +1372,12 @@ collector before implementation. Targeted tests, `make check` (212 Rust /
 71 UI), and 50 repetitions of the crash tests passed on native macOS on
 2026-10-31. The owner confirmed the native verification command passed and
 reported that all CI checks passed for `77c4dda`, including the Linux, macOS,
-and Windows matrix. These CI results do not claim native Windows-device
-verification.
+and Windows matrix. On 2026-11-01 the agent ran the targeted tests and 50
+repetitions of the two crash-focused tests on the native Windows device,
+including 1,000 unterminated-tail crash/retry cycles. A controlled worker
+termination in the isolated native desktop also showed the crash guidance and
+successfully retried with the same seed. Logs are in
+`tmp\windows-validation-20261101\`.
 
 ## DMS-024 worker protocol, supervisor, and native smoke test
 
