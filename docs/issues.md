@@ -686,7 +686,7 @@ the fix was committed as `1ae6bee`. Evidence is in
 
 **Dependencies**: DMS-005, DMS-023, and DMS-024.
 
-#### DMS-014 · P1 · DONE (2026-11-01) · First image workflow
+#### DMS-014 · P1 · DONE (2026-11-01; c8cd0a4) · First image workflow
 
 **Deliver the first end-to-end desktop image-generation path**
 
@@ -955,7 +955,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| 2026-11-01 | DMS-014 · DONE | First image workflow validated: fixed-seed parity through the full app path (`app_path_parity`; six SD 1.5 cases 0.958–0.999, same as worker-only) and a new-user end-to-end runbook. Owner closed on the automated result; app walkthrough not run. | pending |
+| 2026-11-01 | DMS-014 · DONE | First image workflow validated: fixed-seed parity through the full app path (`app_path_parity`; six SD 1.5 cases 0.958–0.999, same as worker-only) and a new-user end-to-end runbook. Owner closed on the automated result; app walkthrough not run. | c8cd0a4 |
 | 2026-11-01 | DMS-048 · DONE | Refresh selected-image re-run eligibility after model removal/re-import; add async regression coverage; owner native Windows verification passed. | 1ae6bee |
 | 2026-10-31 | DMS-028 · DONE | Fixed-seed SD 1.5 parity against ComfyUI references (SSIM ≥ 0.90; scores 0.958–0.999); torch-CPU-compatible noise; stable gate; SD 1.5 recipe revision 3 stable. | 418303f |
 | 2026-10-31 | DMS-047 · DONE | Preserve bounded worker crash diagnostics before reporting failure; owner native verification and all CI checks passed. | 77c4dda |

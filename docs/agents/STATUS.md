@@ -60,7 +60,7 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
-**DMS-014 complete (2026-11-01) — First image workflow.** No user-facing
+**DMS-014 complete (2026-11-01; `c8cd0a4`) — First image workflow.** No user-facing
 change; this ticket validates that the earlier pieces connect. A new ignored
 native test (`cargo test -p dmstudio --lib app_path_parity -- --ignored`) starts
 from empty app data and records the SD 1.5 checkpoint as a setup download
