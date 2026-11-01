@@ -61,7 +61,7 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
-**DMS-040 complete (2026-11-01; pending) — FLUX.1 schnell multi-file setup.**
+**DMS-040 complete (2026-11-01; `d95ca05`) — FLUX.1 schnell multi-file setup.**
 Setups can now use several files
 ([ADR-025](../decisions/0025-multi-file-model-components.md)). The worker
 protocol (still v1) accepts an optional `components` list with
