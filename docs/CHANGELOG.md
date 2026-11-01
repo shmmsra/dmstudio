@@ -31,7 +31,7 @@ was driven through IPC, not the native picker. Evidence is in
 `tmp\windows-validation-20261101\desktop-dms048-20261101-112440\`. The owner
 confirmed the native Windows manual test passed.
 
-**Next**: Commit approval remains pending.
+**Next**: Committed as `1ae6bee`.
 
 ## 2026-11-01 — Native Windows regression validation
 

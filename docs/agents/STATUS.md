@@ -58,15 +58,15 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
-**DMS-048 in progress (2026-11-01) — Stale gallery re-run eligibility.** The
+**DMS-048 complete (2026-11-01; `1ae6bee`) — Stale gallery re-run eligibility.** The
 selected image now invalidates its previous re-run check when Gallery becomes
 inactive and checks again on return. Re-run remains disabled while checking;
 obsolete responses cannot replace the current result. The selected image and
 other details state stay intact. Regression tests and an isolated native
 Windows check passed for removal and re-import without reselecting; the
 automated re-import used IPC. The owner confirmed the native Windows manual
-test passed on 2026-11-01; commit approval remains pending. See the
-[DMS-048 issue](../issues.md#dms-048--p2--in-progress--gallery-re-run-availability)
+test passed on 2026-11-01. See the
+[DMS-048 issue](../issues.md#dms-048--p2--done--gallery-re-run-availability)
 and [manual test](../manual-testing.md#dms-048-gallery-re-run-refresh).
 
 **DMS-028 complete (2026-10-31; `418303f`) — Output parity.** The SD 1.5 recipe now
@@ -120,8 +120,8 @@ change (no title, floating close, image sized to fit without scrolling), the
 owner approved it natively; see the
 [DMS-027 manual test](../manual-testing.md#dms-027-gallery-embedded-metadata-and-re-run).
 Native Windows validation later found the stale selected-image state tracked
-as DMS-048; the owner confirmed its fix natively on Windows, and commit
-approval remains pending.
+as DMS-048; the owner confirmed its fix natively on Windows, and it is complete
+in `1ae6bee`.
 
 **DMS-043 complete (2026-10-31) — Generate with recognized files.** Any confident, complete single-file SD 1.5 checkpoint
 (for example a community fine-tune) now appears in Create and generates with

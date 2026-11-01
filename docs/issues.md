@@ -600,11 +600,11 @@ pre-filled (owner decision); the gallery includes confirmed permanent deletion
 
 Use the approved DMS-036 design foundation and gallery screen/state guidance.
 
-#### DMS-048 · P2 · IN PROGRESS · Gallery re-run availability
+#### DMS-048 · P2 · DONE · Gallery re-run availability
 
 **Refresh a selected image's re-run status when its model readiness changes**
 
-**Status**: In progress since 2026-11-01.
+**Status**: Complete 2026-11-01 (`1ae6bee`).
 
 **Observed on native Windows (2026-11-01)**: Select a recorded image while its
 imported model is ready, leave the details selected, remove the model in Models,
@@ -627,7 +627,7 @@ remounting the selected details. The regression tests failed before the fix;
 ignored). An isolated native run passed both transitions without reselecting
 and confirmed the re-run pre-fills Create without queueing; its re-import used
 IPC. The owner confirmed the native Windows manual test passed on 2026-11-01;
-commit approval remains pending. Evidence is in
+the fix was committed as `1ae6bee`. Evidence is in
 `tmp\windows-validation-20261101\desktop-dms048-20261101-112440\`.
 
 **Acceptance criteria**:
@@ -937,6 +937,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-11-01 | DMS-048 · DONE | Refresh selected-image re-run eligibility after model removal/re-import; add async regression coverage; owner native Windows verification passed. | 1ae6bee |
 | 2026-10-31 | DMS-028 · DONE | Fixed-seed SD 1.5 parity against ComfyUI references (SSIM ≥ 0.90; scores 0.958–0.999); torch-CPU-compatible noise; stable gate; SD 1.5 recipe revision 3 stable. | 418303f |
 | 2026-10-31 | DMS-047 · DONE | Preserve bounded worker crash diagnostics before reporting failure; owner native verification and all CI checks passed. | 77c4dda |
 | 2026-10-31 | DMS-027 · DONE | Gallery: versioned `dmstudio` metadata and A1111 `parameters` chunks in every saved PNG; file-backed Gallery with checksum-only re-run checks, Create pre-fill, Show in Finder, and confirmed deletion (ADR-021) | 5662675 |
