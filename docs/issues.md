@@ -792,7 +792,7 @@ after queueing. Model files are 2–13 GB.
 
 **Dependencies**: DMS-026 and DMS-038. Related: DMS-039, DMS-040, DMS-042.
 
-#### DMS-039 · P1 · DONE (2026-11-01) · SDXL bundled setup
+#### DMS-039 · P1 · DONE (2026-11-01; 68c0279) · SDXL bundled setup
 
 **Add an experimental single-checkpoint SDXL setup that can generate**
 
@@ -979,7 +979,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| 2026-11-01 | DMS-039 · DONE | Experimental SDXL base 1.0 setup (pinned, `openrail++`) and SDXL family card revision 2 with verified 1024×1024 defaults, SDXL presets (plus a 768×768 draft), and an inpainting-excluding UNet requirement; recognized SDXL checkpoints now generate. Native Metal app-path test passed at all four presets with previews and cancellation. Windows pending. | pending |
+| 2026-11-01 | DMS-039 · DONE | Experimental SDXL base 1.0 setup (pinned, `openrail++`) and SDXL family card revision 2 with verified 1024×1024 defaults, SDXL presets (plus a 768×768 draft), and an inpainting-excluding UNet requirement; recognized SDXL checkpoints now generate. Native Metal app-path test passed at all four presets with previews and cancellation. Windows pending. | 68c0279 |
 | 2026-11-01 | DMS-046 · DONE | UI polish (ADR-024): no repeated page headers; centered, draggable macOS title over an overlay title bar; tilted "D" app icon; maximized start with a 960×640 minimum; persisted System/Light/Dark theme; reorganized Settings; full-height Models/Gallery panel. Owner approved on macOS; Windows/Linux pending. | 39739a7 |
 | 2026-11-01 | DMS-029 · DONE | Bundled-recipe trust (ADR-023): `recipes/index.lock.json` pins every released recipe and family-card revision by SHA-256; `make check` rejects tampered, stale, rolled-back, incompatible, and unbundled data. Remote updates and recipe import gated until DMS-019. | b61c6aa |
 | 2026-11-01 | DMS-014 · DONE | First image workflow validated: fixed-seed parity through the full app path (`app_path_parity`; six SD 1.5 cases 0.958–0.999, same as worker-only) and a new-user end-to-end runbook. Owner closed on the automated result; app walkthrough not run. | c8cd0a4 |

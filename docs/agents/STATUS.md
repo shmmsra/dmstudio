@@ -61,7 +61,7 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
-**DMS-039 complete (2026-11-01; pending) — SDXL setup and family defaults.**
+**DMS-039 complete (2026-11-01; `68c0279`) — SDXL setup and family defaults.**
 A bundled, experimental Stable Diffusion XL setup pins
 `sd_xl_base_1.0.safetensors` (`openrail++`). Its verified defaults are
 1024×1024, 20 steps, CFG 7, `euler_a`/`normal`, and sizes range from 512 to
