@@ -22,8 +22,13 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
-**Current test counts**: On 2026-11-02, the DMS-054–060 macOS `make check`
-gate passes **292 Rust tests and 122 UI tests**, with 14 ignored integration
+**Current test counts**: On 2026-11-02, the DMS-052 macOS `make check` retry
+passed **302 Rust tests and 123 UI tests**, with 16 ignored integration tests.
+The first gate exposed the pre-existing queue event-order race now tracked as
+DMS-061; 25 isolated repetitions passed, but the race is not fixed.
+
+On 2026-11-02, the DMS-054–060 macOS `make check`
+gate passed **292 Rust tests and 122 UI tests**, with 14 ignored integration
 tests. This includes source-rating persistence, legacy metadata/settings,
 v7/v8 migrations, persistent image-only marks/unmarks, unchanged PNG bytes,
 sanitized rich model cards, unified detail loading, saved-key replacement,
@@ -81,6 +86,23 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 ## What's next
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
+
+**DMS-052 complete (2026-11-02; `pending`) — deterministic flash attention.**
+The bridge now requests flash attention on instead of probing at each load;
+`DMS_FLASH_ATTN=off` is a developer-only override, not a Settings control.
+The worker requires the new additive bridge export, and measured fit identity
+includes the selected attention policy. The previous profile remains
+unmatched; the override is not saved in PNG metadata. On native macOS Metal,
+fresh default SD 1.5 loads were byte-identical and the disabled mode was
+nonblank, with no auto-probe. DMS-028 and DMS-014 passed all six SD 1.5
+cases (SSIM 0.9583–0.9992); SDXL and FLUX.1 app-path presets, previews,
+cancellation, and recovery passed with visually inspected nonblank 8-bit
+outputs. Internal NaNs were not directly inspected and SDXL/FLUX.1 have no
+calibrated reference SSIM here. See the [runbook](../manual-testing.md#dms-052-deterministic-flash-attention)
+for timings, the initial timeout and retry, and retained evidence. Windows
+The owner's macOS re-run of the `nsfw_v10` comparison was faster (about 22 s)
+but still slower than StabilityMatrix (about 12 s); the owner approved closure.
+Windows CUDA remains pending; DMS-053 is separate.
 
 **DMS-054–060 implemented, focused native layout review passed (2026-11-02).**
 The owner approved a combined implementation plan and requested separate tickets:
@@ -676,6 +698,7 @@ The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.
 
 | Date       | Ticket  | Summary                                                                                                                                            | Commit  |
 | ---------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-11-02 | DMS-052 | Deterministic flash attention `on`, developer-only `DMS_FLASH_ATTN=off`, attention-aware execution policy; Metal checks passed; owner approved on macOS; Windows CUDA pending | pending |
 | 2026-11-01 | DMS-029 | Bundled-recipe trust: recipe lock pins every released recipe/family-card revision by SHA-256; `make check` rejects tampered, stale, rolled-back, incompatible, and unbundled data; remote updates and import gated until DMS-019 (ADR-023) | b61c6aa |
 | 2026-10-31 | DMS-028 | Fixed-seed SD 1.5 parity against ComfyUI (SSIM ≥ 0.90; 0.958–0.999); torch-CPU-compatible noise; stable gate; SD 1.5 recipe revision 3 stable (ADR-022) | 418303f |
 | 2026-10-31 | DMS-047 | Bounded worker crash diagnostics; owner native verification and all CI checks passed | 77c4dda |

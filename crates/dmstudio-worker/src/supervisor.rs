@@ -6,7 +6,7 @@ use crate::protocol::{
 use dmstudio_resolver::{FitQuery, ValidatedOffloadProfile};
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io::{self, BufReader, BufWriter, Read};
 use std::path::PathBuf;
@@ -18,10 +18,44 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 /// Binds measured workloads to the request semantics below: batch one, runtime
-/// sampling defaults (no overrides), no previews, batched CFG off, and
-/// automatic fit. Change it whenever those semantics change.
+/// sampling defaults (no overrides), no previews, batched CFG off, automatic
+/// fit, and flash attention enabled. Change it whenever those semantics change.
 pub const EXECUTION_POLICY: &str =
-    "sdcpp-worker-v2-batch1-runtime-defaults-no-preview-batched-cfg-off-auto-fit";
+    "sdcpp-worker-v3-batch1-runtime-defaults-no-preview-batched-cfg-off-auto-fit-flash-attn-on";
+const EXECUTION_POLICY_FLASH_ATTN_OFF: &str =
+    "sdcpp-worker-v3-batch1-runtime-defaults-no-preview-batched-cfg-off-auto-fit-flash-attn-off";
+pub const FLASH_ATTENTION_ENV: &str = "DMS_FLASH_ATTN";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlashAttentionMode {
+    On,
+    Off,
+}
+
+impl FlashAttentionMode {
+    pub fn from_env_value(value: Option<&OsStr>) -> Result<Self, &'static str> {
+        match value {
+            None => Ok(Self::On),
+            Some(value) if value == "on" => Ok(Self::On),
+            Some(value) if value == "off" => Ok(Self::Off),
+            Some(_) => Err("DMS_FLASH_ATTN must be 'on' or 'off'"),
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::On => "on",
+            Self::Off => "off",
+        }
+    }
+
+    pub const fn execution_policy(self) -> &'static str {
+        match self {
+            Self::On => EXECUTION_POLICY,
+            Self::Off => EXECUTION_POLICY_FLASH_ATTN_OFF,
+        }
+    }
+}
 
 pub fn file_sha256(path: &std::path::Path) -> io::Result<String> {
     let mut file = std::fs::File::open(path)?;
@@ -169,6 +203,7 @@ struct State {
 
 struct Inner {
     config: WorkerConfig,
+    flash_attention: Result<FlashAttentionMode, &'static str>,
     state: Mutex<State>,
     idle_wakeup: Condvar,
 }
@@ -179,14 +214,34 @@ pub struct WorkerSupervisor {
 }
 
 impl WorkerSupervisor {
-    pub fn new(config: WorkerConfig) -> Self {
+    pub fn new(mut config: WorkerConfig) -> Self {
+        let value = config
+            .environment
+            .iter()
+            .rev()
+            .find(|(name, _)| Self::attention_environment_key(name))
+            .map(|(_, value)| value.clone())
+            .or_else(|| std::env::var_os(FLASH_ATTENTION_ENV));
+        let flash_attention = FlashAttentionMode::from_env_value(value.as_deref());
+        if let Ok(mode) = flash_attention {
+            config
+                .environment
+                .push((FLASH_ATTENTION_ENV.into(), mode.as_str().into()));
+        }
         let inner = Arc::new(Inner {
             config,
+            flash_attention,
             state: Mutex::new(State::default()),
             idle_wakeup: Condvar::new(),
         });
         spawn_idle_reaper(Arc::downgrade(&inner));
         Self { inner }
+    }
+
+    pub fn execution_policy(&self) -> Result<&'static str, &'static str> {
+        self.inner
+            .flash_attention
+            .map(FlashAttentionMode::execution_policy)
     }
 
     pub fn is_configured(&self) -> bool {
@@ -225,6 +280,9 @@ impl WorkerSupervisor {
         if cancelled.load(Ordering::Relaxed) {
             return Err(WorkerError::Cancelled);
         }
+        let execution_policy = self
+            .execution_policy()
+            .map_err(|error| WorkerError::Configuration(error.to_owned()))?;
         if let Some(workload) = &request.fit_query.workload {
             if !request.components.is_empty() {
                 return Err(WorkerError::Configuration(
@@ -235,7 +293,7 @@ impl WorkerSupervisor {
                 WorkerError::Configuration("workload identity requires a native bridge".to_owned())
             })?;
             if workload.backend != self.inner.config.backend.as_str()
-                || workload.execution_policy != EXECUTION_POLICY
+                || workload.execution_policy != execution_policy
                 || workload.steps != request.steps
                 || workload.prompt != request.prompt
                 || !request.sampling.is_default()
@@ -287,6 +345,15 @@ impl WorkerSupervisor {
                 self.generate_attempt(request, true, cancelled, &mut on_update)
             }
             result => result,
+        }
+    }
+
+    fn attention_environment_key(name: &OsStr) -> bool {
+        if cfg!(windows) {
+            name.to_string_lossy()
+                .eq_ignore_ascii_case(FLASH_ATTENTION_ENV)
+        } else {
+            name == FLASH_ATTENTION_ENV
         }
     }
 
@@ -401,9 +468,11 @@ impl WorkerSupervisor {
                         } if job_id == request.job_id => {
                             let diagnostics = process.failure_diagnostics();
                             state.process = None;
-                            break Err(WorkerError::JobFailed {
-                                code,
-                                message: format!("{message}{diagnostics}"),
+                            let message = format!("{message}{diagnostics}");
+                            break Err(if code == "bridge_incompatible" {
+                                WorkerError::Protocol(message)
+                            } else {
+                                WorkerError::JobFailed { code, message }
                             });
                         }
                         _ => {
@@ -695,6 +764,36 @@ fn spawn_idle_reaper(inner: Weak<Inner>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flash_attention_modes_are_explicit_and_have_distinct_policies() {
+        assert_eq!(
+            FlashAttentionMode::from_env_value(None),
+            Ok(FlashAttentionMode::On)
+        );
+        assert_eq!(
+            FlashAttentionMode::from_env_value(Some(OsStr::new("on"))),
+            Ok(FlashAttentionMode::On)
+        );
+        assert_eq!(
+            FlashAttentionMode::from_env_value(Some(OsStr::new("off"))),
+            Ok(FlashAttentionMode::Off)
+        );
+        for invalid in ["", "auto", "OFF", "1"] {
+            assert!(FlashAttentionMode::from_env_value(Some(OsStr::new(invalid))).is_err());
+        }
+        assert_ne!(
+            FlashAttentionMode::On.execution_policy(),
+            FlashAttentionMode::Off.execution_policy()
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn rejects_non_unicode_flash_attention_modes() {
+        use std::os::unix::ffi::OsStrExt;
+        assert!(FlashAttentionMode::from_env_value(Some(OsStr::from_bytes(b"\xff"))).is_err());
+    }
 
     #[test]
     fn diagnostics_wait_for_the_stderr_collector_before_taking_a_snapshot() {

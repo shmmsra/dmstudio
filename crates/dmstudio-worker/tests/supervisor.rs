@@ -27,7 +27,10 @@ fn test_marker() -> PathBuf {
 }
 
 fn config(mode: &str, marker: Option<PathBuf>) -> WorkerConfig {
-    let mut environment = vec![(OsString::from("DMS_FAKE_WORKER_MODE"), OsString::from(mode))];
+    let mut environment = vec![
+        (OsString::from("DMS_FAKE_WORKER_MODE"), OsString::from(mode)),
+        (OsString::from("DMS_FLASH_ATTN"), OsString::from("on")),
+    ];
     if let Some(marker) = marker {
         environment.push((
             OsString::from("DMS_FAKE_WORKER_MARKER"),
@@ -271,6 +274,100 @@ fn verifies_actual_checkpoint_bridge_and_settings_before_using_measured_identity
     );
     std::fs::remove_file(&model).unwrap();
     std::fs::remove_file(starts).unwrap();
+}
+
+#[test]
+fn execution_policy_identifies_enabled_flash_attention() {
+    assert!(
+        dmstudio_worker::supervisor::EXECUTION_POLICY.contains("flash-attn-on"),
+        "the execution policy must distinguish the deterministic attention mode"
+    );
+}
+
+#[test]
+fn rejects_an_enabled_attention_reference_when_the_worker_override_is_off() {
+    use dmstudio_worker::supervisor::{file_sha256, EXECUTION_POLICY};
+
+    let model = test_marker();
+    let bridge = test_marker();
+    let starts = test_marker();
+    std::fs::write(&model, b"model fixture").unwrap();
+    std::fs::write(&bridge, b"bridge fixture").unwrap();
+    let mut configuration = config("normal", Some(starts.clone()));
+    configuration.bridge_library = Some(bridge.clone());
+    configuration
+        .environment
+        .push((OsString::from("DMS_FLASH_ATTN"), OsString::from("off")));
+    let mut measured = request();
+    measured.model_path = model.to_string_lossy().into_owned();
+    measured.fit_query.workload = Some(dmstudio_resolver::WorkloadIdentity {
+        model_sha256: file_sha256(&model).unwrap(),
+        bridge_sha256: file_sha256(&bridge).unwrap(),
+        execution_policy: EXECUTION_POLICY.to_owned(),
+        backend: configuration.backend.as_str().to_owned(),
+        steps: measured.steps,
+        prompt: measured.prompt.clone(),
+    });
+
+    let result = WorkerSupervisor::new(configuration).generate(
+        &measured,
+        &AtomicBool::new(false),
+        |_, _| {},
+    );
+    assert!(
+        matches!(result, Err(WorkerError::Configuration(message)) if message.contains("measured workload")),
+        "a reference measured with flash attention on must not be used when it is off"
+    );
+    assert!(
+        !starts.exists(),
+        "a mismatched workload must not start a worker"
+    );
+    std::fs::remove_file(model).unwrap();
+    std::fs::remove_file(bridge).unwrap();
+}
+
+#[test]
+fn rejects_invalid_flash_attention_configuration_before_starting_a_worker() {
+    let starts = test_marker();
+    let mut configuration = config("normal", Some(starts.clone()));
+    configuration
+        .environment
+        .push((OsString::from("DMS_FLASH_ATTN"), OsString::from("auto")));
+
+    let result = WorkerSupervisor::new(configuration).generate(
+        &request(),
+        &AtomicBool::new(false),
+        |_, _| {},
+    );
+    assert!(
+        matches!(result, Err(WorkerError::Configuration(message)) if message.contains("DMS_FLASH_ATTN")),
+        "invalid attention modes must be reported explicitly"
+    );
+    assert!(
+        !starts.exists(),
+        "invalid configuration must not start a worker"
+    );
+}
+
+#[test]
+fn last_explicit_attention_override_determines_the_worker_policy() {
+    use dmstudio_worker::supervisor::{FlashAttentionMode, EXECUTION_POLICY};
+
+    let mut configuration = config("normal", None);
+    configuration
+        .environment
+        .push((OsString::from("DMS_FLASH_ATTN"), OsString::from("off")));
+    assert_eq!(
+        WorkerSupervisor::new(configuration.clone()).execution_policy(),
+        Ok(FlashAttentionMode::Off.execution_policy())
+    );
+    configuration
+        .environment
+        .push((OsString::from("DMS_FLASH_ATTN"), OsString::from("on")));
+    assert_eq!(
+        WorkerSupervisor::new(configuration).execution_policy(),
+        Ok(EXECUTION_POLICY)
+    );
 }
 
 #[test]

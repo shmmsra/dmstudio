@@ -55,6 +55,12 @@
 
 ### Phase 3 — Curated image workflow
 
+- [x] Request deterministic flash attention without a Settings toggle, keep
+  measured fit bound to the actual execution policy, and validate fixed-seed
+  Metal output (DMS-052; `pending`; owner approved on macOS 2026-11-02;
+  Windows CUDA validation pending).
+- [ ] Preserve generation-queue observer event order under concurrent
+  scheduling (DMS-061; pre-existing race exposed during DMS-052 validation).
 - [x] Clearly distinguish saved catalog credentials and require explicit replacement before editing (DMS-055; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
 - [x] Source-based potentially-NSFW PNG labels, refreshed source evidence for older outputs, and persistent image-level mark/unmark controls in Create and Gallery; default thumbnail blurring and a separate persisted preference; unmarked/unrated never means assessed safe (DMS-056; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
 - [x] Preserve gallery thumbnail aspect ratio within square cards (DMS-057; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).

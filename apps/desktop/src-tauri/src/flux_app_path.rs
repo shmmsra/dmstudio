@@ -3,7 +3,7 @@
 //! runs do not also require the 23 GB of FLUX.1 files.
 
 use super::app_path_parity::{
-    bridge_library, read_saved_png, repository, worker_executable, JOB_TIMEOUT,
+    bridge_library, read_saved_png, test_artifacts, worker_executable, JOB_TIMEOUT,
 };
 use super::generation::{
     enqueue_job, generation_models, GenerationInput, GenerationPaths, GenerationState,
@@ -79,7 +79,7 @@ fn the_flux_setup_generates_at_its_presets_through_the_app() {
         executable.display(),
         bridge.display()
     );
-    let artifacts = repository().join("tmp/dms040-app-path");
+    let artifacts = test_artifacts("dms040-app-path");
     if artifacts.exists() {
         fs::remove_dir_all(&artifacts).expect("clear previous run");
     }
@@ -118,7 +118,16 @@ fn the_flux_setup_generates_at_its_presets_through_the_app() {
         else {
             panic!("{} has no pinned checksum", requirement.id);
         };
-        let path = directory.join(file.rsplit('/').next().unwrap());
+        let source = directory.join(file.rsplit('/').next().unwrap());
+        let path = if requirement.id == "flux-vae" {
+            let isolated = artifacts.join("isolated-inputs");
+            fs::create_dir_all(&isolated).expect("create isolated test inputs");
+            let copy = isolated.join(source.file_name().unwrap());
+            fs::copy(&source, &copy).expect("copy VAE for the missing-component test");
+            copy
+        } else {
+            source
+        };
         let sha256 = record_in_place(&registry, &catalog, &path);
         assert_eq!(&sha256, pinned, "{} is not the pinned file", path.display());
         if requirement.id == "flux-schnell-diffusion-model" {

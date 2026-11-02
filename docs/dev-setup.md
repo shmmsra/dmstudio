@@ -327,6 +327,28 @@ The repo carries workspace settings for the IDEs the team uses. Open the repo in
 
 ## 8. Environment variables / secrets
 
+`DMS_SD_BRIDGE` overrides the debug desktop's automatically discovered native
+bridge. Build the current bridge and worker with `make native`; older bridges
+without `dms_sd_create_with_flash_attention` need rebuilding.
+
+`DMS_FLASH_ATTN` is a developer-only troubleshooting override, read when the
+desktop supervisor or standalone worker starts. Leave it unset or set it to
+`on` for the default deterministic flash-attention request; set it to `off`
+to disable flash attention. Other values are rejected. The runtime can fall
+back when a kernel is unsupported. Changing this value can change fixed-seed
+pixels, and the value is not recorded in PNG metadata. There is no user-facing
+setting. For example, on macOS:
+
+```bash
+DMS_FLASH_ATTN=off npm run tauri dev
+```
+
+For the DMS-028, DMS-014, DMS-039, and DMS-040 native tests, set a fresh
+`DMS_TEST_RUN_ID` made only of letters, digits, `-`, and `_` to keep evidence
+under `tmp/<run-id>/<test-name>/` without overwriting earlier runs. A test
+refuses to reuse an existing namespaced output directory. See the
+[native runbook](manual-testing.md#dms-052-deterministic-flash-attention).
+
 If the project needs secrets:
 
 1. Copy `.env.example` to `.env`.

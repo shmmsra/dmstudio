@@ -33,11 +33,19 @@ test harnesses still require `DMS_SD_BRIDGE` explicitly. Rebuilding the
 bridge changes its digest, so the optional measured fit profile stops matching
 unless the build is byte-identical; advisory estimates are unaffected.
 
-The worker requires the
-`dms_sd_generate_ex` export added in DMS-026; bridges built before DMS-026 fail
-to load with a missing-symbol error and must be rebuilt. The supervisor sets this variable from its configured
-local bridge path. Windows CUDA build and native SD 1.5 supervisor smoke
-verification passed on the supported RTX A1000 device on 2026-10-28, with owner
-desktop verification also passed. See the verification record in
-[`docs/manual-testing.md`](../../docs/manual-testing.md#dms-024-worker-protocol-supervisor-and-native-smoke-test).
-Linux inference is not supported by this ticket.
+The worker requires both `dms_sd_generate_ex` and the DMS-052
+`dms_sd_create_with_flash_attention` export. Rebuild an older bridge with
+`make native`; an incompatible bridge reports a runtime error with rebuild
+guidance. The original `dms_sd_create` and `dms_sd_create_ex` signatures remain
+available and default to flash attention on.
+
+The worker explicitly requests flash attention on instead of using the
+runtime's load-time auto-probe; unsupported kernels can still fall back to
+normal attention. For developer troubleshooting only, set
+`DMS_FLASH_ATTN=off` before starting the desktop or worker. Unset or `on`
+selects the default; other values are rejected. There is no Settings toggle.
+The override can change fixed-seed pixels and is not recorded in PNG metadata.
+Measured fit evidence is used only when both the bridge digest and execution
+policy match; the previous reference is not treated as a new measurement.
+See the [DMS-052 runbook](../../docs/manual-testing.md#dms-052-deterministic-flash-attention)
+for native verification and current platform coverage.

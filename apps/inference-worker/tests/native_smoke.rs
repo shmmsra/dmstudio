@@ -40,6 +40,255 @@ fn valid_reference_image(image: &[u8]) -> bool {
     pixels.len() == 512 * 512 * 3 && pixels.chunks_exact(3).any(|pixel| pixel != &pixels[..3])
 }
 
+fn meaningful_reference_image(image: &[u8]) -> bool {
+    if !valid_reference_image(image) {
+        return false;
+    }
+    let pixels = &image[b"P6\n512 512\n255\n".len()..];
+    let luma = pixels
+        .chunks_exact(3)
+        .map(|pixel| {
+            0.299 * f64::from(pixel[0]) + 0.587 * f64::from(pixel[1]) + 0.114 * f64::from(pixel[2])
+        })
+        .collect::<Vec<_>>();
+    let mean = luma.iter().sum::<f64>() / luma.len() as f64;
+    let variance = luma.iter().map(|value| (value - mean).powi(2)).sum::<f64>() / luma.len() as f64;
+    mean > 8.0 && variance.sqrt() > 8.0
+}
+
+#[test]
+fn rejects_blank_and_nearly_blank_reference_images() {
+    let mut image = b"P6\n512 512\n255\n".to_vec();
+    image.resize(image.len() + 512 * 512 * 3, 0);
+    assert!(!meaningful_reference_image(&image));
+    *image.last_mut().unwrap() = 255;
+    assert!(!meaningful_reference_image(&image));
+    for (index, pixel) in image[b"P6\n512 512\n255\n".len()..]
+        .chunks_exact_mut(3)
+        .enumerate()
+    {
+        pixel.fill(if index % 2 == 0 { 0 } else { 128 });
+    }
+    assert!(meaningful_reference_image(&image));
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn rejects_invalid_attention_mode_before_the_worker_handshake() {
+    let backend = Backend::for_current_platform().unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_dmstudio-inference-worker"))
+        .args(["--backend", backend.as_str()])
+        .env("DMS_FLASH_ATTN", "auto")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run the worker");
+    assert!(!output.status.success());
+    assert!(
+        output.stdout.is_empty(),
+        "invalid configuration must not report worker readiness"
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("DMS_FLASH_ATTN"),
+        "invalid configuration needs an actionable diagnostic"
+    );
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn reports_an_older_bridge_as_a_runtime_error_with_rebuild_guidance() {
+    use dmstudio_worker::queue::GenerationFailure;
+    use dmstudio_worker::supervisor::WorkerError;
+
+    let run_id = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let artifacts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../tmp/dms052-legacy-bridge/{run_id}-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&artifacts).expect("create repository-local test artifacts");
+    let source = artifacts.join("legacy.rs");
+    std::fs::write(
+        &source,
+        "#[no_mangle]\npub extern \"C\" fn dms_sd_create_ex() {}\n",
+    )
+    .unwrap();
+    let bridge = artifacts.join(format!(
+        "{}legacy{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    ));
+    let compilation = std::process::Command::new("rustc")
+        .args(["--crate-type", "cdylib", "--edition", "2021"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&bridge)
+        .env("TMPDIR", &artifacts)
+        .env("TEMP", &artifacts)
+        .output()
+        .expect("compile a legacy bridge fixture");
+    assert!(
+        compilation.status.success(),
+        "could not compile fixture: {}",
+        String::from_utf8_lossy(&compilation.stderr)
+    );
+    let model = artifacts.join("model.safetensors");
+    std::fs::write(&model, b"fixture").unwrap();
+    let supervisor = WorkerSupervisor::new(WorkerConfig {
+        executable: PathBuf::from(env!("CARGO_BIN_EXE_dmstudio-inference-worker")),
+        arguments: Vec::new(),
+        environment: vec![("DMS_FLASH_ATTN".into(), "on".into())],
+        bridge_library: Some(bridge),
+        backend: Backend::for_current_platform().unwrap(),
+        startup_timeout: Duration::from_secs(10),
+        request_timeout: Duration::from_secs(10),
+        idle_ttl: Duration::from_secs(30),
+    });
+    let error = supervisor
+        .generate(
+            &GenerationRequest {
+                job_id: "legacy-bridge".to_owned(),
+                model_path: model.to_string_lossy().into_owned(),
+                output_path: artifacts.join("output.ppm").to_string_lossy().into_owned(),
+                prompt: "test".to_owned(),
+                width: 64,
+                height: 64,
+                steps: 1,
+                seed: 1,
+                sampling: SamplingOptions::default(),
+                preview_path: None,
+                hardware_key: None,
+                fit_query: dmstudio_resolver::FitQuery {
+                    recipe_id: "test".to_owned(),
+                    quantization: None,
+                    width: 64,
+                    height: 64,
+                    workload: None,
+                },
+                offload_retry_profile: None,
+                components: Vec::new(),
+            },
+            &AtomicBool::new(false),
+            |_, _| {},
+        )
+        .expect_err("an old bridge must not silently use auto attention");
+    assert!(
+        matches!(&error, WorkerError::Protocol(message) if message.contains("native inference bridge is outdated")),
+        "unexpected error: {error}"
+    );
+    let failure = GenerationFailure::from_worker_error(&error).unwrap();
+    assert_eq!(failure.code, "runtime_error");
+    assert!(failure.recovery.contains("rebuild or reinstall"));
+}
+
+#[test]
+#[ignore = "requires a locally built native bridge"]
+fn native_bridge_preserves_legacy_exports_and_rejects_invalid_attention_modes() {
+    use std::ffi::{c_char, c_void, CStr};
+
+    type Create = unsafe extern "C" fn(
+        *const c_char,
+        *const c_char,
+        i32,
+        i32,
+        *mut c_char,
+        usize,
+    ) -> *mut c_void;
+    type CreateEx = unsafe extern "C" fn(
+        *const c_void,
+        usize,
+        *const c_char,
+        i32,
+        i32,
+        *mut c_char,
+        usize,
+    ) -> *mut c_void;
+    type CreateWithAttention = unsafe extern "C" fn(
+        *const c_void,
+        usize,
+        *const c_char,
+        i32,
+        i32,
+        *const c_char,
+        *mut c_char,
+        usize,
+    ) -> *mut c_void;
+
+    let path = std::env::var_os("DMS_SD_BRIDGE").expect("set DMS_SD_BRIDGE");
+    let library = unsafe { libloading::Library::new(path) }.expect("load native bridge");
+    let create: Create = *unsafe { library.get(b"dms_sd_create\0") }.expect("legacy create");
+    let create_ex: CreateEx =
+        *unsafe { library.get(b"dms_sd_create_ex\0") }.expect("legacy multi-file create");
+    let create_with_attention: CreateWithAttention =
+        *unsafe { library.get(b"dms_sd_create_with_flash_attention\0") }
+            .expect("attention-aware create");
+    let mut error = vec![0 as c_char; 256];
+    let message = |error: &[c_char]| {
+        unsafe { CStr::from_ptr(error.as_ptr()) }
+            .to_string_lossy()
+            .into_owned()
+    };
+
+    let context = unsafe {
+        create(
+            std::ptr::null(),
+            c"metal".as_ptr(),
+            0,
+            0,
+            error.as_mut_ptr(),
+            error.len(),
+        )
+    };
+    assert!(context.is_null());
+    assert_eq!(message(&error), "model path is required");
+
+    let context = unsafe {
+        create_ex(
+            std::ptr::null(),
+            0,
+            c"metal".as_ptr(),
+            0,
+            0,
+            error.as_mut_ptr(),
+            error.len(),
+        )
+    };
+    assert!(context.is_null());
+    assert_eq!(message(&error), "at least one model file is required");
+
+    for mode in [c"on", c"off"] {
+        let context = unsafe {
+            create_with_attention(
+                std::ptr::null(),
+                0,
+                c"metal".as_ptr(),
+                0,
+                0,
+                mode.as_ptr(),
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        };
+        assert!(context.is_null());
+        assert_eq!(message(&error), "at least one model file is required");
+    }
+    let context = unsafe {
+        create_with_attention(
+            std::ptr::null(),
+            0,
+            c"metal".as_ptr(),
+            0,
+            0,
+            c"auto".as_ptr(),
+            error.as_mut_ptr(),
+            error.len(),
+        )
+    };
+    assert!(context.is_null());
+    assert_eq!(message(&error), "flash attention must be on or off");
+}
+
 #[cfg(target_os = "macos")]
 struct MeasuredWorker {
     child: Child,
@@ -64,14 +313,23 @@ impl Drop for MeasuredWorker {
 #[cfg(target_os = "macos")]
 impl MeasuredWorker {
     fn start(bridge: &std::path::Path, stderr: &std::path::Path) -> Result<Self, String> {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_dmstudio-inference-worker"))
+        Self::start_configured(bridge, stderr, |_| {})
+    }
+
+    fn start_configured(
+        bridge: &std::path::Path,
+        stderr: &std::path::Path,
+        configure: impl FnOnce(&mut Command),
+    ) -> Result<Self, String> {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_dmstudio-inference-worker"));
+        command
             .args(["--backend", "metal"])
             .env("DMS_SD_BRIDGE", bridge)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(std::fs::File::create(stderr).map_err(|error| error.to_string())?)
-            .spawn()
-            .map_err(|error| error.to_string())?;
+            .stderr(std::fs::File::create(stderr).map_err(|error| error.to_string())?);
+        configure(&mut command);
+        let mut child = command.spawn().map_err(|error| error.to_string())?;
         let input = BufWriter::new(child.stdin.take().expect("piped stdin"));
         let mut output = BufReader::new(child.stdout.take().expect("piped stdout"));
         let (sender, events) = mpsc::channel();
@@ -104,8 +362,16 @@ impl MeasuredWorker {
     }
 
     fn generate(&mut self, request: &WorkerRequest) -> Result<(), String> {
+        self.generate_with_timeout(request, Duration::from_secs(180))
+    }
+
+    fn generate_with_timeout(
+        &mut self,
+        request: &WorkerRequest,
+        timeout: Duration,
+    ) -> Result<(), String> {
         write_frame(&mut self.input, request).map_err(|error| error.to_string())?;
-        let deadline = Instant::now() + Duration::from_secs(180);
+        let deadline = Instant::now() + timeout;
         loop {
             let event = self.receive(deadline)?;
             if event.request_id != request.request_id || event.protocol_version != PROTOCOL_VERSION
@@ -151,6 +417,96 @@ fn command_text(program: &str, arguments: &[&std::ffi::OsStr]) -> String {
         output.stderr
     );
     String::from_utf8(output.stdout).expect("provenance command prints UTF-8")
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires a native Metal bridge and licensed SD 1.5 model"]
+fn flash_attention_is_deterministic_across_loads_and_can_be_disabled() {
+    let bridge = PathBuf::from(std::env::var_os("DMS_SD_BRIDGE").expect("set DMS_SD_BRIDGE"))
+        .canonicalize()
+        .expect("resolve native bridge");
+    let model = PathBuf::from(std::env::var_os("DMS_SD_MODEL").expect("set DMS_SD_MODEL"))
+        .canonicalize()
+        .expect("resolve SD 1.5 model");
+    let run_id = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let artifacts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../tmp/dms052-native-attention/{run_id}-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&artifacts).expect("create repository-local test artifacts");
+    let mut enabled_images = Vec::new();
+
+    for (label, override_mode) in [
+        ("default-1", None),
+        ("default-2", None),
+        ("off", Some("off")),
+    ] {
+        let stderr = artifacts.join(format!("{label}.stderr.log"));
+        let output = artifacts.join(format!("{label}.ppm"));
+        let mut worker = MeasuredWorker::start_configured(&bridge, &stderr, |command| {
+            if let Some(mode) = override_mode {
+                command.env("DMS_FLASH_ATTN", mode);
+            } else {
+                command.env_remove("DMS_FLASH_ATTN");
+            }
+        })
+        .expect("start a fresh native worker");
+        let request = WorkerRequest {
+            protocol_version: PROTOCOL_VERSION.to_owned(),
+            request_id: 1,
+            command: WorkerCommand::Generate {
+                job_id: format!("dms052-{label}"),
+                model_path: model.to_string_lossy().into_owned(),
+                output_path: output.to_string_lossy().into_owned(),
+                prompt: "a red paper kite in a blue sky".to_owned(),
+                width: 512,
+                height: 512,
+                steps: 30,
+                seed: 42,
+                offload_to_cpu: false,
+                sampling: SamplingOptions::default(),
+                preview_path: None,
+                components: Vec::new(),
+            },
+        };
+        let started = Instant::now();
+        worker
+            .generate_with_timeout(&request, Duration::from_secs(10 * 60))
+            .expect("native generation succeeds");
+        let elapsed = started.elapsed();
+        drop(worker);
+        let image = std::fs::read(&output).expect("read generated image");
+        assert!(
+            meaningful_reference_image(&image),
+            "{label} produced a blank or nearly blank image"
+        );
+        let log = std::fs::read_to_string(&stderr).expect("read worker stderr");
+        assert!(
+            !log.contains("flash attention auto"),
+            "{label} unexpectedly ran the load-time flash-attention probe"
+        );
+        let expected = override_mode.unwrap_or("on");
+        assert!(
+            log.contains(&format!("DMS052_FLASH_ATTN mode={expected}")),
+            "{label} did not report the expected attention mode"
+        );
+        println!(
+            "DMS052 case={label} seconds={:.2} evidence={}",
+            elapsed.as_secs_f64(),
+            artifacts.display()
+        );
+        if override_mode.is_none() {
+            enabled_images.push(image);
+        }
+    }
+    assert_eq!(
+        enabled_images[0], enabled_images[1],
+        "fresh model loads with the same seed must produce identical images"
+    );
 }
 
 #[test]

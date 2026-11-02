@@ -25,12 +25,14 @@ verification only; leave their results pending until supplied.
 Local model checkpoints, build outputs, generated images, and logs live in the
 repository's git-ignored `tmp/` directory for later inspection. Do not commit them.
 
-The DMS-014, DMS-039, and DMS-040 app-path tests each delete their existing
-`tmp/dms014-app-path/`, `tmp/dms039-app-path/`, or `tmp/dms040-app-path/`
-directory on startup. Preserve any previous results elsewhere under `tmp/`
-before rerunning them. The FLUX.1 test also temporarily renames
-`ae.safetensors` to `ae.hidden`; ensure no `ae.hidden` already exists and
-restore the original filename if the test is interrupted during that check.
+Set a fresh `DMS_TEST_RUN_ID` (letters, digits, `-`, and `_` only) for the
+DMS-028, DMS-014, DMS-039, and DMS-040 native tests to retain results under
+`tmp/<run-id>/<test-name>/`. A test refuses an existing namespaced output
+directory. Without the variable, DMS-028 overwrites its existing output and
+the three app-path tests delete their existing `tmp/dms014-app-path/`,
+`tmp/dms039-app-path/`, or `tmp/dms040-app-path/` directories on startup;
+preserve earlier results elsewhere first. The FLUX.1 missing-component check
+temporarily renames an isolated VAE copy, not the original model file.
 
 ---
 
@@ -85,9 +87,8 @@ PowerShell at the repository root. They use the retained, checksum-verified
 fixtures and Node 24.16.0 from the runs recorded below; adjust the Node,
 Visual Studio, or model paths if they are installed elsewhere. See the
 individual feature sections for fixture checksums and desktop walkthroughs.
-Preserve the three app-path output directories as described above before
-running these commands. Stop any DM Studio process using the bridge or worker
-before rebuilding them.
+The run ID below preserves earlier app-path evidence. Stop any DM Studio
+process using the bridge or worker before rebuilding them.
 
 ```powershell
 $node = (Resolve-Path 'tmp\windows-validation-20261031-160027-255\node\node-v24.16.0-win-x64').Path
@@ -100,6 +101,7 @@ $env:DMS_SD_BRIDGE = (Resolve-Path 'target\native\bin\dmstudio-sdcpp-bridge.dll'
 $env:DMS_SD_MODEL = (Resolve-Path 'tmp\dms021-sd15.safetensors').Path
 $env:DMS_SDXL_MODEL = (Resolve-Path 'tmp\windows-validation-20261102\models\sdxl\sd_xl_base_1.0.safetensors').Path
 $env:DMS_FLUX_DIR = (Resolve-Path 'tmp\windows-validation-20261102\models\flux').Path
+$env:DMS_TEST_RUN_ID = "windows-validation-$(Get-Date -Format yyyyMMdd-HHmmss)-$PID"
 foreach ($test in @('app_path_parity', 'sdxl_app_path', 'flux_app_path')) {
     cargo test -p dmstudio --lib --locked $test -- --ignored --nocapture
     if ($LASTEXITCODE -ne 0) { throw "$test failed: $LASTEXITCODE" }
@@ -109,6 +111,75 @@ foreach ($test in @('app_path_parity', 'sdxl_app_path', 'flux_app_path')) {
 The app-path tests use the desktop core, queue, native worker, and saved-image
 metadata, but do not exercise Tauri IPC or the React interface. The full
 native desktop walkthrough is separate.
+
+## DMS-052 deterministic flash attention
+
+**Test command(s)** (native macOS, repository root):
+
+```bash
+make native
+env -u DMS_FLASH_ATTN \
+  DMS_SD_BRIDGE="$PWD/target/native/bin/libdmstudio-sdcpp-bridge.dylib" \
+  DMS_SD_MODEL="$PWD/tmp/dms021-sd15.safetensors" \
+  cargo test -p dmstudio-inference-worker --test native_smoke \
+  flash_attention_is_deterministic_across_loads_and_can_be_disabled \
+  --locked -- --ignored --nocapture
+env -u DMS_FLASH_ATTN -u DMS_SD_BRIDGE npm run tauri dev
+```
+
+**Setup**: Use the pinned SD 1.5 checkpoint at `tmp/dms021-sd15.safetensors`
+and an installed or imported SD 1.5 model in the app. The test starts three
+fresh Metal workers and may take several minutes, especially with attention
+off. It retains images and stderr under the printed
+`tmp/dms052-native-attention/<run-id>/` path.
+
+**What to observe**: The test prints `DMS052 case=default-1`, `default-2`,
+and `off`, then passes. It verifies both default images are byte-identical,
+each image is nonblank, the logs identify the requested mode, and no
+`flash attention auto` probe appears. In the app, generate an SD 1.5 image
+with a fixed prompt and seed, restart the app, and re-run it with the same
+settings. Check that the images match, that Help's Seed entry explains runtime
+updates can change a re-run, and that Settings has no flash-attention toggle.
+
+**Pass criteria**: The native test and app start succeed; all three outputs
+are nonblank; the two fresh default loads produce identical bytes without an
+auto-probe; the app's fixed-seed re-run matches and existing generation
+controls still work.
+
+**Fail indicators**: A test timeout or failure, a probe line, mismatched
+default images, blank output, a worker/runtime error, or a new Settings toggle.
+The `off` override can legitimately change pixels and is not saved in image
+metadata. This check does not establish reproducibility across backends,
+hardware, or different runtime builds.
+
+**Recorded agent result (2026-11-02, macOS M3 Max 48 GB, Metal)**:
+Two fresh default SD 1.5 loads produced byte-identical PPMs in 26.20 and
+25.73 seconds; `off` produced a nonblank, different image in 79.02 seconds.
+All three logged the requested mode and no `flash attention auto` probe. An
+initial `off` attempt hit the old 180-second test deadline after 179.15 seconds
+of sampling; the bounded test deadline was raised to 10 minutes and the retry
+passed. The times include loading and are not a controlled benchmark.
+
+The DMS-028 worker and DMS-014 app-path suites passed all six SD 1.5 cases at
+SSIM 0.9583–0.9992, with wrong-seed controls at 0.2300–0.8283 (threshold
+0.90). The suites took 257.08 and 144.60 seconds respectively. DMS-039 SDXL
+square/portrait/landscape/draft took 76.9/75.4/82.3/43.7 seconds; DMS-040
+FLUX.1 took 95.5/75.4/75.7/43.7 seconds. Both passed previews, cancellation,
+and recovery; the agent visually inspected all eight preset outputs. The saved
+8-bit output checks reject blank or nearly blank images, but do not inspect
+intermediate tensors for NaNs. SDXL and FLUX.1 have no calibrated reference
+SSIM in these tests. Logs, including the first timeout, are retained in
+`tmp/dms052-validation-20261102a/`; output reports and images are in
+`tmp/dms052-parity-20261102b/`, `tmp/dms052-app-20261102b/`,
+`tmp/dms052-sdxl-20261102b/`, `tmp/dms052-flux-20261102b/`, and
+`tmp/dms052-native-attention/1793616647741128000-63532/`. The first
+`make check` hit the pre-existing queue event-order race filed as DMS-061;
+25 isolated repetitions and the complete gate retry passed.
+
+**Owner result (2026-11-02, macOS)**: Re-running the `nsfw_v10` SD 1.5
+comparison was faster (about 22 s) but still slower than StabilityMatrix
+(about 12 s, same prompt and parameters); the owner approved closure. The
+remaining gap is DMS-062. Windows CUDA validation is pending.
 
 ## DMS-054–060 Help, settings, gallery, catalog details, and diagnostics
 
@@ -345,7 +416,7 @@ mkdir -p tmp/dms040 && for f in \
   "leejet/FLUX.1-schnell-gguf/resolve/c7f665ddaf9f197ff493f41fc211f5480f5f19ac/flux1-schnell-q8_0.gguf"; do
   curl -L --fail -C - -o "tmp/dms040/${f##*/}" "https://huggingface.co/$f"; done
 shasum -a 256 tmp/dms040/*.safetensors tmp/dms040/*.gguf
-DMS_FLUX_DIR="$PWD/tmp/dms040" \
+DMS_TEST_RUN_ID="dms040-$(date +%s)-$$" DMS_FLUX_DIR="$PWD/tmp/dms040" \
   cargo test -p dmstudio --lib --locked flux_app_path -- --ignored --nocapture
 npm run tauri dev
 ```
@@ -359,8 +430,8 @@ npm run tauri dev
 `flux1-schnell-q8_0.gguf`
 `098c424cfa97526d9227da984563ad1509298f7573458ed210cd5ba0220ab635`. All four
 are public, ungated, and Apache-2.0; no credentials are needed. The automated
-test reads the files in place (no copy), so it needs only the 23.2 GB in
-`tmp/dms040/`. The in-app download needs about another 23.2 GB free; delete
+test reads the large files in place and makes an isolated 320 MiB VAE copy for
+the missing-component check. The in-app download needs about another 23.2 GB free; delete
 `tmp/dms040/` first if space is short. Expect about 10 minutes for the
 automated test and roughly 24 GB of unified memory while generating.
 
@@ -377,9 +448,9 @@ automated test and roughly 24 GB of unified memory while generating.
    validation, the queue, the worker loading the four components, and PNG
    saving with all four components in the metadata. An 8-step job is cancelled
    after its first step without an image, and a following job completes.
-   Open the four PNGs in `tmp/dms040-app-path/outputs/` and confirm they show
-   the prompts (lighthouse, astronaut, misty valley, fox) and are not black,
-   noise, or washed out.
+   Open the four PNGs in `tmp/<run-id>/dms040-app-path/outputs/` and confirm
+   they show the prompts (lighthouse, astronaut, misty valley, fox) and are not
+   black, noise, or washed out.
 2. **Setup before download.** In Models → **My models**, a **FLUX.1 schnell**
    setup is listed after Stable Diffusion XL, `experimental`, license hint
    `apache-2.0`. Its plan lists four files with their roles and sources, about
@@ -461,7 +532,8 @@ make native
 mkdir -p tmp/dms039 && curl -L --fail -C - -o tmp/dms039/sd_xl_base_1.0.safetensors \
   "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/462165984030d82259a11f4367a4eed129e94a7b/sd_xl_base_1.0.safetensors"
 shasum -a 256 tmp/dms039/sd_xl_base_1.0.safetensors
-DMS_SDXL_MODEL="$PWD/tmp/dms039/sd_xl_base_1.0.safetensors" \
+DMS_TEST_RUN_ID="dms039-$(date +%s)-$$" \
+  DMS_SDXL_MODEL="$PWD/tmp/dms039/sd_xl_base_1.0.safetensors" \
   cargo test -p dmstudio --lib --locked sdxl_app_path -- --ignored --nocapture
 npm run tauri dev
 ```
@@ -483,9 +555,9 @@ needed. The automated test takes about 5 minutes on an M3 Max.
    the queue, the worker, and PNG saving with SDXL setup revision 1 metadata. A
    fourth job is cancelled after two steps without saving an image, and a short
    job afterwards completes. Images and `report.json` are kept in
-   `tmp/dms039-app-path/`; open the four PNGs and confirm they show the prompts
-   (lighthouse, astronaut, misty valley, fox) and are not black, noise, or
-   washed out.
+   `tmp/<run-id>/dms039-app-path/`; open the four PNGs and confirm they show
+   the prompts (lighthouse, astronaut, misty valley, fox) and are not black,
+   noise, or washed out.
 2. **Setup before download.** In Models → **My models**, a **Stable Diffusion
    XL** setup is listed after Stable Diffusion 1.5. Its detail shows
    `sd_xl_base_1.0.safetensors` from `stabilityai/stable-diffusion-xl-base-1.0`,
@@ -672,7 +744,7 @@ sections test each area in depth; this one checks they connect.
 ```bash
 make check
 make native
-DMS_SD_MODEL="$PWD/tmp/dms021-sd15.safetensors" \
+DMS_TEST_RUN_ID="dms014-$(date +%s)-$$" DMS_SD_MODEL="$PWD/tmp/dms021-sd15.safetensors" \
   cargo test -p dmstudio --lib --locked app_path_parity -- --ignored --nocapture
 # Start as a new user: set existing app data aside (restored at the end).
 mv "$HOME/Library/Application Support/com.dmstudio.desktop" "$PWD/tmp/dms014-saved-app-data"
@@ -707,8 +779,8 @@ valuable files in the new app data; the steps delete files.
    validation, the job queue, the worker, and PNG saving. Each saved image must
    carry the case's settings and the runtime in its metadata, appear in the
    gallery listing, and score at least 0.90 against the ComfyUI reference. The
-   images and `report.json` are kept in `tmp/dms014-app-path/`; the stored
-   checkpoint copy is deleted.
+   images and `report.json` are kept in `tmp/<run-id>/dms014-app-path/`; the
+   stored checkpoint copy is deleted.
 2. **First launch.** The app opens on Models with **My models** empty except
    the **Stable Diffusion 1.5** setup. Create says **No model is ready to create
    with yet.**, and **Go to Models** returns to Models. Gallery is empty.
@@ -2078,7 +2150,8 @@ on 2026-11-01.
 ```bash
 make native
 cargo test -p dmstudio-resolver --test parity --locked
-DMS_SD_BRIDGE="$PWD/target/native/bin/libdmstudio-sdcpp-bridge.dylib" \
+DMS_TEST_RUN_ID="dms028-$(date +%s)-$$" \
+  DMS_SD_BRIDGE="$PWD/target/native/bin/libdmstudio-sdcpp-bridge.dylib" \
   DMS_SD_MODEL="$PWD/tmp/dms021-sd15.safetensors" \
   cargo test -p dmstudio-inference-worker --test parity --locked -- --include-ignored --nocapture
 npm run tauri dev
@@ -2092,6 +2165,7 @@ make native
 cargo test -p dmstudio-resolver --test parity --locked
 $env:DMS_SD_BRIDGE = (Resolve-Path .\target\native\bin\dmstudio-sdcpp-bridge.dll).Path
 $env:DMS_SD_MODEL = (Resolve-Path .\tmp\dms021-sd15.safetensors).Path
+$env:DMS_TEST_RUN_ID = "dms028-$(Get-Date -Format yyyyMMdd-HHmmss)-$PID"
 cargo test -p dmstudio-inference-worker --test parity --locked -- --ignored --nocapture
 npm run tauri dev
 ```
@@ -2110,7 +2184,8 @@ COMFYUI=~/ComfyUI-Installs/comfy-ui-1/ComfyUI
 **Setup**: The pinned SD 1.5 checkpoint
 (`6ce01616…fa2fa`) at `tmp/dms021-sd15.safetensors` and a bridge rebuilt by
 `make native` after this change. The native test takes about four minutes
-(12 generations); its images and `report.json` go to ignored `tmp/dms028-parity/`.
+(12 generations); its images and `report.json` go to ignored
+`tmp/<run-id>/dms028-parity/`.
 
 **What to observe**:
 

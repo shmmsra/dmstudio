@@ -299,6 +299,8 @@ namespace {
 
 struct Bridge {
     decltype(&dms_sd_create) create = nullptr;
+    decltype(&dms_sd_create_ex) create_ex = nullptr;
+    decltype(&dms_sd_create_with_flash_attention) create_with_flash_attention = nullptr;
     decltype(&dms_sd_generate) generate = nullptr;
     decltype(&dms_sd_generate_ex) generate_ex = nullptr;
     decltype(&dms_sd_cancel) cancel = nullptr;
@@ -330,11 +332,15 @@ void load_bridge() {
         return;
     }
     bridge.create = reinterpret_cast<decltype(bridge.create)>(GetProcAddress(library, "dms_sd_create"));
+    bridge.create_ex = reinterpret_cast<decltype(bridge.create_ex)>(GetProcAddress(library, "dms_sd_create_ex"));
+    bridge.create_with_flash_attention = reinterpret_cast<decltype(bridge.create_with_flash_attention)>(
+        GetProcAddress(library, "dms_sd_create_with_flash_attention"));
     bridge.generate = reinterpret_cast<decltype(bridge.generate)>(GetProcAddress(library, "dms_sd_generate"));
     bridge.generate_ex = reinterpret_cast<decltype(bridge.generate_ex)>(GetProcAddress(library, "dms_sd_generate_ex"));
     bridge.cancel = reinterpret_cast<decltype(bridge.cancel)>(GetProcAddress(library, "dms_sd_cancel"));
     bridge.destroy = reinterpret_cast<decltype(bridge.destroy)>(GetProcAddress(library, "dms_sd_destroy"));
-    bridge.ready = bridge.create && bridge.generate && bridge.generate_ex && bridge.cancel && bridge.destroy;
+    bridge.ready = bridge.create && bridge.create_ex && bridge.create_with_flash_attention &&
+                   bridge.generate && bridge.generate_ex && bridge.cancel && bridge.destroy;
     if (!bridge.ready) {
         emit("error", "proxy", "missing_bridge_exports", 0, 0);
     }
@@ -353,6 +359,43 @@ extern "C" dms_sd_context* dms_sd_create(
         return nullptr;
     }
     auto* context = bridge.create(model, backend, offload, threads, error, capacity);
+    if (context == nullptr) {
+        finish_trace();
+    }
+    return context;
+}
+
+extern "C" dms_sd_context* dms_sd_create_ex(
+    const dms_sd_model_file* files, size_t count, const char* backend, int offload, int threads,
+    char* error, size_t capacity) {
+    std::call_once(bridge_initialization, load_bridge);
+    if (!bridge.ready || !tracing_ready) {
+        if (error != nullptr && capacity > 0) {
+            std::snprintf(error, capacity, "test-only CUDA tracing proxy failed to initialize; inspect stderr and trace");
+        }
+        finish_trace();
+        return nullptr;
+    }
+    auto* context = bridge.create_ex(files, count, backend, offload, threads, error, capacity);
+    if (context == nullptr) {
+        finish_trace();
+    }
+    return context;
+}
+
+extern "C" dms_sd_context* dms_sd_create_with_flash_attention(
+    const dms_sd_model_file* files, size_t count, const char* backend, int offload, int threads,
+    const char* flash_attention, char* error, size_t capacity) {
+    std::call_once(bridge_initialization, load_bridge);
+    if (!bridge.ready || !tracing_ready) {
+        if (error != nullptr && capacity > 0) {
+            std::snprintf(error, capacity, "test-only CUDA tracing proxy failed to initialize; inspect stderr and trace");
+        }
+        finish_trace();
+        return nullptr;
+    }
+    auto* context = bridge.create_with_flash_attention(
+        files, count, backend, offload, threads, flash_attention, error, capacity);
     if (context == nullptr) {
         finish_trace();
     }

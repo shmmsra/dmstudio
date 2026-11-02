@@ -3,6 +3,7 @@ use dmstudio_worker::protocol::{
     read_frame, validate_model_files, write_frame, ComponentSlot, ModelComponent, SamplingOptions,
     WorkerCommand, WorkerEvent, WorkerEventKind, WorkerRequest, PROTOCOL_VERSION,
 };
+use dmstudio_worker::supervisor::{FlashAttentionMode, FLASH_ATTENTION_ENV};
 use libloading::Library;
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::io::{self, BufReader};
@@ -23,6 +24,7 @@ type Create = unsafe extern "C" fn(
     *const c_char,
     i32,
     i32,
+    *const c_char,
     *mut c_char,
     usize,
 ) -> *mut c_void;
@@ -217,12 +219,15 @@ fn load_model(
     files: &ModelFiles,
     backend: Backend,
     offload_to_cpu: bool,
+    flash_attention: FlashAttentionMode,
 ) -> Result<LoadedModel, String> {
     let bridge_path =
         std::env::var_os("DMS_SD_BRIDGE").ok_or("native inference bridge is not configured")?;
     let library = unsafe { Library::new(bridge_path) }.map_err(|error| error.to_string())?;
-    let create: Create =
-        *unsafe { library.get(b"dms_sd_create_ex\0") }.map_err(|error| error.to_string())?;
+    let create: Create = *unsafe { library.get(b"dms_sd_create_with_flash_attention\0") }
+        .map_err(|error| {
+            format!("bridge_incompatible:native inference bridge is outdated or missing flash-attention support; rebuild it with `make native`: {error}")
+        })?;
     let generate: Generate =
         *unsafe { library.get(b"dms_sd_generate_ex\0") }.map_err(|error| error.to_string())?;
     let destroy: Destroy =
@@ -235,6 +240,10 @@ fn load_model(
     let model_strings = files.native_strings()?;
     let model_files = model_strings.files();
     let backend_name = CString::new(backend.as_str()).map_err(|error| error.to_string())?;
+    let attention_mode = match flash_attention {
+        FlashAttentionMode::On => c"on",
+        FlashAttentionMode::Off => c"off",
+    };
     let mut error = vec![0 as c_char; 2048];
     let context = unsafe {
         create(
@@ -243,6 +252,7 @@ fn load_model(
             backend_name.as_ptr(),
             i32::from(offload_to_cpu),
             0,
+            attention_mode.as_ptr(),
             error.as_mut_ptr(),
             error.len(),
         )
@@ -292,6 +302,7 @@ fn emit(
 fn handle_generate(
     generation: GenerationInput,
     backend: Backend,
+    flash_attention: FlashAttentionMode,
     loaded: &mut Option<LoadedModel>,
     output: &Arc<Mutex<io::Stdout>>,
 ) -> Result<(), String> {
@@ -307,8 +318,15 @@ fn handle_generate(
             return Err(format!("model_load_failed:{missing}"));
         }
         *loaded = Some(
-            load_model(&generation.files, backend, generation.offload_to_cpu).map_err(|error| {
-                if error.starts_with("out_of_memory:") {
+            load_model(
+                &generation.files,
+                backend,
+                generation.offload_to_cpu,
+                flash_attention,
+            )
+            .map_err(|error| {
+                if error.starts_with("out_of_memory:") || error.starts_with("bridge_incompatible:")
+                {
                     error
                 } else {
                     format!("model_load_failed:{error}")
@@ -407,6 +425,9 @@ fn log_process_memory_footprint(model: &LoadedModel) {
 }
 
 fn run() -> Result<(), String> {
+    let flash_attention =
+        FlashAttentionMode::from_env_value(std::env::var_os(FLASH_ATTENTION_ENV).as_deref())
+            .map_err(str::to_owned)?;
     let backend_name = std::env::args()
         .skip_while(|argument| argument != "--backend")
         .nth(1)
@@ -503,7 +524,9 @@ fn run() -> Result<(), String> {
                     sampling,
                     preview_path,
                 };
-                if let Err(message) = handle_generate(generation, backend, &mut loaded, &output) {
+                if let Err(message) =
+                    handle_generate(generation, backend, flash_attention, &mut loaded, &output)
+                {
                     let (code, message) = failure_code(&message);
                     let _ = emit(
                         &output,
@@ -528,7 +551,7 @@ fn run() -> Result<(), String> {
 /// Splits a `code:` prefix from a generation error; unprefixed errors are
 /// generic inference failures.
 fn failure_code(message: &str) -> (&'static str, &str) {
-    for code in ["out_of_memory", "model_load_failed"] {
+    for code in ["out_of_memory", "model_load_failed", "bridge_incompatible"] {
         if let Some(detail) = message
             .strip_prefix(code)
             .and_then(|rest| rest.strip_prefix(':'))
@@ -685,6 +708,10 @@ mod tests {
         assert_eq!(
             failure_code("model_load_failedish"),
             ("inference_failed", "model_load_failedish")
+        );
+        assert_eq!(
+            failure_code("bridge_incompatible:rebuild the bridge"),
+            ("bridge_incompatible", "rebuild the bridge")
         );
         assert_eq!(
             failure_code("generate_image failed"),

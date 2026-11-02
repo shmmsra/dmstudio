@@ -36,6 +36,36 @@ pub(super) fn repository() -> PathBuf {
         .to_path_buf()
 }
 
+pub(super) fn test_artifacts(name: &str) -> PathBuf {
+    let root = repository().join("tmp");
+    let Some(run_id) = std::env::var_os("DMS_TEST_RUN_ID") else {
+        return root.join(name);
+    };
+    let run_id = run_id.to_str().filter(|value| {
+        !value.is_empty()
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    });
+    let root =
+        root.join(run_id.expect("DMS_TEST_RUN_ID must contain only letters, digits, - or _"));
+    match fs::symlink_metadata(&root) {
+        Ok(metadata) => assert!(
+            metadata.file_type().is_dir(),
+            "test run root must be a directory"
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("cannot inspect test run root: {error}"),
+    }
+    let artifacts = root.join(name);
+    match fs::symlink_metadata(&artifacts) {
+        Ok(_) => panic!("test artifacts already exist; choose a fresh DMS_TEST_RUN_ID"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("cannot inspect test artifacts: {error}"),
+    }
+    artifacts
+}
+
 pub(super) fn read_saved_png(path: &Path) -> RgbImage {
     let decoder = png::Decoder::new(std::io::BufReader::new(
         fs::File::open(path).unwrap_or_else(|error| panic!("{}: {error}", path.display())),
@@ -99,7 +129,7 @@ fn stable_setups_match_their_parity_references_through_the_app() {
         bridge.display()
     );
 
-    let artifacts = repository().join("tmp/dms014-app-path");
+    let artifacts = test_artifacts("dms014-app-path");
     if artifacts.exists() {
         fs::remove_dir_all(&artifacts).expect("clear previous run");
     }

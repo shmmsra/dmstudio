@@ -2778,6 +2778,7 @@ struct HardwareFitResponse {
 
 struct FitRuntime {
     bridge_library: Option<PathBuf>,
+    execution_policy: Result<&'static str, &'static str>,
 }
 
 #[tauri::command]
@@ -2811,6 +2812,7 @@ fn get_hardware_fit(
         &hardware.snapshot,
         &profiles,
         bridge_digest.as_deref().map_err(String::as_str),
+        runtime.execution_policy,
     );
     Ok(HardwareFitResponse {
         api_version: API_VERSION,
@@ -2861,18 +2863,19 @@ fn reference_fit(
     hardware: &dmstudio_resolver::HardwareSnapshot,
     profiles: &[FitProfile],
     bridge_digest: Result<&str, &str>,
+    execution_policy: Result<&str, &str>,
 ) -> FitResult {
     let verified = query.workload.as_ref().is_some_and(|identity| {
         bridge_digest.is_ok_and(|digest| digest == identity.bridge_sha256)
-            && identity.execution_policy == dmstudio_worker::supervisor::EXECUTION_POLICY
+            && execution_policy.is_ok_and(|policy| identity.execution_policy == policy)
             && Backend::for_current_platform()
                 .is_ok_and(|backend| backend.as_str() == identity.backend)
     });
     let mut fit = estimate_fit(query, hardware, if verified { profiles } else { &[] });
     if !verified {
-        fit.limitations.push(match bridge_digest {
-            Err(error) => error.to_owned(),
-            Ok(_) => "The configured native build or execution policy does not match the measured reference workload. Re-measuring is optional; the advisory estimate still applies.".to_owned(),
+        fit.limitations.push(match (bridge_digest, execution_policy) {
+            (Err(error), _) | (_, Err(error)) => error.to_owned(),
+            _ => "The configured native build or execution policy does not match the measured reference workload. Re-measuring is optional; the advisory estimate still applies.".to_owned(),
         });
     }
     fit.limitations.push("Optional measured evidence for one exact reference workload. It does not rate other models or settings; use the advisory estimate for those.".to_owned());
@@ -2962,18 +2965,19 @@ pub fn run() {
             ));
             let backend = Backend::for_current_platform().unwrap_or(Backend::Metal);
             let runtime_bridge_library = bridge_library.clone();
-            app.manage(FitRuntime {
-                bridge_library: bridge_library.clone(),
-            });
             let supervisor = WorkerSupervisor::new(WorkerConfig {
                 executable,
                 arguments: Vec::new(),
                 environment: Vec::new(),
-                bridge_library,
+                bridge_library: bridge_library.clone(),
                 backend,
                 startup_timeout: Duration::from_secs(10),
                 request_timeout: Duration::from_secs(60 * 60),
                 idle_ttl: Duration::from_secs(10 * 60),
+            });
+            app.manage(FitRuntime {
+                bridge_library,
+                execution_policy: supervisor.execution_policy(),
             });
             let storage = app.state::<StorageState>();
             let queue_events = app.handle().clone();
@@ -3834,7 +3838,13 @@ mod tests {
             workload: None,
         };
         let hardware = super::hardware::detect_hardware();
-        let fit = super::reference_fit(&query, &hardware.snapshot, &profiles, Ok("unverified"));
+        let fit = super::reference_fit(
+            &query,
+            &hardware.snapshot,
+            &profiles,
+            Ok("unverified"),
+            Ok(dmstudio_worker::supervisor::EXECUTION_POLICY),
+        );
         assert_eq!(fit.status, dmstudio_resolver::FitStatus::Unknown);
         assert!(fit.peak_memory.is_none());
     }
@@ -3842,7 +3852,9 @@ mod tests {
     #[test]
     fn reference_requires_the_verified_native_build_and_current_capacity() {
         use dmstudio_resolver::{FitQuery, FitStatus, GpuMemory, GpuMemoryKind, HardwareSnapshot};
-        let profiles = super::measured_fit_profiles().unwrap();
+        let mut profiles = super::measured_fit_profiles().unwrap();
+        profiles[0].workload.as_mut().unwrap().execution_policy =
+            dmstudio_worker::supervisor::EXECUTION_POLICY.to_owned();
         let profile = &profiles[0];
         let query = FitQuery {
             recipe_id: profile.recipe_id.clone(),
@@ -3866,7 +3878,8 @@ mod tests {
             }),
         };
         let digest = &query.workload.as_ref().unwrap().bridge_sha256;
-        let fit = super::reference_fit(&query, &hardware, &profiles, Ok(digest));
+        let policy = dmstudio_worker::supervisor::EXECUTION_POLICY;
+        let fit = super::reference_fit(&query, &hardware, &profiles, Ok(digest), Ok(policy));
         if cfg!(target_os = "macos") {
             assert_eq!(fit.status, FitStatus::Fits);
             assert_eq!(
@@ -3877,7 +3890,7 @@ mod tests {
             assert_eq!(fit.status, FitStatus::Unknown);
         }
         for digest in [Ok("different-build"), Err("cannot read native bridge")] {
-            let fit = super::reference_fit(&query, &hardware, &profiles, digest);
+            let fit = super::reference_fit(&query, &hardware, &profiles, digest, Ok(policy));
             assert_eq!(fit.status, FitStatus::Unknown);
             assert!(fit.peak_memory.is_none());
             assert!(fit
@@ -3885,12 +3898,71 @@ mod tests {
                 .iter()
                 .any(|limitation| limitation.contains("advisory estimate")));
         }
+        let off_policy = dmstudio_worker::supervisor::FlashAttentionMode::Off.execution_policy();
+        let fit = super::reference_fit(&query, &hardware, &profiles, Ok(digest), Ok(off_policy));
+        assert_eq!(fit.status, FitStatus::Unknown);
+        assert!(fit.peak_memory.is_none());
+        let fit = super::reference_fit(
+            &query,
+            &hardware,
+            &profiles,
+            Ok(digest),
+            Err("invalid attention mode"),
+        );
+        assert_eq!(fit.status, FitStatus::Unknown);
+        assert!(fit
+            .limitations
+            .iter()
+            .any(|limitation| limitation.contains("invalid attention mode")));
         hardware.system_available_bytes = Some(0);
         assert_eq!(
-            super::reference_fit(&query, &hardware, &profiles, Ok(digest)).status,
+            super::reference_fit(&query, &hardware, &profiles, Ok(digest), Ok(policy)).status,
             FitStatus::Unknown
         );
     }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn older_measured_reference_does_not_match_the_new_attention_policy() {
+        use dmstudio_resolver::{FitQuery, FitStatus, GpuMemory, GpuMemoryKind, HardwareSnapshot};
+        let profiles = super::measured_fit_profiles().unwrap();
+        let profile = &profiles[0];
+        let query = FitQuery {
+            recipe_id: profile.recipe_id.clone(),
+            quantization: profile.quantization.clone(),
+            width: profile.width,
+            height: profile.height,
+            workload: profile.workload.clone(),
+        };
+        let hardware = HardwareSnapshot {
+            hardware_key: Some(profile.hardware_key.clone()),
+            system_total_bytes: profile.system_total_bytes,
+            system_used_bytes: Some(0),
+            system_available_bytes: profile.system_total_bytes,
+            gpu: Some(GpuMemory {
+                vendor: None,
+                model: None,
+                kind: GpuMemoryKind::Unified,
+                total_bytes: None,
+                available_bytes: None,
+                working_set_limit_bytes: profile.system_total_bytes,
+            }),
+        };
+        let digest = &query.workload.as_ref().unwrap().bridge_sha256;
+        let fit = super::reference_fit(
+            &query,
+            &hardware,
+            &profiles,
+            Ok(digest),
+            Ok(dmstudio_worker::supervisor::EXECUTION_POLICY),
+        );
+        assert_eq!(
+            fit.status,
+            FitStatus::Unknown,
+            "an older measured policy must not claim to measure deterministic attention"
+        );
+    }
+
     const REALISTIC_VISION: &[u8] = include_bytes!(
         "../../../../crates/dmstudio-resolver/tests/fixtures/held-out/realistic-vision.header.json"
     );

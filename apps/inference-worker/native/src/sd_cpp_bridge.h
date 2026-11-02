@@ -58,6 +58,15 @@ DMS_SD_EXPORT dms_sd_context* dms_sd_create_ex(
     int threads,
     char* error,
     size_t error_capacity);
+DMS_SD_EXPORT dms_sd_context* dms_sd_create_with_flash_attention(
+    const dms_sd_model_file* files,
+    size_t file_count,
+    const char* backend,
+    int offload_to_cpu,
+    int threads,
+    const char* flash_attention,
+    char* error,
+    size_t error_capacity);
 DMS_SD_EXPORT int dms_sd_generate(
     dms_sd_context* context,
     const char* prompt,

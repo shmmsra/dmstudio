@@ -6,6 +6,58 @@
 
 ---
 
+## 2026-11-02 — DMS-052 deterministic flash attention
+
+**What changed**: The native bridge requests flash attention `on` for each
+model load instead of using the runtime's noisy auto-probe. Its original C
+entry points retain their signatures and default to `on`; a new entry point
+accepts the worker's developer-only `DMS_FLASH_ATTN=off` override. Invalid
+values fail explicitly, and an older bridge produces rebuild/reinstall
+guidance. The supervisor freezes the effective mode and binds measured fit
+evidence to a mode-specific execution policy. The old profile is not
+re-labeled as a new measurement. Help notes that runtime updates can change
+fixed-seed results; the override itself is not recorded in PNG metadata.
+
+**Why**: The load-time timing probe could select different kernels across
+loads, affecting both speed and pixels. The runtime can still fall back when
+a flash kernel is unsupported.
+
+**Rejected**: A user-facing Settings toggle, batched CFG, pretending the old
+measured profile was re-measured, and adding attention/timing metadata
+(DMS-053 remains separate).
+
+**Verification**: On the macOS M3 Max Metal baseline, two fresh default loads
+produced byte-identical SD 1.5 images in 26.20 and 25.73 seconds; the `off`
+run produced a nonblank, different image in 79.02 seconds. Neither mode logged
+an auto-probe. The first attempt's `off` run exceeded the test's 180-second
+deadline after 179.15 seconds of sampling; the test timeout was increased to
+10 minutes and the retry passed. These individual times include model loading
+and are not a controlled benchmark. DMS-028 worker parity and DMS-014 app-path
+parity both passed all six SD 1.5 cases at SSIM 0.9583–0.9992 (threshold
+0.90); wrong-seed controls scored 0.2300–0.8283. The worker suite took
+257.08 seconds and the app-path suite 144.60 seconds.
+
+The four SDXL app-path presets took 76.9, 75.4, 82.3, and 43.7 seconds;
+FLUX.1 took 95.5, 75.4, 75.7, and 43.7 seconds. Both covered previews,
+cancellation, and recovery, and their eight preset images were visually
+inspected and passed saved-image luma checks. These are 8-bit output checks,
+not inspection of intermediate floating-point NaNs; SDXL and FLUX.1 have no
+calibrated SSIM references here. Evidence and the failed first attempt are in
+`tmp/dms052-validation-20261102a/`, with generated images in the run-specific
+`tmp/dms052-*-20261102b/` directories and
+`tmp/dms052-native-attention/1793616647741128000-63532/`.
+The first `make check` exposed an existing queue event-order race (DMS-061);
+25 isolated repetitions and the full gate retry passed, without fixing that
+race.
+
+**Owner verification**: 2026-11-02, macOS. Re-running the `nsfw_v10`
+comparison was faster (about 22 s) but still slower than StabilityMatrix
+(about 12 s); the owner approved closure. Windows CUDA remains pending.
+
+**What's next**: DMS-053 for generation metadata.
+
+---
+
 ## 2026-11-02 — DMS-054–060 Help, gallery, catalog UX, and local diagnostics
 
 **What changed**: Added a searchable offline Help reference with six left-hand

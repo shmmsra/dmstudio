@@ -3,7 +3,7 @@
 //! parity run (`app_path_parity`) does not also require the SDXL checkpoint.
 
 use super::app_path_parity::{
-    bridge_library, read_saved_png, repository, worker_executable, JOB_TIMEOUT,
+    bridge_library, read_saved_png, test_artifacts, worker_executable, JOB_TIMEOUT,
 };
 use super::generation::{
     enqueue_job, generation_models, GenerationInput, GenerationPaths, GenerationState,
@@ -55,7 +55,7 @@ fn the_sdxl_setup_generates_at_its_presets_through_the_app() {
         executable.display(),
         bridge.display()
     );
-    let artifacts = repository().join("tmp/dms039-app-path");
+    let artifacts = test_artifacts("dms039-app-path");
     if artifacts.exists() {
         fs::remove_dir_all(&artifacts).expect("clear previous run");
     }

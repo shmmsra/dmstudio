@@ -8,7 +8,7 @@ use dmstudio_worker::supervisor::{file_sha256, GenerationRequest, WorkerConfig, 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn parse_ppm(bytes: &[u8]) -> Result<RgbImage, String> {
     let mut fields = Vec::new();
@@ -108,6 +108,36 @@ fn repository() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+fn test_artifacts() -> PathBuf {
+    let root = repository().join("tmp");
+    let Some(run_id) = std::env::var_os("DMS_TEST_RUN_ID") else {
+        return root.join("dms028-parity");
+    };
+    let run_id = run_id.to_str().filter(|value| {
+        !value.is_empty()
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    });
+    let root =
+        root.join(run_id.expect("DMS_TEST_RUN_ID must contain only letters, digits, - or _"));
+    match std::fs::symlink_metadata(&root) {
+        Ok(metadata) => assert!(
+            metadata.file_type().is_dir(),
+            "test run root must be a directory"
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("cannot inspect test run root: {error}"),
+    }
+    let artifacts = root.join("dms028-parity");
+    match std::fs::symlink_metadata(&artifacts) {
+        Ok(_) => panic!("test artifacts already exist; choose a fresh DMS_TEST_RUN_ID"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("cannot inspect test artifacts: {error}"),
+    }
+    artifacts
+}
+
 #[test]
 #[ignore = "requires a locally built native bridge, ComfyUI references, and the licensed SD 1.5 model"]
 fn generated_images_match_the_fixed_seed_references() {
@@ -136,7 +166,7 @@ fn generated_images_match_the_fixed_seed_references() {
         model_sha256, manifest.checkpoint_sha256,
         "DMS_SD_MODEL is not the manifest's pinned checkpoint"
     );
-    let artifacts = repository().join("tmp/dms028-parity");
+    let artifacts = test_artifacts();
     std::fs::create_dir_all(&artifacts).expect("create repository-local test artifacts");
     let backend = Backend::for_current_platform().expect("supported native backend");
     let bridge_sha256 = file_sha256(&bridge).unwrap();
@@ -192,16 +222,26 @@ fn generated_images_match_the_fixed_seed_references() {
     let mut controls = BTreeMap::new();
     for case in &manifest.cases {
         let reference = read_png(&references.join(case.image.as_ref().unwrap()));
+        let started = Instant::now();
         let generated = generate(case, case.seed, &case.id);
         let score = ssim(&reference, &generated).expect("comparable images");
-        println!("DMS028 case={} ssim={score:.4}", case.id);
+        println!(
+            "DMS028 case={} ssim={score:.4} seconds={:.2}",
+            case.id,
+            started.elapsed().as_secs_f64()
+        );
+        let started = Instant::now();
         let other_seed = generate(
             case,
             case.seed.wrapping_add(1),
             &format!("{}-control", case.id),
         );
         let control = ssim(&reference, &other_seed).expect("comparable images");
-        println!("DMS028 control case={} seed+1 ssim={control:.4}", case.id);
+        println!(
+            "DMS028 control case={} seed+1 ssim={control:.4} seconds={:.2}",
+            case.id,
+            started.elapsed().as_secs_f64()
+        );
         scores.insert(case.id.clone(), score);
         controls.insert(case.id.clone(), control);
     }

@@ -49,7 +49,7 @@ const concepts = [
   [
     "Seed",
     "Inference controls",
-    "The number that chooses the initial random noise. Keep it fixed to compare settings; randomize it to explore compositions. The same seed alone does not reproduce an image: model files, prompt, size, sampler, scheduler, settings, and runtime/backend also matter. Different tools or versions can differ.",
+    "The number that chooses the initial random noise. Keep it fixed to compare settings; randomize it to explore compositions. The same seed alone does not reproduce an image: model files, prompt, size, sampler, scheduler, settings, and runtime/backend also matter. Runtime updates can change a re-run even with the same seed and settings. Different tools can differ too.",
   ],
   [
     "Steps",

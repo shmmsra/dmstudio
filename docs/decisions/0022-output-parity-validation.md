@@ -56,6 +56,16 @@ initial noise from a seeded PyTorch CPU generator.
    real worker, scores it, runs a wrong-seed control per case, writes
    `tmp/dms028-parity/report.json`, and fails if any case falls below the
    threshold or any control reaches it.
+8. **Deterministic attention policy (DMS-052, 2026-11-02).** The bridge
+   requests flash attention `on` for every load instead of timing a noisy
+   load-time `auto` probe. The runtime may still fall back for unsupported
+   kernels. A developer may set `DMS_FLASH_ATTN=off` before launch for
+   troubleshooting; it is not a Settings control. On and off can produce
+   different fixed-seed pixels, and the override is not recorded in PNG
+   metadata. Identical results are not promised across runtime builds,
+   backends, or hardware. The execution policy identifies the selected mode,
+   so old measured fit profiles remain unmatched rather than being presented
+   as newly measured evidence.
 
 ## Rationale
 
@@ -88,6 +98,9 @@ references makes the regression check reproducible without ComfyUI installed.
 - The same seed now produces a different image than it did before this change.
   Gallery re-run of earlier images still works and already explains the changed
   bridge build (ADR-021); the result will not match the original.
+- DMS-052 can also change fixed-seed output from a pre-DMS-052 runtime or an
+  `off` run. Re-run uses the currently selected attention policy; it cannot
+  reconstruct an unrecorded developer override.
 - Bundled bridge rebuilds change the bridge digest but not the acceptance
   record; rerun the native parity test after runtime or bridge changes.
   Replacing the recipe's runtime version requires a new acceptance record.

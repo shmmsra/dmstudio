@@ -191,16 +191,22 @@ bool parse_scheduler(const char* name, scheduler_t* scheduler) {
 
 }  // namespace
 
-extern "C" dms_sd_context* dms_sd_create_ex(
+extern "C" dms_sd_context* dms_sd_create_with_flash_attention(
     const dms_sd_model_file* files,
     size_t file_count,
     const char* backend,
     int offload_to_cpu,
     int threads,
+    const char* flash_attention,
     char* error,
     size_t error_capacity) {
     if (backend == nullptr) {
         set_error(error, error_capacity, "a backend is required");
+        return nullptr;
+    }
+    if (flash_attention == nullptr ||
+        (std::strcmp(flash_attention, "on") != 0 && std::strcmp(flash_attention, "off") != 0)) {
+        set_error(error, error_capacity, "flash attention must be on or off");
         return nullptr;
     }
 
@@ -218,10 +224,13 @@ extern "C" dms_sd_context* dms_sd_create_ex(
         params.auto_fit = offload_to_cpu == 0;
         params.n_threads = threads;
         params.batched_cfg = false;
+        params.flash_attn_mode = std::strcmp(flash_attention, "on") == 0 ? "on" : "off";
         // torch-CPU-compatible noise: a seed reproduces ComfyUI's starting noise (ADR-022).
         params.rng_type = CPU_RNG;
         sd_set_log_callback(log_to_stderr, nullptr);
         sd_set_progress_callback(suppress_progress, nullptr);
+        std::fprintf(stderr, "DMS052_FLASH_ATTN mode=%s\n", params.flash_attn_mode);
+        std::fflush(stderr);
         generation_out_of_memory.store(false);
         auto* runtime = new_sd_ctx(&params);
         if (runtime == nullptr) {
@@ -244,6 +253,18 @@ extern "C" dms_sd_context* dms_sd_create_ex(
         set_error(error, error_capacity, "unknown exception while loading model");
         return nullptr;
     }
+}
+
+extern "C" dms_sd_context* dms_sd_create_ex(
+    const dms_sd_model_file* files,
+    size_t file_count,
+    const char* backend,
+    int offload_to_cpu,
+    int threads,
+    char* error,
+    size_t error_capacity) {
+    return dms_sd_create_with_flash_attention(
+        files, file_count, backend, offload_to_cpu, threads, "on", error, error_capacity);
 }
 
 extern "C" dms_sd_context* dms_sd_create(

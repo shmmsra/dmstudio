@@ -55,6 +55,16 @@ it("keeps a selected chapter while filtering its concept text", () => {
   expect(screen.getByRole("heading", { name: "Seed" })).toBeVisible();
 });
 
+it("explains that runtime updates can change a fixed-seed re-run", () => {
+  render(<Help />);
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "seed" },
+  });
+  expect(
+    screen.getByText(/runtime updates can change a re-run/i),
+  ).toBeVisible();
+});
+
 it("finds a family by its subsection name", () => {
   render(<Help />);
   fireEvent.change(screen.getByRole("searchbox"), {

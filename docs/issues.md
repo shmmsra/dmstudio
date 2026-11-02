@@ -888,7 +888,7 @@ UNet (2.6B), and T5-XXL encodes each new prompt.
 
 **Dependencies**: DMS-040.
 
-#### DMS-052 · P1 · OPEN · Generation speed
+#### DMS-052 · P1 · DONE (2026-11-02; pending) · Generation speed
 
 **Make flash attention deterministic on Metal**
 
@@ -939,32 +939,26 @@ global switch. Revisit a user-visible option only for hardware where flash
 attention can be slower (for example Linux/Vulkan or older GPUs), and prefer an
 automatic per-device choice there.
 
-**Implementation notes** (owner-reviewed plan, not yet implemented):
-
-1. `apps/inference-worker/native/src/sd_cpp_bridge.cpp`: set
-   `params.flash_attn_mode = "on"` in `dms_sd_create_ex` (all modules and
-   backends).
-2. Developer-only override, not shown in the UI: the worker reads
-   `DMS_FLASH_ATTN=off` (troubleshooting) and passes it to the bridge. This
-   needs an additive bridge entry point or parameter; do not change existing C
-   ABI signatures. Document it in `dev-setup.md`.
-3. `crates/dmstudio-worker/src/supervisor.rs`: bump `EXECUTION_POLICY` to name
-   flash attention "on". The measured reference profile stays advisory; it
-   already mismatches through the bridge digest since DMS-040.
-4. Regression test: the ignored native smoke test asserts that worker stderr
-   contains no `flash attention auto` probe line.
-5. Rerun on Metal: DMS-028 native parity, DMS-014 app path, the DMS-039 SDXL
-   app path, and the DMS-040 FLUX.1 app path. Report SSIM and timings. Windows
-   CUDA pending.
-6. Update the ADR (new ADR or an ADR-022 note), `STATUS.md`, `CHANGELOG.md`,
-   `manual-testing.md`, and `requirements.md`.
+**Implementation (2026-11-02)**: The bridge's additive attention-aware entry
+point requests `on` by default while preserving the original C ABI signatures.
+The worker accepts the developer-only `DMS_FLASH_ATTN=off` override, rejects
+invalid values, and reports an outdated bridge with rebuild guidance. The
+supervisor freezes the effective mode and uses a distinct execution policy for
+each mode when matching measured fit evidence. Existing measured profiles are
+not re-labeled as new measurements. The mode can change fixed-seed pixels and
+is not recorded in PNG metadata (DMS-053 remains separate). The native Metal
+checks passed on the M3 Max. On 2026-11-02 the owner re-ran the `nsfw_v10`
+SD 1.5 comparison in the app: faster than before (about 22 s), but still slower
+than StabilityMatrix (about 12 s); the remaining gap is DMS-062. The owner
+approved closure on macOS; Windows CUDA remains pending. The [runbook](manual-testing.md#dms-052-deterministic-flash-attention)
+records SSIM, timings, image checks, and the initial test-timeout retry.
 
 **Acceptance criteria**:
 
-- [ ] The bridge forces flash attention on; no load-time probe runs (regression test on the native path).
-- [ ] A developer-only `DMS_FLASH_ATTN=off` override exists for troubleshooting; there is no Settings UI.
-- [ ] The execution policy names the change; measured references remain advisory.
-- [ ] Native Metal parity and app-path tests for SD 1.5, SDXL, and FLUX.1 pass with no blank or NaN outputs, and repeated loads with the same seed give identical images; Windows CUDA pending.
+- [x] The bridge requests flash attention on; no load-time probe is selected (native regression exercises the path).
+- [x] A developer-only `DMS_FLASH_ATTN=off` override exists for troubleshooting; there is no Settings UI.
+- [x] The execution policy names the change; measured references remain advisory.
+- [x] Native Metal parity and app-path tests for SD 1.5, SDXL, and FLUX.1 pass with no blank or NaN outputs, and repeated loads with the same seed give identical images; Windows CUDA pending. (Agent Metal checks passed: two SD 1.5 fresh loads were byte-identical; saved 8-bit images were nonblank and SDXL/FLUX.1 presets were visually inspected. Intermediate NaNs were not directly inspected. Owner approved closure on macOS 2026-11-02.)
 
 **Dependencies**: none. Related: DMS-051, DMS-053.
 
@@ -1006,6 +1000,31 @@ to the image metadata.
 - [ ] Show the total and breakdown in Gallery details.
 
 **Dependencies**: DMS-052 (same native bridge change set). Related: DMS-051.
+
+#### DMS-061 · P2 · OPEN · Generation queue event ordering
+
+**Keep generation status notifications in causal order**
+
+The first DMS-052 `make check` failed
+`runs_queued_jobs_one_at_a_time_in_submission_order`: one job's observer saw
+`Running`, then `Queued`, then `Completed`. The queue inserts the job under a
+lock but wakes the runner before publishing the queued snapshot, allowing the
+runner's notification to arrive first. The test uses an independent scripted
+executor and the queue code predates DMS-052. Twenty-five isolated
+repetitions and the full gate retry passed; they do not prove the race is
+fixed. Evidence is retained in `tmp/dms052-validation-20261102a/` as
+`make-check.log`, `queue-race-repetitions.log`, and `make-check-retry.log`.
+
+**Acceptance criteria**:
+
+- [ ] Add a deterministic concurrent regression for a queued snapshot racing
+  with the runner's first notification.
+- [ ] Preserve causal status/progress notifications for enqueue,
+  cancellation, retry, and completion without breaking queue responsiveness.
+- [ ] Verify the desktop does not regress to a stale queued state after a job
+  is running.
+
+**Dependencies**: none.
 
 #### DMS-015 · P1 · OPEN · First release readiness
 
@@ -1155,7 +1174,7 @@ filed as DMS-052. The requested generation-time metadata is DMS-053.
 
 ---
 
-_Add new tickets to their phase section using the next sequential ID (next: DMS-052). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
+_Add new tickets to their phase section using the next sequential ID (next: DMS-062). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
 
 ---
 
@@ -1163,6 +1182,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-11-02 | DMS-052 · DONE | Deterministic flash attention `on` with no load-time probe; developer-only `DMS_FLASH_ATTN=off`; execution policy names the mode. Metal parity/app-path checks passed; owner macOS re-run faster (about 22 s, remaining gap DMS-062). Windows CUDA pending. | pending |
 | 2026-11-02 | DMS-054 · DONE | Offline searchable Help with six grouped chapters and a plain-language reading pane. Owner manual verification passed on native macOS; Windows/Linux pending. | 19582bc |
 | 2026-11-02 | DMS-055 · DONE | Saved/missing catalog-key state with explicit Replace/Cancel/Remove controls and no secret readback. Owner manual verification passed on native macOS; Windows/Linux pending. | 19582bc |
 | 2026-11-02 | DMS-056 · DONE | Source-based potential-NSFW metadata, default thumbnail blur, persistent image-level marks/unmarks, and clear selected previews. Owner manual verification passed on native macOS; Windows/Linux pending. | 19582bc |
