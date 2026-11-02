@@ -23,22 +23,31 @@
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
 **Current test counts**: 11 tests for the disposable DMS-021 spike. On
-2026-11-01, after DMS-016, the macOS gate passed 280 Rust tests (69
+2026-11-02, the native Windows gate passed 288 Rust and 89 UI tests, with 16
+ignored tests, using pinned Node 24.16.0. `make native` rebuilt
+the CUDA bridge and worker. The ignored DMS-014 SD 1.5 app-path parity test
+passed all six cases (SSIM 0.9584–0.9988; threshold 0.90). The DMS-039 SDXL
+and DMS-040 FLUX.1 CUDA app-path tests passed all four presets, previews,
+cancellation, and recovery; the generated preset images were visually
+inspected by the agent. These app-path tests bypass Tauri IPC and React.
+An isolated native Windows desktop check covered setup defaults, window
+chrome, theme and mature-setting persistence, and public catalog search and
+CivitAI header inspection. The live public Hugging Face and CivitAI tests,
+credential-store round trip, full-size checksum/registration, and WDDM counter
+test also passed separately. A full CivitAI file download, signed-in CivitAI
+coverage, and the owner Windows desktop walkthrough remain pending. The 36-job
+and 60-job CUDA studies and two CUPTI tracing checks were not rerun.
+
+On 2026-11-01, after DMS-016, the macOS gate passed 280 Rust tests (69
 Tauri-core, 58 local-data, 101 resolver, 45 worker protocol/supervisor/queue, 3
 native-sampler, and 4 worker-binary tests) and 89 UI tests, with 14 ignored
-integration tests. The ignored DMS-016 live CivitAI coverage test passed
-separately on macOS. The ignored DMS-028 native parity and DMS-014 app-path
-parity tests passed on Metal (before DMS-039), as did the DMS-039 SDXL and
-DMS-040 FLUX.1 app-path tests. Earlier the same day, before DMS-014, the native
-Windows gate passed 233 Rust and 77 UI tests, with 12 ignored, using pinned
-Node 24.16.0. The live Hub integration and full-size download verification
-also passed separately on macOS. On Windows, three ignored native CUDA smoke
-tests, the native parity test, and the public live Hub integration passed
-separately; the DMS-014 app-path test has not been run there.
-The earlier 2026-10-31 Windows validation also ran the
-credential-store, full-size verification, and WDDM counter tests. The 36-job
-and 60-job CUDA studies and two CUPTI tracing checks were not rerun in this
-validation.
+integration tests. The ignored DMS-016 live CivitAI coverage, live Hub, and
+full-size download verification tests passed separately on macOS. The ignored
+DMS-028 native parity and DMS-014 app-path parity tests passed on Metal (before
+DMS-039), as did the DMS-039 SDXL and DMS-040 FLUX.1 app-path tests. Earlier
+Windows runs also passed three ignored native CUDA smoke tests and native
+parity.
+
 The DMS-010 macOS sampler now records the worker's
 `rusage_info_v4` physical-footprint lifetime maximum; measurements remain
 historical exploratory data. Exact-workload activation now uses separately
@@ -77,10 +86,12 @@ A CivitAI API key is stored in the OS credential store and sent only to
 coverage on 30 models and 45 files without a key: 13 ready, 3 correctly
 unsupported, 18 need sign-in, 11 not downloadable. See the
 [manual test](../manual-testing.md#dms-016-civitai-search-and-downloads).
-Windows and signed-in coverage are pending. During review, the owner found SD 1.5
-generation about 5× slower than StabilityMatrix. The cause is the runtime's noisy
-flash-attention probe, filed as DMS-052. The owner also requested generation
-timings in metadata (DMS-053). Recommended next: DMS-052, then DMS-053.
+Agent-run public search and header checks passed on Windows; a full CivitAI
+download, signed-in coverage, and owner Windows verification remain pending.
+During review, the owner found SD 1.5 generation about 5× slower than
+StabilityMatrix. The cause is the runtime's noisy flash-attention probe, filed
+as DMS-052. The owner also requested generation timings in metadata (DMS-053).
+Recommended next: DMS-052, then DMS-053.
 
 **DMS-040 complete (2026-11-01; `d95ca05`) — FLUX.1 schnell multi-file setup.**
 Setups can now use several files
@@ -105,7 +116,9 @@ file alone still can't generate (follow-up DMS-050). A new ignored native test
 a missing-component error, cancellation, and recovery. Images took 51–96 s
 plus about 40 s for the first model load; the peak worker footprint was about
 23 GiB. The owner tested it in the desktop app and approved it, noting it is
-slow; DMS-051 covers speed. Windows CUDA is pending. See the
+slow; DMS-051 covers speed. On 2026-11-02 the agent passed all four Windows
+CUDA app-path presets, missing-component handling, cancellation, and recovery;
+the Windows owner desktop walkthrough remains pending. See the
 [manual test](../manual-testing.md#dms-040-flux1-schnell-multi-file-setup).
 Recommended next: DMS-016 (CivitAI); DMS-051 (FLUX.1 speed) and DMS-050
 (FLUX.1 files with companion files) are follow-ups.
@@ -124,7 +137,9 @@ excluded. No pipeline or UI code changed. A new ignored native test
 `DMS_SDXL_MODEL` set) passed on macOS Metal at all four presets (about a
 minute per 1024-pixel image, about 40 s for Draft), with previews,
 cancellation, and recovery. The Create result image is now centered. The peak worker footprint was about
-7.6 GiB. Windows CUDA and the desktop walkthrough are pending. See the
+7.6 GiB. On 2026-11-02 the agent passed all four Windows CUDA app-path presets,
+previews, cancellation, and recovery; the Windows owner desktop walkthrough
+remains pending. See the
 [manual test](../manual-testing.md#dms-039-sdxl-setup-and-family-defaults).
 Recommended next: DMS-040 (FLUX.1), then DMS-016 (CivitAI).
 
@@ -138,8 +153,10 @@ System, Light, or Dark. See
 [manual test](../manual-testing.md#dms-046-window-chrome-icon-and-appearance).
 The Models and Gallery panels fill the window height. In dev mode the Dock
 shows `dmstudio`; the packaged app is "DM Studio". `make check` passed with
-244 Rust and 83 UI tests. Windows and Linux are pending. Recommended next:
-DMS-015.
+244 Rust and 83 UI tests. Windows agent checks passed for native window chrome,
+maximized startup, minimum track size, and saved theme. Taskbar appearance,
+the complete minimum-size layout, owner Windows verification, and Linux
+remain pending. Recommended next: DMS-015.
 
 **DMS-029 complete (2026-11-01; `b61c6aa`) — Recipe trust.**
 The owner chose the bundled option ([ADR-023](../decisions/0023-bundled-recipes-and-recipe-lock.md)).
@@ -167,7 +184,8 @@ walks a new user from empty app data to a re-runnable image, including
 failure and cancellation paths. The owner reran the test with identical scores
 and closed the ticket on that result; the walkthrough was not run. Filed DMS-049
 (an imported copy of a setup's pinned file doesn't satisfy the setup).
-Windows CUDA is pending. Recommended next: DMS-015.
+Windows CUDA app-path parity passed all six cases on 2026-11-02; the owner
+Windows walkthrough remains pending. Recommended next: DMS-015.
 
 **DMS-048 complete (2026-11-01; `1ae6bee`) — Stale gallery re-run eligibility.** The
 selected image now invalidates its previous re-run check when Gallery becomes

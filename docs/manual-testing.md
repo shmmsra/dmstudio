@@ -25,6 +25,13 @@ verification only; leave their results pending until supplied.
 Local model checkpoints, build outputs, generated images, and logs live in the
 repository's git-ignored `tmp/` directory for later inspection. Do not commit them.
 
+The DMS-014, DMS-039, and DMS-040 app-path tests each delete their existing
+`tmp/dms014-app-path/`, `tmp/dms039-app-path/`, or `tmp/dms040-app-path/`
+directory on startup. Preserve any previous results elsewhere under `tmp/`
+before rerunning them. The FLUX.1 test also temporarily renames
+`ae.safetensors` to `ae.hidden`; ensure no `ae.hidden` already exists and
+restore the original filename if the test is interrupted during that check.
+
 ---
 
 ## Test template (copy this when adding a new section)
@@ -70,6 +77,38 @@ expected title and Models workspace, and closes cleanly.
 
 **Fail indicators**: The app does not launch, the window is blank, the title or
 Models content is missing, or the process crashes on close.
+
+## Windows validation with local fixtures
+
+These are the agent-run commands for the Windows 11 RTX A1000 device, from a
+PowerShell at the repository root. They use the retained, checksum-verified
+fixtures and Node 24.16.0 from the runs recorded below; adjust the Node,
+Visual Studio, or model paths if they are installed elsewhere. See the
+individual feature sections for fixture checksums and desktop walkthroughs.
+Preserve the three app-path output directories as described above before
+running these commands. Stop any DM Studio process using the bridge or worker
+before rebuilding them.
+
+```powershell
+$node = (Resolve-Path 'tmp\windows-validation-20261031-160027-255\node\node-v24.16.0-win-x64').Path
+$env:PATH = "$node;$env:PATH"
+make check
+if ($LASTEXITCODE -ne 0) { throw "make check failed: $LASTEXITCODE" }
+& $env:ComSpec /d /c 'call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" >nul && make native'
+if ($LASTEXITCODE -ne 0) { throw "make native failed: $LASTEXITCODE" }
+$env:DMS_SD_BRIDGE = (Resolve-Path 'target\native\bin\dmstudio-sdcpp-bridge.dll').Path
+$env:DMS_SD_MODEL = (Resolve-Path 'tmp\dms021-sd15.safetensors').Path
+$env:DMS_SDXL_MODEL = (Resolve-Path 'tmp\windows-validation-20261102\models\sdxl\sd_xl_base_1.0.safetensors').Path
+$env:DMS_FLUX_DIR = (Resolve-Path 'tmp\windows-validation-20261102\models\flux').Path
+foreach ($test in @('app_path_parity', 'sdxl_app_path', 'flux_app_path')) {
+    cargo test -p dmstudio --lib --locked $test -- --ignored --nocapture
+    if ($LASTEXITCODE -ne 0) { throw "$test failed: $LASTEXITCODE" }
+}
+```
+
+The app-path tests use the desktop core, queue, native worker, and saved-image
+metadata, but do not exercise Tauri IPC or the React interface. The full
+native desktop walkthrough is separate.
 
 ## DMS-016 CivitAI search and downloads
 
@@ -165,7 +204,17 @@ as FLUX.1, FLUX.2, Illustrious, and Pony V7 all required sign-in, so their
 coverage is unmeasured without a key. A single FLUX.1 diffusion-model file
 would remain detection-only (DMS-050). This is a small, popularity-ranked corpus,
 not a release coverage gate. Rerun with `DMS_CIVITAI_API_KEY` to measure the
-sign-in-required files. Windows: pending.
+sign-in-required files.
+
+**Recorded result (2026-11-02, agent, Windows)**: The unsigned live test
+returned the same aggregate for 30 models and 45 files: 13 ready, 3 correctly
+unsupported, 18 requiring sign-in, and 11 not downloadable. An isolated
+native Tauri/WebView check showed both catalogs in one public search, no
+mature results or preview images with the setting off, and DreamShaper header
+compatibility. The mature setting persisted across restart. The public Hugging
+Face search/inspect/download/register test also passed. Logs and desktop
+screenshots are in `tmp\windows-validation-20261102\`. A full CivitAI file
+download, signed-in coverage, and owner Windows walkthrough were not run.
 
 **Owner result (2026-11-02, macOS)**: "mostly seems fine". The owner reported
 that generation with a downloaded CivitAI SD 1.5 checkpoint was much slower than
@@ -263,11 +312,11 @@ out-of-memory failure; a ready setup with a missing component, or a generic
 guidance editable for FLUX.1; a re-run allowed after a component changed;
 single-checkpoint setups or files behaving differently.
 
-**Coverage limits**: macOS Metal only; Windows CUDA is pending (the 4 GB A1000
-will rely on offload and may fail). FLUX.1 dev, distilled guidance, a
-flow-shift override, LoRA, an fp8 T5, and generating with recognized FLUX.1
-files (which need companion files) are not supported. No reference parity or
-measured fit profile.
+**Coverage limits**: Agent-run app-path tests cover macOS Metal and the Windows
+RTX A1000 CUDA device; the owner Windows desktop walkthrough remains pending.
+FLUX.1 dev, distilled guidance, a flow-shift override, LoRA, an fp8 T5, and
+generating with recognized FLUX.1 files (which need companion files) are not
+supported. No reference parity or measured fit profile.
 
 **Recorded result (2026-11-01, agent, macOS M3 Max 48 GB, Metal)**: All four
 files downloaded with the pinned checksums. `flux_app_path` passed in 582 s
@@ -283,6 +332,14 @@ landscape 75.8 s, draft 44.9 s, after-cancel 101.2 s
 (`tmp/dms040/app-path-2.log`; a warm file cache likely explains the faster
 times). The owner then tested FLUX.1 schnell in the desktop app and approved
 it, noting it feels slow (about as slow as SDXL or slower); speed is DMS-051.
+
+**Recorded result (2026-11-02, agent, Windows 11, RTX A1000 4 GiB, CUDA)**:
+All four pinned files matched their checksums. `flux_app_path` passed in 338.6 s:
+square 74.9 s, portrait 54.4 s, landscape 47.9 s, draft 25.8 s, with previews
+through step 4. Missing-component errors, cancellation, and a following
+generation (86.0 s) passed. The agent visually inspected the four preset
+images. Evidence: `tmp\windows-validation-20261102\flux-app-path.log`,
+`tmp\dms040-app-path\report.json`, and `tmp\dms040-app-path\outputs\`.
 
 ## DMS-039 SDXL setup and family defaults
 
@@ -365,11 +422,11 @@ crash or out-of-memory failure at 1024 pixels; the setup or a recognized SDXL
 checkpoint missing from Create; SD 1.5 presets or limits on an SDXL model; an
 SDXL refiner or inpainting file labeled compatible; SD 1.5 behaviour changed.
 
-**Coverage limits**: macOS Metal only; Windows CUDA is pending (the 4 GB A1000
-will rely on offload and may be slow or fail). Distilled checkpoints (Turbo,
-Lightning) and fine-tunes that expect other settings start from these defaults
-and may give poor images. No reference parity, measured fit profile, refiner,
-or separate VAE.
+**Coverage limits**: Agent-run app-path tests cover macOS Metal and the Windows
+RTX A1000 CUDA device; the owner Windows desktop walkthrough remains pending.
+Distilled checkpoints (Turbo, Lightning) and fine-tunes that expect other
+settings start from these defaults and may give poor images. No reference
+parity, measured fit profile, refiner, or separate VAE.
 
 **Recorded result (2026-11-01, agent, macOS M3 Max 48 GB, Metal)**: The
 checkpoint downloaded with the pinned checksum. `sdxl_app_path` passed twice
@@ -386,6 +443,14 @@ of which VAE decoding is about 10 s. Flash attention on saved about 8% and
 CPU-compatible noise made no measurable difference. App-path runs were slower
 when the GPU was shared (draft 55 s, landscape 85 s). The owner's desktop
 check found the result image left-aligned; it is now centered.
+
+**Recorded result (2026-11-02, agent, Windows 11, RTX A1000 4 GiB, CUDA)**:
+The pinned checkpoint matched its checksum. `sdxl_app_path` passed in 330.7 s:
+square 79.6 s, portrait 69.6 s, landscape 69.9 s, draft 44.6 s, with previews
+through step 20. Cancellation and the next generation passed. The agent
+visually inspected the four preset images. Evidence:
+`tmp\windows-validation-20261102\sdxl-app-path.log`,
+`tmp\dms039-app-path\report.json`, and `tmp\dms039-app-path\outputs\`.
 
 ## DMS-046 window chrome, icon, and appearance
 
@@ -474,9 +539,18 @@ the same minimum size. On Linux, expect the window manager's native
 decorations. Record those results separately.
 
 **Verification state**: Owner approved on native macOS on 2026-11-01, after
-the full-height panel fix. Windows and Linux are pending. Agent-run `make check` passed (244 Rust, 83 UI). A browser layout
-check with simulated IPC at 960×640 (`tmp/dms046-*.png`) covers layout and
-theme tokens only, not native window behavior.
+the full-height panel fix. Agent-run `make check` passed (244 Rust, 83 UI). A
+browser layout check with simulated IPC at 960×640 (`tmp/dms046-*.png`)
+covers layout and theme tokens only, not native window behavior.
+
+**Recorded result (2026-11-02, agent, Windows)**: An isolated native Tauri
+window opened maximized with the Windows title, caption controls, resize
+frame, and minimum track size (976×679 outer pixels at 96 DPI). Light and Dark
+applied, and the Dark choice survived reload and restart. The Windows
+executable's embedded icon was the tilted "D". Evidence is in
+`tmp\windows-validation-20261102\desktop\`. The actual taskbar appearance,
+complete minimum-size layout walkthrough, owner Windows review, and Linux
+verification remain pending.
 
 ## DMS-014 first image workflow (end to end)
 
@@ -595,6 +669,12 @@ app-path test on macOS Metal: all six cases passed with identical scores
 (0.9583–0.9992), equal to the DMS-028 worker-only scores. `make check` passed.
 The owner closed DMS-014 on this result; steps 2–11 (the new-user app
 walkthrough) were not run.
+
+**Recorded result (2026-11-02, agent, Windows 11, RTX A1000 4 GiB, CUDA)**:
+All six app-path cases passed with SSIM 0.9584–0.9988 against the 0.90
+threshold. The report is `tmp\dms014-app-path\report.json` and the log is
+`tmp\windows-validation-20261102\app-path-parity.log`. This did not run the
+owner's new-user desktop walkthrough or exercise Tauri IPC and React.
 
 ## DMS-036 desktop design foundation
 

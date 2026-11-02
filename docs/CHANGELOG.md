@@ -6,6 +6,37 @@
 
 ---
 
+## 2026-11-02 — Native Windows regression validation
+
+**What changed**: Recorded agent-run Windows coverage for the recent recipe,
+SDXL, FLUX.1, catalog, and desktop changes. No product behavior changed.
+
+**Why**: These changes had primarily been validated on macOS; Windows is a
+separate native CUDA target.
+
+**Verification**: On Windows 11 Enterprise build 26200 with an RTX A1000
+Laptop GPU (4 GiB), the pinned Node 24.16.0 `make check` passed 288 Rust and
+89 UI tests, with 16 ignored. `make native` rebuilt the CUDA bridge and worker.
+The six SD 1.5 app-path parity cases passed (SSIM 0.9584–0.9988, threshold
+0.90). SDXL and FLUX.1 each passed all four CUDA app-path presets, streamed
+previews, cancellation, and recovery; the agent inspected all eight preset
+images. An isolated native desktop check covered window chrome, startup,
+minimum track size, setup defaults, theme and mature-setting persistence,
+public search across both catalogs, and DreamShaper header compatibility.
+Public live catalog tests, a credential-store round trip, full-size SD 1.5
+checksum/registration, the WDDM counter test, and the 11 spike tests passed.
+An initial WDDM attempt could not relink the worker while an SDXL test was
+using it; the test passed when rerun after that worker exited.
+Logs, screenshots, and verified model fixtures are retained under
+`tmp\windows-validation-20261102\`; generation reports and images are in
+`tmp\dms014-app-path\`, `tmp\dms039-app-path\`, and `tmp\dms040-app-path\`.
+
+**Limits/next**: App-path generation bypasses Tauri IPC and React. The owner
+Windows walkthrough, taskbar appearance and complete minimum-size layout, a
+full CivitAI file download, and signed-in CivitAI coverage remain untested.
+The CUDA fit studies and CUPTI tracing were not rerun; these results do not
+establish a measured fit profile.
+
 ## 2026-11-02 — DMS-016 CivitAI search and downloads
 
 **What changed**: CivitAI is now a connected catalog
@@ -50,8 +81,8 @@ probe (DMS-052); the owner also requested generation timings in metadata
 (DMS-053).
 
 **What's next**: DMS-052, then DMS-053. Signed-in CivitAI coverage needs an API
-key; Windows is pending. Other follow-ups remain DMS-020 (LoRA), DMS-050, and
-DMS-051.
+key; the later Windows public checks are recorded above. Other follow-ups
+remain DMS-020 (LoRA), DMS-050, and DMS-051.
 
 ---
 
@@ -120,7 +151,8 @@ recovery also passed. The worker's peak physical footprint, sampled with
 `footprint(1)`, was about 23 GiB. After the owner-requested refactor the native test passed again with
 identical images. `make check` passed with 265 Rust and 86 UI tests. The owner
 tested it in the desktop app and approved it, noting that it is slow (filed
-DMS-051, FLUX.1 speed). Windows CUDA is pending.
+DMS-051, FLUX.1 speed). Windows CUDA was pending at this checkpoint; later
+agent-run Windows app-path coverage is recorded above.
 
 **What's next**: DMS-016 (CivitAI).
 
@@ -164,8 +196,9 @@ with previews and correct images. On an idle GPU, `sd-cli` took about 61–67 s
 at 1024×1024 and 39 s at 768×768, against about 14 s for SD 1.5 at 512×512.
 That matches SDXL's larger UNet and pixel count; CPU-compatible noise costs
 nothing, and flash attention would save about 8%. Cancellation mid-run and recovery
-also passed. The peak worker footprint was about 7.6 GiB. Windows CUDA is
-pending.
+also passed. The peak worker footprint was about 7.6 GiB. Windows CUDA was
+pending at this checkpoint; later agent-run Windows app-path coverage is
+recorded above.
 
 **What's next**: DMS-040 (FLUX.1 multi-file setup), then DMS-016 (CivitAI).
 
@@ -196,9 +229,9 @@ theme only in `localStorage`; adding an OS-detection plugin.
 `make check` passed on macOS with 244 Rust and 83 UI tests. A browser check
 with simulated IPC at 960×640 showed no horizontal overflow on any tab, and an
 explicit Dark choice overrode a light OS. The owner approved the native macOS
-result on 2026-11-01; Windows and Linux are pending. In `npm run tauri dev`
-the Dock shows the executable name `dmstudio`; the packaged app is named
-"DM Studio".
+result on 2026-11-01; Windows and Linux were pending at this checkpoint. Later
+agent-run Windows checks are recorded above. In `npm run tauri dev` the Dock
+shows the executable name `dmstudio`; the packaged app is named "DM Studio".
 
 ## 2026-11-01 — DMS-029 bundled recipes pinned by a recipe lock
 
@@ -264,8 +297,9 @@ wrong-seed controls (DMS-028 already calibrated them).
 the DMS-028 worker-only scores to four decimals (0.9583–0.9992). This shows the
 app path adds no drift. The owner reran the test with identical scores and
 closed DMS-014 on that result on 2026-11-01; the new-user walkthrough was not
-run. Windows CUDA is pending. Filed DMS-049: an imported copy of a setup's
-pinned file doesn't satisfy the setup.
+run. Windows CUDA was pending at this checkpoint; later agent-run Windows
+app-path coverage is recorded above. Filed DMS-049: an imported copy of a
+setup's pinned file doesn't satisfy the setup.
 
 **Next**: DMS-015 first release readiness.
 
