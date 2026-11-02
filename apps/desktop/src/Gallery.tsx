@@ -3,8 +3,10 @@ import {
   checkGalleryRerun,
   deleteGalleryImage,
   getGalleryImage,
+  galleryContentRating,
   listGalleryImages,
   onGenerationQueueChanged,
+  onGalleryImageRatingChanged,
   revealGalleryImage,
   type GalleryImage,
   type GalleryRerunResponse,
@@ -12,6 +14,7 @@ import {
 } from "./core";
 import { jobSchedulerLabels, samplerLabels } from "./Create";
 import { architectureLabel, errorMessage, formatBytes } from "./modelLabels";
+import ImageContentRating from "./ImageContentRating";
 
 const PAGE_SIZE = 48;
 
@@ -144,7 +147,14 @@ const componentChecksumLabels: Record<string, string> = {
   vae: "VAE checksum",
 };
 
-function MetadataFacts({ metadata }: { metadata: GenerationMetadata }) {
+function MetadataFacts({
+  metadata,
+  image,
+}: {
+  metadata: GenerationMetadata;
+  image: GalleryImage;
+}) {
+  const rating = galleryContentRating(image);
   const sampler =
     samplerLabels[metadata.sampler as keyof typeof samplerLabels] ??
     metadata.sampler;
@@ -157,75 +167,101 @@ function MetadataFacts({ metadata }: { metadata: GenerationMetadata }) {
     sha256: component.sha256,
   }));
   return (
-    <dl className="create-job-facts gallery-facts">
-      <div className="gallery-fact-wide">
-        <dt>Prompt</dt>
-        <dd>{metadata.prompt}</dd>
-      </div>
-      {metadata.negativePrompt && (
+    <>
+      <dl className="create-job-facts gallery-facts">
         <div className="gallery-fact-wide">
-          <dt>Negative prompt</dt>
-          <dd>{metadata.negativePrompt}</dd>
+          <dt>Prompt</dt>
+          <dd>{metadata.prompt}</dd>
         </div>
+        {metadata.negativePrompt && (
+          <div className="gallery-fact-wide">
+            <dt>Negative prompt</dt>
+            <dd>{metadata.negativePrompt}</dd>
+          </div>
+        )}
+        <div>
+          <dt>Model</dt>
+          <dd>
+            {metadata.model.displayName}
+            {architectureLabel(metadata.model.architecture) !==
+              metadata.model.displayName && (
+              <small>{architectureLabel(metadata.model.architecture)}</small>
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt>Size</dt>
+          <dd>
+            {metadata.width} × {metadata.height}
+          </dd>
+        </div>
+        <div>
+          <dt>Seed</dt>
+          <dd>{metadata.seed}</dd>
+        </div>
+        <div>
+          <dt>Sampling</dt>
+          <dd>
+            {metadata.steps} steps · CFG {metadata.cfgScale} · {sampler} ·{" "}
+            {scheduler}
+          </dd>
+        </div>
+        <div>
+          <dt>Settings</dt>
+          <dd>
+            {metadata.settings.kind === "family" ? "Family defaults" : "Setup"}{" "}
+            {metadata.settings.id}, revision {metadata.settings.revision}
+          </dd>
+        </div>
+        <div>
+          <dt>Image engine</dt>
+          <dd>
+            {metadata.runtime.name} {short(metadata.runtime.version)} ·{" "}
+            {metadata.runtime.backend.toUpperCase()}
+          </dd>
+        </div>
+        <div>
+          <dt>Created</dt>
+          <dd>{formatDate(metadata.createdAtUnixMs)}</dd>
+        </div>
+        <div>
+          <dt>Content rating</dt>
+          <dd>
+            {rating.state === "potential_nsfw"
+              ? rating.source === "user"
+                ? "Potentially NSFW — marked by you"
+                : "Potentially NSFW — model flagged by CivitAI"
+              : "Unknown — image content has not been assessed"}
+            {image.contentRatingOverride == null &&
+              metadata.contentRating?.state !== "potential_nsfw" &&
+              image.sourceContentRating?.state === "potential_nsfw" && (
+                <p className="muted-copy">
+                  Updated source evidence; the saved PNG is unchanged.
+                </p>
+              )}
+          </dd>
+        </div>
+        <div>
+          <dt>Made with</dt>
+          <dd>
+            {metadata.app.name} {metadata.app.version}
+          </dd>
+        </div>
+      </dl>
+      {componentFacts.length > 0 && (
+        <details className="gallery-technical-details">
+          <summary>Technical details</summary>
+          <dl className="create-job-facts gallery-facts">
+            {componentFacts.map((fact) => (
+              <div className="gallery-fact-wide" key={fact.label}>
+                <dt>{fact.label}</dt>
+                <dd className="gallery-checksum">{fact.sha256}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
       )}
-      <div>
-        <dt>Model</dt>
-        <dd>
-          {metadata.model.displayName}
-          {architectureLabel(metadata.model.architecture) !==
-            metadata.model.displayName && (
-            <small>{architectureLabel(metadata.model.architecture)}</small>
-          )}
-        </dd>
-      </div>
-      <div>
-        <dt>Size</dt>
-        <dd>
-          {metadata.width} × {metadata.height}
-        </dd>
-      </div>
-      <div>
-        <dt>Seed</dt>
-        <dd>{metadata.seed}</dd>
-      </div>
-      <div>
-        <dt>Sampling</dt>
-        <dd>
-          {metadata.steps} steps · CFG {metadata.cfgScale} · {sampler} ·{" "}
-          {scheduler}
-        </dd>
-      </div>
-      <div>
-        <dt>Settings</dt>
-        <dd>
-          {metadata.settings.kind === "family" ? "Family defaults" : "Setup"}{" "}
-          {metadata.settings.id}, revision {metadata.settings.revision}
-        </dd>
-      </div>
-      <div>
-        <dt>Image engine</dt>
-        <dd>
-          {metadata.runtime.name} {short(metadata.runtime.version)} ·{" "}
-          {metadata.runtime.backend.toUpperCase()}
-        </dd>
-      </div>
-      {componentFacts.map((fact) => (
-        <div className="gallery-fact-wide" key={fact.label}>
-          <dt>{fact.label}</dt>
-          <dd className="gallery-checksum">{fact.sha256}</dd>
-        </div>
-      ))}
-      <div>
-        <dt>Created</dt>
-        <dd>{formatDate(metadata.createdAtUnixMs)}</dd>
-      </div>
-      <div>
-        <dt>Made with</dt>
-        <dd>
-          {metadata.app.name} {metadata.app.version}
-        </dd>
-      </div>
-    </dl>
+    </>
   );
 }
 
@@ -366,10 +402,11 @@ function ImageDetails({
               </ul>
             </section>
           )}
-          <MetadataFacts metadata={image.metadata.metadata} />
+          <MetadataFacts metadata={image.metadata.metadata} image={image} />
         </>
       )}
       {explanation && <p className="muted-copy">{explanation}</p>}
+      <ImageContentRating name={image.name} initialImage={image} />
 
       <div className="detail-actions">
         {recorded && (
@@ -452,10 +489,12 @@ function ImageDetails({
 
 export default function Gallery({
   active,
+  blurMatureImages = true,
   onRerun,
   onOpenCreate,
 }: {
   active: boolean;
+  blurMatureImages?: boolean;
   onRerun: (request: RerunRequest) => void;
   onOpenCreate: () => void;
 }) {
@@ -466,18 +505,37 @@ export default function Gallery({
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [notice, setNotice] = useState<string | null>(null);
   const load = useImageSources();
+  const imageRevision = useRef(0);
+
+  useEffect(
+    () =>
+      onGalleryImageRatingChanged((updated) => {
+        imageRevision.current += 1;
+        if (!images?.some((image) => image.name === updated.name))
+          setRefresh((value) => value + 1);
+        setImages(
+          (current) =>
+            current?.map((image) =>
+              image.name === updated.name ? updated : image,
+            ) ?? null,
+        );
+      }),
+    [images],
+  );
 
   useEffect(() => {
     if (!active) return;
     let current = true;
+    const revision = imageRevision.current;
     void listGalleryImages()
       .then((response) => {
-        if (!current) return;
+        if (!current || revision !== imageRevision.current) return;
         setListError(null);
         setImages(response.images);
       })
       .catch((failure: unknown) => {
-        if (current) setListError(errorMessage(failure));
+        if (current && revision === imageRevision.current)
+          setListError(errorMessage(failure));
       });
     return () => {
       current = false;
@@ -568,6 +626,10 @@ export default function Gallery({
                 aria-label={imageLabel(image)}
                 aria-pressed={image.name === selectedName}
                 className="gallery-tile"
+                data-blurred={
+                  blurMatureImages &&
+                  galleryContentRating(image).state === "potential_nsfw"
+                }
                 onClick={() => {
                   setNotice(null);
                   setSelectedName(image.name);
@@ -583,6 +645,11 @@ export default function Gallery({
                   name={image.name}
                   width={image.width}
                 />
+                {galleryContentRating(image).state === "potential_nsfw" && (
+                  <span className="gallery-content-label">
+                    Potentially NSFW
+                  </span>
+                )}
               </button>
             </li>
           ))}

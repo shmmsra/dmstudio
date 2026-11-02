@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./diagnostics";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export interface ServiceHealth {
@@ -205,6 +205,7 @@ export interface HuggingFaceModel {
   pipelineTag: string | null;
   gated: boolean;
   license: string | null;
+  baseModel?: string | null;
   files: HuggingFaceFile[];
 }
 
@@ -241,6 +242,7 @@ export interface CivitaiVersion {
   /** Creator-declared; a hint only. Detection reads file headers. */
   baseModel: string | null;
   availability: string | null;
+  description?: string | null;
   files: CivitaiFile[];
 }
 
@@ -248,6 +250,7 @@ export interface CivitaiModel {
   id: number;
   name: string;
   creator: string | null;
+  description?: string | null;
   nsfw: boolean;
   availability: string | null;
   /** Commercial uses the creator permits; empty means none. */
@@ -682,6 +685,7 @@ function isHuggingFaceModel(value: unknown): value is HuggingFaceModel {
     (value.pipelineTag === null || typeof value.pipelineTag === "string") &&
     typeof value.gated === "boolean" &&
     (value.license === null || typeof value.license === "string") &&
+    (value.baseModel === undefined || isOptionalString(value.baseModel)) &&
     Array.isArray(value.files) &&
     value.files.every(
       (file) =>
@@ -770,6 +774,7 @@ function isCivitaiModel(value: unknown): value is CivitaiModel {
     isCivitaiId(value.id) &&
     typeof value.name === "string" &&
     isOptionalString(value.creator) &&
+    (value.description === undefined || isOptionalString(value.description)) &&
     typeof value.nsfw === "boolean" &&
     isOptionalString(value.availability) &&
     Array.isArray(value.commercialUse) &&
@@ -780,6 +785,8 @@ function isCivitaiModel(value: unknown): value is CivitaiModel {
         isRecord(version) &&
         isCivitaiId(version.id) &&
         typeof version.name === "string" &&
+        (version.description === undefined ||
+          isOptionalString(version.description)) &&
         isOptionalString(version.baseModel) &&
         isOptionalString(version.availability) &&
         Array.isArray(version.files) &&
@@ -920,6 +927,27 @@ export function getCoreStatus(): Promise<CoreStatus> {
   return request("get_core_status", isCoreStatus);
 }
 
+export async function getLoggingStatus(): Promise<{
+  directory: string;
+  maxFileBytes: number;
+  retainedFiles: number;
+}> {
+  const value = await invoke<unknown>("get_logging_status");
+  if (
+    !isRecord(value) ||
+    typeof value.directory !== "string" ||
+    typeof value.maxFileBytes !== "number" ||
+    typeof value.retainedFiles !== "number"
+  ) {
+    throw new Error("The desktop core returned invalid logging status.");
+  }
+  return {
+    directory: value.directory,
+    maxFileBytes: value.maxFileBytes,
+    retainedFiles: value.retainedFiles,
+  };
+}
+
 export type ColorScheme = "system" | "light" | "dark";
 
 /** Persisted user preferences. Unknown fields are preserved when saving. */
@@ -929,6 +957,7 @@ export interface UserSettings {
   outputDirectory: string | null;
   /** Show catalog models CivitAI marks as mature. Off when absent. */
   showMatureCatalogResults?: boolean;
+  blurMatureGalleryImages?: boolean;
 }
 
 export function isColorScheme(value: unknown): value is ColorScheme {
@@ -944,7 +973,9 @@ function isUserSettings(value: unknown): value is UserSettings {
     (value.outputDirectory === null ||
       typeof value.outputDirectory === "string") &&
     (value.showMatureCatalogResults === undefined ||
-      typeof value.showMatureCatalogResults === "boolean")
+      typeof value.showMatureCatalogResults === "boolean") &&
+    (value.blurMatureGalleryImages === undefined ||
+      typeof value.blurMatureGalleryImages === "boolean")
   );
 }
 
@@ -1040,6 +1071,21 @@ export function getHuggingFaceModel(
     "get_hugging_face_model",
     { repoId },
     isHuggingFaceModelResponse,
+  );
+}
+
+export function getHuggingFaceDescription(
+  model: HuggingFaceModel,
+): Promise<{ apiVersion: string; text: string }> {
+  if (!model.revision)
+    return Promise.reject(
+      new Error("A pinned revision is needed to read the model card."),
+    );
+  return requestDependency(
+    "get_hugging_face_description",
+    { repoId: model.id, revision: model.revision },
+    (value): value is { apiVersion: string; text: string } =>
+      supportsContractVersion(value) && typeof value.text === "string",
   );
 }
 
@@ -1376,6 +1422,20 @@ export async function openHuggingFaceModelPage(repoId: string): Promise<void> {
         : error instanceof Error
           ? error.message
           : "Could not open the model page.",
+    );
+  }
+}
+
+export async function openModelDescriptionLink(url: string): Promise<void> {
+  try {
+    await invoke("open_model_description_link", { url });
+  } catch (error: unknown) {
+    throw new DependencyRequestError(
+      typeof error === "string"
+        ? error
+        : error instanceof Error
+          ? error.message
+          : "Could not open the description link.",
     );
   }
 }
@@ -1790,7 +1850,11 @@ export function getGenerationImage(
 }
 
 /** Reproducibility metadata embedded in a saved image (ADR-021). */
+export type SourceContentRating =
+  { state: "unknown" } | { state: "potential_nsfw"; source: "civitai" };
+
 export interface GenerationMetadata {
+  contentRating?: SourceContentRating;
   schema: string;
   version: number;
   app: { name: string; version: string };
@@ -1833,6 +1897,22 @@ export interface GalleryImage {
   sizeBytes: number;
   modifiedUnixMs: number;
   metadata: GalleryMetadataState;
+  sourceContentRating?: SourceContentRating;
+  contentRatingOverride?: boolean | null;
+}
+
+export function galleryContentRating(
+  image: GalleryImage,
+): SourceContentRating | { state: "potential_nsfw"; source: "user" } {
+  if (image.contentRatingOverride === false) return { state: "unknown" };
+  if (image.contentRatingOverride === true)
+    return { state: "potential_nsfw", source: "user" };
+  if (
+    image.metadata.state === "recorded" &&
+    image.metadata.metadata.contentRating?.state === "potential_nsfw"
+  )
+    return image.metadata.metadata.contentRating;
+  return image.sourceContentRating ?? { state: "unknown" };
 }
 
 export interface GalleryImagesResponse {
@@ -1867,6 +1947,8 @@ function isGenerationMetadata(value: unknown): value is GenerationMetadata {
   const { app, model, settings, runtime } = value;
   return (
     typeof value.schema === "string" &&
+    (value.contentRating === undefined ||
+      isSourceContentRating(value.contentRating)) &&
     isCount(value.version) &&
     typeof app.name === "string" &&
     typeof app.version === "string" &&
@@ -1925,8 +2007,68 @@ function isGalleryImage(value: unknown): value is GalleryImage {
     (value.height === null || isCount(value.height)) &&
     isCount(value.sizeBytes) &&
     isCount(value.modifiedUnixMs) &&
+    (value.sourceContentRating === undefined ||
+      isSourceContentRating(value.sourceContentRating)) &&
+    (value.contentRatingOverride === undefined ||
+      value.contentRatingOverride === null ||
+      typeof value.contentRatingOverride === "boolean") &&
     isGalleryMetadataState(value.metadata)
   );
+}
+
+function isSourceContentRating(value: unknown): value is SourceContentRating {
+  return (
+    isRecord(value) &&
+    (value.state === "unknown" ||
+      (value.state === "potential_nsfw" && value.source === "civitai"))
+  );
+}
+
+interface GalleryImageResponse {
+  apiVersion: string;
+  image: GalleryImage;
+}
+
+function isGalleryImageResponse(value: unknown): value is GalleryImageResponse {
+  return supportsContractVersion(value) && isGalleryImage(value.image);
+}
+
+export function getGalleryImageDetails(
+  name: string,
+): Promise<GalleryImageResponse> {
+  return requestDependency(
+    "get_gallery_image_details",
+    { name },
+    isGalleryImageResponse,
+  );
+}
+
+const IMAGE_RATING_EVENT = "dmstudio-gallery-rating-changed";
+
+export async function setGalleryImageContentRating(
+  name: string,
+  flagged: boolean,
+): Promise<GalleryImageResponse> {
+  const result = await requestDependency(
+    "set_gallery_image_content_rating",
+    { name, flagged },
+    isGalleryImageResponse,
+  );
+  window.dispatchEvent(
+    new CustomEvent(IMAGE_RATING_EVENT, { detail: result.image }),
+  );
+  return result;
+}
+
+export function onGalleryImageRatingChanged(
+  handler: (image: GalleryImage) => void,
+): () => void {
+  const listener = (event: Event) => {
+    if (event instanceof CustomEvent && isGalleryImage(event.detail))
+      handler(event.detail);
+  };
+  window.addEventListener(IMAGE_RATING_EVENT, listener);
+  return () => window.removeEventListener(IMAGE_RATING_EVENT, listener);
 }
 
 function isGalleryImagesResponse(

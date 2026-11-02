@@ -20,6 +20,7 @@ import {
   useFitEstimates,
 } from "./FitEstimate";
 import type { RerunRequest } from "./Gallery";
+import ImageContentRating from "./ImageContentRating";
 
 /** A gallery re-run request; `nonce` distinguishes repeated requests. */
 export type CreateRerun = RerunRequest & { nonce: number };
@@ -165,6 +166,8 @@ function JobResult({
   busy: boolean;
 }) {
   const active = job.status === "queued" || job.status === "running";
+  const outputName =
+    job.status === "completed" ? job.outputPath?.split(/[\\/]/).pop() : null;
   return (
     <div className="create-result-body">
       <JobImage job={job} />
@@ -246,6 +249,7 @@ function JobResult({
           </dd>
         </div>
       </dl>
+      {outputName && <ImageContentRating key={outputName} name={outputName} />}
     </div>
   );
 }

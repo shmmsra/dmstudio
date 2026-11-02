@@ -7,6 +7,7 @@ import {
   enqueueHuggingFaceDownload,
   getCivitaiModel,
   getHuggingFaceModel,
+  getHuggingFaceDescription,
   openCivitaiModelPage,
   openHuggingFaceModelPage,
   removeLocalFile,
@@ -40,8 +41,8 @@ import {
   FitEstimateSummary,
   useFitEstimates,
 } from "./FitEstimate";
+import ModelDescription from "./ModelDescription";
 
-const MAX_COMPATIBILITY_CHECKS = 24;
 const MAX_FILE_ESTIMATES = 200;
 
 function totalPlanBytes(plan: DependencyPlan): number | null {
@@ -448,12 +449,18 @@ export function HuggingFaceDetail({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const accessAvailable = catalogCredentialAvailable ?? credentialAvailable;
+  const [description, setDescription] = useState<string | null>(null);
+  const [descriptionError, setDescriptionError] = useState<string | null>(null);
+  const [loadingDescription, setLoadingDescription] = useState(true);
   const mounted = useRef(true);
+  const checkRequest = useRef(0);
+  const [checkProgress, setCheckProgress] = useState({ done: 0, total: 0 });
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      checkRequest.current += 1;
     };
   }, []);
 
@@ -464,6 +471,16 @@ export function HuggingFaceDetail({
         if (!active) return;
         setModel(response.model);
         setCredentialAvailable(response.credentialAvailable);
+        void getHuggingFaceDescription(response.model)
+          .then((card) => {
+            if (active) setDescription(card.text);
+          })
+          .catch((failure: unknown) => {
+            if (active) setDescriptionError(errorMessage(failure));
+          })
+          .finally(() => {
+            if (active) setLoadingDescription(false);
+          });
       })
       .catch((failure: unknown) => {
         if (active) setLoadError(errorMessage(failure));
@@ -483,43 +500,42 @@ export function HuggingFaceDetail({
     : [];
 
   const checkCompatibility = async () => {
-    if (!model || checking || eligiblePaths.length === 0) return;
-    const candidates = [
-      ...new Set([
-        ...selectedPaths.filter((path) => eligiblePaths.includes(path)),
-        ...eligiblePaths,
-      ]),
-    ].slice(0, MAX_COMPATIBILITY_CHECKS);
+    if (!model || checking) return;
+    const candidates = selectedPaths.filter((path) =>
+      eligiblePaths.includes(path),
+    );
+    if (!candidates.length) return;
+    const request = ++checkRequest.current;
     setChecking(true);
-    try {
-      const results = await checkHuggingFaceFiles(model, candidates);
-      if (!mounted.current) return;
-      setChecks((current) => ({
-        ...current,
-        ...Object.fromEntries(results.map((check) => [check.filePath, check])),
-      }));
-    } catch (failure: unknown) {
-      if (!mounted.current) return;
-      setChecks((current) => ({
-        ...current,
-        ...Object.fromEntries(
-          candidates.map((path) => [
-            path,
-            {
-              filePath: path,
-              status: "unchecked" as const,
-              architecture: null,
-              role: null,
-              code: null,
-              reason: errorMessage(failure),
-              usability: null,
-            },
-          ]),
-        ),
-      }));
-    } finally {
-      if (mounted.current) setChecking(false);
+    setCheckProgress({ done: 0, total: candidates.length });
+    for (const [index, path] of candidates.entries()) {
+      try {
+        const results = await checkHuggingFaceFiles(model, [path]);
+        if (!mounted.current || request !== checkRequest.current) return;
+        setChecks((current) => ({
+          ...current,
+          ...Object.fromEntries(
+            results.map((check) => [check.filePath, check]),
+          ),
+        }));
+      } catch (failure: unknown) {
+        if (!mounted.current || request !== checkRequest.current) return;
+        setChecks((current) => ({
+          ...current,
+          [path]: {
+            filePath: path,
+            status: "unchecked",
+            architecture: null,
+            role: null,
+            code: null,
+            reason: errorMessage(failure),
+            usability: null,
+          },
+        }));
+      }
+      setCheckProgress({ done: index + 1, total: candidates.length });
     }
+    if (mounted.current && request === checkRequest.current) setChecking(false);
   };
 
   const localFile = (sha256: string | null) =>
@@ -605,13 +621,15 @@ export function HuggingFaceDetail({
         onClose={onClose}
         title={modelId}
       />
-      {!model && !loadError && <p role="status">Loading model details…</p>}
+      {(!model || loadingDescription) && !loadError && (
+        <p role="status">Loading model details and description…</p>
+      )}
       {loadError && (
         <p className="dependency-error" role="alert">
           {loadError}
         </p>
       )}
-      {model && (
+      {model && !loadingDescription && (
         <div className="hugging-face-detail">
           <a
             className="model-platform-link"
@@ -639,6 +657,16 @@ export function HuggingFaceDetail({
               <dd>{model.gated ? "Gated" : "Public"}</dd>
             </div>
           </dl>
+          {descriptionError ? (
+            <p role="alert" className="dependency-error">
+              Model description unavailable: {descriptionError}
+            </p>
+          ) : (
+            <ModelDescription
+              text={description}
+              baseUrl={`https://huggingface.co/${model.id}/resolve/${model.revision}/README.md`}
+            />
+          )}
           {model.gated && (
             <p>
               Access is gated. Sign in with an account approved for this model.
@@ -663,26 +691,29 @@ export function HuggingFaceDetail({
             <h3>Files</h3>
             {eligiblePaths.length > 0 && (
               <button
-                className="button-secondary button-small"
-                disabled={checking}
+                className="button-secondary button-small compatibility-check-button"
+                disabled={
+                  checking ||
+                  !selectedPaths.some((path) => eligiblePaths.includes(path))
+                }
                 onClick={() => void checkCompatibility()}
                 type="button"
               >
-                {checking
-                  ? "Checking…"
-                  : Object.keys(checks).length > 0
-                    ? "Check again"
-                    : "Check compatibility"}
+                <span aria-live="polite" aria-atomic="true">
+                  {checking
+                    ? `Checked ${checkProgress.done} of ${checkProgress.total} selected files`
+                    : Object.keys(checks).length > 0
+                      ? "Check again"
+                      : "Check compatibility"}
+                </span>
               </button>
             )}
           </div>
           <p className="muted-copy">
-            Check compatibility reads only each file's header at the pinned
-            revision to see whether DM Studio can use it
-            {eligiblePaths.length > MAX_COMPATIBILITY_CHECKS &&
-              ` (up to ${MAX_COMPATIBILITY_CHECKS} files at a time, selected files first)`}
-            . Memory estimates use each file's size and, once checked, its
-            detected model type; they are guidance only.
+            Check compatibility reads only selected files' headers at the pinned
+            revision to see whether DM Studio can use them. Memory estimates use
+            each file's size and, once checked, its detected model type; they
+            are guidance only.
           </p>
           {model.files.length === 0 && (
             <p>No files were listed for this model.</p>
@@ -695,6 +726,7 @@ export function HuggingFaceDetail({
                 Boolean(model.revision) &&
                 Boolean(file.sha256);
               const disabled =
+                checking ||
                 queueing ||
                 Boolean(local) ||
                 imports === null ||
@@ -702,7 +734,7 @@ export function HuggingFaceDetail({
                 (model.gated && !accessAvailable);
               const compatibility = remoteStatusLabel(
                 checks[file.path],
-                checking,
+                checking && selectedPaths.includes(file.path),
               );
               return (
                 <li key={file.path}>
@@ -856,11 +888,14 @@ export function CivitaiDetail({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const mounted = useRef(true);
+  const checkRequest = useRef(0);
+  const [checkProgress, setCheckProgress] = useState({ done: 0, total: 0 });
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      checkRequest.current += 1;
     };
   }, []);
 
@@ -929,6 +964,8 @@ export function CivitaiDetail({
   );
 
   const chooseVersion = (id: number) => {
+    checkRequest.current += 1;
+    setChecking(false);
     setVersionId(id);
     setChecks({});
     setSelectedIds([]);
@@ -938,43 +975,40 @@ export function CivitaiDetail({
   };
 
   const checkCompatibility = async () => {
-    if (!model || !version || checking || eligibleIds.length === 0) return;
-    const candidates = [
-      ...new Set([
-        ...selectedIds.filter((id) => eligibleIds.includes(id)),
-        ...eligibleIds,
-      ]),
-    ].slice(0, MAX_COMPATIBILITY_CHECKS);
+    if (!model || !version || checking) return;
+    const candidates = selectedIds.filter((id) => eligibleIds.includes(id));
+    if (!candidates.length) return;
+    const request = ++checkRequest.current;
     setChecking(true);
-    try {
-      const results = await checkCivitaiFiles(model, version, candidates);
-      if (!mounted.current) return;
-      setChecks((current) => ({
-        ...current,
-        ...Object.fromEntries(results.map((check) => [check.filePath, check])),
-      }));
-    } catch (failure: unknown) {
-      if (!mounted.current) return;
-      setChecks((current) => ({
-        ...current,
-        ...Object.fromEntries(
-          candidates.map((id) => [
-            String(id),
-            {
-              filePath: String(id),
-              status: "unchecked" as const,
-              architecture: null,
-              role: null,
-              code: null,
-              reason: errorMessage(failure),
-              usability: null,
-            },
-          ]),
-        ),
-      }));
-    } finally {
-      if (mounted.current) setChecking(false);
+    setCheckProgress({ done: 0, total: candidates.length });
+    for (const [index, id] of candidates.entries()) {
+      try {
+        const results = await checkCivitaiFiles(model, version, [id]);
+        if (!mounted.current || request !== checkRequest.current) return;
+        setChecks((current) => ({
+          ...current,
+          ...Object.fromEntries(
+            results.map((check) => [check.filePath, check]),
+          ),
+        }));
+      } catch (failure: unknown) {
+        if (!mounted.current || request !== checkRequest.current) return;
+        setChecks((current) => ({
+          ...current,
+          [String(id)]: {
+            filePath: String(id),
+            status: "unchecked",
+            architecture: null,
+            role: null,
+            code: null,
+            reason: errorMessage(failure),
+            usability: null,
+          },
+        }));
+      }
+      setCheckProgress({ done: index + 1, total: candidates.length });
     }
+    if (mounted.current && request === checkRequest.current) setChecking(false);
   };
 
   const queueSelected = async () => {
@@ -1058,10 +1092,24 @@ export function CivitaiDetail({
               </div>
             )}
           </dl>
+          <ModelDescription
+            text={model.description}
+            html
+            baseUrl={`https://civitai.com/models/${model.id}`}
+          />
+          {version?.description && (
+            <ModelDescription
+              key={version.id}
+              text={version.description}
+              html
+              heading={`About version ${version.name}`}
+              baseUrl={`https://civitai.com/models/${model.id}?modelVersionId=${version.id}`}
+            />
+          )}
           <p className="muted-copy">
             The creator declares the base model and permissions; DM Studio
-            identifies files by reading their headers. Preview images are not
-            shown.
+            identifies files by reading their headers. Description images are
+            loaded from the creator's linked hosts.
           </p>
           {model.versions.length > 1 && (
             <label className="civitai-version-select">
@@ -1105,36 +1153,43 @@ export function CivitaiDetail({
             <h3>Files</h3>
             {eligibleIds.length > 0 && (
               <button
-                className="button-secondary button-small"
-                disabled={checking}
+                className="button-secondary button-small compatibility-check-button"
+                disabled={
+                  checking ||
+                  !selectedIds.some((id) => eligibleIds.includes(id))
+                }
                 onClick={() => void checkCompatibility()}
                 type="button"
               >
-                {checking
-                  ? "Checking…"
-                  : Object.keys(checks).length > 0
-                    ? "Check again"
-                    : "Check compatibility"}
+                <span aria-live="polite" aria-atomic="true">
+                  {checking
+                    ? `Checked ${checkProgress.done} of ${checkProgress.total} selected files`
+                    : Object.keys(checks).length > 0
+                      ? "Check again"
+                      : "Check compatibility"}
+                </span>
               </button>
             )}
           </div>
           <p className="muted-copy">
-            Check compatibility reads only each file's header to see whether DM
-            Studio can use it. Memory estimates use each file's size and, once
-            checked, its detected model type; they are guidance only.
+            Check compatibility reads only selected files' headers to see
+            whether DM Studio can use them. Memory estimates use each file's
+            size and, once checked, its detected model type; they are guidance
+            only.
           </p>
           {files.length === 0 && <p>No files were listed for this version.</p>}
           <ul className="model-file-list">
             {sortedFiles.map((file) => {
               const local = localFile(file.sha256);
               const disabled =
+                checking ||
                 queueing ||
                 Boolean(local) ||
                 imports === null ||
                 !eligible(file);
               const compatibility = remoteStatusLabel(
                 checks[String(file.id)],
-                checking,
+                checking && selectedIds.includes(file.id),
               );
               const details = [file.format, file.precision, file.sizeVariant]
                 .filter(Boolean)

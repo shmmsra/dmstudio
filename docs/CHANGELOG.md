@@ -6,6 +6,69 @@
 
 ---
 
+## 2026-11-02 — DMS-054–060 Help, gallery, catalog UX, and local diagnostics
+
+**What changed**: Added a searchable offline Help reference with six left-hand
+chapters and a right reading pane containing concept subsections; explicit locked
+saved-credential inputs with Replace/Cancel; contain-fit square gallery cards;
+source-based potentially-NSFW PNG metadata and default-on thumbnail blurring
+with a separate persisted setting; sanitized rich catalog descriptions and compact
+search cards; and selected-file-only incremental compatibility checks with
+stale-version protection. Compatibility progress lives inside a fixed-width button.
+Schema v8 retains positive CivitAI model-rating evidence by checksum, including
+across file removal/re-import; reviewing a flagged CivitAI model refreshes this
+evidence without downloading weights. Gallery can annotate existing outputs
+without changing their PNG metadata. Schema v9 adds file-specific manual marks
+and unmarks, exposed by a checkbox on saved results in Create and Gallery.
+Explicit unmarks override source-based blur only for that image. No existing
+PNG is rewritten; unknown or unmarked never means assessed safe.
+Hugging Face cards are fetched separately at the selected revision with a
+256 KiB limit. Details and descriptions/errors appear together, so late card
+loading does not push files down after they appear. The shared rich renderer
+formats Markdown and sanitized HTML, supports headings/lists/tables/code/links,
+and bounds parsing to 256 Ki characters. HTTPS images load automatically at the
+owner's request, without referrers or app catalog tokens. Active content, embedded
+frames, unsafe URLs and credentials in URLs are blocked; image failures are
+visible. Descriptions and Files now form one continuous document in the detail
+pane, without a second vertical scroller or the redundant "About this model"
+heading. Wide code/table content is contained locally rather than widening the
+pane. Stable renderer identities preserve image nodes and failed-image state
+across re-renders; supplied image dimensions reserve loading space. Missing
+descriptions are omitted. Gallery short facts wrap in a compact grid, checksums
+are collapsed under Technical details, and the NSFW control is one line.
+The shared agent conventions require every ticket to assess and maintain the
+in-app Help reference when relevant.
+
+The desktop now uses `log` and `tauri-plugin-log` for deliberate local startup,
+generation/download lifecycle, operation duration, and enum-only UI/error
+events. Logs rotate at approximately 2 MiB with three retained rotations.
+Settings → Advanced diagnostics displays the directory. Dependencies,
+credentials, prompts, arbitrary errors/payloads, and full model paths are not
+written to these logs. Worker stderr diagnostics remain separate and bounded.
+See [ADR-027](decisions/0027-local-diagnostics-and-content-provenance.md).
+
+**Why**: Owner-requested usability and debugging improvements, approved
+2026-11-02. Native review exposed nested scrolling, image flicker, wasted
+Gallery preview space, and overly granular Help navigation; the owner approved
+these layout corrections. Independent requirements have separate DMS-054 through DMS-060
+tickets in the in-repository tracker.
+
+**Rejected**: Image-classifier downloads, prompt/name keyword heuristics,
+claiming unrated images safe, model-level manual labels,
+unselected-file checks, logging raw error stacks or IPC arguments, and telemetry.
+The initial text-only/no-media description policy was superseded by the owner's
+review and explicit approval of automatic images. The public CivitAI entry for
+`nsfw_v10.safetensors` is not mature-flagged; this confirmed that source-only
+labels cannot guarantee detection of nudity and motivated image-level controls.
+
+**What's next**: The owner confirmed the revised native walkthrough passed on
+2026-11-02. Broader native feature verification remains pending, so the tickets
+stay in progress. Windows/Linux checks remain pending.
+Inference speed tuning and PNG generation timing fields remain the separate
+DMS-051/052 and DMS-053 work.
+
+---
+
 ## 2026-11-02 — Native Windows regression validation
 
 **What changed**: Recorded agent-run Windows coverage for the recent recipe,
@@ -36,6 +99,8 @@ Windows walkthrough, taskbar appearance and complete minimum-size layout, a
 full CivitAI file download, and signed-in CivitAI coverage remain untested.
 The CUDA fit studies and CUPTI tracing were not rerun; these results do not
 establish a measured fit profile.
+
+---
 
 ## 2026-11-02 — DMS-016 CivitAI search and downloads
 

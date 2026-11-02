@@ -25,6 +25,7 @@ pub struct CivitaiModel {
     pub id: u64,
     pub name: String,
     pub creator: Option<String>,
+    pub description: Option<String>,
     /// CivitAI's model-level mature flag. Showcase image ratings are not used.
     pub nsfw: bool,
     pub availability: Option<String>,
@@ -38,6 +39,7 @@ pub struct CivitaiModel {
 pub struct CivitaiVersion {
     pub id: u64,
     pub name: String,
+    pub description: Option<String>,
     /// Creator-declared base model; a hint only, never used for detection.
     pub base_model: Option<String>,
     pub availability: Option<String>,
@@ -269,6 +271,8 @@ struct ApiSearch {
 struct ApiModel {
     id: u64,
     name: String,
+    #[serde(default)]
+    description: Option<String>,
     #[serde(default, rename = "type")]
     kind: Option<String>,
     #[serde(default)]
@@ -294,6 +298,8 @@ struct ApiCreator {
 struct ApiVersion {
     id: u64,
     name: String,
+    #[serde(default)]
+    description: Option<String>,
     #[serde(default)]
     base_model: Option<String>,
     #[serde(default)]
@@ -342,6 +348,7 @@ impl ApiModel {
             id: self.id,
             name: bounded_text(self.name, "model name")?,
             creator: self.creator.and_then(|creator| creator.username),
+            description: self.description,
             nsfw: self.nsfw,
             availability: self.availability,
             commercial_use,
@@ -360,6 +367,7 @@ impl ApiVersion {
         Ok(CivitaiVersion {
             id: self.id,
             name: bounded_text(self.name, "version name")?,
+            description: self.description,
             base_model: self.base_model,
             availability: self.availability,
             files: self
@@ -737,11 +745,31 @@ mod tests {
     }
 
     #[test]
+    fn preserves_model_and_version_descriptions_separately() {
+        let mut json: serde_json::Value =
+            serde_json::from_str(&model_json(1, false, "Checkpoint", &[])).unwrap();
+        json["description"] = serde_json::json!("<p>Creator notes</p>");
+        json["modelVersions"][0]["description"] = serde_json::json!("<p>Version notes</p>");
+        let (base, server) = serve_once("200 OK", json.to_string());
+        let model = CivitaiClient::with_base_url(&base)
+            .unwrap()
+            .get_model(1, None, false)
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(model.description.as_deref(), Some("<p>Creator notes</p>"));
+        assert_eq!(
+            model.versions[0].description.as_deref(),
+            Some("<p>Version notes</p>")
+        );
+    }
+
+    #[test]
     fn summarizes_commercial_use_permissions_for_provenance() {
         let mut model = CivitaiModel {
             id: 1,
             name: "Model".to_owned(),
             creator: None,
+            description: None,
             nsfw: false,
             availability: None,
             commercial_use: Vec::new(),

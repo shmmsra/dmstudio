@@ -1,0 +1,74 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it } from "vitest";
+import Help from "./Help";
+
+afterEach(cleanup);
+
+it("groups the offline reference into chapters with complete concept subsections", () => {
+  render(<Help />);
+  expect(screen.getAllByRole("button")).toHaveLength(6);
+  expect(
+    screen.getByRole("heading", { name: "Stable Diffusion" }),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /Model families/ }));
+  for (const name of ["SDXL", "FLUX", "Model families and fine-tunes"]) {
+    expect(screen.getByRole("heading", { name })).toBeVisible();
+  }
+  fireEvent.click(screen.getByRole("button", { name: /Inference controls/ }));
+  for (const name of ["Seed", "Sampler", "Scheduler"]) {
+    expect(screen.getByRole("heading", { name })).toBeVisible();
+  }
+  expect(
+    screen.getByRole("region", { name: "Concept explanation" }),
+  ).toHaveTextContent("How the noise levels are spaced");
+});
+
+it("filters the reference by concept and explains an empty search", () => {
+  render(<Help />);
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "scheduler" },
+  });
+  expect(
+    screen.getByRole("button", { name: /Inference controls/ }),
+  ).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("heading", { name: "Scheduler" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Seed" })).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "SDXL" })).toBeNull();
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "zzzzzz" },
+  });
+  expect(
+    screen.getByText("No matching chapters. Try another term."),
+  ).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "Scheduler" })).toBeNull();
+});
+
+it("keeps a selected chapter while filtering its concept text", () => {
+  render(<Help />);
+  fireEvent.click(screen.getByRole("button", { name: /Inference controls/ }));
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "seed" },
+  });
+  expect(
+    screen.getByRole("button", { name: /Inference controls/ }),
+  ).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("heading", { name: "Seed" })).toBeVisible();
+});
+
+it("finds a family by its subsection name", () => {
+  render(<Help />);
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "SDXL" },
+  });
+  expect(screen.getByRole("button", { name: /Model families/ })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "SDXL" })).toBeVisible();
+});
+
+it("starts a newly selected chapter at the top of the reading pane", () => {
+  render(<Help />);
+  fireEvent.click(screen.getByRole("button", { name: /Inference controls/ }));
+  const preview = screen.getByRole("region", { name: "Concept explanation" });
+  preview.scrollTop = 500;
+  fireEvent.click(screen.getByRole("button", { name: /Model families/ }));
+  expect(preview.scrollTop).toBe(0);
+});

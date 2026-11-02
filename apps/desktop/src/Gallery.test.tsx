@@ -218,6 +218,179 @@ function deferred<T>() {
 }
 
 describe("Gallery", () => {
+  it("does not let a stale gallery refresh undo a newer image label", async () => {
+    const pending = deferred<unknown>();
+    let listings = 0;
+    mockCore([kite], {
+      list_gallery_images: () =>
+        ++listings === 2
+          ? pending.promise
+          : { apiVersion: "1.0", images: [kite] },
+      set_gallery_image_content_rating: () => ({
+        apiVersion: "1.0",
+        image: { ...kite, contentRatingOverride: true },
+      }),
+    });
+    const { setActive } = renderGallery();
+    const tile = await screen.findByRole("button", {
+      name: "a red paper kite",
+    });
+    setActive(false);
+    setActive(true);
+    await waitFor(() => expect(listings).toBe(2));
+    fireEvent.click(tile);
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Mark image as NSFW" }),
+    );
+    await waitFor(() => expect(tile).toHaveAttribute("data-blurred", "true"));
+    await act(async () =>
+      pending.resolve({ apiVersion: "1.0", images: [kite] }),
+    );
+    expect(tile).toHaveAttribute("data-blurred", "true");
+    expect(
+      screen.getByRole("checkbox", { name: "Mark image as NSFW" }),
+    ).toBeChecked();
+  });
+  it("honors an explicit image unmark even when its embedded source label is mature", async () => {
+    mockCore([
+      {
+        ...kite,
+        contentRatingOverride: false,
+        metadata: {
+          state: "recorded",
+          metadata: metadata({
+            contentRating: { state: "potential_nsfw", source: "civitai" },
+          }),
+        },
+      },
+    ]);
+    renderGallery();
+    const tile = await screen.findByRole("button", {
+      name: "a red paper kite",
+    });
+    expect(tile).toHaveAttribute("data-blurred", "false");
+    fireEvent.click(tile);
+    expect(
+      screen.getByRole("checkbox", { name: "Mark image as NSFW" }),
+    ).not.toBeChecked();
+    expect(screen.queryByText(/Unmarked by you/)).toBeNull();
+    expect(screen.queryByText("Potentially NSFW")).toBeNull();
+  });
+  it("persists an image-only mark and an explicit unmark overriding a source warning", async () => {
+    mockCore([kite, lighthouse], {
+      set_gallery_image_content_rating: (args) => ({
+        apiVersion: "1.0",
+        image: { ...kite, contentRatingOverride: args.flagged },
+      }),
+    });
+    renderGallery();
+    const tile = await screen.findByRole("button", {
+      name: "a red paper kite",
+    });
+    fireEvent.click(tile);
+    const mark = screen.getByRole("checkbox", { name: "Mark image as NSFW" });
+    fireEvent.click(mark);
+    await waitFor(() => expect(tile).toHaveAttribute("data-blurred", "true"));
+    expect(
+      screen.getByRole("button", { name: "a lighthouse at night" }),
+    ).toHaveAttribute("data-blurred", "false");
+    fireEvent.click(mark);
+    await waitFor(() => expect(tile).toHaveAttribute("data-blurred", "false"));
+    expect(mark).not.toBeChecked();
+    expect(invokeMock).toHaveBeenCalledWith(
+      "set_gallery_image_content_rating",
+      { name: kite.name, flagged: false },
+    );
+  });
+  it("keeps a failed mark unchanged and displays the failure", async () => {
+    mockCore([kite], {
+      set_gallery_image_content_rating: () => {
+        throw new Error("Cannot save image label");
+      },
+    });
+    renderGallery();
+    const tile = await screen.findByRole("button", {
+      name: "a red paper kite",
+    });
+    fireEvent.click(tile);
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Mark image as NSFW" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Cannot save image label",
+    );
+    expect(tile).toHaveAttribute("data-blurred", "false");
+  });
+  it("blurs existing outputs using refreshed source evidence without claiming their PNG was changed", async () => {
+    mockCore([
+      {
+        ...kite,
+        sourceContentRating: { state: "potential_nsfw", source: "civitai" },
+      },
+    ]);
+    renderGallery();
+    const tile = await screen.findByRole("button", {
+      name: "a red paper kite",
+    });
+    expect(tile).toHaveAttribute("data-blurred", "true");
+    fireEvent.click(tile);
+    expect(
+      await screen.findByText("Potentially NSFW — model flagged by CivitAI"),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/Updated source evidence; the saved PNG is unchanged/),
+    ).toBeVisible();
+  });
+  it("allows blurring to be disabled without changing the saved rating", async () => {
+    mockCore([
+      {
+        ...kite,
+        metadata: {
+          state: "recorded",
+          metadata: metadata({
+            contentRating: { state: "potential_nsfw", source: "civitai" },
+          }),
+        },
+      },
+    ]);
+    render(
+      <Gallery
+        active
+        blurMatureImages={false}
+        onRerun={vi.fn()}
+        onOpenCreate={vi.fn()}
+      />,
+    );
+    expect(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    ).toHaveAttribute("data-blurred", "false");
+    expect(screen.getByText("Potentially NSFW")).toBeVisible();
+  });
+  it("blurs source-flagged thumbnails but not the selected preview", async () => {
+    mockCore([
+      {
+        ...kite,
+        metadata: {
+          state: "recorded",
+          metadata: metadata({
+            contentRating: { state: "potential_nsfw", source: "civitai" },
+          }),
+        },
+      },
+    ]);
+    renderGallery();
+    const tile = await screen.findByRole("button", {
+      name: "a red paper kite",
+    });
+    expect(tile).toHaveAttribute("data-blurred", "true");
+    fireEvent.click(tile);
+    expect(
+      await screen.findByText("Potentially NSFW — model flagged by CivitAI"),
+    ).toBeVisible();
+    expect(
+      await screen.findByRole("img", { name: "Saved image: a red paper kite" }),
+    ).not.toHaveClass("gallery-thumbnail");
+  });
   beforeEach(() => {
     invokeMock.mockReset();
   });
@@ -275,7 +448,13 @@ describe("Gallery", () => {
     expect(
       facts.getByText("stable-diffusion.cpp e41fbcf455e0 · METAL"),
     ).toBeVisible();
+    const technical = facts.getByText("Technical details").closest("details");
+    expect(technical).not.toHaveAttribute("open");
+    expect(facts.getByText(SHA)).not.toBeVisible();
+    fireEvent.click(facts.getByText("Technical details"));
+    expect(technical).toHaveAttribute("open");
     expect(facts.getByText(SHA)).toBeVisible();
+    expect(screen.queryByText(/Only this image is affected/)).toBeNull();
     expect(invokeMock).toHaveBeenCalledWith("check_gallery_rerun", {
       name: "gen-2-1.png",
     });

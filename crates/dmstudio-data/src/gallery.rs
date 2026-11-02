@@ -1,6 +1,7 @@
 //! Saved generation outputs: reproducibility metadata embedded in PNG text
 //! chunks, and listing of the outputs directory for the gallery (ADR-021).
-//! The saved files are the gallery's only source of truth.
+//! Saved files retain their original metadata; the registry can add separate
+//! source evidence and image-level display annotations.
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -61,9 +62,27 @@ pub struct RuntimeInfo {
 }
 
 /// Everything needed to understand and repeat a generation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RatingSource {
+    Civitai,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ContentRating {
+    #[default]
+    Unknown,
+    PotentialNsfw {
+        source: RatingSource,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerationMetadata {
+    #[serde(default)]
+    pub content_rating: ContentRating,
     pub schema: String,
     pub version: u32,
     pub app: AppInfo,
@@ -135,6 +154,8 @@ pub struct GalleryImage {
     pub size_bytes: u64,
     pub modified_unix_ms: u64,
     pub metadata: MetadataState,
+    pub source_content_rating: ContentRating,
+    pub content_rating_override: Option<bool>,
 }
 
 impl GalleryImage {
@@ -373,6 +394,26 @@ fn unix_ms(metadata: &fs::Metadata) -> u64 {
         .unwrap_or_default()
 }
 
+pub fn output_info(outputs_dir: &Path, name: &str) -> Result<GalleryImage, GalleryError> {
+    let path = output_path(outputs_dir, name)?;
+    let file_metadata = fs::metadata(&path)?;
+    let (dimensions, metadata) = match read_png_metadata(&path) {
+        Ok(result) => result,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(error.into()),
+        Err(_) => (None, MetadataState::Unreadable),
+    };
+    Ok(GalleryImage {
+        name: name.to_owned(),
+        width: dimensions.map(|(width, _)| width),
+        height: dimensions.map(|(_, height)| height),
+        size_bytes: file_metadata.len(),
+        modified_unix_ms: unix_ms(&file_metadata),
+        metadata,
+        source_content_rating: ContentRating::Unknown,
+        content_rating_override: None,
+    })
+}
+
 /// Lists saved PNGs, newest first. Partial files, other files, folders, and
 /// links are ignored.
 pub fn list_outputs(outputs_dir: &Path) -> io::Result<Vec<GalleryImage>> {
@@ -402,6 +443,8 @@ pub fn list_outputs(outputs_dir: &Path) -> io::Result<Vec<GalleryImage>> {
             Err(_) => (None, MetadataState::Unreadable),
         };
         images.push(GalleryImage {
+            source_content_rating: ContentRating::Unknown,
+            content_rating_override: None,
             name,
             width: dimensions.map(|(width, _)| width),
             height: dimensions.map(|(_, height)| height),
@@ -441,6 +484,7 @@ mod tests {
 
     fn sample_metadata() -> GenerationMetadata {
         GenerationMetadata {
+            content_rating: ContentRating::Unknown,
             schema: METADATA_SCHEMA.to_owned(),
             version: METADATA_VERSION,
             app: AppInfo {
@@ -482,6 +526,44 @@ mod tests {
 
     fn pixels() -> Vec<u8> {
         (0..4 * 3 * 3).map(|value| value as u8).collect()
+    }
+
+    #[test]
+    fn source_refresh_and_image_annotations_do_not_rewrite_pngs() {
+        let directory = temp_dir("content-annotations");
+        let path = directory.join("gen-1.png");
+        save_png(&path, 4, 3, &pixels(), Some(&sample_metadata())).unwrap();
+        let original = fs::read(&path).unwrap();
+        let registry = crate::Registry::open(directory.join("registry.sqlite3")).unwrap();
+        registry
+            .record_mature_civitai_model(&"ab".repeat(32))
+            .unwrap();
+        let mut image = output_info(&directory, "gen-1.png").unwrap();
+        registry
+            .annotate_gallery_images(std::slice::from_mut(&mut image))
+            .unwrap();
+        assert!(matches!(
+            image.source_content_rating,
+            ContentRating::PotentialNsfw { .. }
+        ));
+        let MetadataState::Recorded { metadata } = &image.metadata else {
+            panic!("missing metadata");
+        };
+        assert_eq!(metadata.content_rating, ContentRating::Unknown);
+        registry.set_image_content_rating(&image, false).unwrap();
+        registry
+            .annotate_gallery_images(std::slice::from_mut(&mut image))
+            .unwrap();
+        assert_eq!(image.content_rating_override, Some(false));
+        registry.set_image_content_rating(&image, true).unwrap();
+        registry
+            .annotate_gallery_images(std::slice::from_mut(&mut image))
+            .unwrap();
+        assert_eq!(image.content_rating_override, Some(true));
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert!(output_info(&directory, "../gen-1.png").is_err());
+        assert!(output_info(&directory, "missing.png").is_err());
+        fs::remove_dir_all(directory).unwrap();
     }
 
     type TextChunks = Vec<(String, String)>;
@@ -560,6 +642,32 @@ mod tests {
             .unwrap()
             .1;
         assert_eq!(parameters, &a1111_parameters(&metadata));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn source_ratings_round_trip_and_legacy_metadata_remains_unknown() {
+        let root = temp_dir("content-rating");
+        let path = root.join("flagged.png");
+        let mut metadata = sample_metadata();
+        metadata.content_rating = ContentRating::PotentialNsfw {
+            source: RatingSource::Civitai,
+        };
+        save_png(&path, 4, 3, &pixels(), Some(&metadata)).unwrap();
+        assert_eq!(
+            read_png_metadata(&path).unwrap().1,
+            MetadataState::Recorded {
+                metadata: Box::new(metadata.clone())
+            }
+        );
+        let mut legacy = serde_json::to_value(metadata).unwrap();
+        legacy.as_object_mut().unwrap().remove("contentRating");
+        assert_eq!(
+            serde_json::from_value::<GenerationMetadata>(legacy)
+                .unwrap()
+                .content_rating,
+            ContentRating::Unknown
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

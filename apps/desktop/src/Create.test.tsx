@@ -202,6 +202,18 @@ function mockCore(
         return { apiVersion: "1.0", job: job() };
       case "get_generation_image":
         return pngBytes.buffer;
+      case "get_gallery_image_details":
+        return {
+          apiVersion: "1.0",
+          image: {
+            name: (args as { name: string }).name,
+            width: 512,
+            height: 512,
+            sizeBytes: 123,
+            modifiedUnixMs: 1,
+            metadata: { state: "missing" },
+          },
+        };
       case "estimate_model_fit":
         return {
           apiVersion: "1.0",
@@ -230,6 +242,44 @@ function renderCreate(
 }
 
 describe("Create", () => {
+  it("lets a completed image be marked and unmarked without affecting the model", async () => {
+    mockCore({
+      list_generation_jobs: () => ({
+        apiVersion: "1.0",
+        jobs: [job({ status: "completed", outputPath: "/outputs/gen-1.png" })],
+      }),
+      set_gallery_image_content_rating: (args) => ({
+        apiVersion: "1.0",
+        image: {
+          name: args.name,
+          width: 512,
+          height: 512,
+          sizeBytes: 123,
+          modifiedUnixMs: 1,
+          metadata: { state: "missing" },
+          contentRatingOverride: args.flagged,
+        },
+      }),
+    });
+    renderCreate();
+    const mark = await screen.findByRole("checkbox", {
+      name: "Mark image as NSFW",
+    });
+    await waitFor(() => expect(mark).toBeEnabled());
+    expect(mark).not.toBeChecked();
+    fireEvent.click(mark);
+    await waitFor(() => expect(mark).toBeChecked());
+    expect(invokeMock).toHaveBeenCalledWith(
+      "set_gallery_image_content_rating",
+      { name: "gen-1.png", flagged: true },
+    );
+    fireEvent.click(mark);
+    await waitFor(() => expect(mark).not.toBeChecked());
+    expect(invokeMock).toHaveBeenCalledWith(
+      "set_gallery_image_content_rating",
+      { name: "gen-1.png", flagged: false },
+    );
+  });
   beforeEach(() => {
     invokeMock.mockReset();
     queueListeners.length = 0;

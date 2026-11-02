@@ -85,6 +85,7 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0024](0024-native-window-chrome-and-theme-choice.md) | Native window chrome, window sizing, and explicit theme choice | Accepted |
 | [0025](0025-multi-file-model-components.md) | Multi-file model components across protocol, bridge, recipes, and metadata | Accepted |
 | [0026](0026-civitai-catalog-integration.md) | CivitAI catalog search, mature-content default, pinned downloads, and catalog-bound credentials | Accepted |
+| [0027](0027-local-diagnostics-and-content-provenance.md) | Local allowlisted diagnostics, source-based gallery labels, and inert catalog descriptions | Accepted |
 
 *Add new rows as ADRs accumulate.*
 

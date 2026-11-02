@@ -401,6 +401,19 @@ describe("application shell", () => {
       if (command === "get_user_settings") {
         return savedSettings;
       }
+      if (command === "get_logging_status") {
+        return {
+          directory: "/test/logs",
+          maxFileBytes: 2097152,
+          retainedFiles: 3,
+        };
+      }
+      if (command === "get_hugging_face_description") {
+        return {
+          apiVersion: "1.0",
+          text: "# Creator notes\nA model for landscape illustrations.",
+        };
+      }
       if (command === "set_user_settings") {
         return undefined;
       }
@@ -517,6 +530,336 @@ describe("application shell", () => {
 
       throw new Error(`Unexpected command: ${command}`);
     });
+  });
+
+  it("keeps saved secrets locked until replacement and clears cancelled drafts", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, args) =>
+      command === "get_catalog_credential_status"
+        ? { apiVersion: "1.0", available: true }
+        : defaultInvoke(command, args),
+    );
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await screen.findByText("API key saved on this device");
+    const key = screen.getByLabelText(
+      "CivitAI API key for sign-in-required downloads",
+    );
+    const token = screen.getByLabelText(
+      "Hugging Face access token for approved gated downloads",
+    );
+    expect(key).toBeDisabled();
+    expect(token).toBeDisabled();
+    expect(key).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: "Replace API key" }));
+    expect(key).toBeEnabled();
+    fireEvent.change(key, { target: { value: "discarded-secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel replacement" }));
+    expect(key).toBeDisabled();
+    expect(key).toHaveValue("");
+    expect(
+      invokeMock.mock.calls.some(
+        ([command]) => command === "store_catalog_credential",
+      ),
+    ).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Replace token" }));
+    fireEvent.change(token, { target: { value: "replacement-secret" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save token securely" }),
+    );
+    await screen.findByText(
+      "Hugging Face access was saved to the device credential store.",
+    );
+    expect(token).toBeDisabled();
+    expect(token).toHaveValue("");
+  });
+
+  it("offers offline Help even if the desktop core is unavailable", async () => {
+    invokeMock.mockRejectedValue(new Error("offline"));
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Help" }));
+    expect(
+      screen.getByRole("heading", { name: "Quick reference" }),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /Inference controls/ }));
+    expect(screen.getByRole("heading", { name: "Seed" })).toBeVisible();
+    await screen.findByRole("alert", { name: "Core connection error" });
+  });
+
+  it("persists gallery blurring independently of mature catalog discovery", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    let settings = {
+      ...savedSettings,
+      blurMatureGalleryImages: true,
+      showMatureCatalogResults: true,
+    };
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "get_user_settings") return settings;
+      if (command === "set_user_settings") {
+        settings = (args as { settings: typeof settings }).settings;
+        return;
+      }
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const blur = screen.getByRole("checkbox", {
+      name: "Blur potentially NSFW thumbnails",
+    });
+    expect(blur).toBeChecked();
+    fireEvent.click(blur);
+    await waitFor(() => expect(blur).not.toBeChecked());
+    expect(settings.showMatureCatalogResults).toBe(true);
+    cleanup();
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("checkbox", {
+          name: "Blur potentially NSFW thumbnails",
+        }),
+      ).not.toBeChecked(),
+    );
+  });
+
+  it("checks only selected Hub files and publishes each result before the next finishes", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const model = {
+      ...huggingFaceModel,
+      gated: false,
+      files: [
+        huggingFaceModel.files[0],
+        { path: "second.gguf", sha256: "f".repeat(64), sizeBytes: 123 },
+        {
+          path: "unselected.safetensors",
+          sha256: "a".repeat(64),
+          sizeBytes: 123,
+        },
+      ],
+    };
+    let resolveSecond: (value: unknown) => void = () => {
+      throw new Error("Second check not started");
+    };
+    const second = new Promise((resolve) => {
+      resolveSecond = resolve;
+    });
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "get_hugging_face_model")
+        return { apiVersion: "1.0", model, credentialAvailable: false };
+      if (
+        command === "check_hugging_face_files" &&
+        (args as { filePaths: string[] }).filePaths[0] === "second.gguf"
+      )
+        return second;
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    await openSearch();
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /owner\/sdxl-model/ }),
+    );
+    const first = await screen.findByRole("checkbox", {
+      name: "Select model.safetensors for download",
+    });
+    expect(
+      screen.getByRole("button", { name: "Check compatibility" }),
+    ).toBeDisabled();
+    fireEvent.click(first);
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Select second.gguf for download" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Check compatibility" }),
+    );
+    expect(
+      await screen.findByRole("button", {
+        name: "Checked 1 of 2 selected files",
+      }),
+    ).toBeDisabled();
+    expect(screen.queryByText("Checking…")).toBeNull();
+    expect(
+      screen.getByText(
+        "Can't generate on its own · Stable Diffusion XL diffusion model",
+      ),
+    ).toBeVisible();
+    const calls = invokeMock.mock.calls.filter(
+      ([command]) => command === "check_hugging_face_files",
+    );
+    expect(
+      calls.map(([, args]) => (args as { filePaths: string[] }).filePaths),
+    ).toEqual([["model.safetensors"], ["second.gguf"]]);
+    await act(async () => {
+      resolveSecond({
+        apiVersion: "1.0",
+        checks: [
+          {
+            filePath: "second.gguf",
+            status: "unchecked",
+            architecture: null,
+            role: null,
+            code: null,
+            reason: "Source temporarily unavailable",
+            usability: null,
+          },
+        ],
+      });
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Check again" })).toBeEnabled(),
+    );
+    expect(screen.getByText(/Source temporarily unavailable/)).toBeVisible();
+    const unselected = screen
+      .getByText("unselected.safetensors")
+      .closest("label")!;
+    expect(
+      within(unselected).getByText("Compatibility not checked"),
+    ).toBeVisible();
+  });
+
+  it("discards CivitAI checks when the selected version changes", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    let finish: (value: unknown) => void = () => {
+      throw new Error("Check not started");
+    };
+    const pending = new Promise((resolve) => {
+      finish = resolve;
+    });
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "check_civitai_files") return pending;
+      const handled = civitaiCommands(command, args);
+      return handled === null ? defaultInvoke(command, args) : handled;
+    });
+    render(<App />);
+    await openSearch();
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.click(await screen.findByRole("button", { name: /DreamShaper/ }));
+    fireEvent.click(
+      await screen.findByRole("checkbox", {
+        name: "Select dreamshaper_8.safetensors for download",
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Check compatibility" }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Checked 0 of 1 selected files" }),
+    ).toBeDisabled();
+    fireEvent.change(screen.getByRole("combobox", { name: "Version" }), {
+      target: { value: "128000" },
+    });
+    await screen.findByText("dreamshaper_7.safetensors");
+    await act(async () => {
+      finish({
+        apiVersion: "1.0",
+        checks: [
+          {
+            filePath: "93211",
+            status: "unchecked",
+            architecture: null,
+            role: null,
+            code: null,
+            reason: "Stale result",
+            usability: null,
+          },
+        ],
+      });
+    });
+    expect(screen.queryByText("Stale result")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Check compatibility" }),
+    ).toBeDisabled();
+    expect(screen.getByText("Compatibility not checked")).toBeVisible();
+  });
+
+  it("formats CivitAI descriptions with safe automatic images and no active content", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "get_civitai_model")
+        return {
+          apiVersion: "1.0",
+          credentialAvailable: false,
+          model: {
+            ...civitaiModel,
+            description:
+              "<p>Creator's recommended settings</p><script>doBadThings()</script><img src='https://invalid.example/private' onerror='doBadThings()'><iframe src='https://invalid.example'></iframe>",
+          },
+        };
+      const handled = civitaiCommands(command, args);
+      return handled === null ? defaultInvoke(command, args) : handled;
+    });
+    render(<App />);
+    await openSearch();
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.click(await screen.findByRole("button", { name: /DreamShaper/ }));
+    expect(
+      await screen.findByText("Creator's recommended settings"),
+    ).toBeVisible();
+    const detail = screen.getByRole("region", { name: "Model details" });
+    expect(detail.querySelector("script,iframe")).toBeNull();
+    expect(detail.querySelector("img")).toHaveAttribute(
+      "src",
+      "https://invalid.example/private",
+    );
+    expect(detail.querySelector("img")).not.toHaveAttribute("onerror");
+    expect(within(detail).queryByText("doBadThings()")).toBeNull();
+  });
+
+  it("reveals Hub descriptions and files together after the model card settles", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    let finish: (value: unknown) => void = () => {
+      throw new Error("Description not requested");
+    };
+    const pending = new Promise((resolve) => {
+      finish = resolve;
+    });
+    invokeMock.mockImplementation(async (command, args) =>
+      command === "get_hugging_face_description"
+        ? pending
+        : defaultInvoke(command, args),
+    );
+    render(<App />);
+    await openSearch();
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /owner\/sdxl-model/ }),
+    );
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "get_hugging_face_description",
+        expect.anything(),
+      ),
+    );
+    expect(screen.queryByRole("heading", { name: "Files" })).toBeNull();
+    expect(
+      screen.getByText("Loading model details and description…"),
+    ).toBeVisible();
+    await act(async () =>
+      finish({ apiVersion: "1.0", text: "# Creator guide\nUse twenty steps." }),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Creator guide" }),
+    ).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Files" })).toBeVisible();
+  });
+
+  it("still reveals Hub files when the model card fails", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "get_hugging_face_description")
+        throw new Error("Card unavailable");
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    await openSearch();
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /owner\/sdxl-model/ }),
+    );
+    expect(await screen.findByRole("heading", { name: "Files" })).toBeVisible();
+    expect(
+      screen.getByText(/Model description unavailable: Card unavailable/),
+    ).toBeVisible();
   });
 
   it("opens on Models with a single page heading and accessible navigation", () => {
@@ -667,8 +1010,8 @@ describe("application shell", () => {
 
     expect(await screen.findByText("owner/sdxl-model")).toBeInTheDocument();
     expect(
-      screen.getByText("Non-commercial license terms"),
-    ).toBeInTheDocument();
+      screen.queryByText("Non-commercial license terms"),
+    ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /owner\/sdxl-model/ }));
     expect(
       await screen.findByText(
@@ -685,20 +1028,9 @@ describe("application shell", () => {
         ([command]) => command === "check_hugging_face_files",
       ),
     ).toBe(false);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Check compatibility" }),
-    );
     expect(
-      await screen.findByText(
-        "Can't generate on its own · Stable Diffusion XL diffusion model",
-      ),
-    ).toBeVisible();
-    expect(screen.getByRole("button", { name: "Check again" })).toBeEnabled();
-    expect(invokeMock).toHaveBeenCalledWith("check_hugging_face_files", {
-      repoId: "owner/sdxl-model",
-      revision: "b".repeat(40),
-      filePaths: ["model.safetensors"],
-    });
+      screen.getByRole("button", { name: "Check compatibility" }),
+    ).toBeDisabled();
     const fileSelectionButtons = screen.getAllByRole("checkbox", {
       name: /Select .* for download/,
     });
@@ -708,6 +1040,7 @@ describe("application shell", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Manage access in Settings" }),
     );
+    await screen.findByText("No token saved");
     fireEvent.change(
       screen.getByLabelText(
         "Hugging Face access token for approved gated downloads",
@@ -732,6 +1065,20 @@ describe("application shell", () => {
         name: "Select model.safetensors for download",
       }),
     );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Check compatibility" }),
+    );
+    expect(
+      await screen.findByText(
+        "Can't generate on its own · Stable Diffusion XL diffusion model",
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Check again" })).toBeEnabled();
+    expect(invokeMock).toHaveBeenCalledWith("check_hugging_face_files", {
+      repoId: "owner/sdxl-model",
+      revision: "b".repeat(40),
+      filePaths: ["model.safetensors"],
+    });
     expect(
       screen.getByRole("checkbox", { name: "Select README.md for download" }),
     ).toBeDisabled();
@@ -786,7 +1133,9 @@ describe("application shell", () => {
     expect(screen.getByText("owner/sdxl-model")).toBeVisible();
     expect(screen.getByText("2 results returned")).toBeVisible();
     expect(screen.getByText("CivitAI")).toBeVisible();
-    expect(screen.getByText("No commercial use permitted")).toBeVisible();
+    expect(
+      screen.queryByText("No commercial use permitted"),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByText(/Models CivitAI marks as mature are hidden/),
     ).toBeVisible();
@@ -807,6 +1156,14 @@ describe("application shell", () => {
       }),
     ).toBeDisabled();
 
+    expect(
+      screen.getByRole("button", { name: "Check compatibility" }),
+    ).toBeDisabled();
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: "Select dreamshaper_8.safetensors for download",
+      }),
+    );
     fireEvent.click(
       screen.getByRole("button", { name: "Check compatibility" }),
     );
@@ -819,11 +1176,6 @@ describe("application shell", () => {
       fileIds: [93211],
     });
 
-    fireEvent.click(
-      screen.getByRole("checkbox", {
-        name: "Select dreamshaper_8.safetensors for download",
-      }),
-    );
     expect(
       screen.getByText(/pinned to CivitAI version 8 \(128713\)/),
     ).toBeVisible();
@@ -1565,7 +1917,9 @@ describe("application shell", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: /owner\/sdxl-model/ }),
     );
-    expect(screen.getByText("Loading model details…")).toBeVisible();
+    expect(
+      screen.getByText("Loading model details and description…"),
+    ).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Close details" }));
     await act(async () => {
       resolveDetails({
@@ -2054,7 +2408,17 @@ describe("application shell", () => {
     }
   });
 
-  it("estimates Hub results, Hub files, and local files from known sizes", async () => {
+  it("keeps estimates in file details rather than compact search cards", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, args) =>
+      command === "get_hugging_face_model"
+        ? {
+            apiVersion: "1.0",
+            model: huggingFaceModel,
+            credentialAvailable: true,
+          }
+        : defaultInvoke(command, args),
+    );
     render(<App />);
     fireEvent.click(
       await screen.findByRole("button", {
@@ -2076,7 +2440,7 @@ describe("application shell", () => {
     const result = await screen.findByRole("button", {
       name: /owner\/sdxl-model/,
     });
-    expect(await within(result).findByText("Likely fits")).toBeVisible();
+    expect(within(result).queryByText("Likely fits")).not.toBeInTheDocument();
     fireEvent.click(result);
     const row = (await screen.findByText("model.safetensors")).closest(
       "label",
@@ -2084,6 +2448,11 @@ describe("application shell", () => {
     expect(await within(row).findByText("Likely fits")).toBeVisible();
     const readme = screen.getByText("README.md").closest("label")!;
     expect(within(readme).queryByText("Likely fits")).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: "Select model.safetensors for download",
+      }),
+    );
     fireEvent.click(
       screen.getByRole("button", { name: "Check compatibility" }),
     );
@@ -2408,6 +2777,7 @@ describe("application shell", () => {
       .map((heading) => heading.textContent);
     expect(headings).toEqual([
       "Appearance",
+      "Gallery",
       "Connected catalogs",
       "Device profile",
     ]);

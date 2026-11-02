@@ -37,6 +37,7 @@
 4. **Documentation is part of done** — see `CONTRIBUTING.md §5` for the full list of docs to update per session.
 5. **Read before you edit; check callers before you change a signature** — Read a file before your first edit to it in a session, and re-read it if it may have changed since (e.g. after a pull, another agent's commit, or a generated/build step) — don't edit from a stale mental model. Before changing a function/method signature, exported symbol, or public API, search the codebase for every call site and update them in the same change.
 6. **Use stable releases only** for dependencies and toolchains, including optional validation tooling. Do not introduce nightly, beta, release-candidate, or other prerelease requirements. Preserve the repository's exact stable toolchain pins and lockfiles.
+7. **Keep in-app Help current for every ticket** — When planning a ticket, assess whether its user-facing changes affect the offline reference, even if the ticket does not mention Help. For relevant changes, include [Help.tsx](../../apps/desktop/src/Help.tsx) in the approved plan and add, revise, or remove chapters and concepts in the same change. Cover relevant features, model families, inference controls, workflows, and limitations; describe actual supported behavior in plain language and avoid obsolete or speculative claims. Preserve offline search and update [Help tests](../../apps/desktop/src/Help.test.tsx) and the manual runbook as appropriate. Tickets unrelated to the reference need no Help edits.
 
 ---
 

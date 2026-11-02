@@ -45,6 +45,28 @@ URL-opening frontend permission, JavaScript package, or additional system tool
 is required. Catalog tokens are managed in **Settings → Connected catalogs**
 and stored through the existing OS credential-store adapter.
 
+DMS-058 rich descriptions add exact stable npm dependencies `react-markdown`
+10.1.0, `remark-gfm` 4.0.1, `rehype-raw` 7.0.0, and `rehype-sanitize` 6.0.0;
+`npm ci` installs them from the shared lockfile. HTML parsing is followed by
+sanitization before React rendering. A separate validating native command opens
+user-clicked HTTPS description links; it does not grant general frontend opener
+permission. Relative image addresses resolve against the pinned model-card
+location. Images load automatically (owner-approved), omit referrers and never
+receive the app's catalog tokens. Their hosts still receive normal image requests;
+this is not telemetry, but offline/blocked hosts can leave visible placeholders.
+No scripts, embedded frames, or credential-bearing URLs are accepted.
+
+DMS-060 adds the stable `log` and `tauri-plugin-log` v2 Cargo dependencies,
+pinned by `Cargo.lock`; there is no new npm package or system prerequisite.
+Settings → Advanced diagnostics shows the OS-specific application log directory
+(macOS: `~/Library/Logs/com.dmstudio.desktop/`). `dmstudio.log` rotates near
+2 MiB with three retained rotations. Only explicit event categories and timings
+are persisted; dependency messages, credentials, prompts, arbitrary error text,
+and full model paths are excluded. There is no remote collector or telemetry.
+Worker crash stderr remains a separate, bounded diagnostic channel. When
+retaining test evidence, copy only the relevant non-sensitive application logs
+to repository `tmp/`; inspect any worker stderr before sharing it.
+
 Keep local test artifacts in the repository's git-ignored `tmp/` directory. DMS-021
 uses `tmp/dms021-sdcpp` for upstream source, `tmp/dms021-build-mac` for the native
 Mac build, `tmp/dms021-cargo-target` for Rust output, and

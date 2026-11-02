@@ -110,6 +110,117 @@ The app-path tests use the desktop core, queue, native worker, and saved-image
 metadata, but do not exercise Tauri IPC or the React interface. The full
 native desktop walkthrough is separate.
 
+## DMS-054–060 Help, settings, gallery, catalog details, and diagnostics
+
+**Test command(s)** (repository root, current native OS):
+
+```bash
+npm run tauri dev
+```
+
+**Setup**: Existing portrait and landscape gallery images are useful. To verify
+source-based labeling end to end, use a supported checkpoint that CivitAI
+explicitly flags mature, allow mature catalog results in Settings, and download
+it through DM Studio. Use a neutral prompt to generate a test image. A CivitAI
+key is needed only if the creator requires sign-in. Do not share secrets or
+private prompts. Existing PNGs are not rewritten; the registry can retain
+separate image labels and refreshed checksum-linked source evidence.
+
+**What to observe**:
+
+1. **Help (DMS-054)**: Open Help, search `seed`, `scheduler`, and `memory`, then
+   an unmatched term. Six chapters group the concepts; searches match both
+   chapter titles and their concept text. No results shows an explanation.
+   Select Model families: SDXL, FLUX, and fine-tunes appear as subsections.
+   Select Inference controls: prompts, seed, sampler, scheduler and the other
+   controls appear together. Select chapters from the left list: the right pane changes,
+   while each pane scrolls independently without overflowing the window.
+   The new chapter starts at the top; search preserves the chapter selection
+   if it still matches. Help works offline and
+   does not require the inference worker.
+2. **Saved keys (DMS-055)**: In Settings, both providers show saved/missing
+   status. A saved key/token leaves an empty, disabled input. Replace enables
+   it; type a draft and Cancel to clear and lock it. Replace again and save:
+   the field clears and locks. Remove changes the status to missing and enables
+   entry. Restart and confirm saved status survives without showing a secret.
+3. **Gallery proportions (DMS-057)**: Portrait and landscape thumbnails fit
+   square cards without cropping or stretching, with empty space as needed.
+4. **Content labels (DMS-056)**: A new image generated from the source-flagged
+   checkpoint has a Potentially NSFW label and a blurred thumbnail. Select it:
+   the full preview is clear, and metadata says "Potentially NSFW — model flagged
+   by CivitAI". Settings → Gallery → Blur potentially NSFW thumbnails toggles
+   only thumbnail blur and survives restart. The independent mature-catalog
+   toggle does not change it. Old/unrated recorded images say Unknown, not safe.
+   Review a mature-flagged CivitAI model already downloaded before this feature:
+   matching old outputs should acquire a source warning without re-downloading
+   weights or editing their PNGs.
+   On any saved image (including `nsfw_v10` outputs), check **Mark image as NSFW**
+   in Gallery: only that image becomes labeled/blurred, while its full preview
+   stays clear. Uncheck it: that image is unblurred even if the source flags its
+   model. Restart and verify both marks and explicit unmarks survive.
+   Generate an image in Create and use the same checkbox below the completed
+   result's facts. Switch to Gallery and verify it agrees; change it there and
+   return to Create to verify synchronization. Other outputs from the same
+   model must not inherit the manual label. Unmarked is not an assessed-safe
+   state. The original PNG bytes/embedded metadata must remain unchanged.
+   The checkbox occupies one line with no explanatory paragraph in Create or
+   Gallery. Gallery's short facts (including Image engine, Created and Made with)
+   wrap into columns as the window narrows. Checksums are initially collapsed
+   under Technical details; expand it to inspect all model component checksums,
+   then collapse it to recover image-preview space.
+5. **Catalog details (DMS-058)**: Search either catalog. Left cards contain only
+   name, creator, declared family (or a not-declared explanation), and source.
+   Select a result: license/access information stays on the right, with creator
+   notes below. Details show one loading state until the card and file data
+   settle, then reveal both together (or a card error beside usable files).
+   CivitAI version notes change with the version. Hugging Face cards use the
+   pinned revision. Headings, bullets, code blocks, tables and automatic images
+   are formatted, not raw Markdown/HTML. There is no generic "About this model"
+   heading or nested vertical description scroller: scroll the pane through the
+   description, then Files immediately after it. Wide code or tables may scroll
+   horizontally within their own blocks, but the pane itself must not have a
+   horizontal scrollbar or clip the compatibility button. Check this at normal
+   and narrow window widths using a long README with tables and illustrations.
+   Select a file or run compatibility: already loaded illustrations must not
+   flash or restart, and failed-image placeholders must not retry on each update.
+   Missing descriptions leave no empty placeholder section. User-clicked HTTPS
+   links open in the system browser. Image failures
+   have readable placeholders; blocked/oversized cards show explicit errors.
+   No scripts, embedded frames, event handlers or unsafe URLs may execute.
+6. **Compatibility (DMS-059)**: With no files selected, Check compatibility is
+   disabled. Select two eligible files, leaving another unselected. Run checks:
+   "Checked X of Y selected files" replaces the button label and each row updates
+   independently, without a new status paragraph or button/file-list movement.
+   The unselected file remains unchecked. Change CivitAI versions during a
+   check: old results must not populate the new version. Close details during
+   a check: later results must not reopen it.
+7. **Logs (DMS-060)**: Open Settings → Advanced diagnostics. Inspect the displayed
+   directory (`~/Library/Logs/com.dmstudio.desktop/` on macOS) and `dmstudio.log`.
+   Startup includes `event=app_starting` and `event=app_ready`; generation
+   includes `generation_started` and `generation_finished` with success and
+   `duration_ms`. A download attempt records its lifecycle. UI requests record
+   categories and elapsed times, not arguments. Restart and confirm logging
+   continues. Inspect locally for any typed test secret/prompt or full model
+   path: none should appear in these files. Do not confuse separate terminal
+   output/worker stderr with these filtered log files.
+
+**Pass criteria**: Every observation above holds, including saved status across
+restart, clear selected previews, selected-file-only checks, and persisted local
+logs with no sensitive payloads. Regression checks: model download, Create,
+Gallery re-run, cancellation, and theme selection still work.
+
+**Fail indicators**: A saved secret appears or remains editable without Replace;
+thumbnails crop/stretch or a selected preview stays blurred; unknown content is
+claimed safe; an unselected file is checked; old-version results appear; catalog
+scripts/embedded frames execute; image-only labels affect sibling outputs or
+disappear after restart; sensitive inputs appear in application log files; or
+startup, generation, or existing navigation fails.
+
+**Verification**: Automated checks are recorded in STATUS. On 2026-11-02, the
+owner confirmed "Manual checks passed" for the revised native walkthrough
+covering the continuous model pane, compact Gallery, and grouped Help chapters.
+Windows/Linux checks remain pending.
+
 ## DMS-016 CivitAI search and downloads
 
 See [ADR-026](decisions/0026-civitai-catalog-integration.md).
@@ -134,8 +245,7 @@ test. Never paste the key into an issue or log.
 1. **Unified search.** In Models → **Find a model**, search `dreamshaper`. The
    hint says both catalogs are searched. One list mixes **Hugging Face** and
    **CivitAI** badges. CivitAI rows show the creator, the declared base model,
-   **No commercial use permitted** when that applies, and **Early access**
-   when it applies. The note "Models CivitAI marks as mature are hidden.
+   and source. License/access warnings now live in the details pane. The note "Models CivitAI marks as mature are hidden.
    Change in Settings" appears. No thumbnails or preview images appear
    anywhere.
 2. **Details.** Open **DreamShaper**. The pane shows a CivitAI badge, **View
@@ -143,16 +253,16 @@ test. Never paste the key into an issue or log.
    Commercial use, and Declared base model, plus a **Version** selector when
    there are several. Files show format, precision, and size. Pickle,
    training-data, VAE, or unscanned files are disabled with a reason.
-3. **Check compatibility.** Click **Check compatibility**. Only headers are
+3. **Check compatibility.** Select the desired file, then click **Check compatibility**. Only selected headers are
    read; the call takes seconds, not a full download. `dreamshaper_8.safetensors`
    shows "Compatible · ready to generate after download (Stable Diffusion
    1.5 …)".
-4. **Download.** Select the file, tick "I reviewed the creator's permissions…",
+4. **Download.** Keep the file selected, tick "I reviewed the creator's permissions…",
    and **Add 1 file to queue**. My models → Downloads shows progress, then
    the file appears under Files as Downloaded and Ready to generate. In
    Create, the file generates an image.
 5. **Sign-in required.** Without a saved key, open a model whose files need
-   sign-in and click **Check compatibility**. Its files say "CivitAI file
+   sign-in, select its file, and click **Check compatibility**. Its files say "CivitAI file
    inspection requires sign-in. Save a CivitAI API key in Settings, then
    retry." Save a key in Settings → Connected catalogs → **CivitAI**; the
    status reads "API key saved on this device" and the field clears. **Check
@@ -160,7 +270,7 @@ test. Never paste the key into an issue or log.
 6. **Mature toggle.** Settings → Connected catalogs → **Mature content**:
    "Show models CivitAI marks as mature (NSFW)" is unchecked on a fresh
    profile. Turn it on and search again: the hidden-models note disappears
-   and flagged models carry a **Mature** badge. Turn it off: they disappear
+   and flagged models show **Marked mature by CivitAI** in their details. Turn it off: they disappear
    again. The setting persists after restarting the app.
 7. **Per-source errors.** Disconnect the network and search: each catalog
    reports its own error. With only one catalog failing (for example, a CivitAI
@@ -1236,7 +1346,7 @@ license suits your use before downloading. No credentials are needed.
 
 1. **Pre-download check.** Models → Find a model → search
    `Realistic_Vision_V5.1_noVAE` and open `SG161222/Realistic_Vision_V5.1_noVAE`.
-   Choose **Check compatibility**.
+   Select the relevant files, then choose **Check compatibility**.
    - `Realistic_Vision_V5.1_fp16-no-ema.safetensors` shows **Compatible ·
      ready to generate after download (Stable Diffusion 1.5 checkpoint)**.
    - The `…-inpainting.safetensors` files show **Not supported yet · Stable
@@ -1367,12 +1477,12 @@ conditions.
 4. **Hugging Face files.** Find a model, for example
    `stable-diffusion-v1-5/stable-diffusion-v1-5` or an SDXL repository, and
    open it. `.safetensors`/`.gguf` rows with sizes show a small badge after
-   the size, and non-model files show none. Choose **Check compatibility**.
+   the size, and non-model files show none. Select files, then choose **Check compatibility**.
    Badges for recognized files may change once their architecture is known.
    Hover over a badge for the numbers. Very large files (for example a 23 GB
    FLUX file) show **Tight** or **Likely too large**.
-5. **Search results.** Results normally show no badge, because the Hub search
-   API lists no file sizes. This is expected.
+5. **Search results.** Compact results no longer show memory badges; estimates
+   remain in file details and Create.
 6. **Create.** Below the settings, **Memory** shows a badge, an **Estimate**
    tag, and the required/available text for 512 × 512. Choose another size
    preset; the text updates (for example "at 512 × 768"). **Generate** stays
@@ -1566,8 +1676,8 @@ cancellation or deletion.
    here. Removal is disabled while a transfer is active.
 5. **Compatibility before download.** In **Find a model**, open the TRELLIS
    repository. Weight rows show **Compatibility not checked** and no check runs
-   until you choose **Check compatibility** beside the Files heading. Selecting
-   a file first adds a reminder to check. After checking, rows show **Not
+   until you select files and choose **Check compatibility** beside the Files heading. Selecting
+   a file first adds a reminder to check. After checking, only selected rows show **Not
    supported · It isn't an image model type DM Studio supports.**, the button
    becomes **Check again**, and a selected unsupported file shows a warning;
    download remains possible after license confirmation. A recognized file

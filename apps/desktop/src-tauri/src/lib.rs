@@ -32,6 +32,7 @@ mod flux_app_path;
 mod gallery;
 mod generation;
 mod hardware;
+mod logging;
 #[cfg(test)]
 mod sdxl_app_path;
 
@@ -125,10 +126,12 @@ fn core_capabilities() -> CoreCapabilities {
             "settings.read",
             "settings.write",
             "catalog.credentials",
+            "diagnostics.local",
             "data.recovery",
             "model.catalog.list",
             "model.catalog.huggingface.search",
             "model.catalog.huggingface.details",
+            "model.catalog.huggingface.description",
             "model.catalog.huggingface.inspect",
             "model.catalog.huggingface.download",
             "model.catalog.civitai.search",
@@ -507,6 +510,8 @@ fn run_download_queue(app: AppHandle, queue: Arc<DownloadQueueInner>) {
         };
         emit_download_job(&app, &job);
 
+        let started = Instant::now();
+        logging::event("download_started");
         let result = execute_download_job(
             &app,
             &registry,
@@ -516,6 +521,7 @@ fn run_download_queue(app: AppHandle, queue: Arc<DownloadQueueInner>) {
             &job,
             cancellation.clone(),
         );
+        logging::elapsed("download_finished", started, result.is_ok());
         match registry
             .list_download_jobs()
             .map_err(|error| error.to_string())
@@ -651,6 +657,9 @@ fn execute_download_job(
                 .and_then(|client| client.get_model(model_id, api_key.as_deref(), include_mature))
                 .map_err(|error| error.to_string())?;
             let spec = civitai_download_spec(&model, version_id, file_id, &file_name, &sha256)?;
+            registry
+                .record_civitai_model_ratings(&model)
+                .map_err(|error| error.to_string())?;
             download_catalog_file(
                 app,
                 registry,
@@ -1073,6 +1082,32 @@ fn open_hugging_face_model_page(repo_id: String, app: AppHandle) -> Result<(), S
         .map_err(|error| format!("Could not open the model page: {error}"))
 }
 
+fn model_description_link_url(url: &str) -> Result<String, String> {
+    let parsed = tauri::Url::parse(url).map_err(|_| "Invalid description link.".to_owned())?;
+    let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || !host.contains('.')
+        || host.parse::<std::net::IpAddr>().is_ok()
+        || ["localhost", "local", "internal"]
+            .iter()
+            .any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
+    {
+        return Err(
+            "Description links must use a public HTTPS domain without credentials.".to_owned(),
+        );
+    }
+    Ok(parsed.into())
+}
+
+#[tauri::command]
+fn open_model_description_link(url: String, app: AppHandle) -> Result<(), String> {
+    app.opener()
+        .open_url(model_description_link_url(&url)?, None::<&str>)
+        .map_err(|error| format!("Could not open the description link: {error}"))
+}
+
 #[tauri::command]
 fn remove_catalog_credential(
     provider: String,
@@ -1163,6 +1198,36 @@ struct HuggingFaceModelResponse {
     api_version: &'static str,
     model: HuggingFaceModel,
     credential_available: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ModelCardResponse {
+    api_version: &'static str,
+    text: String,
+}
+
+#[tauri::command]
+async fn get_hugging_face_description(
+    repo_id: String,
+    revision: String,
+    storage: State<'_, StorageState>,
+) -> Result<ModelCardResponse, String> {
+    let token = storage
+        .credentials
+        .get_optional(CatalogProvider::HuggingFace)
+        .map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let text = HuggingFaceClient::new()
+            .and_then(|client| client.read_model_card(&repo_id, &revision, token.as_deref()))
+            .map_err(|error| error.to_string())?;
+        Ok(ModelCardResponse {
+            api_version: API_VERSION,
+            text,
+        })
+    })
+    .await
+    .map_err(|error| format!("Model card task failed: {error}"))?
 }
 
 #[tauri::command]
@@ -1258,9 +1323,13 @@ async fn get_civitai_model(
         .map_err(|error| error.to_string())?;
     let include_mature = show_mature_catalog_results(&storage)?;
     let credential_available = api_key.is_some();
+    let registry = storage.registry.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let model = CivitaiClient::new()
             .and_then(|client| client.get_model(model_id, api_key.as_deref(), include_mature))
+            .map_err(|error| error.to_string())?;
+        registry
+            .record_civitai_model_ratings(&model)
             .map_err(|error| error.to_string())?;
         Ok(CivitaiModelResponse {
             api_version: API_VERSION,
@@ -2844,9 +2913,11 @@ fn bridge_library_path(
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(logging::plugin())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            logging::event("app_starting");
             let paths =
                 AppDataPaths::create(app.path().app_data_dir()?, app.path().app_cache_dir()?)?;
             let registry = Registry::open(paths.registry_path())?;
@@ -2918,9 +2989,12 @@ pub fn run() {
             ));
             app.manage(supervisor);
             start_download_queue(app.handle().clone());
+            logging::event("app_ready");
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            logging::get_logging_status,
+            logging::record_ui_diagnostic,
             get_core_status,
             get_capabilities,
             get_hardware_fit,
@@ -2930,11 +3004,13 @@ pub fn run() {
             store_catalog_credential,
             get_catalog_credential_status,
             open_hugging_face_model_page,
+            open_model_description_link,
             remove_catalog_credential,
             get_data_recovery_status,
             list_catalog_recipes,
             search_hugging_face_models,
             get_hugging_face_model,
+            get_hugging_face_description,
             check_hugging_face_files,
             enqueue_hugging_face_download,
             search_civitai_models,
@@ -2962,6 +3038,8 @@ pub fn run() {
             generation::retry_generation,
             generation::get_generation_image,
             gallery::list_gallery_images,
+            gallery::get_gallery_image_details,
+            gallery::set_gallery_image_content_rating,
             gallery::get_gallery_image,
             gallery::check_gallery_rerun,
             gallery::reveal_gallery_image,
@@ -3313,10 +3391,12 @@ mod tests {
                 "settings.read",
                 "settings.write",
                 "catalog.credentials",
+                "diagnostics.local",
                 "data.recovery",
                 "model.catalog.list",
                 "model.catalog.huggingface.search",
                 "model.catalog.huggingface.details",
+                "model.catalog.huggingface.description",
                 "model.catalog.huggingface.inspect",
                 "model.catalog.huggingface.download",
                 "model.catalog.civitai.search",
@@ -4034,12 +4114,14 @@ mod tests {
             id: 4384,
             name: "DreamShaper".to_owned(),
             creator: Some("Lykon".to_owned()),
+            description: None,
             nsfw: false,
             availability: Some("Public".to_owned()),
             commercial_use: vec!["Image".to_owned()],
             versions: vec![dmstudio_data::CivitaiVersion {
                 id: 128713,
                 name: "8".to_owned(),
+                description: None,
                 base_model: Some("SD 1.5".to_owned()),
                 availability: Some("Public".to_owned()),
                 files: vec![dmstudio_data::CivitaiFile {
@@ -4057,6 +4139,55 @@ mod tests {
                     blocked_reason: blocked_reason.map(str::to_owned),
                 }],
             }],
+        }
+    }
+
+    #[test]
+    fn refreshing_civitai_details_recovers_source_evidence_without_a_download() {
+        let directory = temp_dir();
+        let registry = Registry::open(directory.join("registry.sqlite3")).unwrap();
+        let mut model = civitai_model("nsfw_v10.safetensors", None);
+        registry.record_civitai_model_ratings(&model).unwrap();
+        assert_eq!(
+            registry.model_content_rating(&"a".repeat(64)).unwrap(),
+            dmstudio_data::gallery::ContentRating::Unknown,
+            "a file name is not source-rating evidence"
+        );
+        model.nsfw = true;
+        registry.record_civitai_model_ratings(&model).unwrap();
+        assert!(matches!(
+            registry.model_content_rating(&"a".repeat(64)).unwrap(),
+            dmstudio_data::gallery::ContentRating::PotentialNsfw { .. }
+        ));
+        model.nsfw = false;
+        registry.record_civitai_model_ratings(&model).unwrap();
+        assert!(
+            matches!(
+                registry.model_content_rating(&"a".repeat(64)).unwrap(),
+                dmstudio_data::gallery::ContentRating::PotentialNsfw { .. }
+            ),
+            "later missing flags cannot erase positive evidence"
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn description_links_accept_only_https_domains_without_embedded_credentials() {
+        assert_eq!(
+            super::model_description_link_url("https://example.com/guide").unwrap(),
+            "https://example.com/guide"
+        );
+        for value in [
+            "javascript:alert(1)",
+            "file:///private/model",
+            "http://example.com",
+            "https://secret@example.com",
+            "https://localhost/a",
+            "https://127.0.0.1/a",
+            "https://[::1]/a",
+            "https://host.local/a",
+        ] {
+            assert!(super::model_description_link_url(value).is_err(), "{value}");
         }
     }
 

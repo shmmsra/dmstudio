@@ -299,16 +299,79 @@ fn gallery_error(error: GalleryError) -> String {
 #[tauri::command]
 pub async fn list_gallery_images(
     generation: State<'_, GenerationState>,
+    storage: State<'_, StorageState>,
 ) -> Result<GalleryImagesResponse, String> {
     let outputs_dir = generation.paths.outputs_dir.clone();
-    let images = tauri::async_runtime::spawn_blocking(move || gallery::list_outputs(&outputs_dir))
-        .await
-        .map_err(|error| format!("Gallery listing task failed: {error}"))?
-        .map_err(|error| format!("The gallery couldn't be read: {error}"))?;
+    let registry = storage.registry.clone();
+    let images = tauri::async_runtime::spawn_blocking(move || {
+        let mut images = gallery::list_outputs(&outputs_dir)
+            .map_err(|error| format!("The gallery couldn't be read: {error}"))?;
+        registry
+            .annotate_gallery_images(&mut images)
+            .map_err(|error| error.to_string())?;
+        Ok::<_, String>(images)
+    })
+    .await
+    .map_err(|error| format!("Gallery listing task failed: {error}"))??;
     Ok(GalleryImagesResponse {
         api_version: API_VERSION,
         images,
     })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GalleryImageResponse {
+    api_version: &'static str,
+    image: GalleryImage,
+}
+
+#[tauri::command]
+pub async fn get_gallery_image_details(
+    name: String,
+    generation: State<'_, GenerationState>,
+    storage: State<'_, StorageState>,
+) -> Result<GalleryImageResponse, String> {
+    let outputs = generation.paths.outputs_dir.clone();
+    let registry = storage.registry.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut image = gallery::output_info(&outputs, &name).map_err(gallery_error)?;
+        registry
+            .annotate_gallery_images(std::slice::from_mut(&mut image))
+            .map_err(|error| error.to_string())?;
+        Ok(GalleryImageResponse {
+            api_version: API_VERSION,
+            image,
+        })
+    })
+    .await
+    .map_err(|error| format!("Image details task failed: {error}"))?
+}
+
+#[tauri::command]
+pub async fn set_gallery_image_content_rating(
+    name: String,
+    flagged: bool,
+    generation: State<'_, GenerationState>,
+    storage: State<'_, StorageState>,
+) -> Result<GalleryImageResponse, String> {
+    let outputs = generation.paths.outputs_dir.clone();
+    let registry = storage.registry.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut image = gallery::output_info(&outputs, &name).map_err(gallery_error)?;
+        registry
+            .set_image_content_rating(&image, flagged)
+            .map_err(|error| error.to_string())?;
+        registry
+            .annotate_gallery_images(std::slice::from_mut(&mut image))
+            .map_err(|error| error.to_string())?;
+        Ok(GalleryImageResponse {
+            api_version: API_VERSION,
+            image,
+        })
+    })
+    .await
+    .map_err(|error| format!("Image label task failed: {error}"))?
 }
 
 /// Returns a saved image's PNG bytes.
@@ -376,11 +439,16 @@ pub fn delete_gallery_image(
     name: String,
     confirmed: bool,
     generation: State<'_, GenerationState>,
+    storage: State<'_, StorageState>,
 ) -> Result<(), String> {
     if !confirmed {
         return Err("Confirm deleting this image first.".to_owned());
     }
-    gallery::delete_output(&generation.paths.outputs_dir, &name).map_err(gallery_error)
+    gallery::delete_output(&generation.paths.outputs_dir, &name).map_err(gallery_error)?;
+    storage
+        .registry
+        .remove_image_content_rating(&name)
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -404,6 +472,7 @@ mod tests {
 
     fn metadata() -> GenerationMetadata {
         GenerationMetadata {
+            content_rating: dmstudio_data::gallery::ContentRating::Unknown,
             schema: gallery::METADATA_SCHEMA.to_owned(),
             version: gallery::METADATA_VERSION,
             app: AppInfo {

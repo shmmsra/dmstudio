@@ -1,5 +1,5 @@
 use keyring::Entry;
-use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, ErrorCode, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
@@ -22,7 +22,7 @@ pub use download::{
 };
 pub use hugging_face::{HuggingFaceClient, HuggingFaceFile, HuggingFaceModel};
 
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 9;
 const CREDENTIAL_SERVICE: &str = "com.dmstudio.catalog";
 const SETTINGS_KEY: &str = "user_preferences";
 
@@ -119,7 +119,7 @@ pub enum ColorScheme {
     Dark,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserSettings {
     #[serde(default)]
@@ -132,6 +132,24 @@ pub struct UserSettings {
     /// Off by default (FR-7).
     #[serde(default)]
     pub show_mature_catalog_results: bool,
+    #[serde(default = "default_true")]
+    pub blur_mature_gallery_images: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for UserSettings {
+    fn default() -> Self {
+        Self {
+            color_scheme: ColorScheme::default(),
+            default_model_id: None,
+            output_directory: None,
+            show_mature_catalog_results: false,
+            blur_mature_gallery_images: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -141,6 +159,126 @@ pub struct Registry {
 }
 
 impl Registry {
+    /// Retains positive source evidence; absence of evidence never means safe.
+    pub fn record_mature_civitai_model(&self, sha256: &str) -> Result<(), DataError> {
+        if sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(DataError::new(
+                "Content labels require a valid SHA-256 checksum.",
+            ));
+        }
+        self.connection()?.execute(
+            "INSERT OR IGNORE INTO model_content_ratings (sha256, source) VALUES (?1, 'civitai')",
+            [sha256.to_ascii_lowercase()],
+        )?;
+        Ok(())
+    }
+
+    pub fn model_content_rating(&self, sha256: &str) -> Result<gallery::ContentRating, DataError> {
+        let flagged: bool = self.connection()?.query_row(
+            "SELECT EXISTS(SELECT 1 FROM model_content_ratings WHERE sha256 = ?1)",
+            [sha256.to_ascii_lowercase()],
+            |row| row.get(0),
+        )?;
+        Ok(if flagged {
+            gallery::ContentRating::PotentialNsfw {
+                source: gallery::RatingSource::Civitai,
+            }
+        } else {
+            gallery::ContentRating::Unknown
+        })
+    }
+
+    /// Refreshes positive evidence for exact files without re-downloading weights.
+    pub fn record_civitai_model_ratings(&self, model: &CivitaiModel) -> Result<(), DataError> {
+        if !model.nsfw {
+            return Ok(());
+        }
+        let checksums: Vec<_> = model
+            .versions
+            .iter()
+            .flat_map(|version| &version.files)
+            .filter_map(|file| file.sha256.as_deref())
+            .collect();
+        if checksums
+            .iter()
+            .any(|sha| sha.len() != 64 || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        {
+            return Err(DataError::new(
+                "Content labels require valid SHA-256 checksums.",
+            ));
+        }
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for sha256 in checksums {
+            transaction.execute(
+                "INSERT OR IGNORE INTO model_content_ratings (sha256, source) VALUES (?1, 'civitai')",
+                [sha256.to_ascii_lowercase()],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Annotations are local sidecars, never edits to saved PNG metadata.
+    pub fn annotate_gallery_images(
+        &self,
+        images: &mut [gallery::GalleryImage],
+    ) -> Result<(), DataError> {
+        let connection = self.connection()?;
+        let mut source = connection
+            .prepare("SELECT EXISTS(SELECT 1 FROM model_content_ratings WHERE sha256 = ?1)")?;
+        let mut manual = connection.prepare(
+            "SELECT flagged FROM gallery_content_overrides WHERE name = ?1 AND size_bytes = ?2 AND modified_unix_ms = ?3",
+        )?;
+        for image in images {
+            let size = i64::try_from(image.size_bytes)
+                .map_err(|_| DataError::new("Image size exceeds registry limits."))?;
+            let modified = i64::try_from(image.modified_unix_ms)
+                .map_err(|_| DataError::new("Image timestamp exceeds registry limits."))?;
+            image.source_content_rating = gallery::ContentRating::Unknown;
+            if let gallery::MetadataState::Recorded { metadata } = &image.metadata {
+                if let Some(sha256) = metadata.model_sha256() {
+                    if source
+                        .query_row([sha256.to_ascii_lowercase()], |row| row.get::<_, bool>(0))?
+                    {
+                        image.source_content_rating = gallery::ContentRating::PotentialNsfw {
+                            source: gallery::RatingSource::Civitai,
+                        };
+                    }
+                }
+            }
+            image.content_rating_override = manual
+                .query_row(params![image.name, size, modified], |row| row.get(0))
+                .optional()?;
+        }
+        Ok(())
+    }
+
+    pub fn set_image_content_rating(
+        &self,
+        image: &gallery::GalleryImage,
+        flagged: bool,
+    ) -> Result<(), DataError> {
+        let size = i64::try_from(image.size_bytes)
+            .map_err(|_| DataError::new("Image size exceeds registry limits."))?;
+        let modified = i64::try_from(image.modified_unix_ms)
+            .map_err(|_| DataError::new("Image timestamp exceeds registry limits."))?;
+        self.connection()?.execute(
+            "INSERT INTO gallery_content_overrides (name, size_bytes, modified_unix_ms, flagged) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(name) DO UPDATE SET size_bytes = excluded.size_bytes, modified_unix_ms = excluded.modified_unix_ms, flagged = excluded.flagged",
+            params![image.name, size, modified, flagged],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_image_content_rating(&self, name: &str) -> Result<(), DataError> {
+        self.connection()?.execute(
+            "DELETE FROM gallery_content_overrides WHERE name = ?1",
+            [name],
+        )?;
+        Ok(())
+    }
+
     pub fn open(path: impl Into<PathBuf>) -> Result<Self, DataError> {
         let path = path.into();
         if let Some(parent) = path
@@ -1042,6 +1180,30 @@ fn open_and_migrate(path: &Path) -> Result<(), DataError> {
         transaction.commit()?;
     }
 
+    if version < 8 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute_batch(
+            "CREATE TABLE model_content_ratings (
+                sha256 TEXT PRIMARY KEY NOT NULL CHECK (length(sha256) = 64),
+                source TEXT NOT NULL CHECK (source = 'civitai')
+            );
+            PRAGMA user_version = 8;",
+        )?;
+        transaction.commit()?;
+    }
+    if version < 9 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute_batch(
+            "CREATE TABLE gallery_content_overrides (
+                name TEXT PRIMARY KEY NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                modified_unix_ms INTEGER NOT NULL,
+                flagged INTEGER NOT NULL CHECK (flagged IN (0, 1))
+            );
+            PRAGMA user_version = 9;",
+        )?;
+        transaction.commit()?;
+    }
     connection.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
     Ok(())
 }
@@ -1217,6 +1379,79 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    #[test]
+    fn image_marks_and_unmarks_persist_independently_and_do_not_follow_replaced_files() {
+        use super::gallery::{ContentRating, GalleryImage, MetadataState};
+        let directory = temp_dir();
+        let database = directory.join("registry.sqlite3");
+        let registry = Registry::open(&database).unwrap();
+        let original = GalleryImage {
+            name: "gen-1.png".into(),
+            width: Some(512),
+            height: Some(512),
+            size_bytes: 123,
+            modified_unix_ms: 10,
+            metadata: MetadataState::Missing,
+            source_content_rating: ContentRating::Unknown,
+            content_rating_override: None,
+        };
+        let mut images = vec![
+            original.clone(),
+            GalleryImage {
+                name: "gen-2.png".into(),
+                ..original.clone()
+            },
+        ];
+        registry.set_image_content_rating(&images[0], true).unwrap();
+        Registry::open(&database)
+            .unwrap()
+            .annotate_gallery_images(&mut images)
+            .unwrap();
+        assert_eq!(images[0].content_rating_override, Some(true));
+        assert_eq!(images[1].content_rating_override, None);
+        assert_eq!(images[0].metadata, MetadataState::Missing);
+        registry
+            .set_image_content_rating(&images[0], false)
+            .unwrap();
+        registry.annotate_gallery_images(&mut images).unwrap();
+        assert_eq!(images[0].content_rating_override, Some(false));
+        images[0].modified_unix_ms += 1;
+        registry.annotate_gallery_images(&mut images).unwrap();
+        assert_eq!(
+            images[0].content_rating_override, None,
+            "replaced file must not inherit an old label"
+        );
+        registry
+            .remove_image_content_rating(&original.name)
+            .unwrap();
+        let mut images = vec![original];
+        registry.annotate_gallery_images(&mut images).unwrap();
+        assert_eq!(images[0].content_rating_override, None);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn migrates_v8_without_losing_source_ratings() {
+        let directory = temp_dir();
+        let database = directory.join("registry.sqlite3");
+        let registry = Registry::open(&database).unwrap();
+        registry
+            .record_mature_civitai_model(&"a".repeat(64))
+            .unwrap();
+        registry
+            .connection()
+            .unwrap()
+            .execute_batch("DROP TABLE gallery_content_overrides; PRAGMA user_version = 8;")
+            .unwrap();
+        let reopened = Registry::open(&database).unwrap();
+        assert_eq!(reopened.schema_version().unwrap(), SCHEMA_VERSION);
+        assert!(matches!(
+            reopened.model_content_rating(&"a".repeat(64)).unwrap(),
+            super::gallery::ContentRating::PotentialNsfw { .. }
+        ));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
     fn temp_dir() -> std::path::PathBuf {
         static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
         let repository_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1248,12 +1483,79 @@ mod tests {
             default_model_id: Some("local-model".to_owned()),
             output_directory: None,
             show_mature_catalog_results: true,
+            blur_mature_gallery_images: false,
         };
         registry.set_settings(&settings).unwrap();
         drop(registry);
 
         let reopened = Registry::open(&database_path).unwrap();
         assert_eq!(reopened.get_settings().unwrap(), settings);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn persists_source_content_evidence_by_checksum_and_defaults_to_unknown() {
+        use crate::gallery::{ContentRating, RatingSource};
+        let directory = temp_dir();
+        let path = directory.join("registry.sqlite3");
+        let registry = Registry::open(&path).unwrap();
+        let checksum = "a".repeat(64);
+        assert_eq!(
+            registry.model_content_rating(&checksum).unwrap(),
+            ContentRating::Unknown
+        );
+        assert!(registry.record_mature_civitai_model("invalid").is_err());
+        registry
+            .record_mature_civitai_model(&checksum.to_uppercase())
+            .unwrap();
+        registry.record_mature_civitai_model(&checksum).unwrap();
+        drop(registry);
+        let reopened = Registry::open(&path).unwrap();
+        assert_eq!(
+            reopened.model_content_rating(&checksum).unwrap(),
+            ContentRating::PotentialNsfw {
+                source: RatingSource::Civitai
+            }
+        );
+        assert_eq!(
+            reopened.model_content_rating(&"b".repeat(64)).unwrap(),
+            ContentRating::Unknown
+        );
+        assert!(UserSettings::default().blur_mature_gallery_images);
+        let legacy: UserSettings = serde_json::from_str("{}").unwrap();
+        assert!(legacy.blur_mature_gallery_images);
+        drop(reopened);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn migrates_schema_v7_without_losing_saved_settings_or_jobs() {
+        let directory = temp_dir();
+        let path = directory.join("registry.sqlite3");
+        let registry = Registry::open(&path).unwrap();
+        registry
+            .set_settings(&UserSettings {
+                color_scheme: ColorScheme::Dark,
+                ..UserSettings::default()
+            })
+            .unwrap();
+        let job = registry
+            .enqueue_download_job("model", DownloadJobKind::CivitaiFile, "{}")
+            .unwrap();
+        drop(registry);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("DROP TABLE gallery_content_overrides; DROP TABLE model_content_ratings; PRAGMA user_version = 7;")
+            .unwrap();
+        let reopened = Registry::open(&path).unwrap();
+        assert_eq!(reopened.schema_version().unwrap(), SCHEMA_VERSION);
+        assert_eq!(
+            reopened.get_settings().unwrap().color_scheme,
+            ColorScheme::Dark
+        );
+        assert!(reopened.get_settings().unwrap().blur_mature_gallery_images);
+        assert_eq!(reopened.list_download_jobs().unwrap()[0].id, job.id);
+        drop(reopened);
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -1473,7 +1775,7 @@ mod tests {
         drop(registry);
         let connection = Connection::open(&database_path).unwrap();
         connection
-            .execute_batch("DROP TABLE recipe_components; PRAGMA user_version = 2;")
+            .execute_batch("DROP TABLE recipe_components; DROP TABLE gallery_content_overrides; DROP TABLE model_content_ratings; PRAGMA user_version = 2;")
             .unwrap();
         drop(connection);
 
@@ -1503,7 +1805,9 @@ mod tests {
         let connection = Connection::open(&database_path).unwrap();
         connection
             .execute_batch(
-                "DROP TABLE recipe_components;
+                "DROP TABLE gallery_content_overrides;
+                DROP TABLE model_content_ratings;
+                DROP TABLE recipe_components;
                 CREATE TABLE recipe_components (
                     recipe_revision_id TEXT NOT NULL REFERENCES recipe_revisions(id) ON DELETE CASCADE,
                     component_id TEXT NOT NULL REFERENCES components(id) ON DELETE CASCADE,
@@ -1685,7 +1989,9 @@ mod tests {
         let connection = Connection::open(&database_path).unwrap();
         connection
             .execute_batch(
-                "DROP TABLE download_jobs;
+                "DROP TABLE gallery_content_overrides;
+                DROP TABLE model_content_ratings;
+                DROP TABLE download_jobs;
                 CREATE TABLE download_jobs (
                     id TEXT PRIMARY KEY NOT NULL,
                     display_name TEXT NOT NULL,

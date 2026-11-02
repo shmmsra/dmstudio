@@ -22,6 +22,7 @@ pub struct HuggingFaceModel {
     pub pipeline_tag: Option<String>,
     pub gated: bool,
     pub license: Option<String>,
+    pub base_model: Option<String>,
     pub files: Vec<HuggingFaceFile>,
 }
 
@@ -40,6 +41,24 @@ pub struct HuggingFaceClient {
 }
 
 impl HuggingFaceClient {
+    pub fn read_model_card(
+        &self,
+        repo_id: &str,
+        revision: &str,
+        token: Option<&str>,
+    ) -> Result<String, DataError> {
+        const LIMIT: u64 = 256 * 1024;
+        let bytes = self.read_file_range(repo_id, revision, "README.md", 0, LIMIT + 1, token)?;
+        if bytes.len() as u64 > LIMIT {
+            return Err(DataError::new(
+                "This model card exceeds the 256 KiB display limit. View it on Hugging Face.",
+            ));
+        }
+        String::from_utf8(bytes).map_err(|_| {
+            DataError::new("This model card is not readable UTF-8 text. View it on Hugging Face.")
+        })
+    }
+
     pub fn new() -> Result<Self, DataError> {
         Self::with_base_url(HUB_API)
     }
@@ -217,6 +236,8 @@ struct ApiModel {
 struct CardData {
     #[serde(default)]
     license: Option<String>,
+    #[serde(default)]
+    base_model: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -249,6 +270,17 @@ impl ApiModel {
             likes: self.likes,
             pipeline_tag: self.pipeline_tag,
             gated: parse_gated(self.gated.as_ref()),
+            base_model: self
+                .card_data
+                .as_ref()
+                .and_then(|card| card.base_model.as_ref())
+                .and_then(|base| match base {
+                    Value::String(value) => Some(value.clone()),
+                    Value::Array(values) => {
+                        values.first().and_then(Value::as_str).map(str::to_owned)
+                    }
+                    _ => None,
+                }),
             license: self.card_data.and_then(|card| card.license),
             files,
         })
@@ -360,11 +392,12 @@ mod tests {
 
     fn serve_once(
         status: &'static str,
-        body: &'static str,
+        body: &str,
         expected_authorization: Option<&'static str>,
     ) -> (String, thread::JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
+        let body = body.to_owned();
         let thread = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut request = [0; 4096];
@@ -479,6 +512,41 @@ mod tests {
             .unwrap();
         server.join().unwrap();
         assert_eq!(bytes, b"89ab", "servers ignoring Range are trimmed locally");
+    }
+
+    #[test]
+    fn reads_only_a_bounded_pinned_model_card_and_surfaces_missing_cards() {
+        let revision = "b".repeat(40);
+        let (base, server) = serve_once("200 OK", "# Creator notes\nUse family defaults.", None);
+        let client = HuggingFaceClient::with_base_url(&base).unwrap();
+        assert!(client
+            .read_model_card("owner/model", &revision, None)
+            .unwrap()
+            .contains("Creator notes"));
+        let request = server.join().unwrap();
+        assert!(request.starts_with(&format!("GET /owner/model/resolve/{revision}/README.md ")));
+        assert!(request
+            .lines()
+            .any(|line| line.eq_ignore_ascii_case("range: bytes=0-262144")));
+        assert!(client.read_model_card("owner/model", "main", None).is_err());
+        let (base, server) = serve_once("404 Not Found", "", None);
+        assert!(HuggingFaceClient::with_base_url(&base)
+            .unwrap()
+            .read_model_card("owner/model", &revision, None)
+            .is_err());
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn refuses_oversized_cards_without_returning_truncated_text() {
+        let revision = "b".repeat(40);
+        let oversized = "x".repeat(256 * 1024 + 1);
+        let (base, server) = serve_once("200 OK", &oversized, None);
+        let result = HuggingFaceClient::with_base_url(&base)
+            .unwrap()
+            .read_model_card("owner/model", &revision, None);
+        server.join().unwrap();
+        assert!(result.unwrap_err().to_string().contains("256 KiB"));
     }
 
     #[test]

@@ -8,6 +8,7 @@ import {
   storeCatalogCredential,
   removeCatalogCredential,
   getUserSettings,
+  getLoggingStatus,
   setUserSettings,
   type CatalogProviderId,
   type ColorScheme,
@@ -23,12 +24,14 @@ import {
   usesOverlayTitleBar,
 } from "./desktopWindow";
 import Gallery from "./Gallery";
+import Help from "./Help";
 import ModelSetup from "./ModelSetup";
 
 const sections = [
   { id: "models", label: "Models" },
   { id: "generation", label: "Create" },
   { id: "gallery", label: "Gallery" },
+  { id: "help", label: "Help" },
   { id: "settings", label: "Settings" },
 ] as const;
 
@@ -69,6 +72,12 @@ function SectionIcon({ section }: { section: SectionId }) {
           <circle cx="9" cy="18" r="2" />
         </>
       )}
+      {section === "help" && (
+        <>
+          <circle cx="12" cy="12" r="9" />
+          <path d="M9.5 9a2.5 2.5 0 0 1 5 .5c0 2-2.5 2-2.5 4M12 17h.01" />
+        </>
+      )}
     </svg>
   );
 }
@@ -94,6 +103,57 @@ function GenerationRuntime({ worker }: { worker: CoreStatus["worker"] }) {
         </>
       ) : (
         <p>The runtime is configured. Create images from the Create page.</p>
+      )}
+    </div>
+  );
+}
+
+function LoggingDetails() {
+  const [status, setStatus] = useState<Awaited<
+    ReturnType<typeof getLoggingStatus>
+  > | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    const failed = () =>
+      setError(
+        "Local diagnostic logging failed. Restart DM Studio and check the log directory permissions.",
+      );
+    window.addEventListener("dmstudio-diagnostics-error", failed);
+    void getLoggingStatus()
+      .then((value) => {
+        if (active) setStatus(value);
+      })
+      .catch(() => {
+        if (active)
+          setError(
+            "The log location could not be read. Restart DM Studio and try again.",
+          );
+      });
+    return () => {
+      active = false;
+      window.removeEventListener("dmstudio-diagnostics-error", failed);
+    };
+  }, []);
+  return (
+    <div className="runtime-diagnostics">
+      <h3>Local diagnostic logs</h3>
+      <p>
+        Runtime and UI events and operation timings stay on this device.
+        Prompts, credentials, raw errors, and model paths are not recorded.
+      </p>
+      {status && (
+        <p className="model-description">
+          Location: {status.directory}
+          <br />
+          Up to {status.retainedFiles} rotated files plus the current file,
+          about {Math.round(status.maxFileBytes / 1024 ** 2)} MiB each.
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="dependency-error">
+          {error}
+        </p>
       )}
     </div>
   );
@@ -289,6 +349,7 @@ function CatalogCredential({
   const copy = credentialCopy[provider];
   const [available, setAvailable] = useState<boolean | null>(null);
   const [token, setToken] = useState("");
+  const [replacing, setReplacing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -330,6 +391,7 @@ function CatalogCredential({
         await storeCatalogCredential(provider, token.trim());
       }
       setToken("");
+      setReplacing(false);
       setAvailable(!remove);
       onCredentialChange?.(!remove);
       setNotice(remove ? copy.removedNotice : copy.savedNotice);
@@ -348,7 +410,11 @@ function CatalogCredential({
     <div className="catalog-provider">
       <h3>{copy.name}</h3>
       <p>{copy.description}</p>
-      <p>
+      <p
+        className="credential-status"
+        role="status"
+        data-saved={available === true}
+      >
         {available === null
           ? error
             ? "Saved access status unavailable"
@@ -361,7 +427,13 @@ function CatalogCredential({
         className="catalog-credential"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!busy && token.trim()) void updateAccess(false);
+          if (
+            !busy &&
+            available !== null &&
+            (!available || replacing) &&
+            token.trim()
+          )
+            void updateAccess(false);
         }}
       >
         <label htmlFor={copy.inputId}>{copy.label}</label>
@@ -373,17 +445,40 @@ function CatalogCredential({
           autoCapitalize="off"
           spellCheck={false}
           value={token}
-          disabled={busy}
+          disabled={busy || available === null || (available && !replacing)}
+          placeholder={available ? "Saved securely on this device" : undefined}
           onChange={(event) => setToken(event.target.value)}
         />
         <button
           className="button-secondary"
           type="submit"
-          disabled={busy || !token.trim()}
+          disabled={
+            busy ||
+            available === null ||
+            (available && !replacing) ||
+            !token.trim()
+          }
         >
           {copy.save}
         </button>
       </form>
+      {available && (
+        <button
+          className="button-secondary"
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setToken("");
+            setReplacing((value) => !value);
+          }}
+        >
+          {replacing
+            ? "Cancel replacement"
+            : provider === "civitai"
+              ? "Replace API key"
+              : "Replace token"}
+        </button>
+      )}
       {available && (
         <button
           className="button-secondary"
@@ -525,6 +620,11 @@ export default function App() {
   );
   const [savingColorScheme, setSavingColorScheme] = useState(false);
   const [appearanceError, setAppearanceError] = useState<string | null>(null);
+  const [blurMatureImages, setBlurMatureImages] = useState(true);
+  const [savingGallery, setSavingGallery] = useState(false);
+  const [gallerySettingsError, setGallerySettingsError] = useState<
+    string | null
+  >(null);
   const colorSchemeChosen = useRef(false);
   const [overlayTitleBar] = useState(usesOverlayTitleBar);
 
@@ -553,6 +653,22 @@ export default function App() {
     () => Promise.all([getCoreStatus(), getCapabilities(), getHardwareFit()]),
     [],
   );
+
+  const changeGalleryBlur = async (next: boolean) => {
+    setSavingGallery(true);
+    setGallerySettingsError(null);
+    try {
+      const settings = await getUserSettings();
+      await setUserSettings({ ...settings, blurMatureGalleryImages: next });
+      setBlurMatureImages(next);
+    } catch {
+      setGallerySettingsError(
+        "The gallery setting could not be saved. Try again.",
+      );
+    } finally {
+      setSavingGallery(false);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -595,11 +711,17 @@ export default function App() {
     let active = true;
     void getUserSettings()
       .then((settings) => {
+        if (active)
+          setBlurMatureImages(settings.blurMatureGalleryImages ?? true);
         if (active && !colorSchemeChosen.current) {
           setColorScheme(settings.colorScheme);
         }
       })
       .catch(() => {
+        if (active)
+          setGallerySettingsError(
+            "The gallery setting could not be read. Potentially NSFW thumbnails stay blurred.",
+          );
         if (active && !colorSchemeChosen.current) {
           setAppearanceError(
             "Your saved appearance could not be read. DM Studio is using the last theme applied on this device.",
@@ -760,6 +882,7 @@ export default function App() {
           {coreStatus && !requestError && (
             <Gallery
               active={activeSection === "gallery"}
+              blurMatureImages={blurMatureImages}
               onOpenCreate={() => {
                 setActiveSection("generation");
                 mainRef.current?.focus();
@@ -776,6 +899,7 @@ export default function App() {
           )}
         </section>
 
+        {activeSection === "help" && <Help />}
         {activeSection === "settings" && (
           <section className="settings-workspace" aria-label="Settings">
             <Appearance
@@ -784,6 +908,35 @@ export default function App() {
               onChange={(scheme) => void changeColorScheme(scheme)}
               saving={savingColorScheme}
             />
+            <section
+              className="settings-card"
+              aria-labelledby="gallery-settings-title"
+            >
+              <h2 id="gallery-settings-title">Gallery</h2>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={blurMatureImages}
+                  disabled={
+                    savingGallery || !coreStatus || Boolean(requestError)
+                  }
+                  onChange={(event) =>
+                    void changeGalleryBlur(event.target.checked)
+                  }
+                />{" "}
+                Blur potentially NSFW thumbnails
+              </label>
+              <p className="muted-copy">
+                On by default. Uses mature-model labels, not image analysis.
+                Selected previews are always shown in full. Unrated images are
+                not verified safe.
+              </p>
+              {gallerySettingsError && (
+                <p role="alert" className="dependency-error">
+                  {gallerySettingsError}
+                </p>
+              )}
+            </section>
             {coreStatus && !requestError && (
               <CatalogAccess
                 onCredentialChange={setCatalogCredentialAvailable}
@@ -794,6 +947,7 @@ export default function App() {
             )}
             <details className="diagnostics">
               <summary>Advanced diagnostics</summary>
+              {coreStatus && !requestError && <LoggingDetails />}
               {coreStatus && !requestError && (
                 <GenerationRuntime worker={coreStatus.worker} />
               )}

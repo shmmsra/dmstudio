@@ -44,6 +44,87 @@ Tickets use the prefix `DMS-NNN`, numbered sequentially (e.g. `DMS-001`, `DMS-00
 
 ## Open Issues
 
+### Owner-requested usability and diagnostics (approved 2026-11-02)
+
+#### DMS-054 · P2 · IN PROGRESS · Offline Help
+
+Add a searchable, plain-language reference for model families, files, inference
+parameters, reproducibility, and hardware tradeoffs. Available without the core
+or a network connection. Owner review requested a searchable left chapter list
+and right reading pane instead of cards. Six chapters group the concepts into
+subsections; searching concept text still finds the appropriate chapter.
+Changing chapters resets the reading position. Both panes scroll independently.
+Owner confirmed the revised native layout walkthrough passed; broader native
+feature verification remains pending.
+
+#### DMS-055 · P2 · IN PROGRESS · Saved catalog credentials
+
+Make saved/missing status prominent for both catalogs. Saved credentials disable
+the empty input until Replace is chosen, with Cancel and Remove actions. Never
+read a secret back into the UI. Native credential-store verification pending.
+
+#### DMS-056 · P2 · IN PROGRESS · Gallery content labels
+
+Persist CivitAI mature-model provenance by checksum and embed a source-based
+potential-NSFW label in new PNGs. Blur flagged thumbnails by default with a
+separate persisted setting; selected previews stay clear. Older/unrated images
+are Unknown, never certified safe. Source evidence refreshes when a CivitAI model
+is reviewed, without downloading its weights again. Gallery can annotate older
+outputs from matching checksums without rewriting their PNGs.
+
+Owner feedback: CivitAI's entry serving `nsfw_v10.safetensors` reports
+`nsfw: false`, so source-only inference cannot flag its outputs. The owner
+requested **image-level**, not model-level, manual control. Create (completed
+result) and Gallery now have a Mark image as NSFW checkbox. Schema v9 persists
+marks and explicit unmarks per saved file, bound to name/size/modification time.
+An unmark overrides automatic blurring for that image but does not certify it
+safe; sibling images and original PNG metadata are unchanged. No classifier,
+filename heuristics, or model-level manual overrides. Revised native verification
+pending.
+
+The follow-up layout review compacts Gallery facts into a wrapping grid, moves
+checksums under collapsed Technical details, and reduces the shared Create/Gallery
+checkbox to one line without changing rating persistence or error handling.
+Owner confirmed the revised native layout walkthrough passed.
+
+#### DMS-057 · P2 · IN PROGRESS · Gallery thumbnail proportions
+
+Keep square gallery cards while fitting portrait and landscape images without
+cropping or distortion. Owner confirmed the revised native layout walkthrough
+passed; broader native feature verification remains pending.
+
+#### DMS-058 · P2 · IN PROGRESS · Catalog descriptions and compact results
+
+Fetch pinned Hugging Face model-card text and CivitAI model/version descriptions
+on selection. Owner review replaced plain text with sanitized rich Markdown/HTML
+(headings, lists, tables, code, HTTPS links and automatically loaded images).
+File controls and the description/error are revealed together; a missing card
+does not hide files. Image loads omit referrers and never receive catalog tokens;
+scripts, embeds, handlers, credential-bearing and obvious local URLs are rejected.
+Compact search
+cards show name, creator, declared family when available, and source; verbose
+license/access information stays in the details pane. Follow-up review removes
+the generic description heading and nested vertical scrolling: description and
+Files form one continuous document. Explicit zero-minimum grid tracks constrain
+wide content to the pane; only code/table blocks scroll horizontally. Stable
+renderers retain loaded images and failed-image placeholders during re-renders.
+Empty descriptions are omitted. Owner confirmed the revised native layout
+walkthrough passed; broader native feature verification remains pending.
+
+#### DMS-059 · P2 · IN PROGRESS · Selected-file compatibility progress
+
+Check only selected eligible files and publish per-file results incrementally.
+Disable empty checks, retain per-file failures, and discard stale results when
+models/versions change. Progress replaces the label inside a fixed-width button,
+with no separate moving status paragraph. No automatic checks of unselected files.
+
+#### DMS-060 · P2 · IN PROGRESS · Local application logging
+
+Integrate bounded rotating local logs for startup, runtime/job lifecycle,
+operation timings, and controlled UI/errors. Show log location in Settings.
+Exclude secrets, prompts, arbitrary payloads, and full paths. No telemetry.
+Native verification pending.
+
 > **Proposed order, not a schedule.** These candidates translate the draft product vision (v0.4) into dependency-aware work. The first-release product boundary is owner-approved in DMS-001; other decisions remain open unless explicitly recorded. Phase numbers are canonical across this tracker, `docs/requirements.md`, and §10 of the vision: Phase 0 Bootstrap; Phase 1 Decisions and feasibility; Phase 2 Resolver, hardware, and UI foundation; Phase 3 Curated image workflow; Phase 4 Catalog expansion; Phase 5 Video; Phase 6 Local integrations; Phase 7 Resolver ecosystem and expansion.
 >
 > **Vision review:** Keep the first release narrow (image workflow; platform-agnostic design with a macOS M3 Max/48 GB primary test baseline and a non-blocking Windows RTX A1000/4 GB target per [ADR-004](decisions/0004-initial-platform-and-hardware-matrix.md)) and make unsupported/ambiguous models abstain. Reconcile the resolver success thresholds (>90% in §13 versus ≥95% in §10), and treat the low-memory goal as recipe-specific, not a blanket guarantee. DMS-005 selected Rust + Tauri v2 and the isolated stable-diffusion.cpp worker (ADR-005).

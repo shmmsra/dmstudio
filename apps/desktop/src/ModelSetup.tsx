@@ -33,12 +33,10 @@ import {
 } from "./core";
 import {
   CivitaiDetail,
-  hasResolverDownloadFormat,
   HuggingFaceDetail,
   LocalFileDetail,
   RecipeSetup,
 } from "./ModelDetails";
-import { FitEstimateBadge, useFitEstimates } from "./FitEstimate";
 import {
   activeJobStatuses,
   downloadStatusLabel,
@@ -90,37 +88,6 @@ function interleave(
       });
   }
   return results;
-}
-
-function isNonCommercialLicense(license: string | null): boolean {
-  return (
-    license !== null &&
-    (/non[- ]commercial/i.test(license) || /(^|[-_])nc([-_.]|$)/i.test(license))
-  );
-}
-
-/** Smallest usable model file with a known size, if the result lists any. */
-function smallestModelFileBytes(model: HuggingFaceModel): number | null {
-  const sizes = model.files
-    .filter((file) => hasResolverDownloadFormat(file.path))
-    .map((file) => file.sizeBytes)
-    .filter((size): size is number => size !== null);
-  return sizes.length > 0 ? Math.min(...sizes) : null;
-}
-
-/** Smallest downloadable file in the newest CivitAI version. */
-function smallestCivitaiFileBytes(model: CivitaiModel): number | null {
-  const sizes = (model.versions[0]?.files ?? [])
-    .filter((file) => file.blockedReason === null)
-    .map((file) => file.sizeBytes)
-    .filter((size): size is number => size !== null);
-  return sizes.length > 0 ? Math.min(...sizes) : null;
-}
-
-function resultWeightBytes(result: SearchResult): number | null {
-  return result.source === "hf"
-    ? smallestModelFileBytes(result.model)
-    : smallestCivitaiFileBytes(result.model);
 }
 
 function formatProgress(received: number, total: number): string {
@@ -201,26 +168,6 @@ export default function ModelSetup({
 
   const importsRequest = useRef(0);
   const queueRequest = useRef(0);
-
-  // The Hub search API currently lists no file sizes, so Hugging Face results
-  // usually have no estimate; details show per-file estimates instead.
-  const sizedResults = (results ?? [])
-    .filter((result) => resultWeightBytes(result) !== null)
-    .slice(0, 200);
-  const resultEstimateList = useFitEstimates(
-    sizedResults.map((result) => ({
-      architecture: null,
-      weightBytes: resultWeightBytes(result),
-    })),
-  );
-  const resultEstimates = new Map(
-    resultEstimateList
-      ? sizedResults.map((result, index) => [
-          result.key,
-          resultEstimateList[index],
-        ])
-      : [],
-  );
 
   useEffect(() => {
     let active = true;
@@ -940,7 +887,6 @@ export default function ModelSetup({
                     result.source === "hf"
                       ? { kind: "hf", modelId: result.model.id }
                       : { kind: "civitai", modelId: result.model.id };
-                  const estimate = resultEstimates.get(result.key);
                   return (
                     <li key={result.key}>
                       <button
@@ -953,46 +899,30 @@ export default function ModelSetup({
                         {result.source === "hf" ? (
                           <div>
                             <strong>{result.model.id}</strong>
-                            <span className="model-source">Hugging Face</span>
-                            <span>
-                              {result.model.license ?? "License not declared"}
-                            </span>
-                            {isNonCommercialLicense(result.model.license) && (
-                              <span className="license-warning">
-                                Non-commercial license terms
+                            <span className="search-result-meta">
+                              <span>by {result.model.id.split("/")[0]}</span>
+                              <span>
+                                {result.model.baseModel ??
+                                  "Family not declared"}
                               </span>
-                            )}
-                            {result.model.gated && <span>Gated access</span>}
-                            {estimate && (
-                              <FitEstimateBadge estimate={estimate} />
-                            )}
+                              <span className="model-source">Hugging Face</span>
+                            </span>
                           </div>
                         ) : (
                           <div>
                             <strong>{result.model.name}</strong>
-                            <span className="model-source">CivitAI</span>
-                            {result.model.creator && (
-                              <span>by {result.model.creator}</span>
-                            )}
-                            {result.model.versions[0]?.baseModel && (
+                            <span className="search-result-meta">
                               <span>
-                                Declared base:{" "}
-                                {result.model.versions[0].baseModel}
+                                {result.model.creator
+                                  ? `by ${result.model.creator}`
+                                  : "Creator not listed"}
                               </span>
-                            )}
-                            {result.model.commercialUse.length === 0 && (
-                              <span className="license-warning">
-                                No commercial use permitted
+                              <span>
+                                {result.model.versions[0]?.baseModel ??
+                                  "Family not declared"}
                               </span>
-                            )}
-                            {result.model.nsfw && (
-                              <span className="license-warning">Mature</span>
-                            )}
-                            {result.model.versions[0]?.availability ===
-                              "EarlyAccess" && <span>Early access</span>}
-                            {estimate && (
-                              <FitEstimateBadge estimate={estimate} />
-                            )}
+                              <span className="model-source">CivitAI</span>
+                            </span>
                           </div>
                         )}
                       </button>

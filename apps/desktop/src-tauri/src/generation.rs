@@ -172,35 +172,59 @@ impl GenerationExecutor for DesktopExecutor {
         cancelled: &AtomicBool,
         on_update: &mut dyn FnMut(GenerationUpdate),
     ) -> Result<String, WorkerError> {
-        // Resolve under the shared inventory lock so a concurrent removal cannot be
-        // observed half-done. The lock is not held while generating: download
-        // cleanup needs it exclusively, and a loaded model stays usable if its
-        // file is removed later.
-        let files = {
-            let _inventory = self
-                .component_store
-                .inventory_lock()
+        let started = std::time::Instant::now();
+        crate::logging::event("generation_started");
+        let result = (|| {
+            // Resolve under the shared inventory lock so a concurrent removal cannot be
+            // observed half-done. The lock is not held while generating: download
+            // cleanup needs it exclusively, and a loaded model stays usable if its
+            // file is removed later.
+            let files = {
+                let _inventory = self
+                    .component_store
+                    .inventory_lock()
+                    .map_err(|error| WorkerError::Configuration(error.to_string()))?;
+                job_files(&self.component_store, &self.registry, &job.spec)
+            }
+            .map_err(WorkerError::Configuration)?;
+            let content_rating = self
+                .registry
+                .model_content_rating(&job.spec.model_sha256)
                 .map_err(|error| WorkerError::Configuration(error.to_string()))?;
-            job_files(&self.component_store, &self.registry, &job.spec)
+            let raw_output = self.paths.raw_output(&job.id);
+            let preview = self.paths.preview(&job.id);
+            let request = generation_request(job, files, &raw_output, &preview);
+            let result = self
+                .supervisor
+                .generate_with_updates(&request, cancelled, on_update)
+                .and_then(|_| {
+                    let saved = self.paths.saved_output(&job.id);
+                    let mut metadata = output_metadata(job, self.runtime.info(), SystemTime::now());
+                    metadata.content_rating = content_rating;
+                    ppm_file_to_png(&raw_output, &saved, Some(&metadata))
+                        .map_err(|error| {
+                            WorkerError::Io(format!("cannot save the generated image: {error}"))
+                        })
+                        .map(|()| saved.to_string_lossy().into_owned())
+                });
+            let _ = fs::remove_file(&raw_output);
+            let _ = fs::remove_file(&preview);
+            result
+        })();
+        crate::logging::elapsed("generation_finished", started, result.is_ok());
+        match &result {
+            Err(WorkerError::Cancelled) => crate::logging::event("generation_cancelled"),
+            Err(WorkerError::WorkerExited(_)) => crate::logging::event("worker_crashed"),
+            Err(WorkerError::Timeout(_)) => crate::logging::event("worker_timed_out"),
+            Err(WorkerError::Configuration(_)) => {
+                crate::logging::event("runtime_configuration_error")
+            }
+            Err(WorkerError::JobFailed { code, .. }) if code == "out_of_memory" => {
+                crate::logging::event("worker_out_of_memory")
+            }
+            Err(_) => crate::logging::event("generation_failed"),
+            Ok(_) => {}
         }
-        .map_err(WorkerError::Configuration)?;
-        let raw_output = self.paths.raw_output(&job.id);
-        let preview = self.paths.preview(&job.id);
-        let request = generation_request(job, files, &raw_output, &preview);
-        let result = self
-            .supervisor
-            .generate_with_updates(&request, cancelled, on_update)
-            .and_then(|_| {
-                let saved = self.paths.saved_output(&job.id);
-                let metadata = output_metadata(job, self.runtime.info(), SystemTime::now());
-                ppm_file_to_png(&raw_output, &saved, Some(&metadata))
-                    .map_err(|error| {
-                        WorkerError::Io(format!("cannot save the generated image: {error}"))
-                    })
-                    .map(|()| saved.to_string_lossy().into_owned())
-            });
-        let _ = fs::remove_file(&raw_output);
-        let _ = fs::remove_file(&preview);
         result
     }
 }
@@ -231,6 +255,7 @@ fn output_metadata(
 ) -> GenerationMetadata {
     let spec = &job.spec;
     GenerationMetadata {
+        content_rating: gallery::ContentRating::Unknown,
         schema: gallery::METADATA_SCHEMA.to_owned(),
         version: gallery::METADATA_VERSION,
         app: AppInfo {

@@ -1,0 +1,219 @@
+import { useEffect, useRef, useState } from "react";
+
+const concepts = [
+  [
+    "Stable Diffusion",
+    "Basics",
+    "An image-making model that learns patterns from training pictures. Starting with random noise, it repeatedly refines a picture to match your words. Inference means using a trained model, not training it again. SD 1.5 is an older, lighter family usually used around 512 pixels; more pixels do not automatically mean more detail.",
+  ],
+  [
+    "SDXL",
+    "Model families",
+    "Stable Diffusion XL is a newer family designed around 1024-pixel images. It usually needs more memory than SD 1.5. Its checkpoints and companion files are not interchangeable with SD 1.5 files. A separate refiner is optional in some tools, not a requirement for DM Studio's base-model setup.",
+  ],
+  [
+    "FLUX",
+    "Model families",
+    "A different image-model family using a flow-based process rather than the same architecture as Stable Diffusion. FLUX.1 schnell is designed for very few steps; dev has different guidance, step, and licensing needs. DM Studio's bundled schnell setup uses four steps and fixed guidance. Do not copy SDXL settings blindly.",
+  ],
+  [
+    "Model families and fine-tunes",
+    "Model families",
+    "A family is the underlying design, like a type of engine. A fine-tune is a version trained further for a style or subject. Model names are not reliable proof of family or compatibility: DM Studio inspects file headers. A catalog's declared family is only a hint.",
+  ],
+  [
+    "Checkpoints and companion files",
+    "Model files",
+    "A checkpoint holds trained model weights. Some checkpoints package everything together; other setups need several files. The diffusion model makes the picture, text encoders interpret your words, and a VAE converts the model's compact image representation into visible pixels. A single downloaded file may not be a complete setup.",
+  ],
+  [
+    "LoRA",
+    "Model files",
+    "A small add-on that changes a compatible base model's style or subject. It is not a standalone checkpoint and must match its model family. Applying LoRAs is not currently supported in DM Studio.",
+  ],
+  [
+    "Quantization and file formats",
+    "Model files",
+    "Quantization stores weights using fewer bits to reduce size and memory use, sometimes at a quality cost. Q8 and Q4 describe different precision levels, not different model families. GGUF often contains quantized weights; SafeTensors stores tensors safely without executing Python. Neither extension alone guarantees compatibility, speed, or trustworthy provenance.",
+  ],
+  [
+    "Prompt",
+    "Inference controls",
+    "Describe the subject, setting, composition, lighting, and style you want. Start simply and change one thing at a time. Longer prompts are not always better; models understand words differently.",
+  ],
+  [
+    "Negative prompt",
+    "Inference controls",
+    "Describes things you want to avoid, such as blur. Not every family supports it: DM Studio disables it for the bundled FLUX.1 schnell setup. It is not a guaranteed content filter.",
+  ],
+  [
+    "Seed",
+    "Inference controls",
+    "The number that chooses the initial random noise. Keep it fixed to compare settings; randomize it to explore compositions. The same seed alone does not reproduce an image: model files, prompt, size, sampler, scheduler, settings, and runtime/backend also matter. Different tools or versions can differ.",
+  ],
+  [
+    "Steps",
+    "Inference controls",
+    "How many refinement passes the model takes. More steps take longer and eventually give diminishing returns. Fast or distilled models can need only a few steps; too many can make results worse. Start with the family's defaults.",
+  ],
+  [
+    "Guidance / CFG",
+    "Inference controls",
+    "How strongly the model is pushed toward your prompt. Higher is not always better: it can cause harsh contrast, unnatural colors, or artifacts. CFG and newer flow-model guidance are not interchangeable controls. Some fast models use fixed guidance.",
+  ],
+  [
+    "Sampler",
+    "Inference controls",
+    "The numerical method used to turn noise into an image, like choosing a route to the destination. Euler, Euler ancestral, Heun, and DPM++ 2M take different routes. They can change appearance, speed, and useful step counts; no sampler is universally best.",
+  ],
+  [
+    "Scheduler",
+    "Inference controls",
+    "How the noise levels are spaced across the refinement steps, like deciding how long to spend on each part of the route. Karras, exponential, and uniform schedules distribute effort differently. DM Studio shows runtime normal scheduling as Normal. Use a sampler/scheduler combination recommended for the family.",
+  ],
+  [
+    "Resolution and aspect ratio",
+    "Inference controls",
+    "Width and height choose the shape and pixel count. Twice the width and height means four times as many pixels, often much more work and memory. Use the family's square, portrait, or landscape presets first. Stretching a small model far beyond its training size can duplicate subjects or distort anatomy.",
+  ],
+  [
+    "Memory and fit estimates",
+    "Hardware",
+    "GPU memory (VRAM) holds data used by the graphics processor. Apple unified memory is shared with the system; discrete GPU memory is separate from system RAM. DM Studio's fit estimate is guidance, not a guarantee. Other apps, resolution, precision, and companion files affect memory. CPU offload can save VRAM but may slow generation.",
+  ],
+  [
+    "Generation speed",
+    "Hardware",
+    "The first image may load gigabytes of weights; later images can reuse the loaded model. Model loading, image refinement, and saving are different costs. GPU backend, memory pressure, image size, steps, and model precision all affect speed. Lower steps or size can help, within the family's supported settings.",
+  ],
+  [
+    "Compatibility, licenses, and access",
+    "Model files",
+    "Compatibility means DM Studio recognizes the file and can use it in a supported setup; it does not grant legal permission or promise hardware fit. Read the creator's license. Gated or sign-in-required files may need an approved account and a saved catalog key. A checksum identifies exact bytes and helps detect transfer corruption, not whether a model is good or safe.",
+  ],
+  [
+    "Gallery and potentially NSFW labels",
+    "Gallery",
+    "New PNGs keep their generation settings for inspection and re-run. A CivitAI warning means the source marked the model mature, not that DM Studio analyzed the image. Unrated images are Unknown, not verified safe. Use Mark image as NSFW below a completed Create result or in Gallery to label that image yourself. Unchecking it overrides source-based blurring only for that image, not other outputs from the model. Your local labels persist without rewriting the PNG. Flagged thumbnails are blurred by default; selecting one intentionally shows the full image. Gallery blurring and showing mature catalog results are separate settings.",
+  ],
+] as const;
+
+const chapters = [
+  {
+    title: "Basics",
+    category: "Basics",
+    summary: "How image generation works",
+  },
+  {
+    title: "Model families",
+    category: "Model families",
+    summary: "SDXL, FLUX, and fine-tunes",
+  },
+  {
+    title: "Model files",
+    category: "Model files",
+    summary: "Checkpoints, LoRA, formats, and access",
+  },
+  {
+    title: "Inference controls",
+    category: "Inference controls",
+    summary: "Prompts, seed, sampling, and resolution",
+  },
+  {
+    title: "Hardware and performance",
+    category: "Hardware",
+    summary: "Memory, fit estimates, and speed",
+  },
+  {
+    title: "Gallery",
+    category: "Gallery",
+    summary: "Saved settings and content labels",
+  },
+].map((chapter) => ({
+  ...chapter,
+  concepts: concepts.filter(([, category]) => category === chapter.category),
+}));
+
+export default function Help() {
+  const preview = useRef<HTMLElement>(null);
+  const [query, setQuery] = useState("");
+  const [selectedTitle, setSelectedTitle] = useState(chapters[0].title);
+  const search = query.trim().toLowerCase();
+  const matches = chapters.filter((chapter) =>
+    [chapter.title, chapter.summary, ...chapter.concepts.flat()]
+      .join(" ")
+      .toLowerCase()
+      .includes(search),
+  );
+  const selected =
+    matches.find(({ title }) => title === selectedTitle) ?? matches[0];
+  useEffect(() => {
+    if (preview.current) preview.current.scrollTop = 0;
+  }, [selected?.title]);
+  return (
+    <section className="help-workspace" aria-label="Quick reference">
+      <div className="help-browser">
+        <section className="help-navigation" aria-label="Concepts">
+          <h2>Quick reference</h2>
+          <p className="muted-copy">
+            Plain-language guidance, available offline.
+          </p>
+          <label htmlFor="help-search">Search the reference</label>
+          <input
+            id="help-search"
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Try seed, SDXL, memory…"
+          />
+          <p className="muted-copy" role="status">
+            {matches.length
+              ? `${matches.length} chapters`
+              : "No matching chapters. Try another term."}
+          </p>
+          <ul className="model-search-results">
+            {matches.map(({ title, summary }) => (
+              <li key={title}>
+                <button
+                  type="button"
+                  className="model-search-result help-concept"
+                  aria-pressed={selected?.title === title}
+                  onClick={() => setSelectedTitle(title)}
+                >
+                  <strong>{title}</strong>
+                  <span aria-hidden="true">{summary}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+        <section
+          ref={preview}
+          className="help-preview"
+          aria-label="Concept explanation"
+        >
+          {selected ? (
+            <article key={selected.title}>
+              <span className="eyebrow">Quick reference</span>
+              <h3>{selected.title}</h3>
+              {selected.concepts.map(([title, , explanation]) => (
+                <section key={title} className="help-topic">
+                  <h4>{title}</h4>
+                  <p>{explanation}</p>
+                </section>
+              ))}
+              <p className="help-reading-note">
+                Start with family defaults and change one setting at a time.
+              </p>
+            </article>
+          ) : (
+            <div className="model-detail-empty">
+              <h3>Find a chapter</h3>
+              <p>Search by name or topic to explore the reference.</p>
+            </div>
+          )}
+        </section>
+      </div>
+    </section>
+  );
+}

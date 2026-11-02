@@ -49,6 +49,7 @@ Full ADRs in [`docs/decisions/`](../decisions/). Read the ADR before changing an
 | Local data | SQLite registry and typed preferences; OS credential store for catalog secrets | `crates/dmstudio-data/`; [ADR-011](../decisions/0011-local-data-storage.md) |
 | Desktop UI | Tauri v2 with React 19, TypeScript, and Vite | `apps/desktop/src-tauri/`, `apps/desktop/src/`; [ADR-005](../decisions/0005-rust-tauri-inference-worker.md) |
 | Worker protocol | Versioned, length-prefixed UTF-8 JSON over stdio | DMS-024 specification and tests |
+| Local diagnostics | `log` + `tauri-plugin-log` v2, rotating local-only allowlisted events and timings | `apps/desktop/src-tauri/src/logging.rs`, `apps/desktop/src/diagnostics.ts`; [ADR-027](../decisions/0027-local-diagnostics-and-content-provenance.md) |
 | Testing | Rust unit tests; Vitest 5.0.5; TypeScript 6.0.3 | `make check` |
 | CI | GitHub Actions on macOS, Windows, and Linux | `.github/workflows/ci.yml` |
 | Build | GNU Make, Cargo, npm; Node.js 24.16.0; CMake for the native bridge (`target/native/`) | `Makefile`, `.nvmrc`, `.gitmodules` |

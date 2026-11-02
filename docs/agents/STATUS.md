@@ -22,7 +22,17 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
-**Current test counts**: 11 tests for the disposable DMS-021 spike. On
+**Current test counts**: On 2026-11-02, the DMS-054–060 macOS `make check`
+gate passes **292 Rust tests and 122 UI tests**, with 14 ignored integration
+tests. This includes source-rating persistence, legacy metadata/settings,
+v7/v8 migrations, persistent image-only marks/unmarks, unchanged PNG bytes,
+sanitized rich model cards, unified detail loading, saved-key replacement,
+incremental/stale compatibility results, stable description-image identities,
+grouped Help chapters, collapsed checksum details, and privacy-filtered diagnostics.
+The owner confirmed the revised native walkthrough passed on 2026-11-02.
+Broader native feature verification remains pending. Earlier baselines follow.
+
+11 tests for the disposable DMS-021 spike. On
 2026-11-02, the native Windows gate passed 288 Rust and 89 UI tests, with 16
 ignored tests, using pinned Node 24.16.0. `make native` rebuilt
 the CUDA bridge and worker. The ignored DMS-014 SD 1.5 app-path parity test
@@ -70,6 +80,58 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 ## What's next
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
+
+**DMS-054–060 implemented, focused native layout review passed (2026-11-02).**
+The owner approved a combined implementation plan and requested separate tickets:
+DMS-054 offline searchable Help; DMS-055 saved-credential status and explicit
+Replace/Cancel; DMS-056 source-based potentially-NSFW metadata and default-on
+thumbnail blur; DMS-057 contain-fit gallery thumbnails; DMS-058 rich model
+descriptions and compact catalog cards; DMS-059 selected-file-only incremental
+checks; and DMS-060 bounded local application logs. Registry schema v8 retains
+positive CivitAI model-rating evidence by checksum. New PNGs embed the label;
+older PNGs and unrated models remain Unknown, not safe. Selected previews stay
+clear and blurring is independent of mature-catalog discovery. Hugging Face
+README text is separately fetched at the pinned revision with a 256 KiB limit;
+CivitAI model/version descriptions use sanitized rich Markdown/HTML with
+automatically loaded HTTPS images (explicitly owner-approved), no referrers or
+app catalog tokens. Help now uses six chapter entries and concept subsections
+in a reading pane, with concept-text search and reset-on-chapter-change scrolling. Files and
+description/error appear together; compatibility progress stays in a fixed-width
+button. Reviewing mature-flagged CivitAI models refreshes source evidence for
+existing outputs. Schema v9 adds file-specific mark/unmark sidecars, controlled
+by checkboxes in Create and Gallery; explicit unmarks override source-based blur
+for one image only, never certifying it safe. The owner's `nsfw_v10` example
+exposed the limitation of source-only warnings: its matching public catalog
+entry reports `nsfw: false`. No classifier or filename guessing was added.
+`log` plus `tauri-plugin-log` rotates allowlisted local events and operation
+timings near 2 MiB with three retained rotations, excluding private payloads
+and raw worker stderr. See [ADR-027](../decisions/0027-local-diagnostics-and-content-provenance.md)
+and the [native runbook](../manual-testing.md#dms-054060-help-settings-gallery-catalog-details-and-diagnostics).
+The revised Help and rich model pane were visually checked in local macOS
+Chrome using synthetic catalog data: remote illustration loading works, lists
+and tables are formatted, and measured button/file-list rectangles are identical
+before and during "Checked 1 of 2 selected files". Evidence is retained in
+ignored `tmp/dms054-review-help.png`, `tmp/dms058-review-description.png`, and
+`tmp/dms059-review-layout.json`. The revised full `make check` gate passes;
+evidence is retained in `tmp/dms054-060-review-check.log`.
+Follow-up native feedback prompted an owner-approved layout correction: removed
+the generic description heading and nested vertical scrolling; description and
+Files form one document, with wide code/table blocks contained locally. Stable
+React renderers prevent image remounts on surrounding updates, and preserve
+supplied image dimensions. Gallery short facts now wrap together, checksums
+are collapsed under Technical details, and the shared NSFW checkbox is one line.
+Local Chrome checks with synthetic data found no horizontal pane overflow or
+nested vertical scrollers at 1440, 900, and 700 px window widths. The synthetic
+four-component Gallery fixture retained a 520 px preview stage at 1440 × 1000
+and 286 px at 900 × 800, with no pane overflow. This is browser layout evidence,
+not native owner confirmation. The latest full gate passes; evidence is in
+`tmp/dms054-060-layout-check.log`, with red regressions and the synthetic fixture
+retained alongside it.
+The owner subsequently confirmed "Manual checks passed" for the revised native
+layout walkthrough. The remaining native feature checks, a new native
+generation/parity run, and cross-platform verification are not claimed.
+Next: complete the remaining applicable native checks. DMS-052/053 remain
+separate.
 
 **DMS-016 complete (2026-11-02; `61e6562`) — CivitAI search and downloads.**
 Implemented per [ADR-026](../decisions/0026-civitai-catalog-integration.md).
