@@ -945,7 +945,7 @@ to the image metadata.
 
 ### Phase 4 — Catalog expansion
 
-#### DMS-016 · P2 · DONE (2026-11-02; pending) · Catalog expansion
+#### DMS-016 · P2 · DONE (2026-11-02; 61e6562) · Catalog expansion
 
 **Add CivitAI with safe content and access handling**
 
@@ -1083,7 +1083,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| 2026-11-02 | DMS-016 · DONE | CivitAI catalog (ADR-026): checkpoint search merged with Hugging Face, mature models hidden by default, CivitAI API key in the OS credential store, version/file/SHA-256-pinned downloads re-verified at run time, catalog-bound credentials, registry schema v7, and measured unauthenticated coverage. Owner native check "mostly seems fine". Windows pending. | pending |
+| 2026-11-02 | DMS-016 · DONE | CivitAI catalog (ADR-026): checkpoint search merged with Hugging Face, mature models hidden by default, CivitAI API key in the OS credential store, version/file/SHA-256-pinned downloads re-verified at run time, catalog-bound credentials, registry schema v7, and measured unauthenticated coverage. Owner native check "mostly seems fine". Windows pending. | 61e6562 |
 | 2026-11-01 | DMS-040 · DONE | Multi-file setups (ADR-025): additive worker-protocol `components`, `dms_sd_create_ex`, `text_encoder` recipe field, per-component readiness, metadata, and exact-set re-run. Experimental FLUX.1 schnell setup (Q8_0 GGUF + CLIP-L + T5-XXL fp16 + VAE, Apache-2.0, ungated) with fixed guidance 1 and FLUX.1 family card revision 2 presets. Native Metal app-path test passed at all four presets. Windows pending. | d95ca05 |
 | 2026-11-01 | DMS-039 · DONE | Experimental SDXL base 1.0 setup (pinned, `openrail++`) and SDXL family card revision 2 with verified 1024×1024 defaults, SDXL presets (plus a 768×768 draft), and an inpainting-excluding UNet requirement; recognized SDXL checkpoints now generate. Native Metal app-path test passed at all four presets with previews and cancellation. Windows pending. | 68c0279 |
 | 2026-11-01 | DMS-046 · DONE | UI polish (ADR-024): no repeated page headers; centered, draggable macOS title over an overlay title bar; tilted "D" app icon; maximized start with a 960×640 minimum; persisted System/Light/Dark theme; reorganized Settings; full-height Models/Gallery panel. Owner approved on macOS; Windows/Linux pending. | 39739a7 |

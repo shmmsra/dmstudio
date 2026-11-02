@@ -62,7 +62,7 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
-**DMS-016 complete (2026-11-02; `pending`) — CivitAI search and downloads.**
+**DMS-016 complete (2026-11-02; `61e6562`) — CivitAI search and downloads.**
 Implemented per [ADR-026](../decisions/0026-civitai-catalog-integration.md).
 `make check` passes, and the owner's native check (2026-11-02) found it "mostly
 seems fine". One search box
