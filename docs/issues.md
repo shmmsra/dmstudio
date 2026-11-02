@@ -892,25 +892,81 @@ UNet (2.6B), and T5-XXL encodes each new prompt.
 
 **Make flash attention deterministic on Metal**
 
-Found during DMS-016 review (2026-11-02): an SD 1.5 512×512, 30-step image took
-about 75 s in DM Studio and about 15 s in StabilityMatrix on the M3 Max. The
-pinned runtime auto-probes flash attention once per model load, timing a tiny
-graph (`flash attention auto: MTL0 -> on|off`, probe 1.6–1.8 ms either way).
-Noise flips the decision. With "off", SD 1.5 attention runs on f32 matmul
-kernels: 2.35 s/it instead of 0.645 s/it, about 72 s instead of about 20 s of
-sampling. Roughly a third of loads were slow, with the bare runtime as well as
-the worker. The two modes also produce different pixels for the same seed.
-Forcing `flash_attn_mode = "on"` gave 6 of 6 runs at 19.8–20.5 s with identical
-output. SDXL at 1024² gains less (62 s vs 69 s). Batched CFG would close more
-of the gap but still produces blank images on Metal (DMS-021 GROUP_NORM bug).
+Found during DMS-016 review (2026-11-02): an SD 1.5 512×512, 30-step image
+(`nsfw_v10.safetensors`, CFG 8, DPM++ 2M Karras) took about 75 s in DM Studio
+and about 15 s in StabilityMatrix on the M3 Max. The pinned runtime auto-probes
+flash attention once per model load, timing a tiny graph
+(`flash attention auto: MTL0 -> on|off`, probe 1.6–1.8 ms either way). Noise
+flips the decision. With "off", SD 1.5 attention runs on f32 matmul kernels:
+2.35 s/it instead of 0.645 s/it, about 72 s instead of about 20 s of sampling.
+Roughly a third of loads were slow, with the bare runtime as well as the
+worker. Thread count and previews were ruled out. The two modes also produce
+different pixels for the same seed, so re-runs are not reproducible. Forcing
+`flash_attn_mode = "on"` gave 6 of 6 runs at 19.8–20.5 s with byte-identical
+output and no probe. SDXL at 1024² gains less (62 s vs 69 s). Batched CFG
+would close more of the remaining gap to ComfyUI but still produces blank
+images on Metal (DMS-021 GROUP_NORM bug), so it stays off. The benchmark
+harnesses and logs are in `tmp/dms016-perf/` (git-ignored).
+
+**Background**: attention compares every image patch with every other patch
+and the prompt; SD 1.5 at 512² has 4,096 patches, so normal attention builds a
+4,096 × 4,096 score table in memory each step. Flash attention computes the same
+result in tiles kept in on-chip memory: faster, less memory, and only rounding
+differences. It was not already on because the bridge never set
+`flash_attn_mode`. It inherited the runtime's default ("auto": probe at load).
+DMS-021/DMS-010 deliberately used runtime defaults, and the noisy probe went
+unnoticed because most loads choose "on". The DMS-021 FFI timings (18.6 s,
+then 15.2 s) and CLI timings (18.9 s, then 52.9 s) hint at it.
+
+**Risks and safeguards**:
+
+- Unsupported hardware: the runtime checks support before each attention call
+  and falls back to normal attention, so forcing "on" cannot fail on a device
+  without flash-attention kernels.
+- Speed: on supported targets (Apple Silicon Metal; RTX A1000 CUDA, where the
+  runtime already always selects it), "on" is faster. Some older or non-NVIDIA
+  GPUs (for example Vulkan) can be slower. Those are outside the support matrix.
+- Numerics: f16 tile computation changes pixels slightly and could, in rare
+  cases, overflow to black or NaN images. Rerun the parity tests and check for
+  blank or uniform outputs.
+
+**Owner decision (2026-11-02): no Settings toggle.** Users gain nothing by
+turning it off on supported hardware and cannot judge when to. A toggle would
+also change the pixels for a seed, need recording and enforcing on re-run, and
+double the parity and fit matrix. If a model misbehaves with flash attention,
+add a data-driven per-family flag in its family settings card instead of a
+global switch. Revisit a user-visible option only for hardware where flash
+attention can be slower (for example Linux/Vulkan or older GPUs), and prefer an
+automatic per-device choice there.
+
+**Implementation notes** (owner-reviewed plan, not yet implemented):
+
+1. `apps/inference-worker/native/src/sd_cpp_bridge.cpp`: set
+   `params.flash_attn_mode = "on"` in `dms_sd_create_ex` (all modules and
+   backends).
+2. Developer-only override, not shown in the UI: the worker reads
+   `DMS_FLASH_ATTN=off` (troubleshooting) and passes it to the bridge. This
+   needs an additive bridge entry point or parameter; do not change existing C
+   ABI signatures. Document it in `dev-setup.md`.
+3. `crates/dmstudio-worker/src/supervisor.rs`: bump `EXECUTION_POLICY` to name
+   flash attention "on". The measured reference profile stays advisory; it
+   already mismatches through the bridge digest since DMS-040.
+4. Regression test: the ignored native smoke test asserts that worker stderr
+   contains no `flash attention auto` probe line.
+5. Rerun on Metal: DMS-028 native parity, DMS-014 app path, the DMS-039 SDXL
+   app path, and the DMS-040 FLUX.1 app path. Report SSIM and timings. Windows
+   CUDA pending.
+6. Update the ADR (new ADR or an ADR-022 note), `STATUS.md`, `CHANGELOG.md`,
+   `manual-testing.md`, and `requirements.md`.
 
 **Acceptance criteria**:
 
 - [ ] The bridge forces flash attention on; no load-time probe runs (regression test on the native path).
+- [ ] A developer-only `DMS_FLASH_ATTN=off` override exists for troubleshooting; there is no Settings UI.
 - [ ] The execution policy names the change; measured references remain advisory.
-- [ ] Native Metal parity and app-path tests for SD 1.5, SDXL, and FLUX.1 pass; Windows CUDA pending.
+- [ ] Native Metal parity and app-path tests for SD 1.5, SDXL, and FLUX.1 pass with no blank or NaN outputs, and repeated loads with the same seed give identical images; Windows CUDA pending.
 
-**Dependencies**: none. Related: DMS-051.
+**Dependencies**: none. Related: DMS-051, DMS-053.
 
 #### DMS-053 · P2 · OPEN · Generation metadata
 
@@ -919,10 +975,34 @@ of the gap but still produces blank images on Metal (DMS-021 GROUP_NORM bug).
 Owner request (2026-11-02): add generation time, with any available breakdown,
 to the image metadata.
 
+**Implementation notes** (owner-reviewed plan, not yet implemented):
+
+1. Bridge: record per-generation stage times from the pinned runtime's own
+   `… completed, taking Xs` log lines: text encoding (`get_learned_condition`),
+   lazy weight loading (`loading tensors`), sampling, and VAE decode
+   (`decode_first_stage`). Add the wall-clock total. Expose them through a new
+   additive C ABI function (for example `dms_sd_last_timings(context, *out)`);
+   existing functions stay unchanged. Stages the runtime does not report are
+   null, never guessed. A runtime upgrade must keep a native test proving the
+   lines are still parsed.
+2. Worker: time model-context creation. The `Completed` event gains an optional
+   `timings` object (additive; protocol stays `1.0`; older workers omit it).
+3. Supervisor, queue, and app: carry timings on the job. The app adds queue
+   wait and PNG-saving time.
+4. Metadata: add optional `timings` to the `dmstudio` iTXt JSON (`totalMs`,
+   `queuedMs`, `modelLoadMs`, `textEncodingMs`, `samplingMs`, `vaeDecodeMs`,
+   `savingMs`). Record the attention mode in the runtime details (for example
+   `flashAttention: "on"`, per DMS-052). Older images without these fields still
+   parse. The A1111 `parameters` text stays unchanged.
+5. UI: Gallery details show the total (for example "Generation time 23.6 s")
+   with the breakdown. Add types and guards in `core.ts`, plus tests.
+6. Docs: ADR, `STATUS.md`, `CHANGELOG.md`, `requirements.md`, and
+   `manual-testing.md`.
+
 **Acceptance criteria**:
 
 - [ ] Report model load, text encoding, sampling, and VAE decode times from the worker, plus queue wait and saving time from the app; unreported stages are omitted, never guessed.
-- [ ] Store them as optional `timings` in the `dmstudio` PNG metadata; older images still parse.
+- [ ] Store them as optional `timings` in the `dmstudio` PNG metadata, with the attention mode in the runtime details; older images still parse.
 - [ ] Show the total and breakdown in Gallery details.
 
 **Dependencies**: DMS-052 (same native bridge change set). Related: DMS-051.
