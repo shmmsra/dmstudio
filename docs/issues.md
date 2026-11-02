@@ -44,87 +44,6 @@ Tickets use the prefix `DMS-NNN`, numbered sequentially (e.g. `DMS-001`, `DMS-00
 
 ## Open Issues
 
-### Owner-requested usability and diagnostics (approved 2026-11-02)
-
-#### DMS-054 · P2 · IN PROGRESS · Offline Help
-
-Add a searchable, plain-language reference for model families, files, inference
-parameters, reproducibility, and hardware tradeoffs. Available without the core
-or a network connection. Owner review requested a searchable left chapter list
-and right reading pane instead of cards. Six chapters group the concepts into
-subsections; searching concept text still finds the appropriate chapter.
-Changing chapters resets the reading position. Both panes scroll independently.
-Owner confirmed the revised native layout walkthrough passed; broader native
-feature verification remains pending.
-
-#### DMS-055 · P2 · IN PROGRESS · Saved catalog credentials
-
-Make saved/missing status prominent for both catalogs. Saved credentials disable
-the empty input until Replace is chosen, with Cancel and Remove actions. Never
-read a secret back into the UI. Native credential-store verification pending.
-
-#### DMS-056 · P2 · IN PROGRESS · Gallery content labels
-
-Persist CivitAI mature-model provenance by checksum and embed a source-based
-potential-NSFW label in new PNGs. Blur flagged thumbnails by default with a
-separate persisted setting; selected previews stay clear. Older/unrated images
-are Unknown, never certified safe. Source evidence refreshes when a CivitAI model
-is reviewed, without downloading its weights again. Gallery can annotate older
-outputs from matching checksums without rewriting their PNGs.
-
-Owner feedback: CivitAI's entry serving `nsfw_v10.safetensors` reports
-`nsfw: false`, so source-only inference cannot flag its outputs. The owner
-requested **image-level**, not model-level, manual control. Create (completed
-result) and Gallery now have a Mark image as NSFW checkbox. Schema v9 persists
-marks and explicit unmarks per saved file, bound to name/size/modification time.
-An unmark overrides automatic blurring for that image but does not certify it
-safe; sibling images and original PNG metadata are unchanged. No classifier,
-filename heuristics, or model-level manual overrides. Revised native verification
-pending.
-
-The follow-up layout review compacts Gallery facts into a wrapping grid, moves
-checksums under collapsed Technical details, and reduces the shared Create/Gallery
-checkbox to one line without changing rating persistence or error handling.
-Owner confirmed the revised native layout walkthrough passed.
-
-#### DMS-057 · P2 · IN PROGRESS · Gallery thumbnail proportions
-
-Keep square gallery cards while fitting portrait and landscape images without
-cropping or distortion. Owner confirmed the revised native layout walkthrough
-passed; broader native feature verification remains pending.
-
-#### DMS-058 · P2 · IN PROGRESS · Catalog descriptions and compact results
-
-Fetch pinned Hugging Face model-card text and CivitAI model/version descriptions
-on selection. Owner review replaced plain text with sanitized rich Markdown/HTML
-(headings, lists, tables, code, HTTPS links and automatically loaded images).
-File controls and the description/error are revealed together; a missing card
-does not hide files. Image loads omit referrers and never receive catalog tokens;
-scripts, embeds, handlers, credential-bearing and obvious local URLs are rejected.
-Compact search
-cards show name, creator, declared family when available, and source; verbose
-license/access information stays in the details pane. Follow-up review removes
-the generic description heading and nested vertical scrolling: description and
-Files form one continuous document. Explicit zero-minimum grid tracks constrain
-wide content to the pane; only code/table blocks scroll horizontally. Stable
-renderers retain loaded images and failed-image placeholders during re-renders.
-Empty descriptions are omitted. Owner confirmed the revised native layout
-walkthrough passed; broader native feature verification remains pending.
-
-#### DMS-059 · P2 · IN PROGRESS · Selected-file compatibility progress
-
-Check only selected eligible files and publish per-file results incrementally.
-Disable empty checks, retain per-file failures, and discard stale results when
-models/versions change. Progress replaces the label inside a fixed-width button,
-with no separate moving status paragraph. No automatic checks of unselected files.
-
-#### DMS-060 · P2 · IN PROGRESS · Local application logging
-
-Integrate bounded rotating local logs for startup, runtime/job lifecycle,
-operation timings, and controlled UI/errors. Show log location in Settings.
-Exclude secrets, prompts, arbitrary payloads, and full paths. No telemetry.
-Native verification pending.
-
 > **Proposed order, not a schedule.** These candidates translate the draft product vision (v0.4) into dependency-aware work. The first-release product boundary is owner-approved in DMS-001; other decisions remain open unless explicitly recorded. Phase numbers are canonical across this tracker, `docs/requirements.md`, and §10 of the vision: Phase 0 Bootstrap; Phase 1 Decisions and feasibility; Phase 2 Resolver, hardware, and UI foundation; Phase 3 Curated image workflow; Phase 4 Catalog expansion; Phase 5 Video; Phase 6 Local integrations; Phase 7 Resolver ecosystem and expansion.
 >
 > **Vision review:** Keep the first release narrow (image workflow; platform-agnostic design with a macOS M3 Max/48 GB primary test baseline and a non-blocking Windows RTX A1000/4 GB target per [ADR-004](decisions/0004-initial-platform-and-hardware-matrix.md)) and make unsupported/ambiguous models abstain. Reconcile the resolver success thresholds (>90% in §13 versus ≥95% in §10), and treat the low-memory goal as recipe-specific, not a blanket guarantee. DMS-005 selected Rust + Tauri v2 and the isolated stable-diffusion.cpp worker (ADR-005).
@@ -1244,6 +1163,13 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-11-02 | DMS-054 · DONE | Offline searchable Help with six grouped chapters and a plain-language reading pane. Owner manual verification passed on native macOS; Windows/Linux pending. | 19582bc |
+| 2026-11-02 | DMS-055 · DONE | Saved/missing catalog-key state with explicit Replace/Cancel/Remove controls and no secret readback. Owner manual verification passed on native macOS; Windows/Linux pending. | 19582bc |
+| 2026-11-02 | DMS-056 · DONE | Source-based potential-NSFW metadata, default thumbnail blur, persistent image-level marks/unmarks, and clear selected previews. Owner manual verification passed on native macOS; Windows/Linux pending. | 19582bc |
+| 2026-11-02 | DMS-057 · DONE | Square gallery cards fit portrait and landscape images without cropping or distortion. Owner manual verification passed on native macOS; Windows/Linux pending. | 19582bc |
+| 2026-11-02 | DMS-058 · DONE | Compact catalog results and sanitized rich model descriptions with unified detail/file loading. Owner manual verification passed on native macOS; Windows/Linux pending. | 19582bc |
+| 2026-11-02 | DMS-059 · DONE | Selected-file-only compatibility checks with incremental progress and stale-result protection. Owner manual verification passed on native macOS; Windows/Linux pending. | 19582bc |
+| 2026-11-02 | DMS-060 · DONE | Bounded local application diagnostics with visible log location and privacy-filtered events. Owner manual verification passed on native macOS; Windows/Linux pending. | 19582bc |
 | 2026-11-02 | DMS-016 · DONE | CivitAI catalog (ADR-026): checkpoint search merged with Hugging Face, mature models hidden by default, CivitAI API key in the OS credential store, version/file/SHA-256-pinned downloads re-verified at run time, catalog-bound credentials, registry schema v7, and measured unauthenticated coverage. Owner native check "mostly seems fine". Windows pending. | 61e6562 |
 | 2026-11-01 | DMS-040 · DONE | Multi-file setups (ADR-025): additive worker-protocol `components`, `dms_sd_create_ex`, `text_encoder` recipe field, per-component readiness, metadata, and exact-set re-run. Experimental FLUX.1 schnell setup (Q8_0 GGUF + CLIP-L + T5-XXL fp16 + VAE, Apache-2.0, ungated) with fixed guidance 1 and FLUX.1 family card revision 2 presets. Native Metal app-path test passed at all four presets. Windows pending. | d95ca05 |
 | 2026-11-01 | DMS-039 · DONE | Experimental SDXL base 1.0 setup (pinned, `openrail++`) and SDXL family card revision 2 with verified 1024×1024 defaults, SDXL presets (plus a 768×768 draft), and an inpainting-excluding UNet requirement; recognized SDXL checkpoints now generate. Native Metal app-path test passed at all four presets with previews and cancellation. Windows pending. | 68c0279 |

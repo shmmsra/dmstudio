@@ -29,8 +29,9 @@ v7/v8 migrations, persistent image-only marks/unmarks, unchanged PNG bytes,
 sanitized rich model cards, unified detail loading, saved-key replacement,
 incremental/stale compatibility results, stable description-image identities,
 grouped Help chapters, collapsed checksum details, and privacy-filtered diagnostics.
-The owner confirmed the revised native walkthrough passed on 2026-11-02.
-Broader native feature verification remains pending. Earlier baselines follow.
+The owner confirmed completing DMS-054–060 manual verification on native macOS
+on 2026-11-02. Windows/Linux verification remains pending. Earlier baselines
+follow.
 
 11 tests for the disposable DMS-021 spike. On
 2026-11-02, the native Windows gate passed 288 Rust and 89 UI tests, with 16
@@ -127,11 +128,9 @@ and 286 px at 900 × 800, with no pane overflow. This is browser layout evidence
 not native owner confirmation. The latest full gate passes; evidence is in
 `tmp/dms054-060-layout-check.log`, with red regressions and the synthetic fixture
 retained alongside it.
-The owner subsequently confirmed "Manual checks passed" for the revised native
-layout walkthrough. The remaining native feature checks, a new native
-generation/parity run, and cross-platform verification are not claimed.
-Next: complete the remaining applicable native checks. DMS-052/053 remain
-separate.
+The owner subsequently confirmed completing manual verification for all
+DMS-054–060 tickets on native macOS (2026-11-02). Windows/Linux verification
+remains pending. DMS-052/053 remain separate.
 
 **DMS-016 complete (2026-11-02; `61e6562`) — CivitAI search and downloads.**
 Implemented per [ADR-026](../decisions/0026-civitai-catalog-integration.md).

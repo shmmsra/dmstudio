@@ -61,11 +61,12 @@ review and explicit approval of automatic images. The public CivitAI entry for
 `nsfw_v10.safetensors` is not mature-flagged; this confirmed that source-only
 labels cannot guarantee detection of nudity and motivated image-level controls.
 
-**What's next**: The owner confirmed the revised native walkthrough passed on
-2026-11-02. Broader native feature verification remains pending, so the tickets
-stay in progress. Windows/Linux checks remain pending.
-Inference speed tuning and PNG generation timing fields remain the separate
-DMS-051/052 and DMS-053 work.
+**Verification**: The owner confirmed completing manual verification for
+DMS-054–060 on native macOS on 2026-11-02. Windows/Linux verification remains
+pending.
+
+**What's next**: DMS-052 (generation speed) and DMS-053 (generation metadata)
+remain separate follow-up tickets.
 
 ---
 

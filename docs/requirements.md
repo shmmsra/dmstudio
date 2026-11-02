@@ -39,8 +39,8 @@
 
 ### Phase 2 — Resolver, hardware, and UI foundation
 
-- [ ] Searchable offline plain-language Help with six chapter entries and concept subsections in a reading pane for model families, files, inference parameters, and hardware tradeoffs (DMS-054; revised native layout owner-approved, broader native verification pending).
-- [ ] Privacy-filtered, rotating local runtime/UI and performance diagnostics with visible log location (DMS-060; implemented, native owner verification pending).
+- [x] Searchable offline plain-language Help with six chapter entries and concept subsections in a reading pane for model families, files, inference parameters, and hardware tradeoffs (DMS-054; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
+- [x] Privacy-filtered, rotating local runtime/UI and performance diagnostics with visible log location (DMS-060; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
 
 - [x] Group desktop source under `apps/desktop/` and document application/crate/spike placement and naming conventions (DMS-034; ccad399; automated checks and owner desktop smoke passed 2026-10-27)
 - [x] Specify and validate the versioned, data-only recipe contract (DMS-007; e1ae673; owner manual verification passed)
@@ -55,11 +55,11 @@
 
 ### Phase 3 — Curated image workflow
 
-- [ ] Clearly distinguish saved catalog credentials and require explicit replacement before editing (DMS-055; implemented, native owner verification pending).
-- [ ] Source-based potentially-NSFW PNG labels, refreshed source evidence for older outputs, and persistent image-level mark/unmark controls in Create and Gallery; default thumbnail blurring and a separate persisted preference; unmarked/unrated never means assessed safe (DMS-056; revised implementation, native owner verification pending).
-- [ ] Preserve gallery thumbnail aspect ratio within square cards (DMS-057; implemented, native owner verification pending).
-- [ ] Show sanitized rich catalog descriptions with automatic HTTPS images, reveal descriptions/errors and files together, and retain compact name/creator/family/source results (DMS-058; revised implementation, native owner verification pending).
-- [ ] Check only selected catalog files with incremental progress and stale-result protection (DMS-059; implemented, native owner verification pending).
+- [x] Clearly distinguish saved catalog credentials and require explicit replacement before editing (DMS-055; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
+- [x] Source-based potentially-NSFW PNG labels, refreshed source evidence for older outputs, and persistent image-level mark/unmark controls in Create and Gallery; default thumbnail blurring and a separate persisted preference; unmarked/unrated never means assessed safe (DMS-056; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
+- [x] Preserve gallery thumbnail aspect ratio within square cards (DMS-057; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
+- [x] Show sanitized rich catalog descriptions with automatic HTTPS images, reveal descriptions/errors and files together, and retain compact name/creator/family/source results (DMS-058; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
+- [x] Check only selected catalog files with incremental progress and stale-result protection (DMS-059; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
 
 - [x] Implement the model registry, app data layout, and OS credential storage (DMS-025; full project gate and owner native macOS credential-store, desktop, and SQLite verification passed 2026-10-29)
 - [x] Implement resumable, integrity-aware downloads and deduplicated component storage (DMS-011; full project gate and owner native macOS verification passed 2026-10-29)

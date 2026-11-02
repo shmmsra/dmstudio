@@ -217,9 +217,8 @@ disappear after restart; sensitive inputs appear in application log files; or
 startup, generation, or existing navigation fails.
 
 **Verification**: Automated checks are recorded in STATUS. On 2026-11-02, the
-owner confirmed "Manual checks passed" for the revised native walkthrough
-covering the continuous model pane, compact Gallery, and grouped Help chapters.
-Windows/Linux checks remain pending.
+owner confirmed completing the manual verification for DMS-054–060 on native
+macOS. Windows/Linux checks remain pending.
 
 ## DMS-016 CivitAI search and downloads
 
