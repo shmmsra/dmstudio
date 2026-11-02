@@ -1555,6 +1555,8 @@ function isSpecComponents(value: unknown): boolean {
 
 export interface GenerationJob {
   id: string;
+  /** Monotonically increasing for this job; retries start a new sequence. */
+  updateSequence: number;
   spec: {
     settings: SettingsSource;
     modelDisplayName: string;
@@ -1715,6 +1717,7 @@ export function isGenerationJob(value: unknown): value is GenerationJob {
   const failure = value.failure;
   return (
     typeof value.id === "string" &&
+    isCount(value.updateSequence) &&
     isSettingsSource(spec.settings) &&
     typeof spec.modelDisplayName === "string" &&
     typeof spec.architecture === "string" &&
@@ -2143,10 +2146,16 @@ export function deleteGalleryImage(name: string): Promise<void> {
 
 export function onGenerationQueueChanged(
   handler: (job: GenerationJob) => void,
+  onInvalid?: (message: string) => void,
 ): Promise<UnlistenFn> {
   return listen<unknown>("generation-queue-changed", (event) => {
     if (isGenerationJob(event.payload)) {
       handler(event.payload);
+    } else {
+      const message =
+        "The desktop core returned an invalid generation queue update.";
+      console.error(message);
+      onInvalid?.(message);
     }
   });
 }

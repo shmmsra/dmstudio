@@ -440,7 +440,7 @@ pub struct GenerationModel {
     /// `setup:<recipe-id>` or `file:<sha256>`.
     pub(crate) id: String,
     pub(crate) kind: GenerationModelKind,
-    display_name: String,
+    pub(crate) display_name: String,
     architecture: String,
     pub(crate) settings: SettingsSource,
     /// Display name of the setup or family whose settings apply.
@@ -1898,6 +1898,7 @@ mod tests {
         let job = GenerationJob {
             id: "gen-test-1".to_owned(),
             spec,
+            update_sequence: 0,
             status: dmstudio_worker::queue::GenerationJobStatus::Running,
             step: 0,
             total_steps: 20,
@@ -1936,6 +1937,7 @@ mod tests {
         GenerationJob {
             id: "gen-test-7".to_owned(),
             spec,
+            update_sequence: 0,
             status: dmstudio_worker::queue::GenerationJobStatus::Running,
             step: 20,
             total_steps: 20,

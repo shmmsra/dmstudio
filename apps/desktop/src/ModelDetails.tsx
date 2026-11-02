@@ -147,19 +147,23 @@ export function RecipeSetup({
   plan,
   planError,
   hardwareFit,
+  imports,
   onRefreshPlan,
   onQueued,
   onClose,
   onCreate,
+  onOpenFile,
 }: {
   recipe: CatalogRecipe;
   plan: DependencyPlan | null | undefined;
   planError: string | null;
   hardwareFit: HardwareFitResponse | null;
+  imports: LocalImport[] | null;
   onRefreshPlan: () => void;
   onQueued: (job: DownloadJob) => void;
   onClose: () => void;
   onCreate: () => void;
+  onOpenFile: (sourcePath: string) => void;
 }) {
   const [confirmed, setConfirmed] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -263,25 +267,54 @@ export function RecipeSetup({
                 "This setup can't be downloaded until the items below are resolved."}
             </p>
             <ul className="dependency-components">
-              {plan.components.map((component) => (
-                <li key={component.requirementId}>
-                  <div className="component-heading">
-                    <strong>{roleLabels[component.role]}</strong>
-                    <span>{statusLabels[component.status]}</span>
-                    <span className="component-size">
-                      {formatBytes(component.sizeBytes)}
+              {plan.components.map((component) => {
+                const sha256 = component.localSha256?.toLowerCase();
+                const file = sha256
+                  ? imports?.find(
+                      (item) =>
+                        item.available && item.sha256?.toLowerCase() === sha256,
+                    )
+                  : undefined;
+                const statusId = `requirement-${recipe.id}-${component.requirementId}-status`;
+                const contents = (
+                  <>
+                    <span className="component-heading">
+                      <strong>{roleLabels[component.role]}</strong>
+                      <span id={statusId}>
+                        {statusLabels[component.status]}
+                      </span>
+                      <span className="component-size">
+                        {formatBytes(component.sizeBytes)}
+                      </span>
                     </span>
-                  </div>
-                  {component.source && (
-                    <p className="dependency-source">
-                      Hugging Face {component.source.repo_id}/
-                      {component.source.file}
-                      {component.source.revision &&
-                        ` @ ${component.source.revision.slice(0, 12)}`}
-                    </p>
-                  )}
-                </li>
-              ))}
+                    {component.source && (
+                      <span className="dependency-source">
+                        Hugging Face {component.source.repo_id}/
+                        {component.source.file}
+                        {component.source.revision &&
+                          ` @ ${component.source.revision.slice(0, 12)}`}
+                      </span>
+                    )}
+                  </>
+                );
+                return (
+                  <li key={component.requirementId}>
+                    {file ? (
+                      <button
+                        aria-describedby={statusId}
+                        aria-label={`View ${file.displayName} in My models`}
+                        className="dependency-file-link"
+                        onClick={() => onOpenFile(file.sourcePath)}
+                        type="button"
+                      >
+                        {contents}
+                      </button>
+                    ) : (
+                      contents
+                    )}
+                  </li>
+                );
+              })}
             </ul>
             {plan.unresolved.length > 0 && (
               <ul className="dependency-unresolved">

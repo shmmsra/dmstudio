@@ -112,6 +112,103 @@ The app-path tests use the desktop core, queue, native worker, and saved-image
 metadata, but do not exercise Tauri IPC or the React interface. The full
 native desktop walkthrough is separate.
 
+## DMS-061 generation queue event ordering
+
+**Test command(s)** (native macOS, repository root):
+
+```bash
+cargo test -p dmstudio-worker --test queue
+npm run tauri dev
+```
+
+**Setup**: A Stable Diffusion 1.5 model must be ready in My models, and the
+native worker and bridge must already be built as described in
+[dev setup](dev-setup.md). This walkthrough creates images in the app's normal
+output library. Choose **Advanced → Steps 50** so there is time to interact
+with the queue before the first image finishes.
+
+**What to observe**:
+
+1. In Create, enter `queue ordering first` and select **Generate**. Once the
+   result shows **Loading model…** or **Step N of 50**, it must not return to
+   **Waiting in queue**. Switch to Models and back to Create while it is
+   running; the running status and subsequent progress remain current.
+2. Before it finishes, submit `queue ordering second` and `queue ordering
+   third`. Select the second job under **This session** and cancel it while it
+   says **Waiting in queue**. It becomes **Cancelled** without starting.
+   Choose **Retry with the same settings** and confirm the new job retains the
+   same seed and waits behind the third job.
+3. Select the first job and cancel it while it is running. It shows
+   **Stopping…**, then **Cancelled**, and the third job starts. Let the third
+   job finish and confirm it shows **Done** with its saved image; the retried
+   job then starts. Cancel the retry if another output is not wanted.
+
+**Pass criteria**: The queue test passes; no running, stopping, or finished job
+returns to a stale waiting/progress state; queued and active cancellation,
+retry, and the remaining job's completion behave as described. The desktop
+remains responsive throughout.
+
+**Fail indicators**: A job returns to **Waiting in queue** after it starts, a
+cancelled or finished job reverts to an earlier status, progress goes
+backwards, retry changes the seed, another queued job is skipped, or the UI
+hangs. Repeat the walkthrough if a job completed before its cancellation was
+requested.
+
+**Recorded result (2026-11-02)**: The combined `make check` passed on macOS
+with 313 Rust and 143 UI tests (16 ignored); queue UI regressions use simulated
+IPC. The owner confirmed the combined native macOS walkthrough passed.
+Windows/Linux verification has not been run.
+
+## DMS-061 required files and Gallery fallback
+
+**Test command(s)** (native macOS, repository root):
+
+```bash
+npm run tauri dev
+```
+
+**Setup**: A ready setup with stored required files and two distinct ready
+models. For a safe removal, use a recognized checkpoint imported with **Keep
+files where they are**; it must not be the same bytes as a ready setup's file.
+Keep the original checkpoint for re-import. This walkthrough creates a saved
+image in the normal output library.
+
+**What to observe**:
+
+1. In Models → My models, open a ready setup and select a stored entry under
+   **Required files**, including by keyboard. Its matching file details open;
+   closing details returns focus to the setup row. An unavailable or unmatched
+   entry, if present, remains informational rather than opening another file.
+2. In Create, select the kept-in-place imported checkpoint, enter a prompt,
+   set a fixed seed, and generate an image. Select the image in Gallery and
+   leave its details selected. In Models remove that import using **Remove
+   from list**, confirming that the original file will not be deleted.
+3. Return to Gallery. The selected image shows a warning naming a different
+   ready model and saying the new image may differ. Choose **Re-run with these
+   settings**: Create shows that warning, the replacement model, the saved
+   prompt, and the same fixed seed; it does not queue until **Generate** is
+   selected. Compatible settings remain unchanged; otherwise the warning
+   explains that the replacement's recommended defaults are used. If the
+   replacement cannot use the saved negative prompt, that is explained too.
+4. Re-import the original checkpoint with **Keep files where they are** and
+   return to the selected Gallery image. The replacement warning disappears
+   when its exact component set is ready again. If no model is ready, Gallery
+   instead blocks re-run and explains why.
+
+**Pass criteria**: File links open the correct details; a replacement is never
+silent, the saved prompt and seed remain intact, incompatible settings are
+explained, and nothing queues without **Generate**. Restoring the original
+clears the replacement warning. The kept-in-place checkpoint is unchanged.
+
+**Fail indicators**: A file opens the wrong details; an unavailable row acts as
+a file link; an unannounced model substitution, changed prompt or seed, silent
+settings reset, automatic generation, or removal of the original checkpoint.
+
+**Recorded result (2026-11-02)**: The combined macOS `make check` passed with
+313 Rust and 143 UI tests (16 ignored); UI regressions use simulated IPC. The
+owner confirmed the native macOS walkthrough passed. Windows/Linux are not
+verified. The Create check is not atomic with the later enqueue.
+
 ## DMS-052 deterministic flash attention
 
 **Test command(s)** (native macOS, repository root):
@@ -473,8 +570,8 @@ automated test and roughly 24 GB of unified memory while generating.
    the same image with the same seed.
 6. **Missing file.** Quit the app, move one of the setup's stored files (for
    example the VAE) out of app data, and restart. Create shows the setup as
-   needing files and names the VAE; the Gallery re-run is blocked as the model
-   isn't ready. Restore the file.
+   needing files and names the VAE; Gallery warns if another ready model is
+   offered, or blocks re-run if none is ready. Restore the file.
 7. **Regression.** SD 1.5 and SDXL setups and recognized single-file
    checkpoints still generate; a recognized FLUX.1 file in My models remains
    incomplete (a diffusion model alone can't generate).
@@ -489,7 +586,7 @@ load the model for the first job.
 **Fail indicators**: Black, noise, or garbled images; a worker crash or
 out-of-memory failure; a ready setup with a missing component, or a generic
 "model file" error instead of the component's name; the negative prompt or
-guidance editable for FLUX.1; a re-run allowed after a component changed;
+guidance editable for FLUX.1; a re-run silently using a changed component set;
 single-checkpoint setups or files behaving differently.
 
 **Coverage limits**: Agent-run app-path tests cover macOS Metal and the Windows
@@ -1299,12 +1396,12 @@ preserved. Images created before this change may already exist in `outputs/`.
 7. **Missing model.** Generate an image with a recognized SD 1.5 file (not the
    setup), select it in Gallery, then leave its details selected while removing
    that file in Models (or removing it from the list if kept in place). Return
-   to Gallery: "This image can't be re-run right now." explains that the model
-   isn't ready and that DM Studio won't use a different model; **Re-run with
-   these settings** is disabled. Leave the details selected, re-import or
-   re-download the same file, and return: re-run is enabled again without
-   closing and reopening the details. Also check both states after explicitly
-   closing and reopening the details.
+   to Gallery: if another model is ready, a warning names the replacement and
+   **Re-run with these settings** is enabled; otherwise it is disabled with an
+   explanation. Leave the details selected, re-import or re-download the same
+   file, and return: the exact model is used again without closing and
+   reopening the details. Also check both states after explicitly closing and
+   reopening the details.
 8. **Delete.** Select an image → **Delete image**: a confirmation states its
    size will be permanently deleted. **Keep image** keeps it. Delete again →
    **Confirm deletion**: the tile disappears, "Image deleted." appears, and the
@@ -1318,15 +1415,15 @@ preserved. Images created before this change may already exist in `outputs/`.
    details with a floating **← Back**.
 
 **Pass criteria**: Every new image embeds the versioned metadata and A1111
-summary; the gallery shows exactly those values; re-run pre-fills Create with
-the recorded model, settings, and seed without queueing; a missing model blocks
-re-run with an explanation and is never replaced by another model; images
-persist across restarts; deletion requires confirmation and removes only that
-file.
+summary; the gallery shows exactly those values; re-run pre-fills Create without
+queueing, uses the recorded model when ready, and explains any replacement;
+images persist across restarts; deletion requires confirmation and removes only
+that file.
 
 **Fail indicators**: Saved PNGs without a `dmstudio` chunk; values in the
-gallery that differ from the job; re-run selecting a different model, a random
-seed, or queueing immediately; an enabled re-run for a missing model; older
+gallery that differ from the job; re-run silently selecting a different model,
+using a random seed, or queueing immediately; re-run enabled when no model is
+ready; older
 images missing from the list or crashing the page; deletion without
 confirmation or affecting other files; Create, Models, or downloads regressing.
 
@@ -1366,18 +1463,19 @@ validation-only file is
 1. In Gallery, select the image and leave its details selected. In Models,
    select the imported file, choose **Remove from list**, and confirm only
    after the dialog says the original file will not be deleted.
-2. Return to Gallery without closing or reselecting the image. Re-run is
-   disabled and the missing-model explanation appears.
+2. Return to Gallery without closing or reselecting the image. If another model
+   is ready, Gallery warns and offers it; otherwise re-run is disabled with the
+   missing-model explanation.
 3. In Models, import the same file again with **Keep files where they are**.
    Return to Gallery without closing or reselecting the image. Re-run becomes
    enabled; it opens Create with the recorded settings without queueing a job.
 
-**Pass criteria**: Both states update on return without reselecting, the
-recorded model is selected in Create, and the source checkpoint remains intact.
+**Pass criteria**: Both states update on return without reselecting, any
+replacement is explained, the restored recorded model is selected in Create,
+and the source checkpoint remains intact.
 
-**Fail indicators**: Re-run remains enabled for the missing model, remains
-blocked after re-import, substitutes another model, queues immediately, or
-removal deletes the original.
+**Fail indicators**: Re-run silently substitutes a model, remains blocked after
+re-import, queues immediately, or removal deletes the original.
 
 **Recorded result (2026-11-01, Windows; agent-driven)**: The targeted tests
 and full `make check` passed. A fresh isolated native Tauri snapshot passed

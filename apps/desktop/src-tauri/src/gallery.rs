@@ -10,7 +10,7 @@ use super::{StorageState, API_VERSION};
 use dmstudio_data::gallery::{
     self, ComponentInfo, GalleryError, GalleryImage, GenerationMetadata, RuntimeInfo,
 };
-use dmstudio_resolver::{AllowedCategory, GenerationSettings};
+use dmstudio_resolver::{validate_generation_settings, AllowedCategory, GenerationSettings};
 use dmstudio_worker::queue::SettingsKind;
 use serde::Serialize;
 use std::fs;
@@ -137,7 +137,7 @@ fn runtime_differences(recorded: &RuntimeInfo, current: &RuntimeInfo) -> Option<
 }
 
 /// Compares an image's recorded settings with what this device can run now.
-/// Matches the model only by checksum and never substitutes another model.
+/// Prefers the exact file set, otherwise explains the first ready replacement.
 fn rerun_check(
     metadata: &GenerationMetadata,
     models: &[(GenerationModel, Option<ReadyModel>)],
@@ -152,78 +152,142 @@ fn rerun_check(
                 .to_owned(),
         )]);
     };
-    let candidates = models
+    if metadata.model.components.iter().any(|component| {
+        component.sha256.len() != 64
+            || !component
+                .sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+    }) {
+        return blocked(vec![difference(
+            "model_not_recorded",
+            true,
+            "This image doesn't contain valid model-file checksums, so it can't be repeated."
+                .to_owned(),
+        )]);
+    }
+    let available = models
         .iter()
         .filter_map(|(model, ready)| Some((model, ready.as_ref()?)))
+        .collect::<Vec<_>>();
+    let candidates = available
+        .iter()
+        .copied()
         .filter(|(_, ready)| {
-            ready.model_sha256 == sha256
+            ready.model_sha256.eq_ignore_ascii_case(sha256)
                 && same_components(
                     &metadata_components(&ready.model_sha256, &ready.components),
                     &metadata.model.components,
                 )
         })
         .collect::<Vec<_>>();
-    let Some((model, ready)) = candidates
+    let exact = candidates
         .iter()
         .find(|(_, ready)| {
             settings_kind_name(ready.settings.kind) == metadata.settings.kind
                 && ready.settings.id == metadata.settings.id
         })
         .or_else(|| candidates.first())
-        .copied()
-    else {
-        return blocked(vec![difference(
-            "model_missing",
-            true,
-            format!(
-                "{} isn't ready on this device. DM Studio won't use a different model in its place. Download or import that exact file (checksum begins {}) in Models, then try again.",
-                metadata.model.display_name,
-                short(sha256)
-            ),
-        )]);
+        .copied();
+    let (model, ready, replaced) = match exact {
+        Some((model, ready)) => (model, ready, false),
+        None => match available.first().copied() {
+            Some((model, ready)) => (model, ready, true),
+            None => {
+                return blocked(vec![difference(
+                    "model_missing",
+                    true,
+                    format!(
+                        "{} (checksum begins {}) isn't ready on this device, and no model is ready to create with. Download or import a model in Models, then try again.",
+                        metadata.model.display_name,
+                        short(sha256)
+                    ),
+                )]);
+            }
+        },
     };
 
     let mut differences = Vec::new();
-    let recorded = &metadata.settings;
-    let current = &ready.settings;
-    let same_source =
-        settings_kind_name(current.kind) == recorded.kind && current.id == recorded.id;
-    if same_source && current.revision != recorded.revision {
+    if replaced {
         differences.push(difference(
-            "settings_changed",
+            "model_replaced",
             false,
             format!(
-                "This image used {} settings revision {}; this device now has revision {}. The image's own size, steps, guidance, sampler, and scheduler are reused; only the allowed ranges come from the new revision.",
-                model.settings_name, recorded.revision, current.revision
+                "{} or its recorded files aren't ready on this device. Re-run will use {} with a different file set; the new image may be different.",
+                metadata.model.display_name, model.display_name
             ),
         ));
-    } else if !same_source {
-        differences.push(difference(
-            "settings_source_changed",
-            false,
-            format!(
-                "This image used the \"{}\" {} settings; on this device the same file uses the {} {} settings. The image's own values are reused.",
-                recorded.id,
-                kind_name(&recorded.kind),
-                model.settings_name,
-                kind_name(settings_kind_name(current.kind))
-            ),
-        ));
+    } else {
+        let recorded = &metadata.settings;
+        let current = &ready.settings;
+        let same_source =
+            settings_kind_name(current.kind) == recorded.kind && current.id == recorded.id;
+        if same_source && current.revision != recorded.revision {
+            differences.push(difference(
+                "settings_changed",
+                false,
+                format!(
+                    "This image used {} settings revision {}; this device now has revision {}. The image's own size, steps, guidance, sampler, and scheduler are reused; only the allowed ranges come from the new revision.",
+                    model.settings_name, recorded.revision, current.revision
+                ),
+            ));
+        } else if !same_source {
+            differences.push(difference(
+                "settings_source_changed",
+                false,
+                format!(
+                    "This image used the \"{}\" {} settings; on this device the same file uses the {} {} settings. The image's own values are reused.",
+                    recorded.id,
+                    kind_name(&recorded.kind),
+                    model.settings_name,
+                    kind_name(settings_kind_name(current.kind))
+                ),
+            ));
+        }
     }
 
-    let (Some(sampler), Some(scheduler)) = (
+    let recorded_settings = match (
         sampler_category(&metadata.sampler),
         scheduler_category(&metadata.scheduler),
-    ) else {
-        differences.push(difference(
-            "setting_unavailable",
-            true,
-            format!(
-                "This image used sampler \"{}\" with scheduler \"{}\", which this version of DM Studio can't use.",
-                metadata.sampler, metadata.scheduler
-            ),
-        ));
-        return blocked(differences);
+    ) {
+        (Some(sampler), Some(scheduler)) => Some(GenerationSettings {
+            width: metadata.width,
+            height: metadata.height,
+            steps: metadata.steps,
+            cfg_scale: f64::from(metadata.cfg_scale),
+            sampler,
+            scheduler,
+        }),
+        _ => None,
+    };
+    let settings = match recorded_settings {
+        Some(settings)
+            if !replaced || validate_generation_settings(&ready.options, &settings).is_ok() =>
+        {
+            settings
+        }
+        _ if replaced => {
+            differences.push(difference(
+                "settings_defaulted",
+                false,
+                format!(
+                    "The saved settings aren't supported by {}. Its recommended defaults will be used instead.",
+                    model.display_name
+                ),
+            ));
+            ready.options.defaults.clone()
+        }
+        _ => {
+            differences.push(difference(
+                "setting_unavailable",
+                true,
+                format!(
+                    "This image used sampler \"{}\" with scheduler \"{}\", which this version of DM Studio can't use.",
+                    metadata.sampler, metadata.scheduler
+                ),
+            ));
+            return blocked(differences);
+        }
     };
     let seed = u64::try_from(metadata.seed)
         .ok()
@@ -239,18 +303,27 @@ fn rerun_check(
         ));
         return blocked(differences);
     };
+    let negative_prompt = if replaced
+        && ready.options.cfg_scale.maximum <= 1.0
+        && !metadata.negative_prompt.trim().is_empty()
+    {
+        differences.push(difference(
+            "negative_prompt_unavailable",
+            false,
+            format!(
+                "{} doesn't use a negative prompt, so the saved negative prompt won't be used.",
+                model.display_name
+            ),
+        ));
+        String::new()
+    } else {
+        metadata.negative_prompt.clone()
+    };
     let input = GenerationInput {
         model_id: model.id.clone(),
         prompt: metadata.prompt.clone(),
-        negative_prompt: metadata.negative_prompt.clone(),
-        settings: GenerationSettings {
-            width: metadata.width,
-            height: metadata.height,
-            steps: metadata.steps,
-            cfg_scale: f64::from(metadata.cfg_scale),
-            sampler,
-            scheduler,
-        },
+        negative_prompt,
+        settings,
         seed: Some(seed),
     };
     if let Err(error) = generation_spec(input.clone(), ready, seed) {
@@ -258,7 +331,7 @@ fn rerun_check(
             "setting_out_of_range",
             true,
             format!(
-                "This image's recorded settings can't be used with {} now: {error}",
+                "This image's saved request can't be used with {} now: {error}",
                 model.settings_name
             ),
         ));
@@ -548,18 +621,36 @@ mod tests {
     }
 
     #[test]
-    fn missing_models_block_rerun_without_substituting_another_model() {
-        let (status, differences, request) =
-            rerun_check(&metadata(), &ready_setup(&"f".repeat(64)), &runtime());
+    fn missing_models_use_the_first_ready_model_and_keep_compatible_settings() {
+        let mut models = ready_setup(&"f".repeat(64));
+        models[0].0.id = "setup:replacement".to_owned();
+        models.extend(crate::generation::tests_support::ready_family_file_models(
+            &"e".repeat(64),
+        ));
+        let (status, differences, request) = rerun_check(&metadata(), &models, &runtime());
+        assert_eq!(status, RerunStatus::Changed);
+        assert_eq!(codes(&differences), ["model_replaced"]);
+        assert!(!differences[0].blocking);
+        assert!(differences[0].message.contains("Stable Diffusion 1.5"));
+        assert!(differences[0].message.contains("may"));
+        let request = request.unwrap();
+        assert_eq!(request.model_id, "setup:replacement");
+        assert_eq!(request.prompt, "a red kite");
+        assert_eq!(request.negative_prompt, "blurry");
+        assert_eq!(request.seed, Some(1234));
+        assert_eq!(request.settings.width, 768);
+        assert_eq!(request.settings.steps, 30);
+        assert_eq!(request.settings.sampler, AllowedCategory::Dpmpp2m);
+    }
+
+    #[test]
+    fn missing_models_still_block_when_no_model_is_ready_or_recorded() {
+        let (status, differences, request) = rerun_check(&metadata(), &[], &runtime());
         assert_eq!(status, RerunStatus::Blocked);
         assert!(request.is_none());
         assert_eq!(codes(&differences), ["model_missing"]);
         assert!(differences[0].blocking);
-        assert!(differences[0].message.contains("Stable Diffusion 1.5"));
-        assert!(differences[0].message.contains("6ce016168"));
-        assert!(differences[0]
-            .message
-            .contains("won't use a different model"));
+        assert!(differences[0].message.to_lowercase().contains("no model"));
 
         let mut unrecorded = metadata();
         unrecorded.model.components.clear();
@@ -569,7 +660,138 @@ mod tests {
     }
 
     #[test]
-    fn multi_file_reruns_require_every_recorded_component_unchanged() {
+    fn invalid_recorded_component_checksums_block_replacement() {
+        for invalid in [String::new(), "a".repeat(63), "g".repeat(64)] {
+            let mut recorded = metadata();
+            recorded.model.components[0].sha256 = invalid.clone();
+            let (status, differences, request) =
+                rerun_check(&recorded, &ready_setup(&"f".repeat(64)), &runtime());
+            assert_eq!(status, RerunStatus::Blocked, "invalid checksum {invalid}");
+            assert_eq!(codes(&differences), ["model_not_recorded"]);
+            assert!(request.is_none());
+        }
+
+        let mut recorded = metadata();
+        recorded.model.components.push(ComponentInfo {
+            role: "vae".to_owned(),
+            sha256: String::new(),
+        });
+        let (status, differences, request) = rerun_check(&recorded, &ready_setup(SHA), &runtime());
+        assert_eq!(status, RerunStatus::Blocked);
+        assert_eq!(codes(&differences), ["model_not_recorded"]);
+        assert!(request.is_none());
+    }
+
+    #[test]
+    fn exact_recorded_model_matches_uppercase_checksums() {
+        let mut recorded = metadata();
+        recorded.model.components[0].sha256 = SHA.to_ascii_uppercase();
+        let mut models = ready_setup(&"f".repeat(64));
+        models[0].0.id = "setup:replacement".to_owned();
+        models.extend(ready_setup(SHA));
+        let (status, differences, request) = rerun_check(&recorded, &models, &runtime());
+        assert_eq!(status, RerunStatus::Ready, "{differences:?}");
+        assert_eq!(request.unwrap().model_id, "setup:stable-diffusion-1-5");
+    }
+
+    #[test]
+    fn original_model_is_preferred_over_an_earlier_replacement() {
+        let mut models = ready_setup(&"f".repeat(64));
+        models[0].0.id = "setup:replacement".to_owned();
+        models.extend(ready_setup(SHA));
+        let (status, differences, request) = rerun_check(&metadata(), &models, &runtime());
+        assert_eq!(status, RerunStatus::Ready, "{differences:?}");
+        assert_eq!(request.unwrap().model_id, "setup:stable-diffusion-1-5");
+    }
+
+    #[test]
+    fn replacement_skips_unready_setups_and_uses_the_first_ready_entry() {
+        let mut models = ready_setup(&"a".repeat(64));
+        models[0].1 = None;
+        models.extend(crate::generation::tests_support::ready_family_file_models(
+            &"b".repeat(64),
+        ));
+        models.extend(crate::generation::tests_support::ready_family_file_models(
+            &"c".repeat(64),
+        ));
+        let (status, differences, request) = rerun_check(&metadata(), &models, &runtime());
+        assert_eq!(status, RerunStatus::Changed, "{differences:?}");
+        assert_eq!(
+            request.unwrap().model_id,
+            format!("file:{}", "b".repeat(64))
+        );
+    }
+
+    #[test]
+    fn fallback_defaults_replace_incompatible_settings_and_explain_negative_prompt() {
+        let mut models = ready_setup(&"f".repeat(64));
+        models[0].0.id = "setup:flux".to_owned();
+        models[0].0.settings_name = "FLUX.1 schnell".to_owned();
+        let options = &mut models[0].1.as_mut().unwrap().options;
+        options.defaults = GenerationSettings {
+            width: 1024,
+            height: 1024,
+            steps: 4,
+            cfg_scale: 1.0,
+            sampler: AllowedCategory::Euler,
+            scheduler: AllowedCategory::Normal,
+        };
+        options.steps.maximum = 8.0;
+        options.cfg_scale.minimum = 1.0;
+        options.cfg_scale.maximum = 1.0;
+        options.samplers = vec![AllowedCategory::Euler];
+        options.schedulers = vec![AllowedCategory::Normal];
+        let defaults = options.defaults.clone();
+
+        let (status, differences, request) = rerun_check(&metadata(), &models, &runtime());
+        assert_eq!(status, RerunStatus::Changed);
+        assert_eq!(
+            codes(&differences),
+            [
+                "model_replaced",
+                "settings_defaulted",
+                "negative_prompt_unavailable"
+            ]
+        );
+        assert!(differences.iter().all(|difference| !difference.blocking));
+        let request = request.unwrap();
+        assert_eq!(request.model_id, "setup:flux");
+        assert_eq!(request.settings, defaults);
+        assert_eq!(request.prompt, "a red kite");
+        assert_eq!(request.negative_prompt, "");
+        assert_eq!(request.seed, Some(1234));
+    }
+
+    #[test]
+    fn unknown_sampling_uses_defaults_only_for_a_replacement() {
+        let mut recorded = metadata();
+        recorded.sampler = "future-sampler".to_owned();
+        let replacement = ready_setup(&"f".repeat(64));
+        let (status, differences, request) = rerun_check(&recorded, &replacement, &runtime());
+        assert_eq!(status, RerunStatus::Changed);
+        assert_eq!(
+            codes(&differences),
+            ["model_replaced", "settings_defaulted"]
+        );
+        assert_eq!(
+            request.unwrap().settings,
+            replacement[0].1.as_ref().unwrap().options.defaults
+        );
+
+        let (status, differences, request) = rerun_check(&recorded, &ready_setup(SHA), &runtime());
+        assert_eq!(status, RerunStatus::Blocked);
+        assert_eq!(codes(&differences), ["setting_unavailable"]);
+        assert!(request.is_none());
+
+        recorded.seed = -1;
+        let (status, differences, request) = rerun_check(&recorded, &replacement, &runtime());
+        assert_eq!(status, RerunStatus::Blocked);
+        assert!(codes(&differences).contains(&"setting_out_of_range"));
+        assert!(request.is_none());
+    }
+
+    #[test]
+    fn changed_multi_file_components_require_an_explicit_replacement_warning() {
         let slots = [
             (ComponentSlot::DiffusionModel, "diffusion-model", "d"),
             (ComponentSlot::ClipL, "text-encoder-clip-l", "c"),
@@ -604,13 +826,17 @@ mod tests {
         assert_eq!(request.unwrap().model_id, "setup:stable-diffusion-1-5");
 
         let (status, differences, request) = rerun_check(&recorded, &models("9"), &runtime());
-        assert_eq!(status, RerunStatus::Blocked);
-        assert!(request.is_none());
-        assert_eq!(codes(&differences), ["model_missing"]);
+        assert_eq!(status, RerunStatus::Changed);
+        assert!(request.is_some());
+        assert_eq!(codes(&differences), ["model_replaced"]);
+        assert!(!differences[0].blocking);
 
-        // A single checkpoint with the diffusion model's checksum is not a substitute.
-        let (status, _, _) = rerun_check(&recorded, &ready_setup(&"d".repeat(64)), &runtime());
-        assert_eq!(status, RerunStatus::Blocked);
+        // A checkpoint is a replacement, not an exact match for the component set.
+        let (status, differences, request) =
+            rerun_check(&recorded, &ready_setup(&"d".repeat(64)), &runtime());
+        assert_eq!(status, RerunStatus::Changed);
+        assert_eq!(codes(&differences), ["model_replaced"]);
+        assert!(request.is_some());
     }
 
     #[test]

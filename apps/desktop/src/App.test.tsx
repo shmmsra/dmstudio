@@ -1471,6 +1471,117 @@ describe("application shell", () => {
     ).toBeVisible();
   });
 
+  it("opens each locally available required file from a setup and restores focus", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const files = ["clip-l.safetensors", "t5-xxl.safetensors"].map(
+      (name, index) => ({
+        ...localImports.imports[0],
+        displayName: name,
+        sourcePath: `/models/${name}`,
+        filePath: `/models/${name}`,
+        sha256: (index === 0 ? "c" : "d").repeat(64),
+        role: "text-encoder",
+      }),
+    );
+    const component = checkpointPlan("cached").components[0];
+    const plan = {
+      ...checkpointPlan("cached"),
+      status: "ready_to_download",
+      components: [
+        ...files.map((file, index) => ({
+          ...component,
+          requirementId: `encoder-${index}`,
+          role: "text-encoder",
+          localSha256: index === 0 ? file.sha256.toUpperCase() : file.sha256,
+          source: { ...component.source, file: file.displayName },
+        })),
+        {
+          ...component,
+          requirementId: "missing-vae",
+          role: "vae",
+          status: "downloadable",
+          localSha256: null,
+          source: { ...component.source, file: "missing-vae.safetensors" },
+        },
+      ],
+    };
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_local_imports")
+        return { apiVersion: "1.0", imports: files };
+      if (command === "get_dependency_plan") return { apiVersion: "1.0", plan };
+      return defaultInvoke(command, args);
+    });
+
+    render(<App />);
+    const setup = await screen.findByRole("button", { name: setupRowName });
+    fireEvent.click(setup);
+    const required = await screen.findByRole("region", {
+      name: "Required files",
+    });
+    const clip = await within(required).findByRole("button", {
+      name: "View clip-l.safetensors in My models",
+    });
+    expect(clip).toHaveTextContent("clip-l.safetensors");
+    expect(
+      within(required).queryByRole("button", {
+        name: "View missing-vae.safetensors in My models",
+      }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(clip);
+    const details = screen.getByRole("region", { name: "Model details" });
+    const heading = within(details).getByRole("heading", {
+      name: "clip-l.safetensors",
+    });
+    expect(heading).toHaveFocus();
+    expect(
+      within(details).getByText("/models/clip-l.safetensors"),
+    ).toBeVisible();
+    fireEvent.click(
+      within(details).getByRole("button", { name: "Close details" }),
+    );
+    expect(setup).toHaveFocus();
+
+    fireEvent.click(setup);
+    fireEvent.click(
+      await within(
+        screen.getByRole("region", { name: "Required files" }),
+      ).findByRole("button", {
+        name: "View t5-xxl.safetensors in My models",
+      }),
+    );
+    expect(
+      within(details).getByRole("heading", { name: "t5-xxl.safetensors" }),
+    ).toHaveFocus();
+  });
+
+  it("does not link required files with no available matching library entry", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const component = checkpointPlan("cached").components[0];
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_local_imports")
+        return {
+          apiVersion: "1.0",
+          imports: [
+            {
+              ...localImports.imports[0],
+              sha256: component.localSha256,
+              available: false,
+            },
+          ],
+        };
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    await openSetup();
+    const required = await screen.findByRole("region", {
+      name: "Required files",
+    });
+    await within(required).findByText(/v1-5-pruned-emaonly\.safetensors/);
+    expect(
+      within(required).queryByRole("button", { name: /in My models/ }),
+    ).not.toBeInTheDocument();
+  });
+
   it("keeps queued files distinct from locally verified downloads", async () => {
     const defaultInvoke = invokeMock.getMockImplementation()!;
     let available = false;
@@ -2550,6 +2661,9 @@ describe("application shell", () => {
   it("refreshes a selected Gallery image across navigation before re-running it", async () => {
     const defaultInvoke = invokeMock.getMockImplementation()!;
     let modelReady = true;
+    let fallbackReady = false;
+    let checkBlocked = false;
+    const fallbackModelId = `file:${"b".repeat(64)}`;
     const settings = {
       width: 512,
       height: 512,
@@ -2610,7 +2724,42 @@ describe("application shell", () => {
         case "get_gallery_image":
           return new Uint8Array([137, 80, 78, 71]).buffer;
         case "check_gallery_rerun":
-          if (!modelReady) {
+          if (checkBlocked) {
+            return {
+              apiVersion: "1.0",
+              name: "gen-1-1.png",
+              status: "blocked",
+              differences: [
+                {
+                  code: "model_missing",
+                  blocking: true,
+                  message: "The image could not be rechecked.",
+                },
+              ],
+              request: null,
+            };
+          } else if (!modelReady && fallbackReady) {
+            return {
+              apiVersion: "1.0",
+              name: "gen-1-1.png",
+              status: "changed",
+              differences: [
+                {
+                  code: "model_replaced",
+                  blocking: false,
+                  message:
+                    "The saved model is unavailable. Re-run will use another checkpoint; the image may be different.",
+                },
+              ],
+              request: {
+                modelId: fallbackModelId,
+                prompt: "a red paper kite",
+                negativePrompt: "",
+                settings,
+                seed: 99,
+              },
+            };
+          } else if (!modelReady) {
             return {
               apiVersion: "1.0",
               name: "gen-1-1.png",
@@ -2638,40 +2787,59 @@ describe("application shell", () => {
               seed: 99,
             },
           };
-        case "get_generation_options":
+        case "get_generation_options": {
+          const recordedModel = {
+            id: "setup:stable-diffusion-1-5",
+            kind: "setup",
+            displayName: "Stable Diffusion 1.5",
+            architecture: "stable-diffusion-1.5",
+            settings: {
+              kind: "setup",
+              id: "stable-diffusion-1-5",
+              revision: 2,
+            },
+            settingsName: "Stable Diffusion 1.5",
+            modelSha256: modelReady ? "a".repeat(64) : null,
+            weightBytes: 4265146304,
+            readiness: modelReady ? "ready" : "needs_files",
+            message: null,
+            options: {
+              defaults: settings,
+              presets: [{ label: "Square", width: 512, height: 512 }],
+              steps: { minimum: 1, maximum: 100 },
+              cfgScale: { minimum: 1, maximum: 20 },
+              width: { minimum: 256, maximum: 1024 },
+              height: { minimum: 256, maximum: 1024 },
+              dimensionMultiple: 64,
+              samplers: ["euler_a"],
+              schedulers: ["normal"],
+            },
+          };
           return {
             apiVersion: "1.0",
             runtime: { available: true, message: null, recovery: null },
             models: [
-              {
-                id: "setup:stable-diffusion-1-5",
-                kind: "setup",
-                displayName: "Stable Diffusion 1.5",
-                architecture: "stable-diffusion-1.5",
-                settings: {
-                  kind: "setup",
-                  id: "stable-diffusion-1-5",
-                  revision: 2,
-                },
-                settingsName: "Stable Diffusion 1.5",
-                modelSha256: "a".repeat(64),
-                weightBytes: 4265146304,
-                readiness: "ready",
-                message: null,
-                options: {
-                  defaults: settings,
-                  presets: [{ label: "Square", width: 512, height: 512 }],
-                  steps: { minimum: 1, maximum: 100 },
-                  cfgScale: { minimum: 1, maximum: 20 },
-                  width: { minimum: 256, maximum: 1024 },
-                  height: { minimum: 256, maximum: 1024 },
-                  dimensionMultiple: 64,
-                  samplers: ["euler_a"],
-                  schedulers: ["normal"],
-                },
-              },
+              recordedModel,
+              ...(fallbackReady
+                ? [
+                    {
+                      ...recordedModel,
+                      id: fallbackModelId,
+                      kind: "file",
+                      displayName: "replacement.safetensors",
+                      settings: {
+                        kind: "family",
+                        id: "stable-diffusion-1-5",
+                        revision: 1,
+                      },
+                      modelSha256: "b".repeat(64),
+                      readiness: "ready",
+                    },
+                  ]
+                : []),
             ],
           };
+        }
         case "list_generation_jobs":
           return { apiVersion: "1.0", jobs: [] };
         default:
@@ -2680,6 +2848,13 @@ describe("application shell", () => {
     });
     render(<App />);
     expect(invokeMock).not.toHaveBeenCalledWith("list_gallery_images", {});
+    await openSetup();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Create with this model/ }),
+    );
+    expect(await screen.findByLabelText("Model")).toHaveValue(
+      "setup:stable-diffusion-1-5",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Gallery" }));
     expect(
       screen.getByRole("heading", { name: "Gallery", level: 1 }),
@@ -2691,6 +2866,25 @@ describe("application shell", () => {
       name: "Re-run with these settings",
     });
     await waitFor(() => expect(rerun).toBeEnabled());
+
+    checkBlocked = true;
+    fireEvent.click(rerun);
+    expect(
+      await screen.findByText("The image could not be rechecked."),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Models" }));
+    checkBlocked = false;
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Create with this model/ }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
+    );
+    expect(
+      screen.queryByText("The image could not be rechecked."),
+    ).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Prompt")).toHaveValue("");
 
     fireEvent.click(screen.getByRole("button", { name: "Models" }));
     modelReady = false;
@@ -2715,6 +2909,24 @@ describe("application shell", () => {
     );
     expect(screen.getByLabelText("Seed")).toHaveValue("99");
     expect(screen.getByLabelText("Random seed")).not.toBeChecked();
+
+    fireEvent.click(screen.getByRole("button", { name: "Models" }));
+    modelReady = false;
+    fallbackReady = true;
+    fireEvent.click(screen.getByRole("button", { name: "Gallery" }));
+    const changes = await screen.findByRole("region", {
+      name: "What's different now",
+    });
+    expect(within(changes).getByText(/another checkpoint/)).toBeVisible();
+    expect(rerun).toBeEnabled();
+    fireEvent.click(rerun);
+    await waitFor(() =>
+      expect(screen.getByLabelText("Model")).toHaveValue(fallbackModelId),
+    );
+    const create = screen.getByRole("region", { name: "Create workspace" });
+    expect(within(create).getByText(/another checkpoint/)).toBeVisible();
+    expect(screen.getByLabelText("Prompt")).toHaveValue("a red paper kite");
+    expect(screen.getByLabelText("Seed")).toHaveValue("99");
     expect(invokeMock).not.toHaveBeenCalledWith(
       "enqueue_generation",
       expect.anything(),

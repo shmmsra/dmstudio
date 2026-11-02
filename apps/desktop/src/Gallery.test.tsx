@@ -131,7 +131,7 @@ function rerunResponse(
               code: "model_missing",
               blocking: true,
               message:
-                "Stable Diffusion 1.5 isn't ready on this device. DM Studio won't use a different model in its place.",
+                "The recorded model isn't ready and no model is available to create with.",
             },
           ];
   return {
@@ -145,6 +145,7 @@ function rerunResponse(
 
 const completedJob = {
   id: "gen-2-1",
+  updateSequence: 4,
   spec: {
     settings: { kind: "setup", id: "stable-diffusion-1-5", revision: 2 },
     modelDisplayName: "Stable Diffusion 1.5",
@@ -512,7 +513,10 @@ describe("Gallery", () => {
       screen.queryByRole("region", { name: "What's different now" }),
     ).not.toBeInTheDocument();
     fireEvent.click(rerun);
-    expect(onRerun).toHaveBeenCalledWith(rerunRequest);
+    expect(onRerun).toHaveBeenCalledWith({
+      ...rerunRequest,
+      imageName: kite.name,
+    });
   });
 
   it("explains changes but still allows a re-run", async () => {
@@ -533,10 +537,69 @@ describe("Gallery", () => {
     });
     expect(rerun).toBeEnabled();
     fireEvent.click(rerun);
-    expect(onRerun).toHaveBeenCalledWith(rerunRequest);
+    expect(onRerun).toHaveBeenCalledWith({
+      ...rerunRequest,
+      imageName: kite.name,
+    });
   });
 
-  it("blocks a re-run when the recorded model is missing and says why", async () => {
+  it("warns before re-running with an available replacement model", async () => {
+    const replacement = {
+      ...rerunRequest,
+      modelId: "setup:flux-1-schnell",
+      negativePrompt: "",
+      settings: {
+        width: 1024,
+        height: 1024,
+        steps: 4,
+        cfgScale: 1,
+        sampler: "euler",
+        scheduler: "normal",
+      },
+    };
+    mockCore(undefined, {
+      check_gallery_rerun: ({ name }) => ({
+        apiVersion: "1.0",
+        name,
+        status: "changed",
+        differences: [
+          {
+            code: "model_replaced",
+            blocking: false,
+            message:
+              "The recorded model is unavailable. Re-run will use FLUX.1 schnell; the new image may differ.",
+          },
+          {
+            code: "settings_defaulted",
+            blocking: false,
+            message:
+              "The saved settings aren't supported; using model defaults.",
+          },
+        ],
+        request: replacement,
+      }),
+    });
+    const { onRerun } = renderGallery();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    );
+    const changes = await screen.findByRole("region", {
+      name: "What's different now",
+    });
+    expect(within(changes).getByText(/FLUX\.1 schnell/)).toBeVisible();
+    expect(within(changes).getByText(/using model defaults/)).toBeVisible();
+    const rerun = screen.getByRole("button", {
+      name: "Re-run with these settings",
+    });
+    expect(rerun).toBeEnabled();
+    fireEvent.click(rerun);
+    expect(onRerun).toHaveBeenCalledWith({
+      ...replacement,
+      imageName: kite.name,
+    });
+  });
+
+  it("blocks a re-run when no model is ready and says why", async () => {
     mockCore(undefined, {
       check_gallery_rerun: ({ name }) =>
         rerunResponse(name as string, "blocked"),
@@ -548,9 +611,7 @@ describe("Gallery", () => {
     const reasons = await screen.findByRole("region", {
       name: "Why this image can't be re-run",
     });
-    expect(
-      within(reasons).getByText(/won't use a different model/),
-    ).toBeVisible();
+    expect(within(reasons).getByText(/no model is available/)).toBeVisible();
     const rerun = screen.getByRole("button", {
       name: "Re-run with these settings",
     });
@@ -559,7 +620,7 @@ describe("Gallery", () => {
     expect(onRerun).not.toHaveBeenCalled();
   });
 
-  it("blocks the selected image after its model is removed while Gallery is inactive", async () => {
+  it("blocks the selected image when no model remains ready while Gallery is inactive", async () => {
     let status: "ready" | "blocked" = "ready";
     mockCore(undefined, {
       check_gallery_rerun: () => rerunResponse(kite.name, status),
@@ -583,7 +644,7 @@ describe("Gallery", () => {
       await screen.findByRole("region", {
         name: "Why this image can't be re-run",
       }),
-    ).toHaveTextContent("won't use a different model");
+    ).toHaveTextContent("no model is available");
     expect(tile).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(rerun);
     expect(onRerun).not.toHaveBeenCalled();
@@ -592,6 +653,48 @@ describe("Gallery", () => {
         ([command]) => command === "check_gallery_rerun",
       ),
     ).toHaveLength(2);
+  });
+
+  it("refreshes a selected image to an available replacement after model removal", async () => {
+    let replaced = false;
+    const replacement = { ...rerunRequest, modelId: "setup:replacement" };
+    mockCore(undefined, {
+      check_gallery_rerun: () =>
+        replaced
+          ? {
+              apiVersion: "1.0",
+              name: kite.name,
+              status: "changed",
+              differences: [
+                {
+                  code: "model_replaced",
+                  blocking: false,
+                  message:
+                    "The saved model is missing; a replacement will be used.",
+                },
+              ],
+              request: replacement,
+            }
+          : rerunResponse(kite.name),
+    });
+    const { onRerun, setActive } = renderGallery();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    );
+    const rerun = screen.getByRole("button", {
+      name: "Re-run with these settings",
+    });
+    await waitFor(() => expect(rerun).toBeEnabled());
+    setActive(false);
+    replaced = true;
+    setActive(true);
+    expect(await screen.findByText(/a replacement will be used/)).toBeVisible();
+    expect(rerun).toBeEnabled();
+    fireEvent.click(rerun);
+    expect(onRerun).toHaveBeenCalledWith({
+      ...replacement,
+      imageName: kite.name,
+    });
   });
 
   it("enables the selected image after its model is re-imported while Gallery is inactive", async () => {
@@ -621,7 +724,10 @@ describe("Gallery", () => {
       }),
     ).not.toBeInTheDocument();
     fireEvent.click(rerun);
-    expect(onRerun).toHaveBeenCalledWith(rerunRequest);
+    expect(onRerun).toHaveBeenCalledWith({
+      ...rerunRequest,
+      imageName: kite.name,
+    });
   });
 
   it("disables a previously ready re-run while its new check is pending", async () => {

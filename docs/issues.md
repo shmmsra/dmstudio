@@ -599,7 +599,7 @@ pre-filled (owner decision); the gallery includes confirmed permanent deletion
 
 - [x] Embed generation metadata in outputs (PNG text chunks): prompt, parameters, seed, model/component hashes, recipe revision, and runtime version. (Settings source and revision cover setups and family cards; runtime version is the pinned commit plus backend and bridge digest.)
 - [x] Browse outputs in a gallery and "re-run with these settings" (FR-15). Re-run pre-fills Create, including the seed; the user selects Generate.
-- [x] When a referenced model or recipe is missing or changed, explain the difference instead of silently substituting. (Models match only by checksum; missing models and out-of-range values block; changed revisions, settings source, or engine build are explained.)
+- [x] When a referenced model or recipe is missing or changed, explain the difference instead of silently substituting. (The original checksum-only blocking policy is amended by [ADR-028](decisions/0028-gallery-rerun-fallback.md): an unavailable exact model can use a warned replacement.)
 - [x] Add automated tests for metadata round-trip and re-run behavior.
 - [x] Owner addition: confirmed permanent deletion and Show in Finder from the selected image.
 - [x] Owner native verification of the [DMS-027 manual test](manual-testing.md#dms-027-gallery-embedded-metadata-and-re-run). The owner reviewed it natively on 2026-10-31, requested a details-pane layout change (no title, floating close, image sized to fit without scrolling), and approved the result ("lgtm"); step-by-step runbook results were not reported.
@@ -648,8 +648,9 @@ the fix was committed as `1ae6bee`. Evidence is in
 - [x] Add regression tests for removal and re-import while details remain
   selected, including an out-of-order check response.
 - [x] Verify both transitions in the native desktop runbook and retain the
-  existing checksum-only model matching and explicit error behavior. (Agent
-  native check passed; owner confirmed the native Windows runbook passed.)
+  then-current checksum-only matching and explicit errors. (Agent native check
+  passed; owner confirmed the native Windows runbook passed. ADR-028 later
+  amended the replacement policy.)
 
 **Dependencies**: DMS-027 and DMS-043.
 
@@ -1001,28 +1002,47 @@ to the image metadata.
 
 **Dependencies**: DMS-052 (same native bridge change set). Related: DMS-051.
 
-#### DMS-061 · P2 · OPEN · Generation queue event ordering
+#### DMS-061 · P2 · DONE (2026-11-02) · Generation queue event ordering
 
 **Keep generation status notifications in causal order**
 
 The first DMS-052 `make check` failed
 `runs_queued_jobs_one_at_a_time_in_submission_order`: one job's observer saw
-`Running`, then `Queued`, then `Completed`. The queue inserts the job under a
-lock but wakes the runner before publishing the queued snapshot, allowing the
-runner's notification to arrive first. The test uses an independent scripted
-executor and the queue code predates DMS-052. Twenty-five isolated
+`Running`, then `Queued`, then `Completed`. Previously the queue inserted the
+job under a lock but woke the runner before publishing the queued snapshot,
+allowing the runner's notification to arrive first. The test uses an independent
+scripted executor and the queue code predates DMS-052. Twenty-five isolated
 repetitions and the full gate retry passed; they do not prove the race is
 fixed. Evidence is retained in `tmp/dms052-validation-20261102a/` as
 `make-check.log`, `queue-race-repetitions.log`, and `make-check-retry.log`.
 
+**Implementation (2026-11-02)**: Snapshots are dispatched in state-change
+order outside the queue lock. Per-job update sequences also prevent older IPC
+responses or events from replacing newer state in Create, which subscribes
+before listing the queue. Malformed events and subscription failures are
+surfaced. The macOS `make check` passed with 306 Rust and 132 UI tests, with 16
+integration tests ignored; 50 repetitions of three forced queue interleavings
+passed. The final combined gate after the owner-requested follow-ups passed
+with 313 Rust and 143 UI tests, with 16 ignored. The UI regressions use
+simulated IPC. The owner confirmed the combined native macOS walkthrough,
+including the queue ordering and both usability follow-ups, passed on
+2026-11-02. Windows/Linux verification has not been run. See the
+[manual runbook](manual-testing.md#dms-061-generation-queue-event-ordering).
+
 **Acceptance criteria**:
 
-- [ ] Add a deterministic concurrent regression for a queued snapshot racing
+- [x] Add a deterministic concurrent regression for a queued snapshot racing
   with the runner's first notification.
-- [ ] Preserve causal status/progress notifications for enqueue,
+- [x] Preserve causal status/progress notifications for enqueue,
   cancellation, retry, and completion without breaking queue responsiveness.
-- [ ] Verify the desktop does not regress to a stale queued state after a job
-  is running.
+- [x] Verify the desktop does not regress to a stale queued state after a job
+  is running (automated regressions pass; owner native macOS walkthrough
+  confirmed on 2026-11-02).
+- [x] Owner follow-up: open available setup Required files in My models and
+  offer a clearly warned first-ready Gallery replacement, preserving compatible
+  settings and using replacement defaults otherwise.
+- [x] Owner native verification of both follow-ups passed on 2026-11-02; see the
+  [combined walkthrough](manual-testing.md#dms-061-required-files-and-gallery-fallback).
 
 **Dependencies**: none.
 
@@ -1227,6 +1247,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-11-02 | DMS-061 · DONE | Ordered generation queue notifications and sequence-aware UI reconciliation; clickable setup Required files; warned Gallery re-run fallback with compatible-settings preservation and explicit defaults. `make check` passed (313 Rust / 143 UI); owner native macOS walkthrough passed; Windows/Linux pending. | pending |
 | 2026-11-02 | DMS-052 · DONE | Deterministic flash attention `on` with no load-time probe; developer-only `DMS_FLASH_ATTN=off`; execution policy names the mode. Metal parity/app-path checks passed; owner macOS re-run faster (about 22 s, remaining gap DMS-062). Windows CUDA pending. | 8652ad7 |
 | 2026-11-02 | DMS-054 · DONE | Offline searchable Help with six grouped chapters and a plain-language reading pane. Owner manual verification passed on native macOS; Windows/Linux pending. | 19582bc |
 | 2026-11-02 | DMS-055 · DONE | Saved/missing catalog-key state with explicit Replace/Cancel/Remove controls and no secret readback. Owner manual verification passed on native macOS; Windows/Linux pending. | 19582bc |

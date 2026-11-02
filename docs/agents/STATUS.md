@@ -22,10 +22,19 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
-**Current test counts**: On 2026-11-02, the DMS-052 macOS `make check` retry
-passed **302 Rust tests and 123 UI tests**, with 16 ignored integration tests.
-The first gate exposed the pre-existing queue event-order race now tracked as
-DMS-061; 25 isolated repetitions passed, but the race is not fixed.
+**Current test counts**: On 2026-11-02, the combined DMS-061 macOS `make check`
+passed **313 Rust tests and 143 UI tests**, with 16 ignored integration tests.
+The queue fix and owner-requested usability follow-ups are implemented; owner
+confirmed the native macOS walkthrough passed on 2026-11-02. Windows/Linux
+verification remains pending.
+
+The earlier queue-only DMS-061 gate passed 306 Rust and 132 UI tests, with 16
+ignored integration tests.
+
+The earlier DMS-052 macOS `make check` retry passed 302 Rust and 123 UI tests,
+with 16 ignored integration tests. Its first gate exposed the queue event-order
+race tracked as DMS-061; the 25 isolated repetitions at that time passed
+without fixing it.
 
 On 2026-11-02, the DMS-054–060 macOS `make check`
 gate passed **292 Rust tests and 122 UI tests**, with 14 ignored integration
@@ -86,6 +95,27 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 ## What's next
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
+
+**DMS-061 complete (2026-11-02) — generation queue ordering and Gallery/model
+navigation follow-ups.**
+Queue snapshots are published in state-change order on a separate observer
+thread; a slow observer does not hold the state lock or stop generation, though
+pending notifications accumulate in memory. Per-job update sequences keep
+Create from replacing newer events with stale list, enqueue, retry, or cancel
+responses, and Create subscribes before its initial queue snapshot. Invalid
+events and subscription failures are surfaced with a retry. The full gate
+passes, and 50 repetitions of the three deterministic concurrency regressions
+pass; evidence is in `tmp/dms061-validation-20261102/`. The owner confirmed the
+native macOS walkthrough passed; Windows and Linux are not verified. See the
+[manual runbook](../manual-testing.md#dms-061-generation-queue-event-ordering).
+The owner's follow-ups also make available setup Required files open their My
+models details and allow a warned Gallery re-run with the first ready
+replacement when the recorded file set is unavailable. Compatible settings,
+the prompt, and the seed are preserved; incompatible settings use explained
+defaults. See [ADR-028](../decisions/0028-gallery-rerun-fallback.md). Create
+re-checks availability but enqueue does not atomically bind component identity.
+The combined gate passed with 313 Rust and 143 UI tests; the owner confirmed the
+native macOS walkthrough passed. Windows/Linux verification remains pending.
 
 **DMS-052 complete (2026-11-02; `8652ad7`) — deterministic flash attention.**
 The bridge now requests flash attention on instead of probing at each load;
@@ -187,8 +217,9 @@ name each text encoder (`text_encoder: clip-l | t5-xxl`), and family cards
 list the files a family needs (`required_components`). Adding a family is
 data plus, at most, a new slot in four places. A multi-file setup is ready only when every
 component is present with a matching checksum; otherwise Create names the
-missing parts. Saved images record every component, and a re-run needs the
-exact same set. The owner chose an experimental **FLUX.1 schnell** setup: the
+missing parts. Saved images record every component. At DMS-040 closure a re-run
+required the exact set; ADR-028 now permits a warned replacement. The owner
+chose an experimental **FLUX.1 schnell** setup: the
 runtime author's Q8_0 GGUF, CLIP-L, T5-XXL fp16, and the FLUX VAE, all
 Apache-2.0 and ungated (about 23.2 GB). Its verified defaults are 1024×1024, 4
 steps, guidance fixed at 1, `euler`/`normal`, and the runtime's flow shift.
@@ -323,9 +354,10 @@ revision, app version, pinned runtime commit, backend, and bridge digest) plus
 an Automatic1111-style `parameters` chunk for other tools. A new **Gallery**
 page lists saved PNGs (the files are the only source of truth; no migration)
 with selected-image details, **Re-run with these settings** (pre-fills Create,
-including the seed), Show in Finder, and confirmed deletion. Re-run matches the
-model only by checksum: a missing model or out-of-range value blocks with the
-reason; changed revisions, settings source, or engine build are explained.
+including the seed), Show in Finder, and confirmed deletion. At DMS-027 closure,
+re-run matched by checksum and blocked on a missing model or out-of-range value;
+ADR-028 now permits a warned replacement. Changed revisions, settings source,
+or engine build are explained.
 Pre-DMS-027 images are shown without re-run
 ([ADR-021](../decisions/0021-generation-metadata-and-gallery.md)). `make check`
 passes (207 Rust / 71 UI). After an owner-requested details-pane layout

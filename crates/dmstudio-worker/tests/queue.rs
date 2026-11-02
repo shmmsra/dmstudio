@@ -274,6 +274,273 @@ fn runs_queued_jobs_one_at_a_time_in_submission_order() {
 }
 
 #[test]
+fn observes_queued_before_running_when_the_queued_callback_is_delayed() {
+    let (queued_entered, queued_waiting) = mpsc::channel();
+    let (release_queued, queued_release) = mpsc::channel();
+    let queued_release = Mutex::new(queued_release);
+    let (updates, observed) = mpsc::channel();
+    let (started, runner_started) = mpsc::channel();
+    let (executor, _) = scripted(move |_, _, _| {
+        started.send(()).unwrap();
+        Ok("/outputs/done.png".to_owned())
+    });
+    let queue = Arc::new(GenerationQueue::new(executor, move |job| {
+        if job.status == GenerationJobStatus::Queued {
+            queued_entered.send(()).unwrap();
+            queued_release
+                .lock()
+                .unwrap()
+                .recv_timeout(WAIT)
+                .expect("queued callback was released");
+        }
+        updates.send(job.clone()).unwrap();
+    }));
+
+    let enqueue_queue = Arc::clone(&queue);
+    let enqueue = thread::spawn(move || enqueue_queue.enqueue(spec("racing")));
+    queued_waiting
+        .recv_timeout(WAIT)
+        .expect("queued callback started");
+    let started_while_observer_waited = runner_started.recv_timeout(WAIT);
+    release_queued.send(()).unwrap();
+    let submitted = enqueue.join().unwrap();
+    assert!(
+        started_while_observer_waited.is_ok(),
+        "a delayed observer must not prevent the runner from starting"
+    );
+
+    let snapshots: Vec<_> = (0..3)
+        .map(|_| observed.recv_timeout(WAIT).expect("job snapshot"))
+        .collect();
+    assert!(snapshots.iter().all(|job| job.id == submitted.id));
+    assert_eq!(
+        snapshots.iter().map(|job| job.status).collect::<Vec<_>>(),
+        [
+            GenerationJobStatus::Queued,
+            GenerationJobStatus::Running,
+            GenerationJobStatus::Completed,
+        ]
+    );
+}
+
+#[test]
+fn snapshots_carry_a_strictly_increasing_per_job_update_sequence() {
+    let (executor, _) = scripted(|_, _, on_update| {
+        on_update(GenerationUpdate::Progress {
+            step: 1,
+            total_steps: 4,
+        });
+        on_update(GenerationUpdate::Preview {
+            step: 1,
+            total_steps: 4,
+        });
+        Ok("/outputs/done.png".to_owned())
+    });
+    let (mut observed, observer) = Observed::new();
+    let queue = GenerationQueue::new(executor, observer);
+    let submitted = queue.enqueue(spec("sequenced"));
+    assert_eq!(
+        serde_json::to_value(&submitted).unwrap()["updateSequence"],
+        0
+    );
+    observed.wait_for(&submitted.id, |job| job.status.is_finished());
+    let sequences: Vec<_> = observed
+        .seen
+        .iter()
+        .filter(|job| job.id == submitted.id)
+        .map(|job| {
+            serde_json::to_value(job).unwrap()["updateSequence"]
+                .as_u64()
+                .expect("snapshot has an update sequence")
+        })
+        .collect();
+    assert_eq!(sequences, [0, 1, 2, 3, 4]);
+    assert_eq!(
+        serde_json::to_value(queue.get(&submitted.id).unwrap()).unwrap()["updateSequence"],
+        4
+    );
+}
+
+#[test]
+fn observes_progress_before_a_concurrent_cancellation_request() {
+    let (progress_entered, progress_waiting) = mpsc::channel();
+    let (release_progress, progress_release) = mpsc::channel();
+    let progress_release = Mutex::new(progress_release);
+    let (release_executor, executor_release) = mpsc::channel();
+    let executor_release = Mutex::new(executor_release);
+    let (updates, observed) = mpsc::channel();
+    let (executor, _) = scripted(move |_, cancelled, on_update| {
+        on_update(GenerationUpdate::Progress {
+            step: 1,
+            total_steps: 4,
+        });
+        executor_release
+            .lock()
+            .unwrap()
+            .recv_timeout(WAIT)
+            .expect("executor was released");
+        if cancelled.load(Ordering::SeqCst) {
+            Err(WorkerError::Cancelled)
+        } else {
+            Ok("/outputs/done.png".to_owned())
+        }
+    });
+    let queue = Arc::new(GenerationQueue::new(executor, move |job| {
+        if job.status == GenerationJobStatus::Running && job.step == 1 && !job.cancel_requested {
+            progress_entered.send(()).unwrap();
+            progress_release
+                .lock()
+                .unwrap()
+                .recv_timeout(WAIT)
+                .expect("progress callback was released");
+        }
+        updates.send(job.clone()).unwrap();
+    }));
+    let submitted = queue.enqueue(spec("cancel-progress"));
+    progress_waiting
+        .recv_timeout(WAIT)
+        .expect("progress callback started");
+
+    let cancel_queue = Arc::clone(&queue);
+    let id = submitted.id.clone();
+    let (cancelled, cancel_result) = mpsc::channel();
+    let cancel = thread::spawn(move || cancelled.send(cancel_queue.cancel(&id)).unwrap());
+    let requested = cancel_result.recv_timeout(WAIT);
+    release_progress.send(()).unwrap();
+    release_executor.send(()).unwrap();
+    cancel.join().unwrap();
+    assert!(
+        requested.is_ok(),
+        "a delayed observer must not prevent cancellation"
+    );
+    assert!(requested.unwrap().unwrap().cancel_requested);
+
+    let snapshots: Vec<_> = (0..5)
+        .map(|_| observed.recv_timeout(WAIT).expect("job snapshot"))
+        .collect();
+    assert_eq!(
+        snapshots
+            .iter()
+            .map(|job| job.update_sequence)
+            .collect::<Vec<_>>(),
+        [0, 1, 2, 3, 4]
+    );
+    assert_eq!(
+        snapshots
+            .iter()
+            .filter(|job| job.status == GenerationJobStatus::Running && job.step == 1)
+            .map(|job| job.cancel_requested)
+            .collect::<Vec<_>>(),
+        [false, true]
+    );
+    assert_eq!(
+        snapshots.last().unwrap().status,
+        GenerationJobStatus::Cancelled
+    );
+}
+
+#[test]
+fn observes_queued_cancellation_and_retry_in_order_with_a_delayed_observer() {
+    let (release_first, first_release) = mpsc::channel();
+    let first_release = Mutex::new(first_release);
+    let (first_started, first_running) = mpsc::channel();
+    let (queued_entered, queued_waiting) = mpsc::channel();
+    let (release_queued, queued_release) = mpsc::channel();
+    let queued_release = Mutex::new(queued_release);
+    let (updates, observed) = mpsc::channel();
+    let (executor, _) = scripted(move |job, _, _| {
+        if job.spec.prompt == "first" {
+            first_started.send(()).unwrap();
+            first_release
+                .lock()
+                .unwrap()
+                .recv_timeout(WAIT)
+                .expect("first job was released");
+        }
+        Ok("/outputs/done.png".to_owned())
+    });
+    let queue = Arc::new(GenerationQueue::new(executor, move |job| {
+        if job.spec.prompt == "second"
+            && job.retry_of.is_none()
+            && job.status == GenerationJobStatus::Queued
+        {
+            queued_entered.send(()).unwrap();
+            queued_release
+                .lock()
+                .unwrap()
+                .recv_timeout(WAIT)
+                .expect("queued callback was released");
+        }
+        updates.send(job.clone()).unwrap();
+    }));
+    queue.enqueue(spec("first"));
+    first_running.recv_timeout(WAIT).expect("first job started");
+
+    let enqueue_queue = Arc::clone(&queue);
+    let enqueue = thread::spawn(move || enqueue_queue.enqueue(spec("second")));
+    queued_waiting
+        .recv_timeout(WAIT)
+        .expect("second queued callback started");
+    let second = queue
+        .list()
+        .into_iter()
+        .find(|job| job.spec.prompt == "second")
+        .unwrap();
+    let cancel_queue = Arc::clone(&queue);
+    let id = second.id.clone();
+    let (cancelled, cancel_result) = mpsc::channel();
+    let cancel = thread::spawn(move || cancelled.send(cancel_queue.cancel(&id)).unwrap());
+    let requested = cancel_result.recv_timeout(WAIT);
+    release_queued.send(()).unwrap();
+    enqueue.join().unwrap();
+    cancel.join().unwrap();
+    assert!(
+        requested.is_ok(),
+        "a delayed observer must not prevent queued cancellation"
+    );
+    assert_eq!(
+        requested.unwrap().unwrap().status,
+        GenerationJobStatus::Cancelled
+    );
+
+    let mut second_updates = Vec::new();
+    while second_updates.len() < 2 {
+        let snapshot = observed.recv_timeout(WAIT).expect("job snapshot");
+        if snapshot.id == second.id {
+            second_updates.push((snapshot.status, snapshot.update_sequence));
+        }
+    }
+    let retried = queue.retry(&second.id).unwrap();
+    assert_eq!(retried.retry_of.as_deref(), Some(second.id.as_str()));
+    release_first.send(()).unwrap();
+    let mut retry_updates = Vec::new();
+    loop {
+        let snapshot = observed.recv_timeout(WAIT).expect("retry snapshot");
+        if snapshot.id == retried.id {
+            retry_updates.push((snapshot.status, snapshot.update_sequence));
+            if snapshot.status.is_finished() {
+                break;
+            }
+        }
+    }
+    assert_eq!(
+        second_updates,
+        [
+            (GenerationJobStatus::Queued, 0),
+            (GenerationJobStatus::Cancelled, 1),
+        ]
+    );
+    assert_eq!(
+        retry_updates,
+        [
+            (GenerationJobStatus::Queued, 0),
+            (GenerationJobStatus::Running, 1),
+            (GenerationJobStatus::Completed, 2),
+        ]
+    );
+}
+
+#[test]
 fn cancelling_a_queued_job_skips_it_without_running() {
     let gate = Arc::new(AtomicBool::new(false));
     let release = Arc::clone(&gate);

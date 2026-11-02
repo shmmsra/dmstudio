@@ -18,8 +18,10 @@ import ImageContentRating from "./ImageContentRating";
 
 const PAGE_SIZE = 48;
 
-/** A Create request rebuilt from a saved image's recorded settings. */
-export type RerunRequest = NonNullable<GalleryRerunResponse["request"]>;
+/** A saved image and the request most recently checked in Gallery. */
+export type RerunRequest = NonNullable<GalleryRerunResponse["request"]> & {
+  imageName: string;
+};
 
 function createdAt(image: GalleryImage): number {
   return image.metadata.state === "recorded"
@@ -413,7 +415,10 @@ function ImageDetails({
           <button
             className="button-primary"
             disabled={!result?.request || busy}
-            onClick={() => result?.request && onRerun(result.request)}
+            onClick={() =>
+              result?.request &&
+              onRerun({ ...result.request, imageName: image.name })
+            }
             type="button"
           >
             Re-run with these settings

@@ -948,9 +948,13 @@ export default function ModelSetup({
         {selectedRecipe && (
           <RecipeSetup
             hardwareFit={hardwareFit}
+            imports={imports}
             key={selectedRecipe.id}
             onClose={() => setSelection(null)}
             onCreate={() => onCreate(`setup:${selectedRecipe.id}`)}
+            onOpenFile={(sourcePath) =>
+              setSelection({ kind: "file", sourcePath })
+            }
             onQueued={(job) => onQueued([job])}
             onRefreshPlan={() => void refreshPlan(selectedRecipe.id)}
             plan={plans[selectedRecipe.id]}

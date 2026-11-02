@@ -24,7 +24,7 @@ const concepts = [
   [
     "Checkpoints and companion files",
     "Model files",
-    "A checkpoint holds trained model weights. Some checkpoints package everything together; other setups need several files. The diffusion model makes the picture, text encoders interpret your words, and a VAE converts the model's compact image representation into visible pixels. A single downloaded file may not be a complete setup.",
+    "A checkpoint holds trained model weights. Some checkpoints package everything together; other setups need several files. The diffusion model makes the picture, text encoders interpret your words, and a VAE converts the model's compact image representation into visible pixels. A single downloaded file may not be a complete setup. In My models, select an available required file in a setup to see that file's details.",
   ],
   [
     "LoRA",
@@ -94,7 +94,7 @@ const concepts = [
   [
     "Gallery and potentially NSFW labels",
     "Gallery",
-    "New PNGs keep their generation settings for inspection and re-run. A CivitAI warning means the source marked the model mature, not that DM Studio analyzed the image. Unrated images are Unknown, not verified safe. Use Mark image as NSFW below a completed Create result or in Gallery to label that image yourself. Unchecking it overrides source-based blurring only for that image, not other outputs from the model. Your local labels persist without rewriting the PNG. Flagged thumbnails are blurred by default; selecting one intentionally shows the full image. Gallery blurring and showing mature catalog results are separate settings.",
+    "New PNGs keep their generation settings for inspection and re-run. If the original model or its files are unavailable, Gallery warns before choosing the first available model. The saved prompt and seed are kept; saved settings are reused if compatible, otherwise the replacement model's defaults are used. The new image may be different, and some models do not use negative prompts. If no model is ready, re-run is unavailable. A CivitAI warning means the source marked the model mature, not that DM Studio analyzed the image. Unrated images are Unknown, not verified safe. Use Mark image as NSFW below a completed Create result or in Gallery to label that image yourself. Unchecking it overrides source-based blurring only for that image, not other outputs from the model. Your local labels persist without rewriting the PNG. Flagged thumbnails are blurred by default; selecting one intentionally shows the full image. Gallery blurring and showing mature catalog results are separate settings.",
   ],
 ] as const;
 

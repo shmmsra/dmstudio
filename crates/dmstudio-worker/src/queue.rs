@@ -6,6 +6,7 @@ use crate::supervisor::{GenerationUpdate, WorkerError};
 use serde::Serialize;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -149,6 +150,8 @@ impl GenerationFailure {
 pub struct GenerationJob {
     pub id: String,
     pub spec: GenerationSpec,
+    /// Monotonically increasing for every state change, starting at zero.
+    pub update_sequence: u64,
     pub status: GenerationJobStatus,
     pub step: u32,
     pub total_steps: u32,
@@ -158,6 +161,16 @@ pub struct GenerationJob {
     pub output_path: Option<String>,
     pub failure: Option<GenerationFailure>,
     pub retry_of: Option<String>,
+}
+
+impl GenerationJob {
+    fn next_snapshot(&mut self) -> Self {
+        self.update_sequence = self
+            .update_sequence
+            .checked_add(1)
+            .expect("generation job update sequence exhausted");
+        self.clone()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -194,25 +207,34 @@ pub trait GenerationExecutor: Send + Sync + 'static {
     ) -> Result<String, WorkerError>;
 }
 
-type Observer = Box<dyn Fn(&GenerationJob) + Send + Sync>;
-
 struct State {
     jobs: Vec<GenerationJob>,
     active: Option<(String, Arc<AtomicBool>)>,
     next_id: u64,
     shutdown: bool,
+    notifications: Sender<GenerationJob>,
+}
+
+impl State {
+    fn publish(&self, snapshot: &GenerationJob) {
+        // Enqueue while holding the state lock; observers run on a separate thread.
+        self.notifications
+            .send(snapshot.clone())
+            .unwrap_or_else(|_| panic!("generation queue notification dispatcher stopped"));
+    }
 }
 
 struct Inner {
     state: Mutex<State>,
     wake: Condvar,
     executor: Box<dyn GenerationExecutor>,
-    observer: Observer,
     session: String,
 }
 
 /// Owns the background thread that runs queued jobs. Dropping the queue stops
-/// accepting work after the active job returns.
+/// accepting work after the active job returns. Observer callbacks run in
+/// state-change order on a separate thread; a slow observer does not block the
+/// queue, but its pending snapshots accumulate in memory.
 pub struct GenerationQueue {
     inner: Arc<Inner>,
 }
@@ -226,17 +248,23 @@ impl GenerationQueue {
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_millis())
             .unwrap_or_default();
+        let (notifications, updates) = mpsc::channel();
         let inner = Arc::new(Inner {
             state: Mutex::new(State {
                 jobs: Vec::new(),
                 active: None,
                 next_id: 1,
                 shutdown: false,
+                notifications,
             }),
             wake: Condvar::new(),
             executor: Box::new(executor),
-            observer: Box::new(observer),
             session: format!("{session:x}"),
+        });
+        thread::spawn(move || {
+            for snapshot in updates {
+                observer(&snapshot);
+            }
         });
         let runner = Arc::clone(&inner);
         thread::spawn(move || run(runner));
@@ -277,9 +305,10 @@ impl GenerationQueue {
                 }
                 _ => return Err(QueueError::NotCancellable(id.to_owned())),
             }
-            job.clone()
+            let snapshot = job.next_snapshot();
+            state.publish(&snapshot);
+            snapshot
         };
-        (self.inner.observer)(&snapshot);
         Ok(snapshot)
     }
 
@@ -311,6 +340,7 @@ impl GenerationQueue {
             let job = GenerationJob {
                 id,
                 spec,
+                update_sequence: 0,
                 status: GenerationJobStatus::Queued,
                 step: 0,
                 total_steps: 0,
@@ -322,10 +352,10 @@ impl GenerationQueue {
             };
             state.jobs.push(job.clone());
             prune_finished(&mut state.jobs);
+            state.publish(&job);
             job
         };
         self.inner.wake.notify_all();
-        (self.inner.observer)(&snapshot);
         snapshot
     }
 
@@ -380,9 +410,10 @@ fn run(inner: Arc<Inner>) {
                 {
                     job.status = GenerationJobStatus::Running;
                     job.total_steps = job.spec.steps;
-                    let job = job.clone();
+                    let job = job.next_snapshot();
                     let cancelled = Arc::new(AtomicBool::new(false));
                     state.active = Some((job.id.clone(), Arc::clone(&cancelled)));
+                    state.publish(&job);
                     break (job, cancelled);
                 }
                 state = inner
@@ -391,70 +422,63 @@ fn run(inner: Arc<Inner>) {
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
             }
         };
-        (inner.observer)(&job);
 
         let update_inner = Arc::clone(&inner);
         let job_id = job.id.clone();
         let mut on_update = move |update: GenerationUpdate| {
-            let snapshot = update_job(&update_inner, &job_id, |job| match update {
+            update_job(&update_inner, &job_id, |job| match update {
                 GenerationUpdate::Progress { step, total_steps } => {
                     job.step = step;
                     job.total_steps = total_steps;
                 }
                 GenerationUpdate::Preview { step, .. } => job.preview_step = Some(step),
             });
-            if let Some(snapshot) = snapshot {
-                (update_inner.observer)(&snapshot);
-            }
         };
         let result = inner.executor.execute(&job, &cancelled, &mut on_update);
 
-        let snapshot = {
+        {
             let mut state = inner
                 .state
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             state.active = None;
-            let snapshot = state
+            let job = state
                 .jobs
                 .iter_mut()
                 .find(|candidate| candidate.id == job.id)
-                .map(|job| {
-                    match &result {
-                        Ok(output) => {
-                            job.status = GenerationJobStatus::Completed;
-                            job.step = job.total_steps;
-                            job.output_path = Some(output.clone());
-                        }
-                        Err(error) => match GenerationFailure::from_worker_error(error) {
-                            None => job.status = GenerationJobStatus::Cancelled,
-                            Some(failure) => {
-                                job.status = GenerationJobStatus::Failed;
-                                job.failure = Some(failure);
-                            }
-                        },
+                .expect("active generation job disappeared before completion");
+            match &result {
+                Ok(output) => {
+                    job.status = GenerationJobStatus::Completed;
+                    job.step = job.total_steps;
+                    job.output_path = Some(output.clone());
+                }
+                Err(error) => match GenerationFailure::from_worker_error(error) {
+                    None => job.status = GenerationJobStatus::Cancelled,
+                    Some(failure) => {
+                        job.status = GenerationJobStatus::Failed;
+                        job.failure = Some(failure);
                     }
-                    job.clone()
-                });
+                },
+            }
+            let snapshot = job.next_snapshot();
             prune_finished(&mut state.jobs);
-            snapshot
-        };
-        if let Some(snapshot) = snapshot {
-            (inner.observer)(&snapshot);
+            state.publish(&snapshot);
         }
     }
 }
 
-fn update_job(
-    inner: &Inner,
-    id: &str,
-    change: impl FnOnce(&mut GenerationJob),
-) -> Option<GenerationJob> {
+fn update_job(inner: &Inner, id: &str, change: impl FnOnce(&mut GenerationJob)) {
     let mut state = inner
         .state
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let job = state.jobs.iter_mut().find(|job| job.id == id)?;
+    let job = state
+        .jobs
+        .iter_mut()
+        .find(|job| job.id == id)
+        .expect("active generation job disappeared during an update");
     change(job);
-    Some(job.clone())
+    let snapshot = job.next_snapshot();
+    state.publish(&snapshot);
 }

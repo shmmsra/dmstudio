@@ -65,6 +65,21 @@ it("explains that runtime updates can change a fixed-seed re-run", () => {
   ).toBeVisible();
 });
 
+it("explains the warning and defaults when a saved model is unavailable", () => {
+  render(<Help />);
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "re-run" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Gallery/ }));
+  const explanation = screen.getByRole("region", {
+    name: "Concept explanation",
+  });
+  expect(explanation).toHaveTextContent(/first available model/i);
+  expect(explanation).toHaveTextContent(/saved settings.*defaults/i);
+  expect(explanation).toHaveTextContent(/prompt and seed/i);
+  expect(explanation).toHaveTextContent(/may.*different/i);
+});
+
 it("finds a family by its subsection name", () => {
   render(<Help />);
   fireEvent.change(screen.getByRole("searchbox"), {

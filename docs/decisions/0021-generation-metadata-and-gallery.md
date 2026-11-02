@@ -1,7 +1,7 @@
 # ADR-021: Generation Metadata in Saved PNGs and a File-Backed Gallery
 
 **Date**: 2026-10-31
-**Status**: Accepted
+**Status**: Accepted; re-run substitution amended by [ADR-028](0028-gallery-rerun-fallback.md) (2026-11-02)
 **Decider**: Shivam Mishra + Copilot (owner-approved DMS-027 plan and decisions, 2026-10-31)
 
 ## Context
@@ -36,7 +36,7 @@ through the worker protocol.
 4. **Interoperability.** An Automatic1111-style `parameters` chunk (tEXt when
    Latin-1, otherwise iTXt) is also written so other tools can show the prompt
    and settings. DM Studio never reads it back.
-5. **Re-run never substitutes.** A backend check matches the recorded model only
+5. **Original re-run policy (amended by ADR-028).** A backend check matched the recorded model only
    by checksum among models ready now, preferring the recorded settings source.
    A missing model, an unknown sampler or scheduler, or a recorded value outside
    the current allowed ranges blocks re-run with the specific reason. A changed
@@ -44,7 +44,8 @@ through the worker protocol.
    a different runtime version, backend, or bridge build is explained but
    allowed; the image's own values are reused, not new defaults. Re-run opens
    Create pre-filled (model, prompts, settings, fixed seed); the user selects
-   Generate (owner decision).
+   Generate (owner decision). ADR-028 now permits a warned replacement and
+   replacement defaults when the exact recorded file set is unavailable.
 6. **Older or unreadable images.** Images without the chunk (saved before
    DMS-027), with an unknown schema or version, or with damaged metadata are
    still shown, with an explanation and no re-run.

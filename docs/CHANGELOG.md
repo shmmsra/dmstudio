@@ -6,6 +6,63 @@
 
 ---
 
+## 2026-11-02 — DMS-061 owner-requested usability follow-ups (complete)
+
+**What changed**: Available entries under a setup's **Required files** open the
+matching file in My models; missing or unavailable entries stay informational.
+Gallery prefers the exact recorded component set, but can offer the first ready
+replacement with an explicit warning. Create re-checks availability and shows
+the warning before generation. The saved prompt and seed are retained;
+compatible settings are reused, otherwise replacement defaults are explained.
+An unsupported negative prompt is cleared with an explanation. Invalid
+essential metadata or no ready model still blocks re-run.
+
+**Why**: The owner requested direct access to setup files and a useful,
+transparent alternative when the original model is unavailable. This amends
+the previous no-substitution policy ([ADR-028](decisions/0028-gallery-rerun-fallback.md)).
+
+**Rejected**: Silent substitution, mixing recorded and replacement components,
+automatically queueing the image, and discarding compatible settings.
+
+**Verification**: Backend and simulated-IPC desktop regressions cover the new
+paths. The combined macOS `make check` passed with 313 Rust and 143 UI tests
+(16 ignored integration tests). The owner confirmed the combined native macOS
+walkthrough passed. Windows/Linux verification remains pending. Model
+availability is re-checked on entering Create, but enqueue does not atomically
+bind the checked component identity.
+
+---
+
+## 2026-11-02 — DMS-061 generation queue ordering (complete)
+
+**What changed**: Queue changes enqueue observer snapshots under the state lock
+and dispatch them in order on a separate thread. Each generation job carries
+an `updateSequence` in app IPC responses and events. Create subscribes before
+listing jobs and accepts only newer snapshots, including when a command or list
+response arrives after an event. Invalid queue events and subscription failures
+are surfaced with a retry. A slow observer no longer blocks queue operations,
+although pending notifications accumulate in memory. The new field is
+required by this frontend, so it must run with the matching desktop core; the
+worker protocol and user-facing generation workflow are unchanged.
+
+**Why**: Publishing after releasing the queue lock allowed a running, progress,
+or cancellation event to overtake an earlier snapshot. Even with ordered
+events, a delayed IPC response could replace a newer desktop state.
+
+**Rejected**: Calling observers under the state lock, assuming IPC responses
+always arrive before events, and dropping intermediate progress snapshots.
+Offline Help is updated for the owner-requested usability follow-ups above.
+
+**Verification**: The pre-fix `make check` reproduced all three deterministic
+queue races. The combined macOS gate passes with 313 Rust and 143 UI tests,
+with 16 integration tests ignored; 50 repetitions of the three forced
+concurrency interleavings also pass. The owner confirmed the combined native
+macOS walkthrough passed on 2026-11-02. Evidence is under
+`tmp/dms061-validation-20261102/`. The desktop race tests use simulated IPC,
+not the native webview. Windows/Linux verification remains pending.
+
+---
+
 ## 2026-11-02 — DMS-052 deterministic flash attention
 
 **What changed**: The native bridge requests flash attention `on` for each

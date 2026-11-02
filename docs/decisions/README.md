@@ -79,13 +79,14 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0018](0018-advisory-fit-estimates.md) | Advisory size-based fit estimates; measured profiles optional | Accepted |
 | [0019](0019-native-runtime-submodule-and-dev-build.md) | Native runtime as a git submodule with a fixed development build | Accepted |
 | [0020](0020-model-family-settings-cards.md) | Model-family settings cards and complete-checkpoint readiness | Accepted |
-| [0021](0021-generation-metadata-and-gallery.md) | Generation metadata in saved PNGs and a file-backed gallery | Accepted |
+| [0021](0021-generation-metadata-and-gallery.md) | Generation metadata in saved PNGs and a file-backed gallery | Accepted; amended by ADR-028 |
 | [0022](0022-output-parity-validation.md) | Fixed-seed output parity against ComfyUI references | Accepted |
 | [0023](0023-bundled-recipes-and-recipe-lock.md) | Bundled recipes pinned by a recipe lock for the first release | Accepted |
 | [0024](0024-native-window-chrome-and-theme-choice.md) | Native window chrome, window sizing, and explicit theme choice | Accepted |
-| [0025](0025-multi-file-model-components.md) | Multi-file model components across protocol, bridge, recipes, and metadata | Accepted |
+| [0025](0025-multi-file-model-components.md) | Multi-file model components across protocol, bridge, recipes, and metadata | Accepted; amended by ADR-028 |
 | [0026](0026-civitai-catalog-integration.md) | CivitAI catalog search, mature-content default, pinned downloads, and catalog-bound credentials | Accepted |
 | [0027](0027-local-diagnostics-and-content-provenance.md) | Local allowlisted diagnostics, source-based gallery labels, and inert catalog descriptions | Accepted |
+| [0028](0028-gallery-rerun-fallback.md) | Warned Gallery re-run fallback | Accepted |
 
 *Add new rows as ADRs accumulate.*
 

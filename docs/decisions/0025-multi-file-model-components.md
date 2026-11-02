@@ -1,7 +1,7 @@
 # ADR-025: Multi-File Model Components
 
 **Date**: 2026-11-01
-**Status**: Accepted
+**Status**: Accepted; re-run substitution amended by [ADR-028](0028-gallery-rerun-fallback.md) (2026-11-02)
 **Decider**: Shivam Mishra + Copilot (DMS-040)
 
 ## Context
@@ -60,8 +60,9 @@ The owner chose FLUX.1 schnell as a Q8_0 GGUF diffusion model with fp16 T5-XXL
 - **Metadata and re-run**: saved images record each component with roles
   `diffusion-model`, `text-encoder-clip-l`, `text-encoder-t5-xxl`, and `vae`
   (metadata version unchanged). `model_sha256()` identifies the model. A
-  re-run requires exactly the recorded component set; a different VAE or text
-  encoder blocks it rather than substituting files.
+  re-run originally required exactly the recorded component set. ADR-028 now
+  permits a complete ready replacement set with an explicit warning; it never
+  mixes the replacement's files with recorded components.
 - Measured fit-workload identities stay single-checkpoint; the supervisor
   rejects them with components.
 

@@ -888,6 +888,7 @@ export default function App() {
                 mainRef.current?.focus();
               }}
               onRerun={(request) => {
+                setCreateModelId(null);
                 setCreateRerun((current) => ({
                   ...request,
                   nonce: (current?.nonce ?? 0) + 1,

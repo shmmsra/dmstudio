@@ -1,6 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import {
   cancelGeneration,
+  checkGalleryRerun,
   enqueueGeneration,
   getGenerationImage,
   getGenerationOptions,
@@ -13,6 +21,7 @@ import {
   type GenerationSampler,
   type GenerationSchedulerOption,
   type GenerationSettings,
+  type RerunDifference,
 } from "./core";
 import {
   describeFitEstimate,
@@ -76,9 +85,47 @@ export function jobStatusLabel(job: GenerationJob): string {
 function upsertJob(jobs: GenerationJob[], job: GenerationJob): GenerationJob[] {
   const index = jobs.findIndex((existing) => existing.id === job.id);
   if (index === -1) return [...jobs, job];
+  // IPC responses can arrive after a newer event for the same job.
+  if (jobs[index].updateSequence >= job.updateSequence) return jobs;
   const next = jobs.slice();
   next[index] = job;
   return next;
+}
+
+type QueueViewState = {
+  jobs: GenerationJob[];
+  retired: ReadonlySet<string>;
+};
+
+type QueueViewAction =
+  | { type: "job"; job: GenerationJob }
+  | {
+      type: "listing";
+      jobs: GenerationJob[];
+      intervening: ReadonlySet<string>;
+    };
+
+function queueViewReducer(
+  state: QueueViewState,
+  action: QueueViewAction,
+): QueueViewState {
+  if (action.type === "job") {
+    return state.retired.has(action.job.id)
+      ? state
+      : { ...state, jobs: upsertJob(state.jobs, action.job) };
+  }
+  const listed = new Set(action.jobs.map((job) => job.id));
+  const retired = new Set(state.retired);
+  const retained = state.jobs.filter((job) => {
+    if (listed.has(job.id) || action.intervening.has(job.id)) return true;
+    retired.add(job.id);
+    return false;
+  });
+  const jobs = action.jobs.reduce(
+    (merged, job) => (retired.has(job.id) ? merged : upsertJob(merged, job)),
+    retained,
+  );
+  return { jobs, retired };
 }
 
 /** Shows the saved image when done, otherwise the latest preview. */
@@ -269,8 +316,15 @@ export default function Create({
     null,
   );
   const [optionsError, setOptionsError] = useState<string | null>(null);
+  const [queueError, setQueueError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [jobs, setJobs] = useState<GenerationJob[]>([]);
+  const [subscribedAttempt, setSubscribedAttempt] = useState<number | null>(
+    null,
+  );
+  const [{ jobs }, dispatchQueue] = useReducer(queueViewReducer, {
+    jobs: [],
+    retired: new Set<string>(),
+  });
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const [modelId, setModelId] = useState<string | null>(null);
   const [prompt, setPrompt] = useState("");
@@ -282,72 +336,146 @@ export default function Create({
   const [actionBusy, setActionBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [rerunNotice, setRerunNotice] = useState(false);
+  const [rerunDifferences, setRerunDifferences] = useState<RerunDifference[]>(
+    [],
+  );
+  const [rerunBlocked, setRerunBlocked] = useState(false);
+  const [checkedRerun, setCheckedRerun] = useState<number | null>(null);
   const advancedRef = useRef<HTMLDetailsElement>(null);
   const appliedRerun = useRef<number | null>(null);
-
-  // Readiness can change while elsewhere (downloads, deletions), so refresh on
-  // return. A gallery re-run is applied against this fresh list and never falls
-  // back to another model.
-  useEffect(() => {
-    if (!active) return;
-    let current = true;
-    void Promise.all([getGenerationOptions(), listGenerationJobs()])
-      .then(([response, jobList]) => {
-        if (!current) return;
-        setOptionsError(null);
-        setOptions(response);
-        setJobs((current) =>
-          jobList.jobs.reduce((merged, job) => upsertJob(merged, job), current),
-        );
-        if (!rerun || appliedRerun.current === rerun.nonce) return;
-        appliedRerun.current = rerun.nonce;
-        const target = response.models.find(
-          (candidate) =>
-            candidate.id === rerun.modelId &&
-            candidate.readiness === "ready" &&
-            candidate.options !== null,
-        );
-        if (!target) {
-          setRerunNotice(false);
-          setFormError(
-            "The model this image used is no longer ready to create with. Check it in Models.",
-          );
-          return;
-        }
-        setModelId(target.id);
-        setSettings(rerun.settings);
-        setPrompt(rerun.prompt);
-        setNegativePrompt(rerun.negativePrompt);
-        setRandomSeed(false);
-        setSeed(String(rerun.seed));
-        setFormError(null);
-        setRerunNotice(true);
-      })
-      .catch((failure: unknown) => {
-        if (current)
-          setOptionsError(
-            errorText(failure, "Could not load generation settings."),
-          );
-      });
-    return () => {
-      current = false;
-    };
-  }, [active, attempt, rerun]);
+  const appliedPreference = useRef<string | null>(null);
+  const pendingQueueChanges = useRef<Set<string> | null>(null);
+  const recordJob = useCallback((job: GenerationJob) => {
+    pendingQueueChanges.current?.add(job.id);
+    dispatchQueue({ type: "job", job });
+  }, []);
 
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | null = null;
-    void onGenerationQueueChanged((job) => {
-      setJobs((current) => upsertJob(current, job));
-    }).then((stop) => {
-      if (disposed) stop();
-      else unlisten = stop;
-    });
+    void onGenerationQueueChanged(
+      (job) => {
+        if (!disposed) recordJob(job);
+      },
+      (message) => {
+        if (!disposed) setQueueError(message);
+      },
+    )
+      .then((stop) => {
+        if (disposed) stop();
+        else {
+          unlisten = stop;
+          setSubscribedAttempt(attempt);
+        }
+      })
+      .catch((failure: unknown) => {
+        if (!disposed) {
+          setQueueError(
+            errorText(failure, "Could not listen for generation updates."),
+          );
+        }
+      });
     return () => {
       disposed = true;
       unlisten?.();
     };
-  }, []);
+  }, [attempt, recordJob]);
+
+  // Readiness can change while elsewhere, including between Gallery and Create.
+  useEffect(() => {
+    if (!active || subscribedAttempt !== attempt) return;
+    let current = true;
+    const pendingRerun =
+      rerun && appliedRerun.current !== rerun.nonce ? rerun : null;
+    const interveningJobs = new Set<string>();
+    pendingQueueChanges.current = interveningJobs;
+    const load = async () => {
+      const [response, jobList] = await Promise.all([
+        getGenerationOptions(),
+        listGenerationJobs(),
+      ]);
+      if (!current) return;
+      const check = pendingRerun
+        ? await checkGalleryRerun(pendingRerun.imageName)
+        : null;
+      if (!current) return;
+      if (check && check.name !== pendingRerun?.imageName) {
+        throw new Error("The saved image check returned a different image.");
+      }
+
+      setOptionsError(null);
+      setOptions(response);
+      dispatchQueue({
+        type: "listing",
+        jobs: jobList.jobs,
+        intervening: interveningJobs,
+      });
+      if (pendingQueueChanges.current === interveningJobs)
+        pendingQueueChanges.current = null;
+      if (!pendingRerun || !check) return;
+      appliedRerun.current = pendingRerun.nonce;
+      appliedPreference.current = preferredModelId;
+      setCheckedRerun(pendingRerun.nonce);
+      if (!check.request) {
+        setRerunNotice(false);
+        setRerunDifferences([]);
+        setRerunBlocked(true);
+        setFormError(
+          check.differences
+            .filter((difference) => difference.blocking)
+            .map((difference) => difference.message)
+            .join(" ") ||
+            "This image can no longer be re-run. Return to Gallery and check it again.",
+        );
+        return;
+      }
+      const request = check.request;
+      const target = response.models.find(
+        (candidate) =>
+          candidate.id === request.modelId &&
+          candidate.readiness === "ready" &&
+          candidate.options !== null,
+      );
+      if (!target) {
+        setRerunNotice(false);
+        setRerunDifferences([]);
+        setRerunBlocked(true);
+        setFormError(
+          "Models changed while this image was being checked. Return to Gallery and try again.",
+        );
+        return;
+      }
+      const differences = [...check.differences];
+      if (request.modelId !== pendingRerun.modelId) {
+        differences.unshift({
+          code: "availability_changed",
+          blocking: false,
+          message: `Model availability changed since Gallery. Create now uses ${target.displayName}; review the settings before generating.`,
+        });
+      }
+      setModelId(target.id);
+      setSettings(request.settings);
+      setPrompt(request.prompt);
+      setNegativePrompt(request.negativePrompt);
+      setRandomSeed(false);
+      setSeed(String(request.seed));
+      setFormError(null);
+      setRerunBlocked(false);
+      setRerunDifferences(differences);
+      setRerunNotice(true);
+    };
+    void load().catch((failure: unknown) => {
+      if (!current) return;
+      setOptionsError(
+        errorText(failure, "Could not load generation settings."),
+      );
+    });
+    return () => {
+      current = false;
+      if (pendingQueueChanges.current === interveningJobs)
+        pendingQueueChanges.current = null;
+    };
+  }, [active, attempt, preferredModelId, rerun, subscribedAttempt]);
 
   const readyModels = useMemo(
     () =>
@@ -383,10 +511,10 @@ export default function Create({
         : [],
     ) ?? [];
 
-  const appliedPreference = useRef<string | null>(null);
   useEffect(() => {
     if (readyModels.length === 0) return;
     let target = readyModels.find((candidate) => candidate.id === modelId);
+    let usedPreference = false;
     if (preferredModelId && preferredModelId !== appliedPreference.current) {
       const preferred = readyModels.find(
         (candidate) => candidate.id === preferredModelId,
@@ -394,14 +522,28 @@ export default function Create({
       if (preferred) {
         appliedPreference.current = preferredModelId;
         target = preferred;
+        usedPreference = true;
       }
     }
     target ??= readyModels[0];
+    if (usedPreference) {
+      setRerunNotice(false);
+      setRerunDifferences([]);
+      setRerunBlocked(false);
+      setFormError(null);
+    } else if (modelId !== null && target.id !== modelId && rerunNotice) {
+      setRerunNotice(false);
+      setRerunDifferences([]);
+      setRerunBlocked(true);
+      setFormError(
+        "The model loaded from Gallery is no longer ready. Return to Gallery to check available models, or select a model or edit the prompt to start a new request.",
+      );
+    }
     if (target.id !== modelId || settings === null) {
       setModelId(target.id);
       setSettings(target.options.defaults);
     }
-  }, [readyModels, preferredModelId, modelId, settings]);
+  }, [readyModels, preferredModelId, modelId, settings, rerunNotice]);
 
   useEffect(() => {
     if (rerunNotice) advancedRef.current?.setAttribute("open", "");
@@ -427,7 +569,7 @@ export default function Create({
     setFormError(null);
     try {
       const { job } = await action();
-      setJobs((current) => upsertJob(current, job));
+      recordJob(job);
       setSelectedJobId(job.id);
     } catch (failure: unknown) {
       setFormError(errorText(failure, "The request failed."));
@@ -437,7 +579,7 @@ export default function Create({
   };
 
   const submit = async () => {
-    if (!model || !settings) return;
+    if (!model || !settings || rerunBlocked) return;
     if (!prompt.trim()) {
       setFormError("Describe the image you want to create.");
       return;
@@ -455,7 +597,6 @@ export default function Create({
     }
     setSubmitting(true);
     setFormError(null);
-    setRerunNotice(false);
     try {
       const { job } = await enqueueGeneration({
         modelId: model.id,
@@ -464,8 +605,10 @@ export default function Create({
         settings,
         seed: randomSeed ? null : seedValue,
       });
-      setJobs((current) => upsertJob(current, job));
+      recordJob(job);
       setSelectedJobId(job.id);
+      setRerunNotice(false);
+      setRerunDifferences([]);
     } catch (failure: unknown) {
       setFormError(errorText(failure, "The image could not be queued."));
     } finally {
@@ -473,16 +616,17 @@ export default function Create({
     }
   };
 
-  if (optionsError) {
+  if (queueError || optionsError) {
     return (
       <section className="create-workspace">
         <p className="dependency-error" role="alert">
-          {optionsError}
+          {queueError ?? optionsError}
         </p>
         <button
           className="button-secondary"
           onClick={() => {
             setOptionsError(null);
+            setQueueError(null);
             setAttempt((value) => value + 1);
           }}
           type="button"
@@ -492,10 +636,17 @@ export default function Create({
       </section>
     );
   }
-  if (!options) {
+  if (!options || subscribedAttempt !== attempt) {
     return (
       <p className="loading-state" role="status">
         Loading models you can create with…
+      </p>
+    );
+  }
+  if (active && rerun && checkedRerun !== rerun.nonce) {
+    return (
+      <p className="loading-state" role="status">
+        Checking the saved image and available models…
       </p>
     );
   }
@@ -541,7 +692,7 @@ export default function Create({
         className="create-controls"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!submitting && !runtimeBlocked) void submit();
+          if (!submitting && !runtimeBlocked && !rerunBlocked) void submit();
         }}
       >
         <label htmlFor="create-model">Model</label>
@@ -557,6 +708,11 @@ export default function Create({
               setModelId(next.id);
               setSettings(next.options.defaults);
               setRerunNotice(false);
+              setRerunDifferences([]);
+              if (rerunBlocked) {
+                setRerunBlocked(false);
+                setFormError(null);
+              }
             }
           }}
         >
@@ -589,7 +745,13 @@ export default function Create({
           placeholder="A red paper kite in a blue sky"
           rows={4}
           value={prompt}
-          onChange={(event) => setPrompt(event.target.value)}
+          onChange={(event) => {
+            setPrompt(event.target.value);
+            if (rerunBlocked) {
+              setRerunBlocked(false);
+              setFormError(null);
+            }
+          }}
           onKeyDown={(event) => {
             if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
               event.preventDefault();
@@ -773,10 +935,30 @@ export default function Create({
           </p>
         )}
         {rerunNotice && (
-          <p className="create-rerun-notice" role="status">
-            Settings loaded from a saved image, including its seed. Select
-            Generate to make it again.
-          </p>
+          <>
+            {rerunDifferences.length > 0 && (
+              <section
+                aria-label="What's different now"
+                className="create-blocker gallery-differences"
+              >
+                <p>
+                  <strong>Review what changed before generating.</strong>
+                </p>
+                <ul>
+                  {rerunDifferences.map((difference) => (
+                    <li key={difference.code}>{difference.message}</li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            <p className="create-rerun-notice" role="status">
+              {rerunDifferences.some(
+                (difference) => difference.code === "settings_defaulted",
+              )
+                ? "Prompt and seed loaded from a saved image. Review the replacement settings, then select Generate."
+                : "Settings loaded from a saved image, including its seed. Select Generate to make it again."}
+            </p>
+          </>
         )}
         {runtimeBlocked && (
           <div className="create-blocker" role="alert">
@@ -793,7 +975,7 @@ export default function Create({
         )}
         <button
           className="button-primary"
-          disabled={submitting || runtimeBlocked || !settings}
+          disabled={submitting || runtimeBlocked || rerunBlocked || !settings}
           type="submit"
         >
           {submitting ? "Adding…" : "Generate"}

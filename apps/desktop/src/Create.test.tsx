@@ -9,8 +9,9 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import Create, { jobStatusLabel } from "./Create";
-import type { GenerationJob } from "./core";
+import { isGenerationJob, type GenerationJob } from "./core";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -135,6 +136,7 @@ function optionsResponse({
 function job(overrides: Partial<GenerationJob> = {}): GenerationJob {
   return {
     id: "gen-1",
+    updateSequence: 0,
     spec: {
       settings: { kind: "setup", id: "stable-diffusion-1-5", revision: 2 },
       modelDisplayName: "Stable Diffusion 1.5",
@@ -168,6 +170,21 @@ function emit(payload: GenerationJob) {
   act(() => {
     for (const listener of queueListeners) listener({ payload });
   });
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+function sequencedJob(
+  updateSequence: number,
+  overrides: Partial<GenerationJob> = {},
+) {
+  return { ...job(overrides), updateSequence };
 }
 
 function fitEstimate(
@@ -282,6 +299,7 @@ describe("Create", () => {
   });
   beforeEach(() => {
     invokeMock.mockReset();
+    vi.mocked(listen).mockClear();
     queueListeners.length = 0;
   });
   afterEach(cleanup);
@@ -361,9 +379,16 @@ describe("Create", () => {
     const result = screen.getByRole("region", { name: "Result" });
     expect(await within(result).findByText("Waiting in queue")).toBeVisible();
 
-    emit(job({ status: "running", totalSteps: 20 }));
+    emit(sequencedJob(1, { status: "running", totalSteps: 20 }));
     expect(within(result).getByText("Loading model…")).toBeVisible();
-    emit(job({ status: "running", step: 5, totalSteps: 20, previewStep: 5 }));
+    emit(
+      sequencedJob(2, {
+        status: "running",
+        step: 5,
+        totalSteps: 20,
+        previewStep: 5,
+      }),
+    );
     expect(within(result).getByText("Step 5 of 20")).toBeVisible();
     expect(
       within(result).getByRole("progressbar", { name: "Generation progress" }),
@@ -377,7 +402,7 @@ describe("Create", () => {
     });
 
     emit(
-      job({
+      sequencedJob(3, {
         status: "completed",
         step: 20,
         totalSteps: 20,
@@ -397,6 +422,341 @@ describe("Create", () => {
     expect(
       within(result).queryByRole("button", { name: "Cancel" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("does not replace a running event with a delayed enqueue response", async () => {
+    const response = deferred<{ apiVersion: string; job: GenerationJob }>();
+    mockCore({ enqueue_generation: () => response.promise });
+    renderCreate();
+    fireEvent.change(await screen.findByLabelText("Prompt"), {
+      target: { value: "a red paper kite" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "enqueue_generation",
+        expect.anything(),
+      ),
+    );
+
+    emit(sequencedJob(1, { status: "running", totalSteps: 20 }));
+    const result = screen.getByRole("region", { name: "Result" });
+    expect(within(result).getByText("Loading model…")).toBeVisible();
+    await act(async () => {
+      response.resolve({ apiVersion: "1.0", job: sequencedJob(0) });
+      await response.promise;
+    });
+    expect(within(result).getByText("Loading model…")).toBeVisible();
+    expect(
+      within(result).queryByText("Waiting in queue"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not replace a running event with a delayed queue listing", async () => {
+    const response = deferred<{ apiVersion: string; jobs: GenerationJob[] }>();
+    mockCore({ list_generation_jobs: () => response.promise });
+    renderCreate();
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("list_generation_jobs", {}),
+    );
+    emit(sequencedJob(1, { status: "running", totalSteps: 20 }));
+    await act(async () => {
+      response.resolve({ apiVersion: "1.0", jobs: [sequencedJob(0)] });
+      await response.promise;
+    });
+    const result = await screen.findByRole("region", { name: "Result" });
+    expect(within(result).getByText("Loading model…")).toBeVisible();
+    expect(
+      within(result).queryByText("Waiting in queue"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("removes jobs pruned from a refreshed listing while preserving later updates", async () => {
+    const makeJob = (
+      id: string,
+      prompt: string,
+      sequence: number,
+      overrides: Partial<GenerationJob> = {},
+    ) => ({
+      ...sequencedJob(sequence, overrides),
+      id,
+      spec: { ...job().spec, prompt },
+    });
+    const old = makeJob("old", "old finished job", 2, {
+      status: "completed",
+      totalSteps: 20,
+      step: 20,
+      outputPath: "/outputs/old.png",
+    });
+    const running = makeJob("running", "running job", 1, {
+      status: "running",
+      totalSteps: 20,
+    });
+    const response = deferred<{ apiVersion: string; jobs: GenerationJob[] }>();
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce({ apiVersion: "1.0", jobs: [old, running] })
+      .mockImplementationOnce(() => response.promise);
+    mockCore({ list_generation_jobs: list });
+    const onOpenModels = vi.fn();
+    const view = render(
+      <Create active onOpenModels={onOpenModels} preferredModelId={null} />,
+    );
+    const queue = await screen.findByRole("region", {
+      name: "Generation queue",
+    });
+    expect(
+      within(queue).getByRole("button", { name: /old finished job/ }),
+    ).toBeVisible();
+    view.rerender(
+      <Create
+        active={false}
+        onOpenModels={onOpenModels}
+        preferredModelId={null}
+      />,
+    );
+    view.rerender(
+      <Create active onOpenModels={onOpenModels} preferredModelId={null} />,
+    );
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    emit({ ...running, updateSequence: 2, step: 5 });
+    emit(makeJob("new", "new queued job", 0));
+    await act(async () => {
+      response.resolve({ apiVersion: "1.0", jobs: [running] });
+      await response.promise;
+    });
+    await waitFor(() =>
+      expect(
+        within(queue).queryByRole("button", { name: /old finished job/ }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(
+      within(queue).getByRole("button", { name: /running job.*Step 5 of 20/ }),
+    ).toBeVisible();
+    expect(
+      within(queue).getByRole("button", { name: /new queued job/ }),
+    ).toBeVisible();
+    emit({ ...old, updateSequence: 1, status: "running" });
+    expect(
+      within(queue).queryByRole("button", { name: /old finished job/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps newer progress and completion when older events arrive late", async () => {
+    mockCore({
+      list_generation_jobs: () => ({
+        apiVersion: "1.0",
+        jobs: [sequencedJob(1, { status: "running", totalSteps: 20 })],
+      }),
+    });
+    renderCreate();
+    const result = await screen.findByRole("region", { name: "Result" });
+    expect(await within(result).findByText("Loading model…")).toBeVisible();
+    emit(sequencedJob(3, { status: "running", step: 5, totalSteps: 20 }));
+    emit(sequencedJob(2, { status: "running", step: 3, totalSteps: 20 }));
+    emit(sequencedJob(3, { status: "running", step: 2, totalSteps: 20 }));
+    expect(within(result).getByText("Step 5 of 20")).toBeVisible();
+
+    emit(
+      sequencedJob(4, {
+        status: "completed",
+        step: 20,
+        totalSteps: 20,
+        outputPath: "/outputs/gen-1.png",
+      }),
+    );
+    emit(sequencedJob(3, { status: "running", step: 5, totalSteps: 20 }));
+    expect(within(result).getByText("Done")).toBeVisible();
+  });
+
+  it("requires a safe nonnegative update sequence on every job snapshot", () => {
+    expect(isGenerationJob(sequencedJob(0))).toBe(true);
+    expect(isGenerationJob({ ...job(), updateSequence: undefined })).toBe(
+      false,
+    );
+    for (const updateSequence of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1, NaN]) {
+      expect(isGenerationJob({ ...job(), updateSequence })).toBe(false);
+    }
+  });
+
+  it("reports an invalid queue event and recovers after retry", async () => {
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    try {
+      const response = deferred<{
+        apiVersion: string;
+        jobs: GenerationJob[];
+      }>();
+      mockCore({ list_generation_jobs: () => response.promise });
+      renderCreate();
+      await waitFor(() =>
+        expect(invokeMock).toHaveBeenCalledWith("list_generation_jobs", {}),
+      );
+      act(() => {
+        for (const listener of queueListeners) {
+          listener({ payload: { ...job(), updateSequence: -1 } });
+        }
+      });
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "The desktop core returned an invalid generation queue update.",
+      );
+      expect(consoleError).toHaveBeenCalledWith(
+        "The desktop core returned an invalid generation queue update.",
+      );
+      await act(async () => {
+        response.resolve({ apiVersion: "1.0", jobs: [] });
+        await response.promise;
+      });
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "The desktop core returned an invalid generation queue update.",
+      );
+      const registration = deferred<void>();
+      const originalListen = vi.mocked(listen).getMockImplementation();
+      if (!originalListen) throw new Error("expected the queue listener mock");
+      vi.mocked(listen).mockImplementationOnce(
+        async (event, handler, options) => {
+          await registration.promise;
+          return originalListen(event, handler, options);
+        },
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      expect(
+        screen.getByText("Loading models you can create with…"),
+      ).toBeVisible();
+      expect(screen.queryByLabelText("Prompt")).not.toBeInTheDocument();
+      await act(async () => {
+        registration.resolve();
+        await registration.promise;
+      });
+      expect(await screen.findByLabelText("Prompt")).toBeVisible();
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  it("reports a failed queue subscription and retries it", async () => {
+    vi.mocked(listen).mockRejectedValueOnce(
+      new Error("Queue listener failed."),
+    );
+    mockCore();
+    renderCreate();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Queue listener failed.",
+    );
+    expect(invokeMock).not.toHaveBeenCalledWith("list_generation_jobs", {});
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByLabelText("Prompt")).toBeVisible();
+    expect(listen).toHaveBeenCalledTimes(2);
+  });
+
+  it("subscribes before taking the initial queue snapshot", async () => {
+    const registration = deferred<void>();
+    const originalListen = vi.mocked(listen).getMockImplementation();
+    if (!originalListen) throw new Error("expected the queue listener mock");
+    vi.mocked(listen).mockImplementationOnce(
+      async (event, handler, options) => {
+        await registration.promise;
+        return originalListen(event, handler, options);
+      },
+    );
+    let snapshot = sequencedJob(0);
+    mockCore({
+      list_generation_jobs: () => ({ apiVersion: "1.0", jobs: [snapshot] }),
+    });
+    renderCreate();
+    await waitFor(() => expect(listen).toHaveBeenCalledTimes(1));
+    expect(invokeMock).not.toHaveBeenCalledWith("list_generation_jobs", {});
+
+    snapshot = sequencedJob(1, { status: "running", totalSteps: 20 });
+    await act(async () => {
+      registration.resolve();
+      await registration.promise;
+    });
+    const result = await screen.findByRole("region", { name: "Result" });
+    expect(await within(result).findByText("Loading model…")).toBeVisible();
+  });
+
+  it("does not replace a finished job with a delayed cancellation response", async () => {
+    const response = deferred<{ apiVersion: string; job: GenerationJob }>();
+    const running = sequencedJob(1, {
+      status: "running",
+      step: 3,
+      totalSteps: 20,
+    });
+    mockCore({
+      list_generation_jobs: () => ({ apiVersion: "1.0", jobs: [running] }),
+      cancel_generation: () => response.promise,
+    });
+    renderCreate();
+    const result = await screen.findByRole("region", { name: "Result" });
+    fireEvent.click(
+      await within(result).findByRole("button", { name: "Cancel" }),
+    );
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("cancel_generation", {
+        id: "gen-1",
+      }),
+    );
+    emit(
+      sequencedJob(3, {
+        status: "cancelled",
+        step: 3,
+        totalSteps: 20,
+        cancelRequested: true,
+      }),
+    );
+    expect(within(result).getByText("Cancelled")).toBeVisible();
+    await act(async () => {
+      response.resolve({
+        apiVersion: "1.0",
+        job: sequencedJob(2, {
+          status: "running",
+          step: 3,
+          totalSteps: 20,
+          cancelRequested: true,
+        }),
+      });
+      await response.promise;
+    });
+    expect(within(result).getByText("Cancelled")).toBeVisible();
+  });
+
+  it("does not replace a running retry with its delayed queued response", async () => {
+    const response = deferred<{ apiVersion: string; job: GenerationJob }>();
+    const failed = sequencedJob(2, { status: "failed" });
+    mockCore({
+      list_generation_jobs: () => ({ apiVersion: "1.0", jobs: [failed] }),
+      retry_generation: () => response.promise,
+    });
+    renderCreate();
+    const result = await screen.findByRole("region", { name: "Result" });
+    fireEvent.click(
+      await within(result).findByRole("button", {
+        name: "Retry with the same settings",
+      }),
+    );
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("retry_generation", {
+        id: "gen-1",
+      }),
+    );
+    emit(
+      sequencedJob(1, {
+        id: "gen-2",
+        retryOf: "gen-1",
+        status: "running",
+        totalSteps: 20,
+      }),
+    );
+    await act(async () => {
+      response.resolve({
+        apiVersion: "1.0",
+        job: sequencedJob(0, { id: "gen-2", retryOf: "gen-1" }),
+      });
+      await response.promise;
+    });
+    expect(within(result).getByText("Loading model…")).toBeVisible();
   });
 
   it("sends advanced overrides, a chosen size, and a fixed seed", async () => {
@@ -678,7 +1038,12 @@ describe("Create", () => {
       list_generation_jobs: () => ({ apiVersion: "1.0", jobs: [running] }),
       cancel_generation: (args) => ({
         apiVersion: "1.0",
-        job: { ...running, id: args.id as string, cancelRequested: true },
+        job: {
+          ...running,
+          id: args.id as string,
+          updateSequence: 1,
+          cancelRequested: true,
+        },
       }),
     });
     renderCreate();
@@ -695,7 +1060,12 @@ describe("Create", () => {
     expect(
       within(result).getByRole("button", { name: "Cancel" }),
     ).toBeDisabled();
-    emit({ ...running, status: "cancelled", cancelRequested: true });
+    emit({
+      ...running,
+      updateSequence: 2,
+      status: "cancelled",
+      cancelRequested: true,
+    });
     expect(within(result).getByText("Cancelled")).toBeVisible();
     expect(
       within(result).getByRole("button", {
@@ -791,9 +1161,7 @@ describe("Create", () => {
   });
 
   it("loads a gallery re-run into the form with its seed and waits for Generate", async () => {
-    mockCore({}, optionsResponse({ files: [fileModel] }));
-    const rerun = {
-      nonce: 1,
+    const request = {
       modelId: fileModel.id,
       prompt: "a lighthouse at night",
       negativePrompt: "blurry",
@@ -807,6 +1175,19 @@ describe("Create", () => {
       },
       seed: 4321,
     };
+    const rerun = { ...request, imageName: "gen-2-1.png", nonce: 1 };
+    mockCore(
+      {
+        check_gallery_rerun: () => ({
+          apiVersion: "1.0",
+          name: rerun.imageName,
+          status: "ready",
+          differences: [],
+          request,
+        }),
+      },
+      optionsResponse({ files: [fileModel] }),
+    );
     render(
       <Create
         active
@@ -833,6 +1214,9 @@ describe("Create", () => {
     expect(screen.getByText("Advanced").closest("details")).toHaveAttribute(
       "open",
     );
+    expect(invokeMock).toHaveBeenCalledWith("check_gallery_rerun", {
+      name: rerun.imageName,
+    });
     expect(invokeMock).not.toHaveBeenCalledWith(
       "enqueue_generation",
       expect.anything(),
@@ -855,35 +1239,378 @@ describe("Create", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("never substitutes another model when a re-run's model is no longer ready", async () => {
-    mockCore();
+  it("refreshes a re-run and warns when the available model changed after Gallery", async () => {
+    const recorded = {
+      modelId: fileModel.id,
+      prompt: "a lighthouse at night",
+      negativePrompt: "blurry",
+      settings: {
+        width: 768,
+        height: 512,
+        steps: 30,
+        cfgScale: 6.5,
+        sampler: "dpmpp2m" as const,
+        scheduler: "karras" as const,
+      },
+      seed: 7,
+    };
+    const rerun = { ...recorded, imageName: "gen-3.png", nonce: 1 };
+    const replacement = {
+      ...recorded,
+      modelId: fluxModel.id,
+      negativePrompt: "",
+      settings: {
+        ...fluxModel.options.defaults,
+        sampler: "euler" as const,
+        scheduler: "normal" as const,
+      },
+    };
+    mockCore(
+      {
+        check_gallery_rerun: () => ({
+          apiVersion: "1.0",
+          name: rerun.imageName,
+          status: "changed",
+          differences: [
+            {
+              code: "model_replaced",
+              blocking: false,
+              message:
+                "The recorded model is unavailable. Re-run will use FLUX.1 schnell; the new image may differ.",
+            },
+            {
+              code: "settings_defaulted",
+              blocking: false,
+              message:
+                "The saved settings aren't supported; using model defaults.",
+            },
+            {
+              code: "negative_prompt_unavailable",
+              blocking: false,
+              message: "The saved negative prompt won't be used.",
+            },
+          ],
+          request: replacement,
+        }),
+      },
+      optionsResponse({ readiness: "needs_files", files: [fluxModel] }),
+    );
     render(
       <Create
         active
         onOpenModels={vi.fn()}
         preferredModelId={null}
-        rerun={{
-          nonce: 1,
-          modelId: fileModel.id,
-          prompt: "a lighthouse at night",
-          negativePrompt: "",
-          settings: sd15Options.defaults as never,
-          seed: 7,
-        }}
+        rerun={rerun}
       />,
     );
     expect(
-      await screen.findByText(
-        "The model this image used is no longer ready to create with. Check it in Models.",
-      ),
+      await screen.findByText(/Re-run will use FLUX\.1 schnell/),
     ).toBeVisible();
-    expect(screen.getByLabelText("Model")).toHaveValue(
-      "setup:stable-diffusion-1-5",
+    expect(screen.getByText(/using model defaults/)).toBeVisible();
+    expect(
+      screen.getByText(/saved negative prompt won't be used/),
+    ).toBeVisible();
+    expect(screen.getByLabelText("Model")).toHaveValue(fluxModel.id);
+    expect(screen.getByLabelText("Prompt")).toHaveValue(
+      "a lighthouse at night",
     );
+    expect(screen.getByLabelText("Steps")).toHaveValue(4);
+    expect(screen.getByLabelText("Guidance (CFG)")).toHaveValue(1);
+    expect(screen.getByLabelText("Negative prompt")).toBeDisabled();
+    expect(screen.getByLabelText("Seed")).toHaveValue("7");
+    expect(invokeMock).toHaveBeenCalledWith("check_gallery_rerun", {
+      name: rerun.imageName,
+    });
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "enqueue_generation",
+      expect.anything(),
+    );
+  });
+
+  it("surfaces a re-run that becomes blocked before Create loads it", async () => {
+    const rerun = {
+      nonce: 1,
+      imageName: "gen-3.png",
+      modelId: fileModel.id,
+      prompt: "a lighthouse at night",
+      negativePrompt: "",
+      settings: {
+        ...sd15Options.defaults,
+        sampler: "euler_a" as const,
+        scheduler: "normal" as const,
+      },
+      seed: 7,
+    };
+    mockCore({
+      check_gallery_rerun: () => ({
+        apiVersion: "1.0",
+        name: rerun.imageName,
+        status: "blocked",
+        differences: [
+          {
+            code: "model_missing",
+            blocking: true,
+            message: "No model is ready; return to Models and try again.",
+          },
+        ],
+        request: null,
+      }),
+    });
+    render(
+      <Create
+        active
+        onOpenModels={vi.fn()}
+        preferredModelId={null}
+        rerun={rerun}
+      />,
+    );
+    expect(await screen.findByText(/No model is ready/)).toBeVisible();
     expect(screen.getByLabelText("Prompt")).toHaveValue("");
     expect(
       screen.queryByText(/Settings loaded from a saved image/),
     ).not.toBeInTheDocument();
+  });
+
+  it("does not silently use a different model when returning to Create", async () => {
+    let fileReady = true;
+    const request = {
+      modelId: fileModel.id,
+      prompt: "a lighthouse at night",
+      negativePrompt: "",
+      settings: {
+        ...sd15Options.defaults,
+        sampler: "euler_a" as const,
+        scheduler: "normal" as const,
+      },
+      seed: 7,
+    };
+    const rerun = { ...request, imageName: "gen-3.png", nonce: 1 };
+    mockCore({
+      get_generation_options: () =>
+        optionsResponse({ files: fileReady ? [fileModel] : [] }),
+      check_gallery_rerun: () => ({
+        apiVersion: "1.0",
+        name: rerun.imageName,
+        status: "ready",
+        differences: [],
+        request,
+      }),
+    });
+    const onOpenModels = vi.fn();
+    const view = render(
+      <Create
+        active
+        onOpenModels={onOpenModels}
+        preferredModelId={null}
+        rerun={rerun}
+      />,
+    );
+    expect(
+      await screen.findByText(/Settings loaded from a saved image/),
+    ).toBeVisible();
+    expect(screen.getByLabelText("Model")).toHaveValue(fileModel.id);
+
+    view.rerender(
+      <Create
+        active={false}
+        onOpenModels={onOpenModels}
+        preferredModelId={null}
+        rerun={rerun}
+      />,
+    );
+    fileReady = false;
+    view.rerender(
+      <Create
+        active
+        onOpenModels={onOpenModels}
+        preferredModelId={null}
+        rerun={rerun}
+      />,
+    );
+    expect(
+      await screen.findByText(/model loaded from Gallery is no longer ready/),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    expect(screen.getByLabelText("Prompt")).toHaveValue(
+      "a lighthouse at night",
+    );
+    fireEvent.change(screen.getByLabelText("Prompt"), {
+      target: { value: "a different request" },
+    });
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+  });
+
+  it("blocks when the refreshed check and available model list disagree", async () => {
+    const request = {
+      modelId: fileModel.id,
+      prompt: "a lighthouse at night",
+      negativePrompt: "",
+      settings: {
+        ...sd15Options.defaults,
+        sampler: "euler_a" as const,
+        scheduler: "normal" as const,
+      },
+      seed: 7,
+    };
+    const rerun = { ...request, imageName: "gen-3.png", nonce: 1 };
+    mockCore({
+      check_gallery_rerun: () => ({
+        apiVersion: "1.0",
+        name: rerun.imageName,
+        status: "ready",
+        differences: [],
+        request,
+      }),
+    });
+    render(
+      <Create
+        active
+        onOpenModels={vi.fn()}
+        preferredModelId={null}
+        rerun={rerun}
+      />,
+    );
+    expect(
+      await screen.findByText(/Models changed while this image/),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "enqueue_generation",
+      expect.anything(),
+    );
+  });
+
+  it("allows an explicit model selection to recover from a blocked re-run", async () => {
+    const request = {
+      modelId: fileModel.id,
+      prompt: "a lighthouse at night",
+      negativePrompt: "",
+      settings: {
+        ...sd15Options.defaults,
+        sampler: "euler_a" as const,
+        scheduler: "normal" as const,
+      },
+      seed: 7,
+    };
+    const rerun = { ...request, imageName: "gen-3.png", nonce: 1 };
+    mockCore({
+      check_gallery_rerun: () => ({
+        apiVersion: "1.0",
+        name: rerun.imageName,
+        status: "blocked",
+        differences: [
+          {
+            code: "model_missing",
+            blocking: true,
+            message: "No model was ready during the re-run check.",
+          },
+        ],
+        request: null,
+      }),
+    });
+    const onOpenModels = vi.fn();
+    const view = render(
+      <Create
+        active
+        onOpenModels={onOpenModels}
+        preferredModelId={null}
+        rerun={rerun}
+      />,
+    );
+    expect(await screen.findByText(/No model was ready/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    view.rerender(
+      <Create
+        active
+        onOpenModels={onOpenModels}
+        preferredModelId="setup:stable-diffusion-1-5"
+        rerun={rerun}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
+    );
+    expect(screen.queryByText(/No model was ready/)).not.toBeInTheDocument();
+  });
+
+  it("ignores an older pending re-run check after a newer image is selected", async () => {
+    const pending = deferred<unknown>();
+    const settings = {
+      ...sd15Options.defaults,
+      sampler: "euler_a" as const,
+      scheduler: "normal" as const,
+    };
+    const first = {
+      nonce: 1,
+      imageName: "old.png",
+      modelId: "setup:stable-diffusion-1-5",
+      prompt: "old image",
+      negativePrompt: "",
+      settings,
+      seed: 1,
+    };
+    const second = {
+      ...first,
+      nonce: 2,
+      imageName: "new.png",
+      prompt: "new image",
+      seed: 2,
+    };
+    const result = (imageName: string, prompt: string, seed: number) => ({
+      apiVersion: "1.0",
+      name: imageName,
+      status: "ready",
+      differences: [],
+      request: {
+        modelId: first.modelId,
+        prompt,
+        negativePrompt: "",
+        settings,
+        seed,
+      },
+    });
+    mockCore({
+      check_gallery_rerun: ({ name }) =>
+        name === first.imageName
+          ? pending.promise
+          : result(second.imageName, second.prompt, second.seed),
+    });
+    const onOpenModels = vi.fn();
+    const view = render(
+      <Create
+        active
+        onOpenModels={onOpenModels}
+        preferredModelId={null}
+        rerun={first}
+      />,
+    );
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("check_gallery_rerun", {
+        name: first.imageName,
+      }),
+    );
+    const generateWhilePending = screen.queryByRole("button", {
+      name: "Generate",
+    });
+    if (generateWhilePending) expect(generateWhilePending).toBeDisabled();
+
+    view.rerender(
+      <Create
+        active
+        onOpenModels={onOpenModels}
+        preferredModelId={null}
+        rerun={second}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("Prompt")).toHaveValue("new image"),
+    );
+    await act(async () => {
+      pending.resolve(result(first.imageName, first.prompt, first.seed));
+      await pending.promise;
+    });
+    expect(screen.getByLabelText("Prompt")).toHaveValue("new image");
+    expect(screen.getByLabelText("Seed")).toHaveValue("2");
   });
 
   it("labels every job state plainly", () => {

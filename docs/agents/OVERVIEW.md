@@ -36,6 +36,7 @@ Full ADRs in [`docs/decisions/`](../decisions/). Read the ADR before changing an
 | [ADR-006](../decisions/0006-react-vite-frontend-foundation.md) | React, Vite, and Vitest frontend foundation | TypeScript UI and shared frontend tooling |
 | [ADR-007](../decisions/0007-native-cpp-toolchain-baseline.md) | Native C++ toolchain baselines | C++17 and per-OS compiler/CMake versions |
 | [ADR-008](../decisions/0008-repository-layout-and-naming.md) | Purpose-based repository layout and naming | Desktop app grouped under `apps/desktop/`; reusable prefixed crates; isolated spikes |
+| [ADR-028](../decisions/0028-gallery-rerun-fallback.md) | Warned Gallery re-run fallback | Prefer the exact component set; explicitly explain any replacement and settings defaults |
 
 *Add new rows as ADRs accumulate.*
 
