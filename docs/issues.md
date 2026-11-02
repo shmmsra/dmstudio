@@ -888,7 +888,7 @@ UNet (2.6B), and T5-XXL encodes each new prompt.
 
 **Dependencies**: DMS-040.
 
-#### DMS-052 · P1 · DONE (2026-11-02; pending) · Generation speed
+#### DMS-052 · P1 · DONE (2026-11-02; 8652ad7) · Generation speed
 
 **Make flash attention deterministic on Metal**
 
@@ -1023,6 +1023,51 @@ fixed. Evidence is retained in `tmp/dms052-validation-20261102a/` as
   cancellation, retry, and completion without breaking queue responsiveness.
 - [ ] Verify the desktop does not regress to a stale queued state after a job
   is running.
+
+**Dependencies**: none.
+
+#### DMS-062 · P2 · OPEN · Generation speed
+
+**Investigate the remaining SD 1.5 speed gap versus StabilityMatrix**
+
+Owner report (2026-11-02, after DMS-052): using the `nsfw_v10` SD 1.5
+model and the same prompt and generation parameters, StabilityMatrix took
+approximately 12 seconds and DM Studio approximately 22 seconds. DM Studio
+improved after deterministic flash attention, but remains about 10 seconds
+slower in this comparison. These are reported elapsed times, not yet a
+controlled benchmark: matching prompt and parameters alone does not establish
+equivalent model bytes, runtime versions, precision, sampler implementation,
+backend settings, warm/cold state, or timing boundaries.
+
+**Goal**: Establish a reproducible, apples-to-apples native macOS comparison
+and identify the source of the remaining difference, with DM Studio flash
+attention confirmed on and no runtime auto-probe. Profile before proposing or
+implementing an optimization.
+
+**Acceptance criteria**:
+
+- [ ] Record the device/OS, app and runtime versions, model checksum, seed,
+  prompt, and generation parameters used in the comparison.
+- [ ] Compare equivalent model files and settings on native macOS Metal, and
+  state any unavoidable differences between the applications.
+- [ ] Separate cold model-load time from warm generation time; report DM Studio
+  sampling time and measurable text-encoding, decode, and save overhead.
+  Define the timing boundary used for both applications.
+- [ ] Confirm DM Studio used flash attention `on` and did not run the runtime
+  auto-probe during measured runs.
+- [ ] Document repeated-run results and variability, identify measured sources
+  of the remaining difference where possible, and recommend a follow-up only
+  when supported by evidence.
+- [ ] If a follow-up changes generation behavior or output quality, verify
+  fixed-seed reproducibility and image quality on native Metal.
+
+**Scope and constraints**: Investigation and measurement first; do not assume
+the gap is caused by flash attention or another particular setting. Do not add
+a Settings toggle or change DMS-052's default attention policy in this ticket.
+Do not implement an optimization without a separately approved plan.
+
+**Related**: DMS-052 (deterministic flash attention), DMS-053 (generation
+timing metadata), DMS-051 (FLUX.1 performance).
 
 **Dependencies**: none.
 
@@ -1174,7 +1219,7 @@ filed as DMS-052. The requested generation-time metadata is DMS-053.
 
 ---
 
-_Add new tickets to their phase section using the next sequential ID (next: DMS-062). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
+_Add new tickets to their phase section using the next sequential ID (next: DMS-063). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
 
 ---
 
@@ -1182,7 +1227,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| 2026-11-02 | DMS-052 · DONE | Deterministic flash attention `on` with no load-time probe; developer-only `DMS_FLASH_ATTN=off`; execution policy names the mode. Metal parity/app-path checks passed; owner macOS re-run faster (about 22 s, remaining gap DMS-062). Windows CUDA pending. | pending |
+| 2026-11-02 | DMS-052 · DONE | Deterministic flash attention `on` with no load-time probe; developer-only `DMS_FLASH_ATTN=off`; execution policy names the mode. Metal parity/app-path checks passed; owner macOS re-run faster (about 22 s, remaining gap DMS-062). Windows CUDA pending. | 8652ad7 |
 | 2026-11-02 | DMS-054 · DONE | Offline searchable Help with six grouped chapters and a plain-language reading pane. Owner manual verification passed on native macOS; Windows/Linux pending. | 19582bc |
 | 2026-11-02 | DMS-055 · DONE | Saved/missing catalog-key state with explicit Replace/Cancel/Remove controls and no secret readback. Owner manual verification passed on native macOS; Windows/Linux pending. | 19582bc |
 | 2026-11-02 | DMS-056 · DONE | Source-based potential-NSFW metadata, default thumbnail blur, persistent image-level marks/unmarks, and clear selected previews. Owner manual verification passed on native macOS; Windows/Linux pending. | 19582bc |

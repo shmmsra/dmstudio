@@ -87,7 +87,7 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
-**DMS-052 complete (2026-11-02; `pending`) — deterministic flash attention.**
+**DMS-052 complete (2026-11-02; `8652ad7`) — deterministic flash attention.**
 The bridge now requests flash attention on instead of probing at each load;
 `DMS_FLASH_ATTN=off` is a developer-only override, not a Settings control.
 The worker requires the new additive bridge export, and measured fit identity
@@ -102,7 +102,8 @@ calibrated reference SSIM here. See the [runbook](../manual-testing.md#dms-052-d
 for timings, the initial timeout and retry, and retained evidence. Windows
 The owner's macOS re-run of the `nsfw_v10` comparison was faster (about 22 s)
 but still slower than StabilityMatrix (about 12 s); the owner approved closure.
-Windows CUDA remains pending; DMS-053 is separate.
+Windows CUDA remains pending; DMS-053 is separate. DMS-062 (open) will
+profile the remaining gap before any optimization is proposed.
 
 **DMS-054–060 implemented, focused native layout review passed (2026-11-02).**
 The owner approved a combined implementation plan and requested separate tickets:
@@ -698,7 +699,7 @@ The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.
 
 | Date       | Ticket  | Summary                                                                                                                                            | Commit  |
 | ---------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| 2026-11-02 | DMS-052 | Deterministic flash attention `on`, developer-only `DMS_FLASH_ATTN=off`, attention-aware execution policy; Metal checks passed; owner approved on macOS; Windows CUDA pending | pending |
+| 2026-11-02 | DMS-052 | Deterministic flash attention `on`, developer-only `DMS_FLASH_ATTN=off`, attention-aware execution policy; Metal checks passed; owner approved on macOS; Windows CUDA pending | 8652ad7 |
 | 2026-11-01 | DMS-029 | Bundled-recipe trust: recipe lock pins every released recipe/family-card revision by SHA-256; `make check` rejects tampered, stale, rolled-back, incompatible, and unbundled data; remote updates and import gated until DMS-019 (ADR-023) | b61c6aa |
 | 2026-10-31 | DMS-028 | Fixed-seed SD 1.5 parity against ComfyUI (SSIM ≥ 0.90; 0.958–0.999); torch-CPU-compatible noise; stable gate; SD 1.5 recipe revision 3 stable (ADR-022) | 418303f |
 | 2026-10-31 | DMS-047 | Bounded worker crash diagnostics; owner native verification and all CI checks passed | 77c4dda |

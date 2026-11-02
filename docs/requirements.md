@@ -57,7 +57,7 @@
 
 - [x] Request deterministic flash attention without a Settings toggle, keep
   measured fit bound to the actual execution policy, and validate fixed-seed
-  Metal output (DMS-052; `pending`; owner approved on macOS 2026-11-02;
+  Metal output (DMS-052; `8652ad7`; owner approved on macOS 2026-11-02;
   Windows CUDA validation pending).
 - [ ] Preserve generation-queue observer event order under concurrent
   scheduling (DMS-061; pre-existing race exposed during DMS-052 validation).
