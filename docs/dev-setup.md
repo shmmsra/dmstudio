@@ -39,6 +39,7 @@ downloads are required for the local-server tests.
 
 DMS-013 uses the stable `tauri-plugin-opener` v2 Cargo dependency (resolved in
 `Cargo.lock`) to open a selected model's Hugging Face page in the system browser.
+DMS-016 opens CivitAI model pages the same way, through an ID-validating command.
 The frontend calls a repository-ID-validating Rust command; no generic
 URL-opening frontend permission, JavaScript package, or additional system tool
 is required. Catalog tokens are managed in **Settings → Connected catalogs**

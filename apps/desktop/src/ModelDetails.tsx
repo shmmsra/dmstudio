@@ -1,14 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  checkCivitaiFiles,
   checkHuggingFaceFiles,
   confirmDependencyDownload,
+  enqueueCivitaiDownload,
   enqueueHuggingFaceDownload,
+  getCivitaiModel,
   getHuggingFaceModel,
+  openCivitaiModelPage,
   openHuggingFaceModelPage,
   removeLocalFile,
   revealLocalModelFile,
   reviewLocalFileRemoval,
   type CatalogRecipe,
+  type CivitaiFile,
+  type CivitaiModel,
   type DependencyPlan,
   type DependencyRole,
   type DependencyStatus,
@@ -798,6 +804,437 @@ export function HuggingFaceDetail({
                   queueing ||
                   (model.gated && !accessAvailable)
                 }
+                onClick={() => void queueSelected()}
+                type="button"
+              >
+                {queueing
+                  ? "Adding to queue…"
+                  : `Add ${selectedFiles.length} ${selectedFiles.length === 1 ? "file" : "files"} to queue`}
+              </button>
+            </div>
+          )}
+          {notice && (
+            <p className="dependency-notice" role="status">
+              {notice}
+            </p>
+          )}
+          {error && (
+            <p className="dependency-error" role="alert">
+              {error}
+            </p>
+          )}
+        </div>
+      )}
+    </article>
+  );
+}
+
+export function CivitaiDetail({
+  modelId,
+  imports,
+  onOpenSettings,
+  onQueued,
+  onClose,
+}: {
+  modelId: number;
+  imports: LocalImport[] | null;
+  onOpenSettings: () => void;
+  onQueued: (jobs: DownloadJob[]) => void;
+  onClose: () => void;
+}) {
+  const [model, setModel] = useState<CivitaiModel | null>(null);
+  const [credentialAvailable, setCredentialAvailable] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [versionId, setVersionId] = useState<number | null>(null);
+  const [checks, setChecks] = useState<Record<string, RemoteFileCompatibility>>(
+    {},
+  );
+  const [checking, setChecking] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [confirmed, setConfirmed] = useState(false);
+  const [queueing, setQueueing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void getCivitaiModel(modelId)
+      .then((response) => {
+        if (!active) return;
+        setModel(response.model);
+        setCredentialAvailable(response.credentialAvailable);
+        setVersionId(response.model.versions[0]?.id ?? null);
+      })
+      .catch((failure: unknown) => {
+        if (active) setLoadError(errorMessage(failure));
+      });
+    return () => {
+      active = false;
+    };
+  }, [modelId]);
+
+  const version =
+    model?.versions.find((candidate) => candidate.id === versionId) ?? null;
+  const files = version?.files ?? [];
+  const eligible = (file: CivitaiFile) =>
+    file.blockedReason === null && file.sha256 !== null;
+  const eligibleIds = files.filter(eligible).map((file) => file.id);
+  const localFile = (sha256: string | null) =>
+    sha256
+      ? imports?.find((item) => item.available && item.sha256 === sha256)
+      : undefined;
+  const selectedFiles = files.filter(
+    (file) => selectedIds.includes(file.id) && !localFile(file.sha256),
+  );
+  const selectedBytes = selectedFiles.reduce<number | null>(
+    (total, file) =>
+      total === null || file.sizeBytes === null ? null : total + file.sizeBytes,
+    0,
+  );
+  const unusableSelected = selectedFiles.filter((file) => {
+    const usability = checks[String(file.id)]?.usability;
+    return (
+      usability !== undefined &&
+      usability !== null &&
+      usability.status !== "ready"
+    );
+  }).length;
+  const sortedFiles = [...files].sort(
+    (left, right) => Number(eligible(right)) - Number(eligible(left)),
+  );
+  const estimatedFiles = sortedFiles
+    .filter((file) => eligible(file) && file.sizeBytes !== null)
+    .slice(0, MAX_FILE_ESTIMATES);
+  const fileEstimateResults = useFitEstimates(
+    estimatedFiles.map((file) => ({
+      architecture: checks[String(file.id)]?.architecture ?? null,
+      weightBytes: file.sizeBytes,
+    })),
+  );
+  const fileEstimates = new Map(
+    fileEstimateResults
+      ? estimatedFiles.map((file, index) => [
+          file.id,
+          fileEstimateResults[index],
+        ])
+      : [],
+  );
+
+  const chooseVersion = (id: number) => {
+    setVersionId(id);
+    setChecks({});
+    setSelectedIds([]);
+    setConfirmed(false);
+    setError(null);
+    setNotice(null);
+  };
+
+  const checkCompatibility = async () => {
+    if (!model || !version || checking || eligibleIds.length === 0) return;
+    const candidates = [
+      ...new Set([
+        ...selectedIds.filter((id) => eligibleIds.includes(id)),
+        ...eligibleIds,
+      ]),
+    ].slice(0, MAX_COMPATIBILITY_CHECKS);
+    setChecking(true);
+    try {
+      const results = await checkCivitaiFiles(model, version, candidates);
+      if (!mounted.current) return;
+      setChecks((current) => ({
+        ...current,
+        ...Object.fromEntries(results.map((check) => [check.filePath, check])),
+      }));
+    } catch (failure: unknown) {
+      if (!mounted.current) return;
+      setChecks((current) => ({
+        ...current,
+        ...Object.fromEntries(
+          candidates.map((id) => [
+            String(id),
+            {
+              filePath: String(id),
+              status: "unchecked" as const,
+              architecture: null,
+              role: null,
+              code: null,
+              reason: errorMessage(failure),
+              usability: null,
+            },
+          ]),
+        ),
+      }));
+    } finally {
+      if (mounted.current) setChecking(false);
+    }
+  };
+
+  const queueSelected = async () => {
+    if (!model || !version || !selectedFiles.length || !confirmed || queueing)
+      return;
+    setQueueing(true);
+    setError(null);
+    setNotice(null);
+    const queued: DownloadJob[] = [];
+    const failures: string[] = [];
+    for (const file of selectedFiles) {
+      try {
+        queued.push((await enqueueCivitaiDownload(model, version, file)).job);
+        setSelectedIds((ids) => ids.filter((id) => id !== file.id));
+      } catch (failure: unknown) {
+        failures.push(`${file.name}: ${errorMessage(failure)}`);
+      }
+    }
+    if (queued.length > 0) {
+      onQueued(queued);
+      setNotice(
+        `Added ${queued.length} ${queued.length === 1 ? "file" : "files"} to the download queue. Track progress in My models; you can keep searching.`,
+      );
+    }
+    if (failures.length > 0) setError(failures.join("\n"));
+    setConfirmed(false);
+    setQueueing(false);
+  };
+
+  return (
+    <article aria-labelledby="civitai-title" className="detail-card">
+      <DetailHeading
+        badge="CivitAI"
+        id="civitai-title"
+        onClose={onClose}
+        title={model?.name ?? "CivitAI model"}
+      />
+      {!model && !loadError && <p role="status">Loading model details…</p>}
+      {loadError && (
+        <p className="dependency-error" role="alert">
+          {loadError}
+        </p>
+      )}
+      {model && (
+        <div className="hugging-face-detail">
+          <a
+            className="model-platform-link"
+            href={`https://civitai.com/models/${model.id}${version ? `?modelVersionId=${version.id}` : ""}`}
+            onClick={(event) => {
+              event.preventDefault();
+              void openCivitaiModelPage(model.id, version?.id ?? null).catch(
+                (failure: unknown) => setError(errorMessage(failure)),
+              );
+            }}
+          >
+            View on CivitAI
+          </a>
+          <dl className="detail-facts">
+            <div>
+              <dt>Creator</dt>
+              <dd>{model.creator ?? "Not listed"}</dd>
+            </div>
+            <div>
+              <dt>Commercial use</dt>
+              <dd>
+                {model.commercialUse.length === 0
+                  ? "Not permitted by the creator"
+                  : model.commercialUse.join(", ")}
+              </dd>
+            </div>
+            {version && (
+              <div>
+                <dt>Declared base model</dt>
+                <dd>{version.baseModel ?? "Not declared"}</dd>
+              </div>
+            )}
+            {model.nsfw && (
+              <div>
+                <dt>Content</dt>
+                <dd>Marked mature by CivitAI</dd>
+              </div>
+            )}
+          </dl>
+          <p className="muted-copy">
+            The creator declares the base model and permissions; DM Studio
+            identifies files by reading their headers. Preview images are not
+            shown.
+          </p>
+          {model.versions.length > 1 && (
+            <label className="civitai-version-select">
+              Version
+              <select
+                disabled={queueing}
+                onChange={(event) => chooseVersion(Number(event.target.value))}
+                value={versionId ?? ""}
+              >
+                {model.versions.map((candidate) => (
+                  <option key={candidate.id} value={candidate.id}>
+                    {candidate.name}
+                    {candidate.baseModel ? ` · ${candidate.baseModel}` : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {version?.availability === "EarlyAccess" && (
+            <p className="license-warning" role="status">
+              This version is in early access. CivitAI may refuse downloads
+              unless your account has access.
+            </p>
+          )}
+          {!credentialAvailable && (
+            <div className="catalog-access-required">
+              <p>
+                Some creators require sign-in to download. If a check or
+                download asks for it, save a CivitAI API key.
+              </p>
+              <button
+                className="button-secondary"
+                type="button"
+                onClick={onOpenSettings}
+              >
+                Manage access in Settings
+              </button>
+            </div>
+          )}
+          <div className="section-heading">
+            <h3>Files</h3>
+            {eligibleIds.length > 0 && (
+              <button
+                className="button-secondary button-small"
+                disabled={checking}
+                onClick={() => void checkCompatibility()}
+                type="button"
+              >
+                {checking
+                  ? "Checking…"
+                  : Object.keys(checks).length > 0
+                    ? "Check again"
+                    : "Check compatibility"}
+              </button>
+            )}
+          </div>
+          <p className="muted-copy">
+            Check compatibility reads only each file's header to see whether DM
+            Studio can use it. Memory estimates use each file's size and, once
+            checked, its detected model type; they are guidance only.
+          </p>
+          {files.length === 0 && <p>No files were listed for this version.</p>}
+          <ul className="model-file-list">
+            {sortedFiles.map((file) => {
+              const local = localFile(file.sha256);
+              const disabled =
+                queueing ||
+                Boolean(local) ||
+                imports === null ||
+                !eligible(file);
+              const compatibility = remoteStatusLabel(
+                checks[String(file.id)],
+                checking,
+              );
+              const details = [file.format, file.precision, file.sizeVariant]
+                .filter(Boolean)
+                .join(" · ");
+              return (
+                <li key={file.id}>
+                  <label
+                    className="model-file-row"
+                    data-selected={selectedIds.includes(file.id)}
+                    data-disabled={disabled}
+                  >
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${file.name} for download`}
+                      checked={selectedIds.includes(file.id) && !local}
+                      disabled={disabled}
+                      onChange={(event) => {
+                        const checked = event.target.checked;
+                        setSelectedIds((ids) =>
+                          checked
+                            ? [...ids, file.id]
+                            : ids.filter((id) => id !== file.id),
+                        );
+                        setConfirmed(false);
+                        setError(null);
+                        setNotice(null);
+                      }}
+                    />
+                    <span className="model-file-info">
+                      <span className="model-file-name">{file.name}</span>
+                      <span
+                        className="model-file-metadata"
+                        data-tone={
+                          local || !eligible(file)
+                            ? "muted"
+                            : compatibility.tone
+                        }
+                      >
+                        {local
+                          ? "Downloaded"
+                          : imports === null
+                            ? "Refresh files to check local availability"
+                            : (file.blockedReason ?? compatibility.text)}
+                      </span>
+                      {details && (
+                        <span className="model-file-metadata" data-tone="muted">
+                          {details}
+                        </span>
+                      )}
+                    </span>
+                    <span className="model-file-size">
+                      {formatBytes(file.sizeBytes)}
+                      {fileEstimates.get(file.id) && (
+                        <FitEstimateBadge
+                          estimate={fileEstimates.get(file.id)!}
+                        />
+                      )}
+                    </span>
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+          {version && (selectedFiles.length > 0 || queueing) && (
+            <div className="hugging-face-confirm">
+              <p>
+                {selectedFiles.length}{" "}
+                {selectedFiles.length === 1 ? "file" : "files"} selected ·{" "}
+                {formatBytes(selectedBytes)}
+              </p>
+              {selectedFiles.some((file) => !checks[String(file.id)]) && (
+                <p role="status">
+                  Check compatibility to see whether DM Studio can use the
+                  selected files.
+                </p>
+              )}
+              {unusableSelected > 0 && (
+                <p className="license-warning" role="status">
+                  {unusableSelected} selected{" "}
+                  {unusableSelected === 1 ? "file" : "files"} won't be ready to
+                  generate in DM Studio after download.
+                </p>
+              )}
+              <p>
+                Files are pinned to CivitAI version {version.name} ({version.id}
+                ) and verified by SHA-256 before they are saved.
+              </p>
+              <label>
+                <input
+                  checked={confirmed}
+                  disabled={queueing}
+                  onChange={(event) => setConfirmed(event.target.checked)}
+                  type="checkbox"
+                />{" "}
+                I reviewed the creator's permissions and want to download the
+                selected files.
+              </label>
+              <button
+                className="button-primary"
+                disabled={!confirmed || !selectedFiles.length || queueing}
                 onClick={() => void queueSelected()}
                 type="button"
               >

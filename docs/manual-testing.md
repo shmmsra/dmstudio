@@ -71,6 +71,107 @@ expected title and Models workspace, and closes cleanly.
 **Fail indicators**: The app does not launch, the window is blank, the title or
 Models content is missing, or the process crashes on close.
 
+## DMS-016 CivitAI search and downloads
+
+See [ADR-026](decisions/0026-civitai-catalog-integration.md).
+
+**Test command(s)** (native macOS, repository root):
+
+```bash
+make check
+cargo test -p dmstudio --lib live_civitai_detection_coverage -- --ignored --nocapture
+npm run tauri dev
+```
+
+**Setup**: Network access. Optionally, use a CivitAI account to create an API
+key (CivitAI → Account settings → API keys) and a model whose creator requires
+sign-in. DreamShaper (model `4384`, version `128713`,
+`dreamshaper_8.safetensors`, about 2.0 GiB) is a public SD 1.5 checkpoint with
+no sign-in. To test signed-in coverage, set `DMS_CIVITAI_API_KEY` for the live
+test. Never paste the key into an issue or log.
+
+**What to observe**:
+
+1. **Unified search.** In Models → **Find a model**, search `dreamshaper`. The
+   hint says both catalogs are searched. One list mixes **Hugging Face** and
+   **CivitAI** badges. CivitAI rows show the creator, the declared base model,
+   **No commercial use permitted** when that applies, and **Early access**
+   when it applies. The note "Models CivitAI marks as mature are hidden.
+   Change in Settings" appears. No thumbnails or preview images appear
+   anywhere.
+2. **Details.** Open **DreamShaper**. The pane shows a CivitAI badge, **View
+   on CivitAI** (opens the system browser at that version), Creator,
+   Commercial use, and Declared base model, plus a **Version** selector when
+   there are several. Files show format, precision, and size. Pickle,
+   training-data, VAE, or unscanned files are disabled with a reason.
+3. **Check compatibility.** Click **Check compatibility**. Only headers are
+   read; the call takes seconds, not a full download. `dreamshaper_8.safetensors`
+   shows "Compatible · ready to generate after download (Stable Diffusion
+   1.5 …)".
+4. **Download.** Select the file, tick "I reviewed the creator's permissions…",
+   and **Add 1 file to queue**. My models → Downloads shows progress, then
+   the file appears under Files as Downloaded and Ready to generate. In
+   Create, the file generates an image.
+5. **Sign-in required.** Without a saved key, open a model whose files need
+   sign-in and click **Check compatibility**. Its files say "CivitAI file
+   inspection requires sign-in. Save a CivitAI API key in Settings, then
+   retry." Save a key in Settings → Connected catalogs → **CivitAI**; the
+   status reads "API key saved on this device" and the field clears. **Check
+   again** now succeeds. **Remove API key** removes it.
+6. **Mature toggle.** Settings → Connected catalogs → **Mature content**:
+   "Show models CivitAI marks as mature (NSFW)" is unchecked on a fresh
+   profile. Turn it on and search again: the hidden-models note disappears
+   and flagged models carry a **Mature** badge. Turn it off: they disappear
+   again. The setting persists after restarting the app.
+7. **Per-source errors.** Disconnect the network and search: each catalog
+   reports its own error. With only one catalog failing (for example, a CivitAI
+   outage), the other's results still show.
+8. **Live coverage.** The ignored test prints one line per file and two
+   tables, by file format and by declared base model. The `nsfw` assertion
+   holds for every result.
+
+**Pass criteria**: Results from both catalogs appear in one list with badges,
+and no CivitAI images are shown. Mature models stay hidden until enabled.
+Header checks run without a full download. The downloaded file is verified,
+appears in My models, and generates. Sign-in failures name the CivitAI API key,
+and the key is never displayed. The live test passes.
+
+**Fail indicators**: A CivitAI image appears. A mature-flagged model appears
+or opens while the setting is off. Selecting a pickle or unscanned file is
+possible. A download proceeds after the file's checksum changed. Errors
+mention Hugging Face for a CivitAI problem, or show the key. A search failure
+in one catalog hides the other's results.
+
+**Measured coverage (2026-11-01, macOS, no API key)**: default corpus (six
+queries — `stable diffusion 1.5`, `sdxl`, `flux`, `realistic`, `anime`,
+`pony` — five top checkpoint results each, newest version only), 30 models
+and 45 files:
+
+| File format  | Outcome                                        | Files |
+| ------------ | ---------------------------------------------- | ----- |
+| SafeTensor   | Detected SD 1.5, ready to generate             | 5     |
+| SafeTensor   | Detected SDXL, ready to generate               | 8     |
+| SafeTensor   | Unsupported (SD 2.1; correctly not claimed)    | 3     |
+| SafeTensor   | Unchecked: creator requires sign-in            | 16    |
+| GGUF         | Unchecked: creator requires sign-in            | 2     |
+| SafeTensor   | Not downloadable: not a checkpoint (e.g. VAE)  | 4     |
+| PickleTensor | Not downloadable: pickle format or not a model | 4     |
+| Other        | Not downloadable: training data or other files | 3     |
+
+Of the 16 downloadable files that could be read without signing in, 13 were
+detected and ready (all SD 1.5 or SDXL, including Pony-tagged SDXL fine-tunes), 3 were
+correctly reported as unsupported, and none was misclassified. Files declared
+as FLUX.1, FLUX.2, Illustrious, and Pony V7 all required sign-in, so their
+coverage is unmeasured without a key. A single FLUX.1 diffusion-model file
+would remain detection-only (DMS-050). This is a small, popularity-ranked corpus,
+not a release coverage gate. Rerun with `DMS_CIVITAI_API_KEY` to measure the
+sign-in-required files. Windows: pending.
+
+**Owner result (2026-11-02, macOS)**: "mostly seems fine". The owner reported
+that generation with a downloaded CivitAI SD 1.5 checkpoint was much slower than
+StabilityMatrix. That comes from the runtime's flash-attention probe, not the
+catalog (DMS-052).
+
 ## DMS-040 FLUX.1 schnell multi-file setup
 
 **Test command(s)** (native macOS, repository root):

@@ -269,6 +269,110 @@ const savedSettings = {
   outputDirectory: null,
 };
 
+const civitaiFile = (
+  id: number,
+  name: string,
+  overrides: Record<string, unknown> = {},
+) => ({
+  id,
+  name,
+  kind: "Model",
+  format: "SafeTensor",
+  precision: "fp16",
+  sizeVariant: "pruned",
+  sizeBytes: 2_132_625_894,
+  sha256: "e".repeat(64),
+  primary: true,
+  pickleScan: "Success",
+  virusScan: "Success",
+  blockedReason: null,
+  ...overrides,
+});
+
+const civitaiModel = {
+  id: 4384,
+  name: "DreamShaper",
+  creator: "Lykon",
+  nsfw: false,
+  availability: "Public",
+  commercialUse: [],
+  versions: [
+    {
+      id: 128713,
+      name: "8",
+      baseModel: "SD 1.5",
+      availability: "Public",
+      files: [
+        civitaiFile(93211, "dreamshaper_8.safetensors"),
+        civitaiFile(93212, "dreamshaper_8.ckpt", {
+          format: "PickleTensor",
+          sha256: "f".repeat(64),
+          blockedReason: "Only SafeTensors and GGUF files can be downloaded.",
+        }),
+      ],
+    },
+    {
+      id: 128000,
+      name: "7",
+      baseModel: "SD 1.5",
+      availability: "EarlyAccess",
+      files: [civitaiFile(90000, "dreamshaper_7.safetensors")],
+    },
+  ],
+};
+
+function civitaiCommands(command: string, rawArgs: unknown): unknown {
+  const args =
+    rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)
+      ? (rawArgs as Record<string, unknown>)
+      : undefined;
+  if (command === "search_civitai_models")
+    return { apiVersion: "1.0", models: [civitaiModel], matureHidden: true };
+  if (command === "get_civitai_model")
+    return {
+      apiVersion: "1.0",
+      model: civitaiModel,
+      credentialAvailable: false,
+    };
+  if (command === "check_civitai_files") {
+    const fileIds = Array.isArray(args?.fileIds)
+      ? (args.fileIds as number[])
+      : [];
+    return {
+      apiVersion: "1.0",
+      checks: fileIds.map((id) => ({
+        filePath: String(id),
+        status: "detected",
+        architecture: "stable-diffusion-1.5",
+        role: "checkpoint",
+        code: null,
+        reason: null,
+        usability: {
+          status: "ready",
+          architecture: "stable-diffusion-1.5",
+          familyId: "stable-diffusion-1-5",
+          familyRevision: 1,
+        },
+      })),
+    };
+  }
+  if (command === "enqueue_civitai_download")
+    return {
+      apiVersion: "1.0",
+      job: {
+        id: "c".repeat(64),
+        displayName: String(args?.fileName),
+        kind: "civitai_file",
+        status: "queued",
+        receivedBytes: 0,
+        totalBytes: null,
+        error: null,
+      },
+    };
+  if (command === "open_civitai_model_page") return undefined;
+  return null;
+}
+
 describe("application shell", () => {
   afterEach(() => {
     cleanup();
@@ -321,6 +425,10 @@ describe("application shell", () => {
 
       if (command === "search_hugging_face_models") {
         return { apiVersion: "1.0", models: [huggingFaceModel] };
+      }
+
+      if (command === "search_civitai_models") {
+        return { apiVersion: "1.0", models: [], matureHidden: true };
       }
 
       if (command === "get_hugging_face_model") {
@@ -659,6 +767,143 @@ describe("application shell", () => {
       recipeId: "stable-diffusion-1-5",
       detection: null,
     });
+  });
+
+  it("searches CivitAI alongside Hugging Face and queues a pinned, reviewed file", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, args) => {
+      const handled = civitaiCommands(command, args);
+      return handled === null ? defaultInvoke(command, args) : handled;
+    });
+    render(<App />);
+    await openSearch();
+    fireEvent.change(screen.getByRole("textbox", { name: "Search models" }), {
+      target: { value: "dreamshaper" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+
+    expect(await screen.findByText("DreamShaper")).toBeVisible();
+    expect(screen.getByText("owner/sdxl-model")).toBeVisible();
+    expect(screen.getByText("2 results returned")).toBeVisible();
+    expect(screen.getByText("CivitAI")).toBeVisible();
+    expect(screen.getByText("No commercial use permitted")).toBeVisible();
+    expect(
+      screen.getByText(/Models CivitAI marks as mature are hidden/),
+    ).toBeVisible();
+    expect(invokeMock).toHaveBeenCalledWith("search_civitai_models", {
+      query: "dreamshaper",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /DreamShaper/ }));
+    expect(await screen.findByText("View on CivitAI")).toBeVisible();
+    expect(screen.getByText("Not permitted by the creator")).toBeVisible();
+    expect(document.querySelector(".model-browser-detail img")).toBeNull();
+    expect(
+      screen.getByText("Only SafeTensors and GGUF files can be downloaded."),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("checkbox", {
+        name: "Select dreamshaper_8.ckpt for download",
+      }),
+    ).toBeDisabled();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Check compatibility" }),
+    );
+    expect(
+      await screen.findByText(/Compatible · ready to generate after download/),
+    ).toBeVisible();
+    expect(invokeMock).toHaveBeenCalledWith("check_civitai_files", {
+      modelId: 4384,
+      versionId: 128713,
+      fileIds: [93211],
+    });
+
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: "Select dreamshaper_8.safetensors for download",
+      }),
+    );
+    expect(
+      screen.getByText(/pinned to CivitAI version 8 \(128713\)/),
+    ).toBeVisible();
+    const add = screen.getByRole("button", { name: "Add 1 file to queue" });
+    expect(add).toBeDisabled();
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: /I reviewed the creator's permissions/,
+      }),
+    );
+    fireEvent.click(add);
+    expect(
+      await screen.findByText(/Added 1 file to the download queue/),
+    ).toBeVisible();
+    expect(invokeMock).toHaveBeenCalledWith("enqueue_civitai_download", {
+      modelId: 4384,
+      versionId: 128713,
+      fileId: 93211,
+      fileName: "dreamshaper_8.safetensors",
+      sha256: "e".repeat(64),
+      confirmed: true,
+    });
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Version" }), {
+      target: { value: "128000" },
+    });
+    expect(screen.getByText(/This version is in early access/)).toBeVisible();
+    expect(screen.getByText("dreamshaper_7.safetensors")).toBeVisible();
+  });
+
+  it("keeps results from one catalog when the other search fails", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "search_civitai_models")
+        throw "CivitAI is limiting requests. Wait a minute, then retry.";
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    await openSearch();
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByText("owner/sdxl-model")).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "CivitAI: CivitAI is limiting requests. Wait a minute, then retry.",
+    );
+  });
+
+  it("stores a CivitAI API key and keeps mature models hidden until enabled", async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const mature = await screen.findByRole("checkbox", {
+      name: "Show models CivitAI marks as mature (NSFW)",
+    });
+    await waitFor(() => expect(mature).toBeEnabled());
+    expect(mature).not.toBeChecked();
+
+    fireEvent.change(
+      screen.getByLabelText("CivitAI API key for sign-in-required downloads"),
+      { target: { value: "civitai-secret" } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save API key securely" }),
+    );
+    expect(
+      await screen.findByText(
+        "CivitAI access was saved to the device credential store.",
+      ),
+    ).toBeVisible();
+    expect(invokeMock).toHaveBeenCalledWith("store_catalog_credential", {
+      provider: "civitai",
+      credential: "civitai-secret",
+    });
+    expect(screen.queryByDisplayValue("civitai-secret")).toBeNull();
+
+    fireEvent.click(mature);
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("set_user_settings", {
+        settings: { ...savedSettings, showMatureCatalogResults: true },
+      }),
+    );
+    expect(mature).toBeChecked();
   });
 
   it("warns before downloading files whose headers DM Studio cannot use", async () => {

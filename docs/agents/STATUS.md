@@ -1,6 +1,6 @@
 # DM Studio — Current Status & Backlog
 
-> Updated: 2026-11-01
+> Updated: 2026-11-02
 > For the full feature history see [`docs/CHANGELOG.md`](../CHANGELOG.md).
 > For per-ticket detail see [`docs/issues.md`](../issues.md).
 > For the full phase breakdown see [`docs/requirements.md`](../requirements.md).
@@ -15,7 +15,7 @@
 | 1 — Decisions and feasibility             | 🔄 In progress |
 | 2 — Resolver, hardware, and UI foundation | 🔄 In progress |
 | 3 — Curated image workflow                | 🔄 In progress |
-| 4 — Catalog expansion                     | 📋 Planned     |
+| 4 — Catalog expansion                     | ✅ Complete    |
 | 5 — Video                                 | 📋 Planned     |
 | 6 — Local integrations                    | 📋 Planned     |
 | 7 — Resolver ecosystem and expansion      | 📋 Planned     |
@@ -23,10 +23,11 @@
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
 **Current test counts**: 11 tests for the disposable DMS-021 spike. On
-2026-11-01, after DMS-040, the macOS gate passed 265 Rust tests (65
-Tauri-core, 47 local-data, 101 resolver, 45 worker protocol/supervisor/queue, 3
-native-sampler, and 4 worker-binary tests) and 86 UI tests, with 13 ignored
-integration tests. The ignored DMS-028 native parity and DMS-014 app-path
+2026-11-01, after DMS-016, the macOS gate passed 280 Rust tests (69
+Tauri-core, 58 local-data, 101 resolver, 45 worker protocol/supervisor/queue, 3
+native-sampler, and 4 worker-binary tests) and 89 UI tests, with 14 ignored
+integration tests. The ignored DMS-016 live CivitAI coverage test passed
+separately on macOS. The ignored DMS-028 native parity and DMS-014 app-path
 parity tests passed on Metal (before DMS-039), as did the DMS-039 SDXL and
 DMS-040 FLUX.1 app-path tests. Earlier the same day, before DMS-014, the native
 Windows gate passed 233 Rust and 77 UI tests, with 12 ignored, using pinned
@@ -60,6 +61,26 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 ## What's next
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
+
+**DMS-016 complete (2026-11-02; `pending`) — CivitAI search and downloads.**
+Implemented per [ADR-026](../decisions/0026-civitai-catalog-integration.md).
+`make check` passes, and the owner's native check (2026-11-02) found it "mostly
+seems fine". One search box
+now lists Hugging Face and CivitAI results together with source badges, and
+each catalog reports its own errors. CivitAI is limited to checkpoints.
+Models CivitAI flags as mature are hidden until Settings → Connected catalogs
+→ **Mature content** is turned on, and preview images are never shown.
+Downloads accept only scanned, checksummed `.safetensors`/`.gguf` files. They
+are pinned by version, file ID, and SHA-256 and re-checked when the job runs.
+A CivitAI API key is stored in the OS credential store and sent only to
+`civitai.com`. Registry schema v7 adds the `civitai_file` job kind. Measured
+coverage on 30 models and 45 files without a key: 13 ready, 3 correctly
+unsupported, 18 need sign-in, 11 not downloadable. See the
+[manual test](../manual-testing.md#dms-016-civitai-search-and-downloads).
+Windows and signed-in coverage are pending. During review, the owner found SD 1.5
+generation about 5× slower than StabilityMatrix. The cause is the runtime's noisy
+flash-attention probe, filed as DMS-052. The owner also requested generation
+timings in metadata (DMS-053). Recommended next: DMS-052, then DMS-053.
 
 **DMS-040 complete (2026-11-01; `d95ca05`) — FLUX.1 schnell multi-file setup.**
 Setups can now use several files

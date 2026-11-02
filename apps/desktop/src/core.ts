@@ -13,7 +13,9 @@ function isDownloadJob(value: unknown): value is DownloadJob {
     typeof value.id === "string" &&
     /^[a-f0-9]{64}$/.test(value.id) &&
     typeof value.displayName === "string" &&
-    (value.kind === "hugging_face_file" || value.kind === "recipe") &&
+    (value.kind === "hugging_face_file" ||
+      value.kind === "civitai_file" ||
+      value.kind === "recipe") &&
     [
       "queued",
       "downloading",
@@ -217,7 +219,56 @@ export interface HuggingFaceModelResponse {
   credentialAvailable: boolean;
 }
 
-export type DownloadJobKind = "hugging_face_file" | "recipe";
+export interface CivitaiFile {
+  id: number;
+  name: string;
+  kind: string | null;
+  format: string | null;
+  precision: string | null;
+  sizeVariant: string | null;
+  sizeBytes: number | null;
+  sha256: string | null;
+  primary: boolean;
+  pickleScan: string | null;
+  virusScan: string | null;
+  /** Why DM Studio will not download this file; null when it can. */
+  blockedReason: string | null;
+}
+
+export interface CivitaiVersion {
+  id: number;
+  name: string;
+  /** Creator-declared; a hint only. Detection reads file headers. */
+  baseModel: string | null;
+  availability: string | null;
+  files: CivitaiFile[];
+}
+
+export interface CivitaiModel {
+  id: number;
+  name: string;
+  creator: string | null;
+  nsfw: boolean;
+  availability: string | null;
+  /** Commercial uses the creator permits; empty means none. */
+  commercialUse: string[];
+  versions: CivitaiVersion[];
+}
+
+export interface CivitaiModelsResponse {
+  apiVersion: string;
+  models: CivitaiModel[];
+  /** Whether models CivitAI marks as mature were excluded. */
+  matureHidden: boolean;
+}
+
+export interface CivitaiModelResponse {
+  apiVersion: string;
+  model: CivitaiModel;
+  credentialAvailable: boolean;
+}
+
+export type DownloadJobKind = "hugging_face_file" | "civitai_file" | "recipe";
 export type DownloadJobStatus =
   | "queued"
   | "downloading"
@@ -687,6 +738,75 @@ function isHuggingFaceModelResponse(
   );
 }
 
+function isCivitaiId(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function isCivitaiFile(value: unknown): value is CivitaiFile {
+  return (
+    isRecord(value) &&
+    isCivitaiId(value.id) &&
+    typeof value.name === "string" &&
+    [
+      value.kind,
+      value.format,
+      value.precision,
+      value.sizeVariant,
+      value.pickleScan,
+      value.virusScan,
+      value.blockedReason,
+    ].every(isOptionalString) &&
+    isOptionalByteCount(value.sizeBytes) &&
+    (value.sha256 === null ||
+      (typeof value.sha256 === "string" &&
+        /^[a-f0-9]{64}$/.test(value.sha256))) &&
+    typeof value.primary === "boolean"
+  );
+}
+
+function isCivitaiModel(value: unknown): value is CivitaiModel {
+  return (
+    isRecord(value) &&
+    isCivitaiId(value.id) &&
+    typeof value.name === "string" &&
+    isOptionalString(value.creator) &&
+    typeof value.nsfw === "boolean" &&
+    isOptionalString(value.availability) &&
+    Array.isArray(value.commercialUse) &&
+    value.commercialUse.every((use) => typeof use === "string") &&
+    Array.isArray(value.versions) &&
+    value.versions.every(
+      (version) =>
+        isRecord(version) &&
+        isCivitaiId(version.id) &&
+        typeof version.name === "string" &&
+        isOptionalString(version.baseModel) &&
+        isOptionalString(version.availability) &&
+        Array.isArray(version.files) &&
+        version.files.every(isCivitaiFile),
+    )
+  );
+}
+
+function isCivitaiModelsResponse(
+  value: unknown,
+): value is CivitaiModelsResponse {
+  return (
+    supportsContractVersion(value) &&
+    typeof value.matureHidden === "boolean" &&
+    Array.isArray(value.models) &&
+    value.models.every(isCivitaiModel)
+  );
+}
+
+function isCivitaiModelResponse(value: unknown): value is CivitaiModelResponse {
+  return (
+    supportsContractVersion(value) &&
+    typeof value.credentialAvailable === "boolean" &&
+    isCivitaiModel(value.model)
+  );
+}
+
 function isLocalImportsResponse(value: unknown): value is LocalImportsResponse {
   return (
     supportsContractVersion(value) &&
@@ -807,6 +927,8 @@ export interface UserSettings {
   colorScheme: ColorScheme;
   defaultModelId: string | null;
   outputDirectory: string | null;
+  /** Show catalog models CivitAI marks as mature. Off when absent. */
+  showMatureCatalogResults?: boolean;
 }
 
 export function isColorScheme(value: unknown): value is ColorScheme {
@@ -820,7 +942,9 @@ function isUserSettings(value: unknown): value is UserSettings {
     (value.defaultModelId === null ||
       typeof value.defaultModelId === "string") &&
     (value.outputDirectory === null ||
-      typeof value.outputDirectory === "string")
+      typeof value.outputDirectory === "string") &&
+    (value.showMatureCatalogResults === undefined ||
+      typeof value.showMatureCatalogResults === "boolean")
   );
 }
 
@@ -945,6 +1069,87 @@ export function enqueueHuggingFaceDownload(
 
 export function listDownloadJobs(): Promise<DownloadJobsResponse> {
   return requestDependency("list_download_jobs", {}, isDownloadJobsResponse);
+}
+
+/** Checkpoint search; mature models are excluded unless enabled in Settings. */
+export function searchCivitaiModels(
+  query: string,
+): Promise<CivitaiModelsResponse> {
+  return requestDependency(
+    "search_civitai_models",
+    { query },
+    isCivitaiModelsResponse,
+  );
+}
+
+export function getCivitaiModel(
+  modelId: number,
+): Promise<CivitaiModelResponse> {
+  return requestDependency(
+    "get_civitai_model",
+    { modelId },
+    isCivitaiModelResponse,
+  );
+}
+
+/** Reads only file headers; each result's `filePath` is the file ID. */
+export async function checkCivitaiFiles(
+  model: CivitaiModel,
+  version: CivitaiVersion,
+  fileIds: number[],
+): Promise<RemoteFileCompatibility[]> {
+  if (fileIds.length === 0) return [];
+  return (
+    await requestDependency(
+      "check_civitai_files",
+      { modelId: model.id, versionId: version.id, fileIds },
+      isRemoteFileChecksResponse,
+    )
+  ).checks;
+}
+
+export function enqueueCivitaiDownload(
+  model: CivitaiModel,
+  version: CivitaiVersion,
+  file: CivitaiFile,
+): Promise<DownloadJobResponse> {
+  if (!file.sha256 || file.blockedReason) {
+    return Promise.reject(
+      new DependencyRequestError(
+        file.blockedReason ??
+          "This file has no published checksum, so it cannot be downloaded safely.",
+      ),
+    );
+  }
+  return requestDependency(
+    "enqueue_civitai_download",
+    {
+      modelId: model.id,
+      versionId: version.id,
+      fileId: file.id,
+      fileName: file.name,
+      sha256: file.sha256,
+      confirmed: true,
+    },
+    isDownloadJobResponse,
+  );
+}
+
+export async function openCivitaiModelPage(
+  modelId: number,
+  versionId: number | null,
+): Promise<void> {
+  try {
+    await invoke("open_civitai_model_page", { modelId, versionId });
+  } catch (error: unknown) {
+    throw new DependencyRequestError(
+      typeof error === "string"
+        ? error
+        : error instanceof Error
+          ? error.message
+          : "Could not open the model page.",
+    );
+  }
 }
 
 export function retryDownloadJob(id: string): Promise<DownloadJobResponse> {
@@ -1097,35 +1302,68 @@ export async function checkHuggingFaceFiles(
   ).checks;
 }
 
-export async function storeHuggingFaceCredential(token: string): Promise<void> {
+export type CatalogProviderId = "huggingface" | "civitai";
+
+const catalogNames: Record<CatalogProviderId, string> = {
+  huggingface: "Hugging Face",
+  civitai: "CivitAI",
+};
+
+export async function storeCatalogCredential(
+  provider: CatalogProviderId,
+  credential: string,
+): Promise<void> {
   try {
-    await invoke("store_catalog_credential", {
-      provider: "huggingface",
-      credential: token,
-    });
+    await invoke("store_catalog_credential", { provider, credential });
   } catch (error: unknown) {
     const message =
       typeof error === "string"
         ? error
         : error instanceof Error
           ? error.message
-          : "Could not store the Hugging Face credential.";
+          : `Could not store the ${catalogNames[provider]} credential.`;
     throw new DependencyRequestError(message);
   }
+}
+
+export function getCatalogCredentialStatus(
+  provider: CatalogProviderId,
+): Promise<{ apiVersion: string; available: boolean }> {
+  return requestDependency(
+    "get_catalog_credential_status",
+    { provider },
+    (value): value is { apiVersion: string; available: boolean } =>
+      isRecord(value) &&
+      value.apiVersion === "1.0" &&
+      typeof value.available === "boolean",
+  );
+}
+
+export async function removeCatalogCredential(
+  provider: CatalogProviderId,
+): Promise<void> {
+  try {
+    await invoke("remove_catalog_credential", { provider });
+  } catch (error: unknown) {
+    const message =
+      typeof error === "string"
+        ? error
+        : error instanceof Error
+          ? error.message
+          : `Could not remove the ${catalogNames[provider]} credential.`;
+    throw new DependencyRequestError(message);
+  }
+}
+
+export function storeHuggingFaceCredential(token: string): Promise<void> {
+  return storeCatalogCredential("huggingface", token);
 }
 
 export function getHuggingFaceCredentialStatus(): Promise<{
   apiVersion: string;
   available: boolean;
 }> {
-  return requestDependency(
-    "get_catalog_credential_status",
-    { provider: "huggingface" },
-    (value): value is { apiVersion: string; available: boolean } =>
-      isRecord(value) &&
-      value.apiVersion === "1.0" &&
-      typeof value.available === "boolean",
-  );
+  return getCatalogCredentialStatus("huggingface");
 }
 
 export async function openHuggingFaceModelPage(repoId: string): Promise<void> {
@@ -1142,18 +1380,8 @@ export async function openHuggingFaceModelPage(repoId: string): Promise<void> {
   }
 }
 
-export async function removeHuggingFaceCredential(): Promise<void> {
-  try {
-    await invoke("remove_catalog_credential", { provider: "huggingface" });
-  } catch (error: unknown) {
-    const message =
-      typeof error === "string"
-        ? error
-        : error instanceof Error
-          ? error.message
-          : "Could not remove the Hugging Face credential.";
-    throw new DependencyRequestError(message);
-  }
+export function removeHuggingFaceCredential(): Promise<void> {
+  return removeCatalogCredential("huggingface");
 }
 
 export function getDependencyPlan(

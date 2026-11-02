@@ -78,7 +78,7 @@
 
 ### Phase 4 — Catalog expansion
 
-- [ ] Add CivitAI only with default-safe content behavior, access handling, and separately measured coverage (DMS-016)
+- [x] Add CivitAI only with default-safe content behavior, access handling, and separately measured coverage (DMS-016; implemented 2026-11-01 per [ADR-026](decisions/0026-civitai-catalog-integration.md): checkpoint search merged with Hugging Face, mature models hidden by default, API key in the OS credential store, pinned and checksum-verified downloads, and measured coverage in the [DMS-016 manual test](manual-testing.md#dms-016-civitai-search-and-downloads); `make check` passes; owner native check 2026-11-02 "mostly seems fine")
 
 ### Phase 5 — Video
 

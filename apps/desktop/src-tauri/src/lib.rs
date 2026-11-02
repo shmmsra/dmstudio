@@ -1,8 +1,9 @@
 use dmstudio_data::{
-    AppDataPaths, CatalogProvider, ComponentStore, DownloadCancellation, DownloadJob,
-    DownloadJobKind, DownloadJobStatus, DownloadPhase, DownloadProgress, DownloadSpec,
-    FileRemovalReview, HuggingFaceClient, HuggingFaceModel, LocalImportRecord, OsCredentialStore,
-    PartialDownload, RegisteredComponent, Registry, StoredComponent, UserSettings,
+    AppDataPaths, CatalogProvider, CivitaiClient, CivitaiFile, CivitaiModel, ComponentStore,
+    DownloadCancellation, DownloadJob, DownloadJobKind, DownloadJobStatus, DownloadPhase,
+    DownloadProgress, DownloadSpec, FileRemovalReview, HuggingFaceClient, HuggingFaceModel,
+    LocalImportRecord, OsCredentialStore, PartialDownload, RegisteredComponent, Registry,
+    StoredComponent, UserSettings, CIVITAI_SOURCE_TYPE,
 };
 use dmstudio_resolver::{
     detect_gguf_header_with, detect_safetensors_header_with, estimate_fit, file_usability,
@@ -130,6 +131,10 @@ fn core_capabilities() -> CoreCapabilities {
             "model.catalog.huggingface.details",
             "model.catalog.huggingface.inspect",
             "model.catalog.huggingface.download",
+            "model.catalog.civitai.search",
+            "model.catalog.civitai.details",
+            "model.catalog.civitai.inspect",
+            "model.catalog.civitai.download",
             "model.local.import",
             "model.dependencies.plan",
             "model.dependencies.download",
@@ -381,6 +386,13 @@ enum DownloadJobPayload {
         revision: String,
         sha256: String,
     },
+    CivitaiFile {
+        model_id: u64,
+        version_id: u64,
+        file_id: u64,
+        file_name: String,
+        sha256: String,
+    },
     Recipe {
         recipe_id: String,
         detection: Option<DetectionOutcome>,
@@ -606,27 +618,51 @@ fn execute_download_job(
                 expected_sha256: Some(expected_sha256),
                 format: file_path.rsplit('.').next().map(str::to_ascii_lowercase),
             };
-            let catalog = DetectionCatalog::bundled()?;
-            let session = DownloadSession {
+            download_catalog_file(
+                app,
+                registry,
+                component_store,
                 gate,
-                store: component_store,
-                credential: token.as_deref(),
-            };
-            let mut last_report: Option<Instant> = None;
-            let mut last_phase = None;
-            let component = session.download(&spec, cancellation.clone(), |progress| {
-                let finished = progress.total_bytes == Some(progress.received_bytes);
-                if last_phase != Some(progress.phase)
-                    || finished
-                    || last_report.is_none_or(|last| last.elapsed() >= PROGRESS_EVENT_INTERVAL)
-                {
-                    last_phase = Some(progress.phase);
-                    last_report = Some(Instant::now());
-                    update_job_from_progress(app, registry, job, progress, &cancellation);
-                }
-            })?;
-            register_downloaded_file(registry, component_store, &component, &file_path, &catalog)?;
-            Ok(())
+                job,
+                &spec,
+                token.as_deref(),
+                &file_path,
+                cancellation,
+            )
+        }
+        (
+            DownloadJobKind::CivitaiFile,
+            DownloadJobPayload::CivitaiFile {
+                model_id,
+                version_id,
+                file_id,
+                file_name,
+                sha256,
+            },
+        ) => {
+            let api_key = credentials
+                .get_optional(CatalogProvider::Civitai)
+                .map_err(|error| error.to_string())?;
+            let include_mature = registry
+                .get_settings()
+                .map_err(|error| error.to_string())?
+                .show_mature_catalog_results;
+            let model = CivitaiClient::new()
+                .and_then(|client| client.get_model(model_id, api_key.as_deref(), include_mature))
+                .map_err(|error| error.to_string())?;
+            let spec = civitai_download_spec(&model, version_id, file_id, &file_name, &sha256)?;
+            download_catalog_file(
+                app,
+                registry,
+                component_store,
+                gate,
+                job,
+                &spec,
+                api_key.as_deref(),
+                &file_name,
+                cancellation,
+            )
+            .map_err(|error| civitai_download_error(error, api_key.is_some()))
         }
         (
             DownloadJobKind::Recipe,
@@ -669,6 +705,121 @@ fn execute_download_job(
         }
         _ => Err("The saved download job type does not match its payload.".to_owned()),
     }
+}
+
+/// Downloads one pinned catalog file, reports queue progress, and registers
+/// the verified result in My models.
+#[allow(clippy::too_many_arguments)]
+fn download_catalog_file(
+    app: &AppHandle,
+    registry: &Registry,
+    component_store: &ComponentStore,
+    gate: &DownloadGate,
+    job: &DownloadJob,
+    spec: &DownloadSpec,
+    credential: Option<&str>,
+    file_name: &str,
+    cancellation: Arc<DownloadCancellation>,
+) -> Result<(), String> {
+    let catalog = DetectionCatalog::bundled()?;
+    let session = DownloadSession {
+        gate,
+        store: component_store,
+        credential,
+    };
+    let mut last_report: Option<Instant> = None;
+    let mut last_phase = None;
+    let component = session.download(spec, cancellation.clone(), |progress| {
+        let finished = progress.total_bytes == Some(progress.received_bytes);
+        if last_phase != Some(progress.phase)
+            || finished
+            || last_report.is_none_or(|last| last.elapsed() >= PROGRESS_EVENT_INTERVAL)
+        {
+            last_phase = Some(progress.phase);
+            last_report = Some(Instant::now());
+            update_job_from_progress(app, registry, job, progress, &cancellation);
+        }
+    })?;
+    register_downloaded_file(registry, component_store, &component, file_name, &catalog)?;
+    Ok(())
+}
+
+/// Re-verifies a queued CivitAI file against the current model listing so a
+/// changed, removed, or newly blocked file is never downloaded silently.
+fn civitai_download_spec(
+    model: &CivitaiModel,
+    version_id: u64,
+    file_id: u64,
+    file_name: &str,
+    sha256: &str,
+) -> Result<DownloadSpec, String> {
+    let version = model
+        .versions
+        .iter()
+        .find(|version| version.id == version_id)
+        .ok_or_else(|| {
+            "The selected CivitAI version is no longer listed. Open the model again.".to_owned()
+        })?;
+    let file = version
+        .files
+        .iter()
+        .find(|file| file.id == file_id)
+        .ok_or_else(|| {
+            "The selected file is no longer listed by CivitAI. Open the model again.".to_owned()
+        })?;
+    if let Some(reason) = &file.blocked_reason {
+        return Err(reason.clone());
+    }
+    let expected_sha256 = sha256.to_ascii_lowercase();
+    if file.name != file_name || file.sha256.as_deref() != Some(expected_sha256.as_str()) {
+        return Err(
+            "The selected CivitAI file changed. Open the model again before retrying.".to_owned(),
+        );
+    }
+    Ok(DownloadSpec {
+        source_uri: CivitaiFile::download_url(version_id, file_id)
+            .map_err(|error| error.to_string())?,
+        source_type: CIVITAI_SOURCE_TYPE.to_owned(),
+        revision: Some(version_id.to_string()),
+        license: Some(model.permissions_summary()),
+        expected_sha256: Some(expected_sha256),
+        format: file_name.rsplit('.').next().map(str::to_ascii_lowercase),
+    })
+}
+
+/// Replaces the downloader's generic authorization failure with CivitAI's
+/// sign-in and early-access guidance.
+fn civitai_download_error(error: String, api_key_saved: bool) -> String {
+    if !error.contains("requires authorization or is gated") {
+        return error;
+    }
+    if api_key_saved {
+        "CivitAI denied this download. The creator may limit it to early access, or your API key's account lacks access.".to_owned()
+    } else {
+        "This CivitAI file requires sign-in. Save a CivitAI API key in Settings, then retry."
+            .to_owned()
+    }
+}
+
+fn validate_civitai_download_request(file_name: &str, sha256: &str) -> Result<(), String> {
+    let extension = file_name
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase());
+    if file_name.is_empty()
+        || file_name.len() > 1024
+        || file_name.contains(['/', '\\'])
+        || file_name.bytes().any(|byte| byte.is_ascii_control())
+        || matches!(file_name, "." | "..")
+    {
+        return Err("CivitAI file name is invalid.".to_owned());
+    }
+    if !matches!(extension.as_deref(), Some("safetensors" | "gguf")) {
+        return Err("Only SafeTensors and GGUF files can be downloaded.".to_owned());
+    }
+    if sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("Model download requires the SHA-256 published by CivitAI.".to_owned());
+    }
+    Ok(())
 }
 
 fn update_job_from_progress(
@@ -1049,6 +1200,191 @@ fn enqueue_hugging_face_download(
         api_version: API_VERSION,
         job,
     })
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CivitaiModelsResponse {
+    api_version: &'static str,
+    models: Vec<CivitaiModel>,
+    /// Whether models CivitAI marks as mature were excluded from this search.
+    mature_hidden: bool,
+}
+
+fn show_mature_catalog_results(storage: &StorageState) -> Result<bool, String> {
+    storage
+        .registry
+        .get_settings()
+        .map(|settings| settings.show_mature_catalog_results)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn search_civitai_models(
+    query: String,
+    storage: State<'_, StorageState>,
+) -> Result<CivitaiModelsResponse, String> {
+    let include_mature = show_mature_catalog_results(&storage)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let models = CivitaiClient::new()
+            .and_then(|client| client.search_models(&query, include_mature))
+            .map_err(|error| error.to_string())?;
+        Ok(CivitaiModelsResponse {
+            api_version: API_VERSION,
+            models,
+            mature_hidden: !include_mature,
+        })
+    })
+    .await
+    .map_err(|error| format!("CivitAI search task failed: {error}"))?
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CivitaiModelResponse {
+    api_version: &'static str,
+    model: CivitaiModel,
+    credential_available: bool,
+}
+
+#[tauri::command]
+async fn get_civitai_model(
+    model_id: u64,
+    storage: State<'_, StorageState>,
+) -> Result<CivitaiModelResponse, String> {
+    let api_key = storage
+        .credentials
+        .get_optional(CatalogProvider::Civitai)
+        .map_err(|error| error.to_string())?;
+    let include_mature = show_mature_catalog_results(&storage)?;
+    let credential_available = api_key.is_some();
+    tauri::async_runtime::spawn_blocking(move || {
+        let model = CivitaiClient::new()
+            .and_then(|client| client.get_model(model_id, api_key.as_deref(), include_mature))
+            .map_err(|error| error.to_string())?;
+        Ok(CivitaiModelResponse {
+            api_version: API_VERSION,
+            model,
+            credential_available,
+        })
+    })
+    .await
+    .map_err(|error| format!("CivitAI model detail task failed: {error}"))?
+}
+
+/// Header-only compatibility checks for CivitAI files. File names and block
+/// reasons come from a fresh model listing, not the caller. Each result's
+/// `filePath` is the CivitAI file ID.
+#[tauri::command]
+async fn check_civitai_files(
+    model_id: u64,
+    version_id: u64,
+    file_ids: Vec<u64>,
+    storage: State<'_, StorageState>,
+) -> Result<RemoteFileChecksResponse, String> {
+    if file_ids.is_empty() || file_ids.len() > MAX_REMOTE_CHECKS {
+        return Err(format!(
+            "Check between 1 and {MAX_REMOTE_CHECKS} files at a time."
+        ));
+    }
+    let api_key = storage
+        .credentials
+        .get_optional(CatalogProvider::Civitai)
+        .map_err(|error| error.to_string())?;
+    let include_mature = show_mature_catalog_results(&storage)?;
+    let catalog = DetectionCatalog::bundled()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let client = CivitaiClient::new().map_err(|error| error.to_string())?;
+        let model = client
+            .get_model(model_id, api_key.as_deref(), include_mature)
+            .map_err(|error| error.to_string())?;
+        let version = model
+            .versions
+            .iter()
+            .find(|version| version.id == version_id)
+            .ok_or_else(|| "This CivitAI version is no longer listed.".to_owned())?;
+        let checks = file_ids
+            .into_iter()
+            .map(|file_id| {
+                let key = file_id.to_string();
+                let outcome = match version.files.iter().find(|file| file.id == file_id) {
+                    None => Err("This file is no longer listed by CivitAI.".to_owned()),
+                    Some(file) => match &file.blocked_reason {
+                        Some(reason) => Err(reason.clone()),
+                        None => detect_model_header(&file.name, &catalog, |start, length| {
+                            client
+                                .read_file_range(
+                                    version_id,
+                                    file_id,
+                                    start,
+                                    length,
+                                    api_key.as_deref(),
+                                )
+                                .map_err(|error| error.to_string())
+                        }),
+                    },
+                };
+                remote_compatibility(key, outcome, &catalog)
+            })
+            .collect();
+        Ok(RemoteFileChecksResponse {
+            api_version: API_VERSION,
+            checks,
+        })
+    })
+    .await
+    .map_err(|error| format!("CivitAI file check task failed: {error}"))?
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+fn enqueue_civitai_download(
+    app: AppHandle,
+    model_id: u64,
+    version_id: u64,
+    file_id: u64,
+    file_name: String,
+    sha256: String,
+    confirmed: bool,
+    storage: State<'_, StorageState>,
+) -> Result<DownloadJobResponse, String> {
+    if !confirmed {
+        return Err(
+            "Explicit confirmation is required before downloading a model file.".to_owned(),
+        );
+    }
+    CivitaiModel::page_url(model_id, None).map_err(|error| error.to_string())?;
+    CivitaiFile::download_url(version_id, file_id).map_err(|error| error.to_string())?;
+    validate_civitai_download_request(&file_name, &sha256)?;
+    let payload = serde_json::to_string(&DownloadJobPayload::CivitaiFile {
+        model_id,
+        version_id,
+        file_id,
+        file_name: file_name.clone(),
+        sha256,
+    })
+    .map_err(|error| format!("Cannot save download request: {error}"))?;
+    let job = storage
+        .registry
+        .enqueue_download_job(&file_name, DownloadJobKind::CivitaiFile, &payload)
+        .map_err(|error| error.to_string())?;
+    start_download_queue(app);
+    Ok(DownloadJobResponse {
+        api_version: API_VERSION,
+        job,
+    })
+}
+
+#[tauri::command]
+fn open_civitai_model_page(
+    model_id: u64,
+    version_id: Option<u64>,
+    app: AppHandle,
+) -> Result<(), String> {
+    let url = CivitaiModel::page_url(model_id, version_id).map_err(|error| error.to_string())?;
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|error| format!("Could not open the model page: {error}"))
 }
 
 fn register_downloaded_file(
@@ -2601,6 +2937,11 @@ pub fn run() {
             get_hugging_face_model,
             check_hugging_face_files,
             enqueue_hugging_face_download,
+            search_civitai_models,
+            get_civitai_model,
+            check_civitai_files,
+            enqueue_civitai_download,
+            open_civitai_model_page,
             list_local_imports,
             list_download_jobs,
             retry_download_job,
@@ -2633,12 +2974,13 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        bridge_library_path, bundled_recipe, bundled_recipes, collect_local_model_files,
-        core_capabilities, core_status, detect_local_model_file, hugging_face_model_page_url,
-        hugging_face_resolve_url, native_development_dir, plan_for, validate_dependency_approval,
-        validate_dependency_retry, validate_hugging_face_download_identity,
-        validate_hugging_face_file_path, DetectionCatalog, DetectionOutcome, DownloadGate,
-        ServiceState, API_VERSION,
+        bridge_library_path, bundled_recipe, bundled_recipes, civitai_download_error,
+        civitai_download_spec, collect_local_model_files, core_capabilities, core_status,
+        detect_local_model_file, hugging_face_model_page_url, hugging_face_resolve_url,
+        native_development_dir, plan_for, validate_civitai_download_request,
+        validate_dependency_approval, validate_dependency_retry,
+        validate_hugging_face_download_identity, validate_hugging_face_file_path, DetectionCatalog,
+        DetectionOutcome, DownloadGate, ServiceState, API_VERSION,
     };
     use dmstudio_data::{
         AppDataPaths, ComponentStore, DownloadCancellation, LocalImportRecord, Registry,
@@ -2977,6 +3319,10 @@ mod tests {
                 "model.catalog.huggingface.details",
                 "model.catalog.huggingface.inspect",
                 "model.catalog.huggingface.download",
+                "model.catalog.civitai.search",
+                "model.catalog.civitai.details",
+                "model.catalog.civitai.inspect",
+                "model.catalog.civitai.download",
                 "model.local.import",
                 "model.dependencies.plan",
                 "model.dependencies.download",
@@ -3681,6 +4027,283 @@ mod tests {
         assert_eq!(check.role.as_deref(), Some("checkpoint"));
         assert!(matches!(check.usability, Some(FileUsability::Ready { .. })));
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    fn civitai_model(file_name: &str, blocked_reason: Option<&str>) -> dmstudio_data::CivitaiModel {
+        dmstudio_data::CivitaiModel {
+            id: 4384,
+            name: "DreamShaper".to_owned(),
+            creator: Some("Lykon".to_owned()),
+            nsfw: false,
+            availability: Some("Public".to_owned()),
+            commercial_use: vec!["Image".to_owned()],
+            versions: vec![dmstudio_data::CivitaiVersion {
+                id: 128713,
+                name: "8".to_owned(),
+                base_model: Some("SD 1.5".to_owned()),
+                availability: Some("Public".to_owned()),
+                files: vec![dmstudio_data::CivitaiFile {
+                    id: 93211,
+                    name: file_name.to_owned(),
+                    kind: Some("Model".to_owned()),
+                    format: Some("SafeTensor".to_owned()),
+                    precision: Some("fp16".to_owned()),
+                    size_variant: Some("pruned".to_owned()),
+                    size_bytes: Some(2_132_625_894),
+                    sha256: Some("a".repeat(64)),
+                    primary: true,
+                    pickle_scan: Some("Success".to_owned()),
+                    virus_scan: Some("Success".to_owned()),
+                    blocked_reason: blocked_reason.map(str::to_owned),
+                }],
+            }],
+        }
+    }
+
+    #[test]
+    fn civitai_downloads_are_pinned_to_the_reviewed_version_file_and_checksum() {
+        let model = civitai_model("dreamshaper_8.safetensors", None);
+        let spec = civitai_download_spec(
+            &model,
+            128713,
+            93211,
+            "dreamshaper_8.safetensors",
+            &"A".repeat(64),
+        )
+        .unwrap();
+        assert_eq!(
+            spec.source_uri,
+            "https://civitai.com/api/download/models/128713?fileId=93211"
+        );
+        assert_eq!(spec.source_type, "civitai");
+        assert_eq!(spec.revision.as_deref(), Some("128713"));
+        assert_eq!(spec.expected_sha256, Some("a".repeat(64)));
+        assert_eq!(
+            spec.license.as_deref(),
+            Some("CivitAI permissions: commercial use Image")
+        );
+        assert_eq!(spec.format.as_deref(), Some("safetensors"));
+
+        for (version, file, name, sha, expected) in [
+            (
+                1,
+                93211,
+                "dreamshaper_8.safetensors",
+                "a".repeat(64),
+                "version",
+            ),
+            (
+                128713,
+                1,
+                "dreamshaper_8.safetensors",
+                "a".repeat(64),
+                "no longer listed",
+            ),
+            (
+                128713,
+                93211,
+                "renamed.safetensors",
+                "a".repeat(64),
+                "changed",
+            ),
+            (
+                128713,
+                93211,
+                "dreamshaper_8.safetensors",
+                "b".repeat(64),
+                "changed",
+            ),
+        ] {
+            let error = civitai_download_spec(&model, version, file, name, &sha).unwrap_err();
+            assert!(error.contains(expected), "{error}");
+        }
+        let blocked = civitai_model("dreamshaper_8.safetensors", Some("Not scanned."));
+        assert_eq!(
+            civitai_download_spec(
+                &blocked,
+                128713,
+                93211,
+                "dreamshaper_8.safetensors",
+                &"a".repeat(64)
+            )
+            .unwrap_err(),
+            "Not scanned."
+        );
+    }
+
+    #[test]
+    fn civitai_authorization_failures_explain_sign_in_and_early_access() {
+        let generic = "Download source requires authorization or is gated. Sign in.".to_owned();
+        assert!(civitai_download_error(generic.clone(), false).contains("Save a CivitAI API key"));
+        assert!(civitai_download_error(generic, true).contains("early access"));
+        assert_eq!(
+            civitai_download_error("Checksum mismatch.".to_owned(), false),
+            "Checksum mismatch."
+        );
+    }
+
+    #[test]
+    fn civitai_download_requests_require_safe_names_and_published_checksums() {
+        assert!(validate_civitai_download_request("model.safetensors", &"a".repeat(64)).is_ok());
+        assert!(validate_civitai_download_request("model.GGUF", &"a".repeat(64)).is_ok());
+        for name in [
+            "",
+            "../model.safetensors",
+            "dir/model.safetensors",
+            "model.ckpt",
+            "model.sft",
+            "a\nb.gguf",
+        ] {
+            assert!(
+                validate_civitai_download_request(name, &"a".repeat(64)).is_err(),
+                "{name:?}"
+            );
+        }
+        assert!(validate_civitai_download_request("model.safetensors", "abc").is_err());
+    }
+
+    #[test]
+    fn civitai_job_payloads_round_trip_with_their_kind_tag() {
+        let payload = super::DownloadJobPayload::CivitaiFile {
+            model_id: 4384,
+            version_id: 128713,
+            file_id: 93211,
+            file_name: "dreamshaper_8.safetensors".to_owned(),
+            sha256: "a".repeat(64),
+        };
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(json["kind"], "civitai_file");
+        assert_eq!(json["versionId"], 128713);
+        let parsed: super::DownloadJobPayload = serde_json::from_value(json).unwrap();
+        assert!(matches!(
+            parsed,
+            super::DownloadJobPayload::CivitaiFile { file_id: 93211, .. }
+        ));
+    }
+
+    /// Measures detection coverage for public CivitAI checkpoint results by
+    /// reading headers only. Override the corpus with `DMS_CIVITAI_QUERIES`
+    /// (comma-separated) and `DMS_CIVITAI_MODELS_PER_QUERY`; set
+    /// `DMS_CIVITAI_API_KEY` to also inspect sign-in-required files.
+    #[test]
+    #[ignore = "live network: reads CivitAI checkpoint headers to measure detection coverage"]
+    fn live_civitai_detection_coverage() {
+        use dmstudio_data::CivitaiClient;
+        use std::collections::{BTreeMap, BTreeSet};
+
+        let queries: Vec<String> = std::env::var("DMS_CIVITAI_QUERIES")
+            .map(|value| {
+                value
+                    .split(',')
+                    .map(|query| query.trim().to_owned())
+                    .collect()
+            })
+            .unwrap_or_else(|_| {
+                [
+                    "stable diffusion 1.5",
+                    "sdxl",
+                    "flux",
+                    "realistic",
+                    "anime",
+                    "pony",
+                ]
+                .map(str::to_owned)
+                .to_vec()
+            });
+        let per_query: usize = std::env::var("DMS_CIVITAI_MODELS_PER_QUERY")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(5);
+        let client = CivitaiClient::new().unwrap();
+        let api_key = std::env::var("DMS_CIVITAI_API_KEY")
+            .ok()
+            .filter(|key| !key.is_empty());
+        eprintln!("signed in: {}", api_key.is_some());
+        let catalog = DetectionCatalog::bundled().unwrap();
+        let mut seen = BTreeSet::new();
+        let mut by_format: BTreeMap<(String, String), u32> = BTreeMap::new();
+        let mut by_base: BTreeMap<(String, String), u32> = BTreeMap::new();
+        for query in &queries {
+            let models = client.search_models(query, false).unwrap();
+            assert!(models.iter().all(|model| !model.nsfw));
+            for model in models.into_iter().take(per_query) {
+                if !seen.insert(model.id) {
+                    continue;
+                }
+                let Some(version) = model.versions.first() else {
+                    continue;
+                };
+                for file in &version.files {
+                    let outcome = match &file.blocked_reason {
+                        Some(reason) => format!("not downloadable ({reason})"),
+                        None => {
+                            std::thread::sleep(std::time::Duration::from_millis(250));
+                            let detected = super::detect_model_header(
+                                &file.name,
+                                &catalog,
+                                |start, length| {
+                                    client
+                                        .read_file_range(
+                                            version.id,
+                                            file.id,
+                                            start,
+                                            length,
+                                            api_key.as_deref(),
+                                        )
+                                        .map_err(|error| error.to_string())
+                                },
+                            );
+                            let check =
+                                super::remote_compatibility(file.name.clone(), detected, &catalog);
+                            let usability = check
+                                .usability
+                                .as_ref()
+                                .and_then(|usability| serde_json::to_value(usability).ok())
+                                .and_then(|value| value["status"].as_str().map(str::to_owned))
+                                .unwrap_or_else(|| "unknown".to_owned());
+                            match (check.status, check.reason.as_deref()) {
+                                ("unchecked", Some(reason))
+                                    if reason.contains("requires sign-in") =>
+                                {
+                                    "unchecked (creator requires sign-in)".to_owned()
+                                }
+                                ("unchecked", reason) => {
+                                    format!("unchecked ({})", reason.unwrap_or("unknown error"))
+                                }
+                                (status, _) => format!(
+                                    "{status} {} usability={usability}",
+                                    check.architecture.unwrap_or_else(|| "-".to_owned())
+                                ),
+                            }
+                        }
+                    };
+                    let format = file.format.clone().unwrap_or_else(|| "unknown".to_owned());
+                    let base = version
+                        .base_model
+                        .clone()
+                        .unwrap_or_else(|| "unknown".to_owned());
+                    eprintln!(
+                        "{}\t{}\t{}\t{format}\t{base}\t{outcome}",
+                        model.id, version.id, file.name
+                    );
+                    *by_format.entry((format, outcome.clone())).or_default() += 1;
+                    *by_base.entry((base, outcome)).or_default() += 1;
+                }
+            }
+        }
+        eprintln!(
+            "\nmodels={} queries={queries:?} per_query={per_query}",
+            seen.len()
+        );
+        eprintln!("\n| File format | Outcome | Files |\n|---|---|---|");
+        for ((format, outcome), count) in &by_format {
+            eprintln!("| {format} | {outcome} | {count} |");
+        }
+        eprintln!("\n| Declared base model | Outcome | Files |\n|---|---|---|");
+        for ((base, outcome), count) in &by_base {
+            eprintln!("| {base} | {outcome} | {count} |");
+        }
+        assert!(!seen.is_empty());
     }
 
     #[test]

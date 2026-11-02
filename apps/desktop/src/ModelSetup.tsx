@@ -20,8 +20,10 @@ import {
   pickLocalModelPaths,
   removePartialDownload,
   retryDownloadJob,
+  searchCivitaiModels,
   searchHuggingFaceModels,
   type CatalogRecipe,
+  type CivitaiModel,
   type DependencyPlan,
   type DownloadJob,
   type HardwareFitResponse,
@@ -30,6 +32,7 @@ import {
   type PartialDownload,
 } from "./core";
 import {
+  CivitaiDetail,
   hasResolverDownloadFormat,
   HuggingFaceDetail,
   LocalFileDetail,
@@ -54,7 +57,40 @@ type Mode = "library" | "search";
 type Selection =
   | { kind: "recipe"; id: string }
   | { kind: "file"; sourcePath: string }
-  | { kind: "hf"; modelId: string };
+  | { kind: "hf"; modelId: string }
+  | { kind: "civitai"; modelId: number };
+
+/** One search result from either connected catalog. */
+type SearchResult =
+  | { source: "hf"; key: string; model: HuggingFaceModel }
+  | { source: "civitai"; key: string; model: CivitaiModel };
+
+/** Alternates sources so neither catalog's results are buried. */
+function interleave(
+  huggingFace: HuggingFaceModel[],
+  civitai: CivitaiModel[],
+): SearchResult[] {
+  const results: SearchResult[] = [];
+  for (
+    let index = 0;
+    index < Math.max(huggingFace.length, civitai.length);
+    index++
+  ) {
+    if (index < huggingFace.length)
+      results.push({
+        source: "hf",
+        key: `hf:${huggingFace[index].id}`,
+        model: huggingFace[index],
+      });
+    if (index < civitai.length)
+      results.push({
+        source: "civitai",
+        key: `civitai:${civitai[index].id}`,
+        model: civitai[index],
+      });
+  }
+  return results;
+}
 
 function isNonCommercialLicense(license: string | null): boolean {
   return (
@@ -70,6 +106,21 @@ function smallestModelFileBytes(model: HuggingFaceModel): number | null {
     .map((file) => file.sizeBytes)
     .filter((size): size is number => size !== null);
   return sizes.length > 0 ? Math.min(...sizes) : null;
+}
+
+/** Smallest downloadable file in the newest CivitAI version. */
+function smallestCivitaiFileBytes(model: CivitaiModel): number | null {
+  const sizes = (model.versions[0]?.files ?? [])
+    .filter((file) => file.blockedReason === null)
+    .map((file) => file.sizeBytes)
+    .filter((size): size is number => size !== null);
+  return sizes.length > 0 ? Math.min(...sizes) : null;
+}
+
+function resultWeightBytes(result: SearchResult): number | null {
+  return result.source === "hf"
+    ? smallestModelFileBytes(result.model)
+    : smallestCivitaiFileBytes(result.model);
 }
 
 function formatProgress(received: number, total: number): string {
@@ -92,6 +143,8 @@ function sameSelection(left: Selection | null, right: Selection): boolean {
       return left.kind === "file" && left.sourcePath === right.sourcePath;
     case "hf":
       return left.kind === "hf" && left.modelId === right.modelId;
+    case "civitai":
+      return left.kind === "civitai" && left.modelId === right.modelId;
   }
 }
 
@@ -141,28 +194,29 @@ export default function ModelSetup({
   const [importError, setImportError] = useState<string | null>(null);
 
   const [query, setQuery] = useState("");
-  const [models, setModels] = useState<HuggingFaceModel[] | null>(null);
+  const [results, setResults] = useState<SearchResult[] | null>(null);
   const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState<string | null>(null);
+  const [searchErrors, setSearchErrors] = useState<string[]>([]);
+  const [matureHidden, setMatureHidden] = useState(false);
 
   const importsRequest = useRef(0);
   const queueRequest = useRef(0);
 
-  // The Hub search API currently lists no file sizes, so results usually have
-  // no estimate; details show per-file estimates instead.
-  const sizedResults = (models ?? [])
-    .filter((model) => smallestModelFileBytes(model) !== null)
+  // The Hub search API currently lists no file sizes, so Hugging Face results
+  // usually have no estimate; details show per-file estimates instead.
+  const sizedResults = (results ?? [])
+    .filter((result) => resultWeightBytes(result) !== null)
     .slice(0, 200);
   const resultEstimateList = useFitEstimates(
-    sizedResults.map((model) => ({
+    sizedResults.map((result) => ({
       architecture: null,
-      weightBytes: smallestModelFileBytes(model),
+      weightBytes: resultWeightBytes(result),
     })),
   );
   const resultEstimates = new Map(
     resultEstimateList
-      ? sizedResults.map((model, index) => [
-          model.id,
+      ? sizedResults.map((result, index) => [
+          result.key,
           resultEstimateList[index],
         ])
       : [],
@@ -382,15 +436,29 @@ export default function ModelSetup({
     event.preventDefault();
     if (searching) return;
     setSearching(true);
-    setSearchError(null);
-    try {
-      setModels((await searchHuggingFaceModels(query)).models);
-    } catch (failure: unknown) {
-      setModels(null);
-      setSearchError(errorMessage(failure));
-    } finally {
-      setSearching(false);
-    }
+    setSearchErrors([]);
+    const [huggingFace, civitai] = await Promise.allSettled([
+      searchHuggingFaceModels(query),
+      searchCivitaiModels(query),
+    ]);
+    const errors: string[] = [];
+    if (huggingFace.status === "rejected")
+      errors.push(`Hugging Face: ${errorMessage(huggingFace.reason)}`);
+    if (civitai.status === "rejected")
+      errors.push(`CivitAI: ${errorMessage(civitai.reason)}`);
+    setMatureHidden(
+      civitai.status === "fulfilled" ? civitai.value.matureHidden : false,
+    );
+    setResults(
+      errors.length === 2
+        ? null
+        : interleave(
+            huggingFace.status === "fulfilled" ? huggingFace.value.models : [],
+            civitai.status === "fulfilled" ? civitai.value.models : [],
+          ),
+    );
+    setSearchErrors(errors);
+    setSearching(false);
   };
 
   const onQueued = (queued: DownloadJob[]) => {
@@ -835,30 +903,46 @@ export default function ModelSetup({
               </button>
             </form>
             <p className="model-search-hint" id="model-search-source">
-              Searching Hugging Face. Choose a result to check which files DM
-              Studio can use before downloading.
+              Searching Hugging Face and CivitAI. Choose a result to check which
+              files DM Studio can use before downloading.
             </p>
-            {searchError && (
-              <p className="dependency-error" role="alert">
-                {searchError}
+            {matureHidden && (
+              <p className="model-search-hint">
+                Models CivitAI marks as mature are hidden.{" "}
+                <button
+                  className="button-link"
+                  onClick={onOpenSettings}
+                  type="button"
+                >
+                  Change in Settings
+                </button>
               </p>
             )}
-            {models && (
+            {searchErrors.map((error) => (
+              <p className="dependency-error" key={error} role="alert">
+                {error}
+              </p>
+            ))}
+            {results && (
               <p className="model-count" role="status">
-                {models.length} results returned
+                {results.length} results returned
               </p>
             )}
-            {models?.length === 0 && (
+            {results?.length === 0 && (
               <p className="catalog-empty">
                 No models matched. Try a different name or creator.
               </p>
             )}
-            {models && models.length > 0 && (
+            {results && results.length > 0 && (
               <ul className="model-search-results">
-                {models.map((model) => {
-                  const next: Selection = { kind: "hf", modelId: model.id };
+                {results.map((result) => {
+                  const next: Selection =
+                    result.source === "hf"
+                      ? { kind: "hf", modelId: result.model.id }
+                      : { kind: "civitai", modelId: result.model.id };
+                  const estimate = resultEstimates.get(result.key);
                   return (
-                    <li key={model.id}>
+                    <li key={result.key}>
                       <button
                         aria-pressed={sameSelection(selection, next)}
                         className="model-search-result"
@@ -866,22 +950,51 @@ export default function ModelSetup({
                         onClick={(event) => select(next, event.currentTarget)}
                         type="button"
                       >
-                        <div>
-                          <strong>{model.id}</strong>
-                          <span className="model-source">Hugging Face</span>
-                          <span>{model.license ?? "License not declared"}</span>
-                          {isNonCommercialLicense(model.license) && (
-                            <span className="license-warning">
-                              Non-commercial license terms
+                        {result.source === "hf" ? (
+                          <div>
+                            <strong>{result.model.id}</strong>
+                            <span className="model-source">Hugging Face</span>
+                            <span>
+                              {result.model.license ?? "License not declared"}
                             </span>
-                          )}
-                          {model.gated && <span>Gated access</span>}
-                          {resultEstimates.get(model.id) && (
-                            <FitEstimateBadge
-                              estimate={resultEstimates.get(model.id)!}
-                            />
-                          )}
-                        </div>
+                            {isNonCommercialLicense(result.model.license) && (
+                              <span className="license-warning">
+                                Non-commercial license terms
+                              </span>
+                            )}
+                            {result.model.gated && <span>Gated access</span>}
+                            {estimate && (
+                              <FitEstimateBadge estimate={estimate} />
+                            )}
+                          </div>
+                        ) : (
+                          <div>
+                            <strong>{result.model.name}</strong>
+                            <span className="model-source">CivitAI</span>
+                            {result.model.creator && (
+                              <span>by {result.model.creator}</span>
+                            )}
+                            {result.model.versions[0]?.baseModel && (
+                              <span>
+                                Declared base:{" "}
+                                {result.model.versions[0].baseModel}
+                              </span>
+                            )}
+                            {result.model.commercialUse.length === 0 && (
+                              <span className="license-warning">
+                                No commercial use permitted
+                              </span>
+                            )}
+                            {result.model.nsfw && (
+                              <span className="license-warning">Mature</span>
+                            )}
+                            {result.model.versions[0]?.availability ===
+                              "EarlyAccess" && <span>Early access</span>}
+                            {estimate && (
+                              <FitEstimateBadge estimate={estimate} />
+                            )}
+                          </div>
+                        )}
                       </button>
                     </li>
                   );
@@ -940,6 +1053,16 @@ export default function ModelSetup({
         {selection?.kind === "hf" && (
           <HuggingFaceDetail
             catalogCredentialAvailable={catalogCredentialAvailable}
+            imports={imports}
+            key={selection.modelId}
+            modelId={selection.modelId}
+            onClose={() => setSelection(null)}
+            onOpenSettings={onOpenSettings}
+            onQueued={onQueued}
+          />
+        )}
+        {selection?.kind === "civitai" && (
+          <CivitaiDetail
             imports={imports}
             key={selection.modelId}
             modelId={selection.modelId}

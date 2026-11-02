@@ -476,6 +476,20 @@ code {
   color: var(--accent);
   font-size: 0.85rem;
 }
+.button-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.civitai-version-select {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
 .catalog-access-required {
   display: grid;
   justify-items: start;
@@ -897,10 +911,20 @@ details > div > p {
   margin-top: 18px;
   font-size: 0.95rem;
 }
-.settings-card > p {
+.settings-card > p,
+.settings-card .catalog-provider > p {
   margin-top: 12px;
   color: var(--text-secondary);
   font-size: 0.9rem;
+}
+.catalog-provider > label {
+  display: block;
+  margin-top: 12px;
+}
+.catalog-provider + .catalog-provider {
+  margin-top: 24px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
 }
 .settings-row {
   display: flex;

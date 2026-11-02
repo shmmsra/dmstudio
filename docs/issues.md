@@ -888,6 +888,45 @@ UNet (2.6B), and T5-XXL encodes each new prompt.
 
 **Dependencies**: DMS-040.
 
+#### DMS-052 · P1 · OPEN · Generation speed
+
+**Make flash attention deterministic on Metal**
+
+Found during DMS-016 review (2026-11-02): an SD 1.5 512×512, 30-step image took
+about 75 s in DM Studio and about 15 s in StabilityMatrix on the M3 Max. The
+pinned runtime auto-probes flash attention once per model load, timing a tiny
+graph (`flash attention auto: MTL0 -> on|off`, probe 1.6–1.8 ms either way).
+Noise flips the decision. With "off", SD 1.5 attention runs on f32 matmul
+kernels: 2.35 s/it instead of 0.645 s/it, about 72 s instead of about 20 s of
+sampling. Roughly a third of loads were slow, with the bare runtime as well as
+the worker. The two modes also produce different pixels for the same seed.
+Forcing `flash_attn_mode = "on"` gave 6 of 6 runs at 19.8–20.5 s with identical
+output. SDXL at 1024² gains less (62 s vs 69 s). Batched CFG would close more
+of the gap but still produces blank images on Metal (DMS-021 GROUP_NORM bug).
+
+**Acceptance criteria**:
+
+- [ ] The bridge forces flash attention on; no load-time probe runs (regression test on the native path).
+- [ ] The execution policy names the change; measured references remain advisory.
+- [ ] Native Metal parity and app-path tests for SD 1.5, SDXL, and FLUX.1 pass; Windows CUDA pending.
+
+**Dependencies**: none. Related: DMS-051.
+
+#### DMS-053 · P2 · OPEN · Generation metadata
+
+**Record generation time and its breakdown in image metadata**
+
+Owner request (2026-11-02): add generation time, with any available breakdown,
+to the image metadata.
+
+**Acceptance criteria**:
+
+- [ ] Report model load, text encoding, sampling, and VAE decode times from the worker, plus queue wait and saving time from the app; unreported stages are omitted, never guessed.
+- [ ] Store them as optional `timings` in the `dmstudio` PNG metadata; older images still parse.
+- [ ] Show the total and breakdown in Gallery details.
+
+**Dependencies**: DMS-052 (same native bridge change set). Related: DMS-051.
+
 #### DMS-015 · P1 · OPEN · First release readiness
 
 **Harden and document the supported image release**
@@ -906,18 +945,35 @@ UNet (2.6B), and T5-XXL encodes each new prompt.
 
 ### Phase 4 — Catalog expansion
 
-#### DMS-016 · P2 · OPEN · Catalog expansion
+#### DMS-016 · P2 · DONE (2026-11-02; pending) · Catalog expansion
 
 **Add CivitAI with safe content and access handling**
 
+Owner-approved plan (2026-11-01;
+[ADR-026](decisions/0026-civitai-catalog-integration.md)): one search box
+queries Hugging Face and CivitAI, with results interleaved in one list with
+source badges. CivitAI is limited to checkpoints. Models CivitAI flags
+`nsfw` are hidden by default (Settings toggle), and no preview images are
+shown. Downloads are pinned by version, file ID, and SHA-256, and are
+re-verified when they run. The API key is sent only to `civitai.com` over
+HTTPS. Registry schema v7. The owner chose to proceed before DMS-015 because
+STATUS recommended DMS-016 next. Implementation and `make check` pass. Owner
+native verification on 2026-11-02: "mostly seems fine". The owner reported slow SD 1.5
+generation (about 75 s vs about 15 s in StabilityMatrix) for a CivitAI checkpoint. The
+investigation traced it to the runtime's flash-attention probe, not to CivitAI; it is
+filed as DMS-052. The requested generation-time metadata is DMS-053.
+
 **Acceptance criteria**:
 
-- [ ] Integrate the public API with source-specific errors and explicit handling for gated/authenticated content; store API keys via DMS-025.
-- [ ] Enable the NSFW filter by default and provide clear user-visible controls consistent with the vision.
-- [ ] Measure detection and coverage separately for CivitAI results and supported file types.
-- [ ] Document API terms, credentials handling, limitations, and supported content behavior.
+- [x] Integrate the public API with source-specific errors and explicit handling for gated/authenticated content; store API keys via DMS-025.
+- [x] Enable the NSFW filter by default and provide clear user-visible controls consistent with the vision.
+- [x] Measure detection and coverage separately for CivitAI results and supported file types (unauthenticated corpus in the [DMS-016 manual test](manual-testing.md#dms-016-civitai-search-and-downloads); signed-in coverage pending a key).
+- [x] Document API terms, credentials handling, limitations, and supported content behavior (ADR-026).
+- [x] Owner native verification of the [DMS-016 manual test](manual-testing.md#dms-016-civitai-search-and-downloads) (2026-11-02, "mostly seems fine"). Windows pending.
 
-**Dependencies**: DMS-015.
+**Out of scope**: LoRA, VAE, and other CivitAI resource types (LoRA is DMS-020); preview images; OAuth; pickle and `.sft` files; CivitAI sources in recipes or dependency plans.
+
+**Dependencies**: DMS-015 (owner waived for this implementation, 2026-11-01).
 
 ### Phase 5 — Video
 
@@ -1027,6 +1083,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-11-02 | DMS-016 · DONE | CivitAI catalog (ADR-026): checkpoint search merged with Hugging Face, mature models hidden by default, CivitAI API key in the OS credential store, version/file/SHA-256-pinned downloads re-verified at run time, catalog-bound credentials, registry schema v7, and measured unauthenticated coverage. Owner native check "mostly seems fine". Windows pending. | pending |
 | 2026-11-01 | DMS-040 · DONE | Multi-file setups (ADR-025): additive worker-protocol `components`, `dms_sd_create_ex`, `text_encoder` recipe field, per-component readiness, metadata, and exact-set re-run. Experimental FLUX.1 schnell setup (Q8_0 GGUF + CLIP-L + T5-XXL fp16 + VAE, Apache-2.0, ungated) with fixed guidance 1 and FLUX.1 family card revision 2 presets. Native Metal app-path test passed at all four presets. Windows pending. | d95ca05 |
 | 2026-11-01 | DMS-039 · DONE | Experimental SDXL base 1.0 setup (pinned, `openrail++`) and SDXL family card revision 2 with verified 1024×1024 defaults, SDXL presets (plus a 768×768 draft), and an inpainting-excluding UNet requirement; recognized SDXL checkpoints now generate. Native Metal app-path test passed at all four presets with previews and cancellation. Windows pending. | 68c0279 |
 | 2026-11-01 | DMS-046 · DONE | UI polish (ADR-024): no repeated page headers; centered, draggable macOS title over an overlay title bar; tilted "D" app icon; maximized start with a 960×640 minimum; persisted System/Light/Dark theme; reorganized Settings; full-height Models/Gallery panel. Owner approved on macOS; Windows/Linux pending. | 39739a7 |

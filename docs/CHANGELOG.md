@@ -6,6 +6,55 @@
 
 ---
 
+## 2026-11-02 — DMS-016 CivitAI search and downloads
+
+**What changed**: CivitAI is now a connected catalog
+([ADR-026](decisions/0026-civitai-catalog-integration.md)). A new
+`CivitaiClient` in `dmstudio-data` searches checkpoints, reads model details,
+and reads header byte ranges through the pinned
+`/api/download/models/{version}?fileId={file}` URL. Its errors are specific to
+CivitAI: sign-in, early access, not found, rate limit, and invalid data. One
+search box now queries Hugging Face and CivitAI in parallel. Results are
+interleaved in one list with source badges, and each catalog's failure is
+reported separately. A new CivitAI detail pane shows the creator,
+commercial-use permissions, the declared base model (a hint only), and a
+version picker. It lists files with format, precision, size, and scan status,
+plus header-only **Check compatibility**, confirmed multi-file queueing, and
+**View on CivitAI**. Only scanned, checksummed `.safetensors`/`.gguf`
+checkpoint files can be downloaded; other files show the reason. Queued jobs
+(`civitai_file`, registry schema v7) re-read the model and refuse a removed,
+renamed, re-hashed, or newly blocked file before downloading and SHA-256
+verification. Settings → Connected catalogs gains a CivitAI API key (OS
+credential store) and **Show models CivitAI marks as mature (NSFW)**, off by
+default. While it is off, search asks CivitAI to exclude mature models, drops
+any that remain, and detail, check, and download calls refuse flagged models.
+No CivitAI preview images are shown. The downloader now binds each credential
+to its own catalog host (Hugging Face → `huggingface.co`, CivitAI →
+`civitai.com`, HTTPS only). An ignored live test measures CivitAI detection
+coverage. On 30 models and 45 files, 13 were ready to generate, 3 SD 2.1
+files were correctly reported as unsupported, and none was misclassified.
+18 files needed sign-in and 11 were not downloadable; see the
+[manual test](manual-testing.md#dms-016-civitai-search-and-downloads).
+
+**Why**: Vision FR-1/FR-7 and Phase 4. Owner approved the plan on 2026-11-01
+and chose to proceed before DMS-015.
+
+**Rejected**: filtering on `nsfwLevel`, which rates showcase images and would
+hide mainstream checkpoints such as DreamShaper; a source picker instead of a
+merged list; sending the key as a `token` query parameter; showing preview
+images; downloading pickle, `.sft`, VAE, or LoRA files.
+
+**Owner verification**: 2026-11-02, "mostly seems fine". Slow SD 1.5
+generation reported during review was traced to the runtime's flash-attention
+probe (DMS-052); the owner also requested generation timings in metadata
+(DMS-053).
+
+**What's next**: DMS-052, then DMS-053. Signed-in CivitAI coverage needs an API
+key; Windows is pending. Other follow-ups remain DMS-020 (LoRA), DMS-050, and
+DMS-051.
+
+---
+
 ## 2026-11-01 — DMS-040 FLUX.1 schnell multi-file setup
 
 **What changed**: Setups whose model is split across several files now work

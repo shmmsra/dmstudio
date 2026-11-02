@@ -4,11 +4,12 @@ import {
   getCapabilities,
   getCoreStatus,
   getHardwareFit,
-  getHuggingFaceCredentialStatus,
-  storeHuggingFaceCredential,
-  removeHuggingFaceCredential,
+  getCatalogCredentialStatus,
+  storeCatalogCredential,
+  removeCatalogCredential,
   getUserSettings,
   setUserSettings,
+  type CatalogProviderId,
   type ColorScheme,
   type CoreCapabilities,
   type CoreStatus,
@@ -234,11 +235,58 @@ function Appearance({
   );
 }
 
-function CatalogAccess({
+const credentialCopy: Record<
+  CatalogProviderId,
+  {
+    name: string;
+    description: string;
+    inputId: string;
+    label: string;
+    save: string;
+    remove: string;
+    saved: string;
+    missing: string;
+    savedNotice: string;
+    removedNotice: string;
+  }
+> = {
+  huggingface: {
+    name: "Hugging Face",
+    description:
+      "Public search does not need a token. For gated downloads, use a token from an account approved for the model. Tokens stay in this device's credential store and are never displayed.",
+    inputId: "hugging-face-token",
+    label: "Hugging Face access token for approved gated downloads",
+    save: "Save token securely",
+    remove: "Remove token",
+    saved: "Token saved on this device",
+    missing: "No token saved",
+    savedNotice:
+      "Hugging Face access was saved to the device credential store.",
+    removedNotice: "Hugging Face access was removed from this device.",
+  },
+  civitai: {
+    name: "CivitAI",
+    description:
+      "Search does not need a key. Some creators require sign-in to download; create an API key in your CivitAI account settings. DM Studio sends it only to civitai.com over HTTPS. Keys stay in this device's credential store and are never displayed.",
+    inputId: "civitai-api-key",
+    label: "CivitAI API key for sign-in-required downloads",
+    save: "Save API key securely",
+    remove: "Remove API key",
+    saved: "API key saved on this device",
+    missing: "No API key saved",
+    savedNotice: "CivitAI access was saved to the device credential store.",
+    removedNotice: "CivitAI access was removed from this device.",
+  },
+};
+
+function CatalogCredential({
+  provider,
   onCredentialChange,
 }: {
-  onCredentialChange: (available: boolean) => void;
+  provider: CatalogProviderId;
+  onCredentialChange?: (available: boolean) => void;
 }) {
+  const copy = credentialCopy[provider];
   const [available, setAvailable] = useState<boolean | null>(null);
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
@@ -250,11 +298,11 @@ function CatalogAccess({
   useEffect(() => {
     let active = true;
     const request = ++statusRequest.current;
-    void getHuggingFaceCredentialStatus()
+    void getCatalogCredentialStatus(provider)
       .then((status) => {
         if (active && request === statusRequest.current) {
           setAvailable(status.available);
-          onCredentialChange(status.available);
+          onCredentialChange?.(status.available);
         }
       })
       .catch((failure: unknown) => {
@@ -268,7 +316,7 @@ function CatalogAccess({
     return () => {
       active = false;
     };
-  }, [onCredentialChange, attempt]);
+  }, [provider, onCredentialChange, attempt]);
 
   const updateAccess = async (remove: boolean) => {
     statusRequest.current += 1;
@@ -277,18 +325,14 @@ function CatalogAccess({
     setNotice(null);
     try {
       if (remove) {
-        await removeHuggingFaceCredential();
+        await removeCatalogCredential(provider);
       } else {
-        await storeHuggingFaceCredential(token.trim());
+        await storeCatalogCredential(provider, token.trim());
       }
       setToken("");
       setAvailable(!remove);
-      onCredentialChange(!remove);
-      setNotice(
-        remove
-          ? "Hugging Face access was removed from this device."
-          : "Hugging Face access was saved to the device credential store.",
-      );
+      onCredentialChange?.(!remove);
+      setNotice(remove ? copy.removedNotice : copy.savedNotice);
     } catch (failure: unknown) {
       setError(
         failure instanceof Error
@@ -301,22 +345,17 @@ function CatalogAccess({
   };
 
   return (
-    <section className="settings-card" aria-labelledby="catalog-access-title">
-      <h2 id="catalog-access-title">Connected catalogs</h2>
-      <h3>Hugging Face</h3>
-      <p>
-        Public search does not need a token. For gated downloads, use a token
-        from an account approved for the model. Tokens stay in this device's
-        credential store and are never displayed.
-      </p>
+    <div className="catalog-provider">
+      <h3>{copy.name}</h3>
+      <p>{copy.description}</p>
       <p>
         {available === null
           ? error
             ? "Saved access status unavailable"
             : "Checking saved access…"
           : available
-            ? "Token saved on this device"
-            : "No token saved"}
+            ? copy.saved
+            : copy.missing}
       </p>
       <form
         className="catalog-credential"
@@ -325,11 +364,9 @@ function CatalogAccess({
           if (!busy && token.trim()) void updateAccess(false);
         }}
       >
-        <label htmlFor="hugging-face-token">
-          Hugging Face access token for approved gated downloads
-        </label>
+        <label htmlFor={copy.inputId}>{copy.label}</label>
         <input
-          id="hugging-face-token"
+          id={copy.inputId}
           type="password"
           autoComplete="new-password"
           autoCorrect="off"
@@ -344,7 +381,7 @@ function CatalogAccess({
           type="submit"
           disabled={busy || !token.trim()}
         >
-          Save token securely
+          {copy.save}
         </button>
       </form>
       {available && (
@@ -354,7 +391,7 @@ function CatalogAccess({
           disabled={busy}
           onClick={() => void updateAccess(true)}
         >
-          Remove token
+          {copy.remove}
         </button>
       )}
       {busy && <p role="status">Updating catalog access…</p>}
@@ -379,6 +416,88 @@ function CatalogAccess({
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+function MatureCatalogResults() {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void getUserSettings()
+      .then((settings) => {
+        if (active) setEnabled(settings.showMatureCatalogResults ?? false);
+      })
+      .catch(() => {
+        if (active)
+          setError(
+            "The mature content setting could not be read. Mature models stay hidden.",
+          );
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const change = async (next: boolean) => {
+    const previous = enabled;
+    setEnabled(next);
+    setSaving(true);
+    setError(null);
+    try {
+      const settings = await getUserSettings();
+      await setUserSettings({ ...settings, showMatureCatalogResults: next });
+    } catch {
+      setEnabled(previous);
+      setError("The mature content setting could not be saved. Try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="catalog-provider">
+      <h3>Mature content</h3>
+      <label>
+        <input
+          checked={enabled ?? false}
+          disabled={enabled === null || saving}
+          onChange={(event) => void change(event.target.checked)}
+          type="checkbox"
+        />{" "}
+        Show models CivitAI marks as mature (NSFW)
+      </label>
+      <p className="muted-copy">
+        Off by default. While off, DM Studio asks CivitAI to exclude mature
+        models and hides any it still returns. Preview images are never shown.
+        Changes apply to your next search.
+      </p>
+      {error && (
+        <p className="dependency-error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function CatalogAccess({
+  onCredentialChange,
+}: {
+  onCredentialChange: (available: boolean) => void;
+}) {
+  return (
+    <section className="settings-card" aria-labelledby="catalog-access-title">
+      <h2 id="catalog-access-title">Connected catalogs</h2>
+      <CatalogCredential
+        onCredentialChange={onCredentialChange}
+        provider="huggingface"
+      />
+      <CatalogCredential provider="civitai" />
+      <MatureCatalogResults />
     </section>
   );
 }

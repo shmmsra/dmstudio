@@ -10,17 +10,19 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+mod civitai;
 mod download;
 pub mod gallery;
 mod hugging_face;
 
+pub use civitai::{CivitaiClient, CivitaiFile, CivitaiModel, CivitaiVersion, CIVITAI_SOURCE_TYPE};
 pub use download::{
     ComponentStore, DownloadCancellation, DownloadPhase, DownloadProgress, DownloadSpec,
     FileRemovalReview, PartialDownload, StoredComponent,
 };
 pub use hugging_face::{HuggingFaceClient, HuggingFaceFile, HuggingFaceModel};
 
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 7;
 const CREDENTIAL_SERVICE: &str = "com.dmstudio.catalog";
 const SETTINGS_KEY: &str = "user_preferences";
 
@@ -126,6 +128,10 @@ pub struct UserSettings {
     pub default_model_id: Option<String>,
     #[serde(default)]
     pub output_directory: Option<PathBuf>,
+    /// Shows catalog models the source flags as mature (CivitAI `nsfw`).
+    /// Off by default (FR-7).
+    #[serde(default)]
+    pub show_mature_catalog_results: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -708,6 +714,7 @@ pub struct RegisteredComponent {
 #[serde(rename_all = "snake_case")]
 pub enum DownloadJobKind {
     HuggingFaceFile,
+    CivitaiFile,
     Recipe,
 }
 
@@ -715,6 +722,7 @@ impl DownloadJobKind {
     fn as_str(self) -> &'static str {
         match self {
             Self::HuggingFaceFile => "hugging_face_file",
+            Self::CivitaiFile => "civitai_file",
             Self::Recipe => "recipe",
         }
     }
@@ -805,6 +813,7 @@ fn download_job_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DownloadJo
         })?;
     let kind = match row.get::<_, String>(2)?.as_str() {
         "hugging_face_file" => DownloadJobKind::HuggingFaceFile,
+        "civitai_file" => DownloadJobKind::CivitaiFile,
         "recipe" => DownloadJobKind::Recipe,
         _ => {
             return Err(rusqlite::Error::InvalidColumnType(
@@ -1000,6 +1009,39 @@ fn open_and_migrate(path: &Path) -> Result<(), DataError> {
         transaction.commit()?;
     }
 
+    if version < 7 {
+        // SQLite cannot alter a CHECK constraint; rebuild the table to allow
+        // CivitAI file jobs while preserving existing rows and their order.
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute_batch(
+            "CREATE TABLE download_jobs_v7 (
+                id TEXT PRIMARY KEY NOT NULL,
+                display_name TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK (kind IN ('hugging_face_file', 'civitai_file', 'recipe')),
+                payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
+                status TEXT NOT NULL CHECK (
+                    status IN ('queued', 'downloading', 'verifying', 'saving', 'cancelling',
+                               'interrupted', 'failed', 'cancelled', 'completed')
+                ),
+                received_bytes INTEGER NOT NULL DEFAULT 0 CHECK (received_bytes >= 0),
+                total_bytes INTEGER CHECK (total_bytes IS NULL OR total_bytes >= 0),
+                error TEXT,
+                created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+            );
+            INSERT INTO download_jobs_v7
+                (id, display_name, kind, payload_json, status, received_bytes, total_bytes,
+                 error, created_at, updated_at)
+                SELECT id, display_name, kind, payload_json, status, received_bytes, total_bytes,
+                       error, created_at, updated_at
+                FROM download_jobs ORDER BY rowid;
+            DROP TABLE download_jobs;
+            ALTER TABLE download_jobs_v7 RENAME TO download_jobs;
+            PRAGMA user_version = 7;",
+        )?;
+        transaction.commit()?;
+    }
+
     connection.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
     Ok(())
 }
@@ -1089,18 +1131,21 @@ fn preserve_corrupt_database(path: &Path) -> Result<PathBuf, DataError> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CatalogProvider {
     HuggingFace,
+    Civitai,
 }
 
 impl CatalogProvider {
     fn account(self) -> &'static str {
         match self {
             Self::HuggingFace => "huggingface",
+            Self::Civitai => "civitai",
         }
     }
 
     pub fn parse(provider: &str) -> Result<Self, DataError> {
         match provider {
             "huggingface" => Ok(Self::HuggingFace),
+            "civitai" => Ok(Self::Civitai),
             _ => Err(DataError::new(format!(
                 "Unsupported catalog credential provider: {provider}"
             ))),
@@ -1202,6 +1247,7 @@ mod tests {
             color_scheme: ColorScheme::Dark,
             default_model_id: Some("local-model".to_owned()),
             output_directory: None,
+            show_mature_catalog_results: true,
         };
         registry.set_settings(&settings).unwrap();
         drop(registry);
@@ -1611,8 +1657,79 @@ mod tests {
             CatalogProvider::parse("huggingface").unwrap(),
             CatalogProvider::HuggingFace
         );
-        assert!(CatalogProvider::parse("civitai").is_err());
+        assert_eq!(
+            CatalogProvider::parse("civitai").unwrap(),
+            CatalogProvider::Civitai
+        );
+        assert_ne!(
+            CatalogProvider::HuggingFace.account(),
+            CatalogProvider::Civitai.account(),
+            "each catalog keeps its own credential entry"
+        );
+        assert!(CatalogProvider::parse("CivitAI").is_err());
         assert!(CatalogProvider::parse("unknown").is_err());
+    }
+
+    #[test]
+    fn mature_catalog_results_are_hidden_unless_explicitly_enabled() {
+        assert!(!UserSettings::default().show_mature_catalog_results);
+        let legacy: UserSettings = serde_json::from_str(r#"{"colorScheme":"dark"}"#).unwrap();
+        assert!(!legacy.show_mature_catalog_results);
+    }
+
+    #[test]
+    fn migrates_schema_v6_download_jobs_to_allow_civitai_files_without_losing_rows() {
+        let directory = temp_dir();
+        let database_path = directory.join("registry.sqlite3");
+        drop(Registry::open(&database_path).unwrap());
+        let connection = Connection::open(&database_path).unwrap();
+        connection
+            .execute_batch(
+                "DROP TABLE download_jobs;
+                CREATE TABLE download_jobs (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    display_name TEXT NOT NULL,
+                    kind TEXT NOT NULL CHECK (kind IN ('hugging_face_file', 'recipe')),
+                    payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
+                    status TEXT NOT NULL,
+                    received_bytes INTEGER NOT NULL DEFAULT 0,
+                    total_bytes INTEGER,
+                    error TEXT,
+                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                );
+                INSERT INTO download_jobs (id, display_name, kind, payload_json, status, received_bytes)
+                    VALUES ('first', 'a.safetensors', 'hugging_face_file', '{}', 'failed', 5),
+                           ('second', 'Setup', 'recipe', '{}', 'queued', 0);
+                PRAGMA user_version = 6;",
+            )
+            .unwrap();
+        drop(connection);
+
+        let registry = Registry::open(&database_path).unwrap();
+        assert_eq!(registry.schema_version().unwrap(), SCHEMA_VERSION);
+        let jobs = registry.list_download_jobs().unwrap();
+        assert_eq!(
+            jobs.iter().map(|job| job.id.as_str()).collect::<Vec<_>>(),
+            ["first", "second"]
+        );
+        assert_eq!(jobs[0].received_bytes, 5);
+        assert_eq!(jobs[1].kind, DownloadJobKind::Recipe);
+
+        let civitai = registry
+            .enqueue_download_job(
+                "civitai.safetensors",
+                DownloadJobKind::CivitaiFile,
+                r#"{"kind":"civitai_file"}"#,
+            )
+            .unwrap();
+        assert_eq!(
+            registry.list_download_jobs().unwrap().last().unwrap().id,
+            civitai.id
+        );
+        assert_eq!(civitai.kind, DownloadJobKind::CivitaiFile);
+        drop(registry);
+        fs::remove_dir_all(directory).unwrap();
     }
 
     struct NativeCredentialCleanup(OsCredentialStore);

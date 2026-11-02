@@ -207,12 +207,7 @@ impl ComponentStore {
                 "A non-empty catalog credential is required for this download.",
             ));
         }
-        let url = validate_source(spec)?;
-        if url.scheme() != "https" || url.host_str() != Some("huggingface.co") {
-            return Err(DataError::new(
-                "Catalog credentials can only be sent to Hugging Face over HTTPS.",
-            ));
-        }
+        validate_credential_destination(spec)?;
         self.download_with_auth(spec, Some(token), progress)
     }
 
@@ -327,15 +322,12 @@ impl ComponentStore {
         F: FnMut(DownloadProgress),
     {
         if let Some(token) = token {
-            let url = validate_source(spec)?;
-            if token.is_empty()
-                || url.scheme() != "https"
-                || url.host_str() != Some("huggingface.co")
-            {
+            if token.is_empty() {
                 return Err(DataError::new(
-                    "Catalog credentials can only be sent to Hugging Face over HTTPS.",
+                    "A non-empty catalog credential is required for this download.",
                 ));
             }
+            validate_credential_destination(spec)?;
         }
         let result = self.download_with_control(spec, token, Some(cancellation), &mut progress);
         if cancellation.is_cancelled() {
@@ -1189,6 +1181,24 @@ impl Registry {
     }
 }
 
+/// Credentials are bound to the catalog that issued them: a source type may
+/// only receive its own catalog's credential, over HTTPS, at that catalog's
+/// host. Cross-host redirects drop the Authorization header (reqwest default).
+fn validate_credential_destination(spec: &DownloadSpec) -> Result<(), DataError> {
+    let url = validate_source(spec)?;
+    let host = match spec.source_type.as_str() {
+        "huggingface" => Some("huggingface.co"),
+        super::CIVITAI_SOURCE_TYPE => Some("civitai.com"),
+        _ => None,
+    };
+    if host.is_none() || url.scheme() != "https" || url.host_str() != host {
+        return Err(DataError::new(
+            "Catalog credentials are only sent over HTTPS to the catalog that issued them (Hugging Face or CivitAI).",
+        ));
+    }
+    Ok(())
+}
+
 fn validate_source(spec: &DownloadSpec) -> Result<Url, DataError> {
     let url = Url::parse(&spec.source_uri)
         .map_err(|error| DataError::new(format!("Invalid download URL: {error}")))?;
@@ -1859,17 +1869,28 @@ mod tests {
     fn authenticated_download_refuses_to_send_catalog_credentials_to_other_hosts() {
         let directory = temp_dir();
         let store = store(&directory);
-        let error = store
-            .download_authenticated(
-                &spec("https://example.com/model".to_owned(), None),
-                "test-token",
-                |_| {},
-            )
-            .unwrap_err();
-        assert!(error
-            .to_string()
-            .contains("only be sent to Hugging Face over HTTPS"));
-        assert!(!error.to_string().contains("test-token"));
+        let refused = |url: &str, source_type: &str| {
+            let mut spec = spec(url.to_owned(), None);
+            spec.source_type = source_type.to_owned();
+            let error = store
+                .download_authenticated(&spec, "test-token", |_| {})
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("only sent over HTTPS to the catalog that issued them"),
+                "{url} ({source_type}): {error}"
+            );
+            assert!(!error.contains("test-token"));
+        };
+        refused("https://example.com/model", "direct");
+        refused("https://example.com/model", "huggingface");
+        refused("https://civitai.com/api/download/models/1", "huggingface");
+        refused("https://huggingface.co/owner/model", "civitai");
+        refused("http://civitai.com/api/download/models/1", "civitai");
+        refused(
+            "https://civitai.com.example.com/api/download/models/1",
+            "civitai",
+        );
         fs::remove_dir_all(directory).unwrap();
     }
 
