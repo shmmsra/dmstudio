@@ -25,8 +25,9 @@ _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / �
 **Current test counts**: On 2026-11-02, the DMS-062 macOS `make check` passed
 **319 Rust tests and 143 UI tests**, with 19 ignored tests. The DMS-061 queue
 fix and owner-requested usability follow-ups are implemented; the owner
-confirmed their native macOS walkthrough passed on 2026-11-02. DMS-062 owner
-verification passed on 2026-11-03; Windows/Linux verification remains pending.
+confirmed their native macOS walkthrough passed on 2026-11-02. The original
+DMS-062 investigation passed owner verification on 2026-11-03; Windows/Linux
+verification remains pending.
 
 **DMS-062 investigation (owner-verified 2026-11-03; review pending)**: Five
 warm native worker requests had a 21.514 s median versus 9.337 s for the
@@ -35,8 +36,8 @@ Most of the measured inference difference was in sampling; decode also differed.
 These are not equivalent UI-to-UI timings. A paired direct-bridge measurement
 separates context creation and logged lazy tensor loads, but excludes unlogged
 preparation and disk-cold effects. A PyTorch CFG-splitting control is not proof
-of a corresponding stable-diffusion.cpp speedup, and the known Metal
-batched-CFG defect remains.
+of a corresponding stable-diffusion.cpp speedup; that original measurement
+preceded the Metal batched-CFG fix below.
 See the [research report](../research/dms-062-generation-speed.md) and
 [owner runbook](../manual-testing.md#dms-062-generation-speed-investigation).
 The owner's separate worker repeat had a 21.456 s warm median, and both
@@ -48,6 +49,17 @@ and the bridge enables batched CFG on Metal only. About 6 s less sampling at
 30 steps, byte-identical images. ggml is built without sccache because cached
 embedded Metal kernels hid the patch. `make check` passed (319 Rust, 20 ignored;
 143 UI).
+
+**DMS-062 remaining gap (profiling paused 2026-11-03)**: After the fix,
+warm worker medians were 15.847 s total, 13.630 s sampling, and 2.210 s
+decode; the separate ComfyUI API medians were 9.523 s, 9.213 s, and 0.195 s,
+with different UI/save boundaries and sample counts. Owner Metal traces
+reproduce the GPU-interval gap, but a follow-up Shader Timeline capture
+reported an unsupported counter profile and yielded no shader samples.
+The desktop and worker were debug binaries, while the measured native C++
+bridge used a Release `-O3` build. No controlled Rust debug/release A/B or
+per-kernel attribution has been performed. See the
+[research handoff](../research/dms-062-generation-speed.md#post-fix-comparison-the-remaining-gap).
 
 The earlier queue-only DMS-061 gate passed 306 Rust and 132 UI tests, with 16
 ignored integration tests.
@@ -153,9 +165,9 @@ calibrated reference SSIM here. See the [runbook](../manual-testing.md#dms-052-d
 for timings, the initial timeout and retry, and retained evidence. The owner's
 macOS re-run of the `nsfw_v10` comparison was faster (about 22 s)
 but still slower than StabilityMatrix (about 12 s); the owner approved closure.
-Windows CUDA remains pending; DMS-053 is separate. DMS-062 measured the
-remaining gap without proposing an unverified optimization; its local changes
-are awaiting review.
+Windows CUDA remains pending; DMS-053 is separate. DMS-062 later measured the
+gap, implemented the batched-CFG fix, and paused further profiling without
+establishing the remaining GPU-kernel cause.
 
 **DMS-054–060 implemented, focused native layout review passed (2026-11-02).**
 The owner approved a combined implementation plan and requested separate tickets:

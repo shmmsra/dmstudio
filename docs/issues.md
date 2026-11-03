@@ -1089,6 +1089,19 @@ images are byte-identical. A cached build silently kept the old embedded
 kernel, so `make native` disables sccache for ggml and rebuilds embedded Metal
 kernels on every build.
 
+**Post-fix profiling (2026-11-03; paused for later)**: Warm worker medians
+were 15.847 s total, 13.630 s sampling, and 2.210 s decode; separate
+ComfyUI API medians were 9.523 s, 9.213 s, and 0.195 s. These have
+different UI/save boundaries and sample counts. The owner's Metal traces
+show the gap within GPU compute intervals, not long gaps between them;
+Shader Timeline reported an unsupported counter profile and yielded no
+per-shader samples. The worker/desktop were debug binaries, but the
+measured native C++ bridge was built with Release `-O3`; no controlled
+debug/release worker A/B has been run. The
+[research report](research/dms-062-generation-speed.md#post-fix-comparison-the-remaining-gap)
+records the traces, graph differences, rejected controls, and next
+measurements. The remaining kernel-level cause is not established.
+
 **Acceptance criteria**:
 
 - [x] Record the device/OS, app and runtime versions, model checksum, seed,

@@ -6,6 +6,26 @@
 
 ---
 
+## 2026-11-03 — DMS-062 post-fix performance research
+
+**What changed**: Documented the warm post-batched-CFG worker/ComfyUI
+comparison, the owner's three Metal traces, observed graph and precision
+differences, preview and convolution controls, and the debug-versus-release
+build evidence. No product behavior changed.
+
+**Why**: The owner still observed approximately 17–18 s versus 10–11 s.
+The recorded GPU compute intervals reproduce a substantial gap, while the
+Rust desktop/worker were debug binaries and the measured native inference
+bridge was already built with Release `-O3`.
+
+**Limitations**: Timing boundaries and sample counts differ; the traces do
+not prove workload identity or GPU utilization. Instruments rejected a
+counter profile and produced no shader samples, so individual kernel
+causes remain unknown. No controlled debug/release worker comparison has
+been run. The owner paused further profiling for a later session; batched-CFG
+owner verification remains pending. See the
+[research report](research/dms-062-generation-speed.md#post-fix-comparison-the-remaining-gap).
+
 ## 2026-11-03 — DMS-062 batched CFG on Metal (owner verification pending)
 
 **What changed**: `make native` applies `patches/ggml/0001-metal-group-norm-batch.patch` to a

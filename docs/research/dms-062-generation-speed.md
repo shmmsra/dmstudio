@@ -1,12 +1,15 @@
 # DMS-062 — SD 1.5 generation-speed investigation
 
-**Status**: Investigation complete; owner verified the measurements. The
-follow-up [batched-CFG fix](#batched-cfg-fix) is implemented and awaits owner
-verification.
+**Status**: The owner verified the original investigation. The
+[batched-CFG fix](#batched-cfg-fix) is implemented and awaits explicit owner
+verification. Follow-up profiling confirmed a remaining speed gap but did not
+identify its individual GPU-kernel causes; that investigation is paused for a
+later session.
 
 ## Result and limitations
 
-On the measured M3 Max, five warm DM Studio worker requests had a median of
+Before the batched-CFG fix, on the measured M3 Max, five warm DM Studio
+worker requests had a median of
 **21.514 s**, compared with **9.337 s** for the ComfyUI backend/API workflow
 included with Stability Matrix. These are deliberately **not** claimed to be
 identical UI-to-UI timings: the DM Studio worker measurement excludes desktop
@@ -72,7 +75,243 @@ fails if the patch is missing.
 The remaining gap to ComfyUI is still mainly sampling and decode in the native
 Metal paths; kernel-level profiling is the next step if more speed is needed.
 
+## Post-fix comparison: the remaining gap
+
+On 2026-11-03, after the Metal fix, the owner reported approximately
+**17–18 s in DM Studio versus 10–11 s in Stability Matrix**, and observed
+that each DM Studio sampling step appeared slower. These are desktop UI
+observations, not identical instrumented timing boundaries.
+
+A separate warm comparison used the same checkpoint hash, fixed prompt,
+negative prompt, seed, 512×512 size, 30 steps, CFG 8, DPM++ 2M / Karras,
+and previews described below. DM Studio used the patched Metal bridge with
+batched CFG and flash attention enabled. ComfyUI used its MPS backend and
+normal batched CFG. The worker and ComfyUI processes each had a cold request
+and a warm-up, followed by five and three measured warm requests,
+respectively. The rows below are aligned for readability, not paired trials.
+
+| Warm run | Worker request | Worker sampling | Worker decode | ComfyUI API | ComfyUI sampler | ComfyUI decode |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 15.839 s | 13.600 s | 2.230 s | 9.527 s | 9.230 s | 0.190 s |
+| 2 | 15.865 s | 13.650 s | 2.210 s | 9.412 s | 9.203 s | 0.195 s |
+| 3 | 16.272 s | 13.900 s | 2.360 s | 9.523 s | 9.213 s | 0.197 s |
+| 4 | 15.847 s | 13.630 s | 2.210 s | — | — | — |
+| 5 | 15.843 s | 13.620 s | 2.210 s | — | — | — |
+| Median | **15.847 s** | **13.630 s** | **2.210 s** | **9.523 s** | **9.213 s** | **0.195 s** |
+
+The cold requests were 17.300 s for the worker and 10.467 s for the
+ComfyUI API; neither is a disk-cache-cold measurement. Worker stage times
+come from native logs rounded to 0.01 s. ComfyUI node times include node and
+event overhead. The worker request includes worker-protocol IPC, but excludes
+the desktop UI, desktop IPC, and PNG saving; the ComfyUI API total **includes
+the save node**, but excludes both graphical frontends. The two totals are
+therefore not UI-to-UI comparisons. The differences between the stage
+medians are about 4.42 s for sampling and 2.02 s for decode; these are not
+independently controlled causal effects.
+
+The post-fix worker evidence records source commit `1ff75e2`, runtime
+`e41fbcf455e0fbb45e08bd535b00d6cba865e921`, bridge SHA-256
+`57f6270e769989720da05e56208898a41ec3352aca82659b348adddf7eb0ea9b`,
+and worker SHA-256
+`cd62c8afaed8086ac78989496561b75367a1d3d0bd49b60deb8de7d68ba456db`.
+The original pre-fix hashes and results below are a separate measurement.
+The runs were sequential on one battery-powered device, not a randomized
+performance study; background activity and power or thermal changes can
+affect the result.
+
+Local evidence for this comparison is in the ignored
+`tmp/dms062-performance/1793688091392917000-73637/worker-profile.json`,
+`tmp/dms062-batched/postpatch-worker-profile.log`,
+`tmp/dms062-batched/postpatch-comfy-profile.log`, and
+`tmp/dms062-batched/postpatch-findings.json`. The last file records the
+workload and controls; the ComfyUI timing log does not independently record
+all workflow settings. In particular,
+`tmp/dms062-batched/comfy-output/comfy-profile-normal.json` is a later
+**10-step operator probe**, not the 30-step timing series; do not use it as
+the raw post-fix comparison. These files are local, untracked, and may not
+be present in a different checkout.
+
+## Metal System Trace comparison
+
+The owner recorded two DM Studio captures and one Stability Matrix/ComfyUI
+capture using Instruments 26.6 on the same M3 Max. The owner was asked to
+use the same workload as above; the trace files do not themselves establish
+the checkpoint, seed, settings, or warm state. Each row is one instrumented
+run, not a repeated or simultaneous comparison. The table filters GPU
+compute intervals by the relevant process and reports the first-to-last
+interval window, the union of its recorded intervals, and the remaining
+gaps within that window. The analysis used `xcrun xctrace export` on the
+`metal-gpu-intervals` and related command-buffer and encoder tables,
+resolving XML references before filtering by process. Earlier
+agent-initiated trace attempts failed to finalize and are excluded; their
+incomplete multi-gigabyte capture directories were removed.
+
+| Capture | Process | Compute window | Recorded compute intervals | Gaps inside window |
+|---|---|---:|---:|---:|
+| DM Studio run 1 | `dmstudio-inference-worker` | 15.676 s | 15.520 s | 0.157 s |
+| Stability Matrix run 1 | ComfyUI `python3.12` | 9.438 s | 9.185 s | 0.253 s |
+| DM Studio run 2 | `dmstudio-inference-worker` | 15.628 s | 15.471 s | 0.157 s |
+
+The gap is present inside the recorded GPU compute intervals, rather than
+being explained by long gaps between them. An interval can still include
+stalls, memory waits, and other dependencies: this is **not** a measurement
+of GPU-core utilization, arithmetic throughput, memory bandwidth, or all
+CPU/UI overhead. Instrumentation may also change timing.
+
+Both DM Studio captures show 30 repeated pairs of encoder groups, consistent
+with—but not explicitly labelled as—the requested 30 sampling steps. In run
+1 those 60 groups total 13.365 s; the two groups in each pair have median
+durations of approximately 54 ms and 391 ms. In run 2 they total 13.322 s,
+with medians of 53.69 ms and 390.20 ms. The two final groups total 2.155 s
+and 2.148 s respectively, consistent with the earlier logged VAE decode but
+not labelled as VAE work in the trace.
+
+Run 1 recorded 62 DM Studio command buffers with 62 encoders, versus 1,619
+ComfyUI command buffers with 2,130 encoders. A command buffer or encoder can
+contain many GPU dispatches; these counts do not rank kernels or imply that
+the application with fewer buffers does less GPU work. A separate sample of
+the standalone native benchmark found its main thread waiting in Metal's
+`waitUntilCompleted` in 4,244 of 4,276 samples. That is a CPU call-stack
+observation, not a GPU utilization measurement.
+
+### Shader timeline limitation
+
+Shader Timeline was disabled in the original DM Studio and ComfyUI captures.
+The owner enabled it for DM Studio run 2. Instruments then reported:
+
+> GPU Service reported error: Selected counter profile is not supported on target device
+
+The exported shader-timeline, GPU-shader-interval, and shader-sample tables
+contain zero rows across all processes. The warning is consistent with the
+missing samples, but does not establish that every Instruments or Metal
+profiling mode is unsupported. No individual shader timing or
+convolution-versus-attention attribution can be obtained from these
+exports. The shader list contains compiled or registered names, including
+`kernel_im2col_f16`, `kernel_mul_mm_f32_f32`, `kernel_group_norm_f32`, and
+flash-attention variants; it does not establish their execution time or
+even that every listed variant ran.
+
+A subsequent public Metal API query returned the `timestamp` counter set,
+supported stage-boundary sampling, and no dispatch-boundary sampling on the
+current device. This is separate from Instruments' private counter profiles
+and does not prove which of those profiles the device or OS supports. No
+Metal command-buffer errors were recorded in the second trace.
+
+The original trace bundles are the owner's local
+`dm-studio--run-1.trace`, `stability-matrix--run-1.trace`, and
+`dm-studio--run-2.trace` files; they are not checked into the repository.
+The trace indexes, selected XML exports, and a compact analysis are under
+ignored `tmp/dms062-metal-trace/`. They may contain local paths and process
+details and are not portable to another machine unless deliberately retained.
+
+## Observed implementation differences and controls
+
+- The inspected native UNet graph used predominantly FP32 intermediate
+  outputs: 1,246 of 1,384 logged encoded-node outputs were FP32, even
+  though the checkpoint weights were FP16. Some convolution patch buffers
+  and attention casts were FP16. The inspected ComfyUI UNet convolution,
+  linear, normalization, and attention operations used FP16 outputs on
+  MPS. These are observations of particular graphs, not proof of the time
+  attributable to precision or of uniform precision throughout either app.
+- The native convolution graph materialized an `im2col` patch buffer and
+  used matrix multiplication and output rearrangement; ComfyUI dispatched
+  `aten.conv2d` on MPS. An observed UNet had 98 convolution operations in
+  each graph. Graph/operator counts are not GPU dispatch counts or timings.
+  ComfyUI's compiled shader list includes MPS convolution and Winograd
+  variants, but that list alone does not establish which ran.
+- ComfyUI's separately observed default VAE was BF16 on MPS despite
+  `--force-fp16`. A separate FP16-VAE control measured about 180 ms decode
+  versus 187 ms with default BF16. That precision switch alone did not
+  explain the roughly 2 s cross-engine decode difference.
+- A separate native benchmark using a longer prompt measured 13.53 s warm
+  sampling with projection previews and 13.48 s without them. Its preview
+  callback did not write files, unlike the worker. This one-run-per-mode
+  control is not statistically conclusive and does not measure preview
+  file, worker IPC, or UI overhead.
+- Forcing the existing ggml direct-convolution mode was substantially
+  worse: its first sampling and decode measurements were 127.83 s and
+  13.72 s. Further repetitions were stopped. This is not a suitable
+  performance switch based on that observation.
+
+These differences are leads, not a proven ranking of bottlenecks. Python in
+the ComfyUI stack orchestrates native PyTorch/MPS GPU work; using C++ on the
+host does not by itself guarantee faster Metal kernels.
+
+The local ignored `tmp/dms062-batched/` directory retains
+`native-op-graph.log`, `comfy-unet-ops.json`, `conv-off-121914.log`,
+`conv-on-121947.log`, `previews-off.log`, `native-cpu-profile.log`, and
+`native-cpu.sample.txt` for these observations and controls.
+
+## Debug versus release builds
+
+Debug/release differences can affect host-side work, previews, IPC, image
+conversion, saving, and UI responsiveness. They are worth measuring, but
+the evidence does not establish them as the cause of the remaining gap.
+
+- Both owner DM Studio traces identify the desktop and worker executables
+  under `target/debug/`. `make native` invokes `cargo build` without
+  `--release`, so its worker normally uses Cargo's dev profile; the
+  checked-in workspace only overrides `sha2` to `opt-level = 3`. The
+  environment used for the historical Rust builds was not retained, so
+  profile overrides cannot be ruled out.
+- The **native inference bridge is a separate build**: `make native`
+  configures CMake with `CMAKE_BUILD_TYPE=Release`. The recorded post-fix
+  worker profile used the bridge hash above, which matches the local bridge
+  inspected afterward. Its CMake cache specifies `-O3 -DNDEBUG`; generated
+  flags and compilation records show those flags for the bridge,
+  stable-diffusion.cpp, and the ggml Metal host implementation. This is not
+  an unoptimized C++ debug build.
+- Metal shader source is compiled separately by the Metal runtime. The
+  host C/C++ `-O3` flag is not evidence that every shader is optimally
+  compiled or that its arithmetic runs in FP16.
+- The traces record the debug worker path, but run 2's library-load export
+  did not identify a bridge path. The app normally selects the development
+  bridge above; `DMS_SD_BRIDGE` can override it, so the exact library used
+  in the owner trace is not independently established by that trace alone.
+- A separate standalone C++ benchmark, without the Rust worker, recorded
+  13.56 s of warm sampling and spent most of its sampled main-thread time
+  waiting for Metal. Its prompt and preview handling differ from the matched
+  worker measurement, so this is supporting evidence, **not** a controlled
+  debug-versus-release A/B test.
+
+No release-worker A/B measurement was run. A release build could reduce
+some host or desktop overhead; the existing results make a Rust debug build
+unlikely to be the sole explanation, but do not rule out or quantify its
+contribution.
+
+## Handoff and next useful measurements
+
+The branch at this handoff is `dms-062-batched-cfg`; the Metal fix and
+clean-submodule build integration were committed as `92716d7` and `1ff75e2`.
+Owner verification of the fix remains pending. No new optimization is
+proposed or implemented by the follow-up profiling.
+
+1. If testing build-mode effects, compare warm debug and release **workers**
+   on the same model, bridge hash, settings, preview policy, and machine
+   conditions. Use a warm-up and repeated, preferably interleaved runs;
+   record sampling, decode, worker wall time, output hashes, and the
+   executable/bridge hashes separately. The existing ignored worker profile
+   can be run with Cargo's normal test profile and with
+   `cargo test --release`; the latter also changes the test harness profile,
+   so use the same supervisor/harness with separately selected workers if
+   isolating only the worker is important. A release desktop and PNG-save
+   comparison is a separate UI/end-to-end question.
+2. To identify kernel families, investigate a targeted
+   [Xcode Metal GPU capture and replay](https://developer.apple.com/documentation/xcode/capturing-a-metal-workload-in-xcode).
+   It has not been tried here and may encounter the same counter limitation.
+   The pinned ggml `GGML_METAL_CAPTURE_COMPUTE` path writes to `/tmp` by
+   default; the repository requires local test evidence under its ignored
+   `tmp/`, so do not use that path unchanged. GPU captures can be large and
+   can contain model data; check space and handle them as local evidence.
+3. If a candidate optimization emerges, compare convolution, attention,
+   activation precision, and VAE work separately instead of assuming one
+   cause. Preserve the existing fixed-seed, nonblank, preview, and parity
+   checks; keep CUDA behavior unchanged unless separately verified.
+
 ## Device, provenance, and workload
+
+The values in this section and the pre-fix timing series below describe the
+original baseline; the post-fix worker hashes and results are recorded above.
 
 | Item | Recorded value |
 |---|---|
