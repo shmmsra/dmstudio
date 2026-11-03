@@ -198,8 +198,8 @@ git submodule at `third_party/stable-diffusion.cpp` (DMS-041,
 [ADR-019](decisions/0019-native-runtime-submodule-and-dev-build.md)). Run
 `make native` once before generating in `npm run tauri dev`. It fetches the
 submodule with only `ggml` (about 300 MB of source, network required),
-applies the local fixes in `patches/ggml/` once (DMS-062; the submodule then
-shows as modified, which is expected), then builds the bridge into `target/native/bin/` and the debug worker. It needs
+applies the local fixes in `patches/ggml/` to a copy of ggml in
+`target/native/ggml-src` (DMS-062; the submodule stays unmodified), then builds the bridge into `target/native/bin/` and the debug worker. It needs
 git, CMake 3.20+, and the ADR-007 compiler. On Windows, run it from an x64
 Visual Studio developer prompt with the CUDA Toolkit and Ninja on `PATH`.
 `make check` and CI do not need the submodule. Debug builds find the bridge

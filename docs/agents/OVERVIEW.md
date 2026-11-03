@@ -115,7 +115,7 @@ If the project later requires credentials, document the variables in `docs/dev-s
 ├── third_party/
 │   └── stable-diffusion.cpp/ # Pinned runtime git submodule (ADR-019); fetched by `make native`
 ├── patches/
-│   └── ggml/               # Local runtime fixes applied by `make native` (DMS-062)
+│   └── ggml/               # Runtime fixes applied to a ggml copy by `make native` (DMS-062)
 ├── spikes/
 │   └── native-worker/      # Disposable DMS-021 harness; separate Cargo lockfile
 ├── docs/                   # All project documentation

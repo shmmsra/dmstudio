@@ -1082,7 +1082,8 @@ using that run's output.
 a DMS-052-era patch to the Metal `GROUP_NORM` kernel (upstream #2149) had
 fixed the white-image bug but was never measured. It cuts about 6 s of
 sampling at 30 steps (about 20 s to 14 s). `make native` now applies
-`patches/ggml/0001-metal-group-norm-batch.patch`, and the bridge enables
+`patches/ggml/0001-metal-group-norm-batch.patch` to a ggml copy under
+`target/native/` (the submodule stays clean), and the bridge enables
 batched CFG on Metal only (CUDA unverified). Same-seed batched and unbatched
 images are byte-identical. A cached build silently kept the old embedded
 kernel, so `make native` disables sccache for ggml and rebuilds embedded Metal

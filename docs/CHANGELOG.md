@@ -8,7 +8,8 @@
 
 ## 2026-11-03 — DMS-062 batched CFG on Metal (owner verification pending)
 
-**What changed**: `make native` applies `patches/ggml/0001-metal-group-norm-batch.patch`
+**What changed**: `make native` applies `patches/ggml/0001-metal-group-norm-batch.patch` to a
+ggml copy in `target/native/ggml-src`, leaving the submodule clean
 (fixes Metal `GROUP_NORM` ignoring the batch dimension, upstream #2149) and the
 bridge enables batched CFG on Metal. CUDA keeps it off. The execution policy
 now reads `batched-cfg-metal`. `make native` disables sccache for ggml and

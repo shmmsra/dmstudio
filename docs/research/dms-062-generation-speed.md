@@ -43,7 +43,7 @@ came out white.
 
 **The fix**: [`patches/ggml/0001-metal-group-norm-batch.patch`](../../patches/ggml/0001-metal-group-norm-batch.patch)
 dispatches one threadgroup per (group, batch item) and offsets each into its
-own item. `make native` applies it to the ggml submodule once (re-runs skip it).
+own item. `make native` applies it to a copy of ggml in `target/native/ggml-src` (refreshed only when the pin or a patch changes), so the submodule stays clean.
 The bridge enables batched CFG on Metal only; CUDA stays off until verified on
 Windows. The execution policy now names this (`batched-cfg-metal`).
 

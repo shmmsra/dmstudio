@@ -422,8 +422,13 @@ fn native_source_has_the_metal_group_norm_batch_patch() {
     let patch = root.join("patches/ggml/0001-metal-group-norm-batch.patch");
     let output = std::process::Command::new("git")
         .arg("-C")
-        .arg(root.join("third_party/stable-diffusion.cpp/ggml"))
-        .args(["apply", "--reverse", "--check"])
+        .arg(&root)
+        .args([
+            "apply",
+            "--reverse",
+            "--check",
+            "--directory=target/native/ggml-src",
+        ])
         .arg(&patch)
         .output()
         .expect("git runs");
