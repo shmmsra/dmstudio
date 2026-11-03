@@ -223,7 +223,8 @@ extern "C" dms_sd_context* dms_sd_create_with_flash_attention(
         }
         params.auto_fit = offload_to_cpu == 0;
         params.n_threads = threads;
-        params.batched_cfg = false;
+        // Metal batched CFG needs patches/ggml/0001 (upstream #2149); CUDA is unverified.
+        params.batched_cfg = std::strcmp(backend, "metal") == 0;
         params.flash_attn_mode = std::strcmp(flash_attention, "on") == 0 ? "on" : "off";
         // torch-CPU-compatible noise: a seed reproduces ComfyUI's starting noise (ADR-022).
         params.rng_type = CPU_RNG;

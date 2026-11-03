@@ -1046,7 +1046,7 @@ including the queue ordering and both usability follow-ups, passed on
 
 **Dependencies**: none.
 
-#### DMS-062 · P2 · OPEN · Generation speed
+#### DMS-062 · P2 · IN PROGRESS · Generation speed
 
 **Investigate the remaining SD 1.5 speed gap versus StabilityMatrix**
 
@@ -1064,27 +1064,60 @@ and identify the source of the remaining difference, with DM Studio flash
 attention confirmed on and no runtime auto-probe. Profile before proposing or
 implementing an optimization.
 
+**Investigation (owner-verified 2026-11-03; review pending)**: On the native
+M3 Max, five warm worker requests had a 21.514 s median; the comparable
+ComfyUI backend/API workflow had a 9.337 s median, with different UI/save
+boundaries and documented precision, caching, and backend differences. Most
+of the measured inference difference was in sampling, with a smaller decode
+difference. One unrandomized same-backend CFG-splitting control differed by
+about 0.680 s in ComfyUI sampling; a later reproduction drifted substantially.
+Neither establishes a causal effect or a stable-diffusion.cpp batching speedup.
+The [research report](research/dms-062-generation-speed.md) contains raw
+samples, provenance, image/attention checks, limitations, and reproduction.
+The owner repeated the worker measurement and confirmed two matching,
+nonblank desktop generations with previews; the agent verified PNG saving
+using that run's output.
+
+**Batched-CFG fix (owner-approved 2026-11-03; owner verification pending)**:
+a DMS-052-era patch to the Metal `GROUP_NORM` kernel (upstream #2149) had
+fixed the white-image bug but was never measured. It cuts about 6 s of
+sampling at 30 steps (about 20 s to 14 s). `make native` now applies
+`patches/ggml/0001-metal-group-norm-batch.patch`, and the bridge enables
+batched CFG on Metal only (CUDA unverified). Same-seed batched and unbatched
+images are byte-identical. A cached build silently kept the old embedded
+kernel, so `make native` disables sccache for ggml and rebuilds embedded Metal
+kernels on every build.
+
 **Acceptance criteria**:
 
-- [ ] Record the device/OS, app and runtime versions, model checksum, seed,
+- [x] Record the device/OS, app and runtime versions, model checksum, seed,
   prompt, and generation parameters used in the comparison.
-- [ ] Compare equivalent model files and settings on native macOS Metal, and
+- [x] Compare equivalent model files and settings on native macOS Metal, and
   state any unavoidable differences between the applications.
-- [ ] Separate cold model-load time from warm generation time; report DM Studio
+- [x] Separate cold model-load time from warm generation time; report DM Studio
   sampling time and measurable text-encoding, decode, and save overhead.
-  Define the timing boundary used for both applications.
-- [ ] Confirm DM Studio used flash attention `on` and did not run the runtime
+  Define the timing boundary used for both applications. The paired
+  direct-bridge measurement separately records context creation and the
+  runtime's logged lazy tensor loads; it excludes unlogged preparation and
+  is not a complete disk-cold model-load total.
+- [x] Confirm DM Studio used flash attention `on` and did not run the runtime
   auto-probe during measured runs.
-- [ ] Document repeated-run results and variability, identify measured sources
+- [x] Document repeated-run results and variability, identify measured sources
   of the remaining difference where possible, and recommend a follow-up only
   when supported by evidence.
-- [ ] If a follow-up changes generation behavior or output quality, verify
-  fixed-seed reproducibility and image quality on native Metal.
+- [x] Complete the owner native macOS walkthrough and verify the PNG-save
+  measurement using the resulting worker output.
+- [x] If a follow-up changes generation behavior or output quality, verify
+  fixed-seed reproducibility and image quality on native Metal. Batched CFG:
+  byte-identical to unbatched for the same seed; native smoke tests pass.
+- [ ] Owner verifies the batched-CFG build on native macOS (about 16 s
+  instead of about 22 s, matching nonblank images).
 
 **Scope and constraints**: Investigation and measurement first; do not assume
 the gap is caused by flash attention or another particular setting. Do not add
 a Settings toggle or change DMS-052's default attention policy in this ticket.
-Do not implement an optimization without a separately approved plan.
+Do not implement an optimization without a separately approved plan (the
+batched-CFG fix was approved on 2026-11-03).
 
 **Related**: DMS-052 (deterministic flash attention), DMS-053 (generation
 timing metadata), DMS-051 (FLUX.1 performance).

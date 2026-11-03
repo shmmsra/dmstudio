@@ -1220,6 +1220,78 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
+    #[ignore = "requires a DMS-062 worker output, model, and native bridge"]
+    fn profiles_metadata_bearing_png_save() {
+        let source = PathBuf::from(std::env::var_os("DMS062_PPM").expect("set DMS062_PPM"))
+            .canonicalize()
+            .expect("resolve the worker PPM");
+        let tmp = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tmp")
+            .canonicalize()
+            .expect("resolve repository-local tmp");
+        assert!(
+            source.starts_with(&tmp),
+            "DMS062_PPM must be under repository-local tmp"
+        );
+        let model = PathBuf::from(std::env::var_os("DMS_SD_MODEL").expect("set DMS_SD_MODEL"));
+        let bridge = PathBuf::from(std::env::var_os("DMS_SD_BRIDGE").expect("set DMS_SD_BRIDGE"));
+        let mut ready = ready_sd15();
+        ready.model_sha256 = file_sha256(&model).expect("hash model");
+        let mut request = input("a red paper kite in a blue sky");
+        request.negative_prompt = "blurry, low quality".to_owned();
+        request.settings.steps = 30;
+        request.settings.cfg_scale = 8.0;
+        request.settings.sampler = AllowedCategory::Dpmpp2m;
+        request.settings.scheduler = AllowedCategory::Karras;
+        let job = completed_job(generation_spec(request, &ready, 111_237_196).unwrap());
+        let runtime = RuntimeIdentity::new(Backend::Metal, Some(bridge)).info();
+        let metadata = output_metadata(&job, runtime, SystemTime::now());
+        let image =
+            parse_ppm(&fs::read(&source).expect("read worker PPM")).expect("valid worker PPM");
+        assert_eq!((image.width, image.height), (512, 512));
+
+        let run_id = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let output_dir = source
+            .parent()
+            .expect("worker output has a parent")
+            .join(format!("png-save-{run_id}-{}", std::process::id()));
+        fs::create_dir(&output_dir).expect("create a fresh PNG evidence directory");
+        let mut save_ms = Vec::new();
+        for index in 0..5 {
+            let destination = output_dir.join(format!("save-{index}.png"));
+            let started = std::time::Instant::now();
+            ppm_file_to_png(&source, &destination, Some(&metadata))
+                .expect("save PNG with metadata");
+            let elapsed_ms = started.elapsed().as_secs_f64() * 1_000.0;
+            assert_eq!(
+                gallery::read_png_metadata(&destination).unwrap().1,
+                gallery::MetadataState::Recorded {
+                    metadata: Box::new(metadata.clone())
+                }
+            );
+            println!("DMS062 save={index} png_save_ms={elapsed_ms:.3}");
+            save_ms.push(elapsed_ms);
+        }
+        let summary = serde_json::json!({
+            "schema": "dmstudio.dms062.png-save-profile.v1",
+            "boundary": "read PPM, parse RGB, encode metadata-bearing PNG, and atomically publish",
+            "source": source.file_name().expect("source filename").to_string_lossy(),
+            "model_sha256": ready.model_sha256,
+            "png_save_ms": save_ms,
+        });
+        fs::write(
+            output_dir.join("png-save-profile.json"),
+            serde_json::to_string_pretty(&summary).expect("serialize PNG measurements"),
+        )
+        .expect("write PNG measurements");
+        println!("DMS062 png_evidence={}", output_dir.display());
+    }
+
+    #[test]
     fn maps_recipe_categories_to_runtime_sampling_names() {
         assert_eq!(sampler(AllowedCategory::EulerA), Ok(Sampler::EulerA));
         assert_eq!(sampler(AllowedCategory::Dpmpp2m), Ok(Sampler::Dpmpp2m));

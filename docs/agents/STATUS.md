@@ -1,6 +1,6 @@
 # DM Studio — Current Status & Backlog
 
-> Updated: 2026-11-02
+> Updated: 2026-11-03
 > For the full feature history see [`docs/CHANGELOG.md`](../CHANGELOG.md).
 > For per-ticket detail see [`docs/issues.md`](../issues.md).
 > For the full phase breakdown see [`docs/requirements.md`](../requirements.md).
@@ -22,11 +22,32 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
-**Current test counts**: On 2026-11-02, the combined DMS-061 macOS `make check`
-passed **313 Rust tests and 143 UI tests**, with 16 ignored integration tests.
-The queue fix and owner-requested usability follow-ups are implemented; owner
-confirmed the native macOS walkthrough passed on 2026-11-02. Windows/Linux
-verification remains pending.
+**Current test counts**: On 2026-11-02, the DMS-062 macOS `make check` passed
+**319 Rust tests and 143 UI tests**, with 19 ignored tests. The DMS-061 queue
+fix and owner-requested usability follow-ups are implemented; the owner
+confirmed their native macOS walkthrough passed on 2026-11-02. DMS-062 owner
+verification passed on 2026-11-03; Windows/Linux verification remains pending.
+
+**DMS-062 investigation (owner-verified 2026-11-03; review pending)**: Five
+warm native worker requests had a 21.514 s median versus 9.337 s for the
+Stability Matrix ComfyUI backend/API workflow on the same M3 Max and checkpoint.
+Most of the measured inference difference was in sampling; decode also differed.
+These are not equivalent UI-to-UI timings. A paired direct-bridge measurement
+separates context creation and logged lazy tensor loads, but excludes unlogged
+preparation and disk-cold effects. A PyTorch CFG-splitting control is not proof
+of a corresponding stable-diffusion.cpp speedup, and the known Metal
+batched-CFG defect remains.
+See the [research report](../research/dms-062-generation-speed.md) and
+[owner runbook](../manual-testing.md#dms-062-generation-speed-investigation).
+The owner's separate worker repeat had a 21.456 s warm median, and both
+desktop generations produced matching nonblank images with previews.
+
+**DMS-062 batched-CFG fix (owner verification pending)**: `make native` applies
+`patches/ggml/0001-metal-group-norm-batch.patch` (Metal `GROUP_NORM` batch fix)
+and the bridge enables batched CFG on Metal only. About 6 s less sampling at
+30 steps, byte-identical images. ggml is built without sccache because cached
+embedded Metal kernels hid the patch. `make check` passed (319 Rust, 20 ignored;
+143 UI).
 
 The earlier queue-only DMS-061 gate passed 306 Rust and 132 UI tests, with 16
 ignored integration tests.
@@ -129,11 +150,12 @@ cases (SSIM 0.9583–0.9992); SDXL and FLUX.1 app-path presets, previews,
 cancellation, and recovery passed with visually inspected nonblank 8-bit
 outputs. Internal NaNs were not directly inspected and SDXL/FLUX.1 have no
 calibrated reference SSIM here. See the [runbook](../manual-testing.md#dms-052-deterministic-flash-attention)
-for timings, the initial timeout and retry, and retained evidence. Windows
-The owner's macOS re-run of the `nsfw_v10` comparison was faster (about 22 s)
+for timings, the initial timeout and retry, and retained evidence. The owner's
+macOS re-run of the `nsfw_v10` comparison was faster (about 22 s)
 but still slower than StabilityMatrix (about 12 s); the owner approved closure.
-Windows CUDA remains pending; DMS-053 is separate. DMS-062 (open) will
-profile the remaining gap before any optimization is proposed.
+Windows CUDA remains pending; DMS-053 is separate. DMS-062 measured the
+remaining gap without proposing an unverified optimization; its local changes
+are awaiting review.
 
 **DMS-054–060 implemented, focused native layout review passed (2026-11-02).**
 The owner approved a combined implementation plan and requested separate tickets:

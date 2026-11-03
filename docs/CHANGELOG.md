@@ -6,6 +6,54 @@
 
 ---
 
+## 2026-11-03 — DMS-062 batched CFG on Metal (owner verification pending)
+
+**What changed**: `make native` applies `patches/ggml/0001-metal-group-norm-batch.patch`
+(fixes Metal `GROUP_NORM` ignoring the batch dimension, upstream #2149) and the
+bridge enables batched CFG on Metal. CUDA keeps it off. The execution policy
+now reads `batched-cfg-metal`. `make native` disables sccache for ggml and
+rebuilds embedded Metal kernels, because a cached build kept the unpatched
+kernel.
+
+**Why**: Running the prompt and negative prompt as one batch cuts about 6 s of
+SD 1.5 sampling at 30 steps (about 20 s to 14 s) with byte-identical images.
+
+**Rejected**: Enabling it on CUDA before Windows verification.
+
+**Verification**: `make check` passed (319 Rust tests, 20 ignored; 143 UI
+tests). Patched-bridge native smoke tests pass; batched and unbatched outputs
+are byte-identical for the same seed.
+
+## 2026-11-03 — DMS-062 SD 1.5 speed investigation (owner-verified, review pending)
+
+**What changed**: Added test-only native worker stage and reuse profiling,
+timing-integrity regressions, and a desktop-core metadata-bearing PNG-save
+measurement. Documented a controlled ComfyUI backend/API comparison,
+reproducible workload, timing boundaries, and measured limitations.
+
+**Why**: The owner's approximately 22 s versus 12 s report did not establish
+matching model bytes, runtime settings, warm state, or timing boundaries.
+On the M3 Max the measured warm medians were 21.514 s for the worker and
+9.337 s for ComfyUI's backend/API; the largest stage difference was
+sampling, with a smaller decode difference.
+
+**Rejected**: A user-facing toggle or a change to flash attention or batched
+CFG. ComfyUI's CFG-splitting experiment does not establish the effect of
+batching in the pinned native runtime. An upstream runtime patch and a
+dependency-patching system are deferred because no patch is justified by
+these measurements.
+
+**Verification**: The macOS `make check` passed with 319 Rust and 143 UI tests
+(19 ignored tests). The native tests, paired cold-load components, repeated
+comparison, and measurement limits are documented in the
+[research report](research/dms-062-generation-speed.md). The owner native
+walkthrough passed on 2026-11-03: the owner repeated the worker profile and
+confirmed two matching nonblank desktop images with previews; the agent ran
+the PNG-save check on that worker output. No production generation behavior
+or metadata changed.
+
+---
+
 ## 2026-11-02 — DMS-061 owner-requested usability follow-ups (complete)
 
 **What changed**: Available entries under a setup's **Required files** open the

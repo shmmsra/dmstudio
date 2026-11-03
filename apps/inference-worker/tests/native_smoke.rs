@@ -56,6 +56,238 @@ fn meaningful_reference_image(image: &[u8]) -> bool {
     mean > 8.0 && variance.sqrt() > 8.0
 }
 
+#[derive(Debug)]
+struct Dms062RuntimeStages {
+    text_encoding_ms: u64,
+    sampling_ms: u64,
+    vae_decode_ms: u64,
+    tensor_load_ms: Vec<u64>,
+}
+
+fn parse_dms062_runtime_stages(log: &str) -> Result<Dms062RuntimeStages, String> {
+    fn elapsed_ms(line: &str, marker: &str) -> Result<Option<u64>, String> {
+        let Some((_, value)) = line.split_once(marker) else {
+            return Ok(None);
+        };
+        if value.contains(marker) {
+            return Err(format!("duplicate timing marker: {marker}"));
+        }
+        let seconds = value
+            .split_whitespace()
+            .next()
+            .and_then(|value| value.strip_suffix('s'))
+            .ok_or_else(|| format!("missing seconds for {marker}"))?
+            .parse::<f64>()
+            .map_err(|error| format!("invalid timing for {marker}: {error}"))?;
+        let milliseconds = seconds * 1_000.0;
+        if !milliseconds.is_finite() || !(0.0..u64::MAX as f64).contains(&milliseconds) {
+            return Err(format!("out-of-range timing for {marker}"));
+        }
+        Ok(Some(milliseconds.round() as u64))
+    }
+
+    fn set_once(slot: &mut Option<u64>, value: u64, stage: &str) -> Result<(), String> {
+        if slot.replace(value).is_some() {
+            return Err(format!("duplicate {stage} timing"));
+        }
+        Ok(())
+    }
+
+    let mut text_encoding_ms = None;
+    let mut sampling_ms = None;
+    let mut vae_decode_ms = None;
+    let mut tensor_load_ms = Vec::new();
+    for line in log.lines() {
+        if let Some(value) = elapsed_ms(line, "get_learned_condition completed, taking ")? {
+            set_once(&mut text_encoding_ms, value, "text encoding")?;
+        }
+        if let Some(value) = elapsed_ms(line, "sampling completed, taking ")? {
+            set_once(&mut sampling_ms, value, "sampling")?;
+        }
+        if let Some(value) = elapsed_ms(line, "decode_first_stage completed, taking ")? {
+            set_once(&mut vae_decode_ms, value, "VAE decode")?;
+        }
+        if let Some(value) = elapsed_ms(line, "loading tensors completed, taking ")? {
+            tensor_load_ms.push(value);
+        }
+    }
+    Ok(Dms062RuntimeStages {
+        text_encoding_ms: text_encoding_ms.ok_or("missing text encoding timing")?,
+        sampling_ms: sampling_ms.ok_or("missing sampling timing")?,
+        vae_decode_ms: vae_decode_ms.ok_or("missing VAE decode timing")?,
+        tensor_load_ms,
+    })
+}
+
+fn validate_dms062_attention(log: &str, cold: bool) -> Result<(), String> {
+    if log.to_ascii_lowercase().contains("flash attention auto") {
+        return Err("runtime ran the flash-attention auto-probe".to_owned());
+    }
+    let markers = log
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("DMS052_FLASH_ATTN "))
+        .collect::<Vec<_>>();
+    if cold && markers == ["DMS052_FLASH_ATTN mode=on"] {
+        return Ok(());
+    }
+    if !cold && markers.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "unexpected flash-attention markers for {} run: {markers:?}",
+        if cold { "cold" } else { "warm" }
+    ))
+}
+
+fn validate_dms062_timing_bounds(
+    stages: &Dms062RuntimeStages,
+    worker_wall_ms: u128,
+) -> Result<(), String> {
+    let allowed_ms = worker_wall_ms.saturating_add(50);
+    let stage_total = u128::from(stages.text_encoding_ms)
+        + u128::from(stages.sampling_ms)
+        + u128::from(stages.vae_decode_ms);
+    if worker_wall_ms == 0 || stage_total > allowed_ms {
+        return Err(format!(
+            "runtime stages total {stage_total} ms but the worker request took {worker_wall_ms} ms"
+        ));
+    }
+    if stages
+        .tensor_load_ms
+        .iter()
+        .any(|value| u128::from(*value) > allowed_ms)
+    {
+        return Err("a nested tensor-load timing exceeded the worker request".to_owned());
+    }
+    Ok(())
+}
+
+fn validate_dms062_clock_consistency(monotonic_ms: u128, calendar_ms: u128) -> Result<(), String> {
+    if monotonic_ms == 0 || monotonic_ms.abs_diff(calendar_ms) > 1_000 {
+        return Err(format!(
+            "monotonic duration {monotonic_ms} ms disagrees with calendar duration {calendar_ms} ms"
+        ));
+    }
+    Ok(())
+}
+
+fn dms062_model_load_components_ms(
+    context_ms: u128,
+    generation_ms: u128,
+    tensor_load_ms: &[u64],
+) -> Result<u128, String> {
+    if context_ms == 0 || generation_ms == 0 || tensor_load_ms.is_empty() {
+        return Err("missing cold model-load measurements".to_owned());
+    }
+    let tensor_total = tensor_load_ms.iter().map(|value| u128::from(*value)).sum();
+    if tensor_total > generation_ms.saturating_add(50) {
+        return Err("nested tensor-load total exceeded the generation time".to_owned());
+    }
+    context_ms
+        .checked_add(tensor_total)
+        .ok_or_else(|| "cold model-load component total overflowed".to_owned())
+}
+
+#[test]
+fn profiling_extracts_runtime_stages_and_nested_tensor_loads() {
+    let log = concat!(
+        "loading tensors completed, taking 0.21s (read: 0.04s) --- model_loader.cpp:1405\n",
+        "get_learned_condition completed, taking 0.23s --- image.cpp:580\n",
+        "loading tensors completed, taking 0.61s (read: 0.46s) --- model_loader.cpp:1405\n",
+        "sampling completed, taking 20.31s --- image.cpp:953\n",
+        "generating 1 latent images completed, taking 20.31s --- image.cpp:967\n",
+        "loading tensors completed, taking 0.21s (read: 0.02s) --- model_loader.cpp:1405\n",
+        "decode_first_stage completed, taking 2.67s --- image.cpp:675\n",
+    );
+    let stages = parse_dms062_runtime_stages(log).expect("parse one generation");
+    assert_eq!(stages.text_encoding_ms, 230);
+    assert_eq!(stages.sampling_ms, 20_310);
+    assert_eq!(stages.vae_decode_ms, 2_670);
+    assert_eq!(stages.tensor_load_ms, [210, 610, 210]);
+}
+
+#[test]
+fn profiling_rejects_runtime_timings_that_exceed_worker_wall_time() {
+    let mut stages = Dms062RuntimeStages {
+        text_encoding_ms: 10,
+        sampling_ms: 19_200,
+        vae_decode_ms: 2_200,
+        tensor_load_ms: vec![600],
+    };
+    assert!(validate_dms062_timing_bounds(&stages, 22_028).is_ok());
+    stages.sampling_ms = 1_483_900;
+    assert!(validate_dms062_timing_bounds(&stages, 22_028).is_err());
+    stages.sampling_ms = 20_000;
+    stages.vae_decode_ms = 2_100;
+    assert!(validate_dms062_timing_bounds(&stages, 22_028).is_err());
+    stages.sampling_ms = 19_200;
+    stages.vae_decode_ms = 2_200;
+    stages.tensor_load_ms = vec![22_100];
+    assert!(validate_dms062_timing_bounds(&stages, 22_028).is_err());
+}
+
+#[test]
+fn profiling_rejects_interrupted_or_clock_shifted_measurements() {
+    assert!(validate_dms062_clock_consistency(22_028, 22_050).is_ok());
+    assert!(validate_dms062_clock_consistency(22_028, 1_506_028).is_err());
+    assert!(validate_dms062_clock_consistency(22_028, 20_000).is_err());
+}
+
+#[test]
+fn profiling_sums_only_bounded_cold_load_components() {
+    assert_eq!(
+        dms062_model_load_components_ms(865, 23_000, &[200, 610, 210]),
+        Ok(1_885)
+    );
+    assert!(dms062_model_load_components_ms(865, 23_000, &[]).is_err());
+    assert!(dms062_model_load_components_ms(0, 23_000, &[200]).is_err());
+    assert!(dms062_model_load_components_ms(865, 1_000, &[600, 500]).is_err());
+    assert!(dms062_model_load_components_ms(u128::MAX, 1_000, &[1]).is_err());
+}
+
+#[test]
+fn profiling_rejects_missing_ambiguous_or_invalid_stage_timings() {
+    let good = concat!(
+        "get_learned_condition completed, taking 0.00s --- image.cpp:580\n",
+        "sampling completed, taking 1.25s --- image.cpp:953\n",
+        "decode_first_stage completed, taking 0.50s --- image.cpp:675\n",
+    );
+    assert!(parse_dms062_runtime_stages(good).is_ok());
+    for invalid in [
+        good.replace("sampling completed", "sampling unavailable"),
+        format!("{good}sampling completed, taking 1.00s --- image.cpp:953\n"),
+        good.replace("1.25s", "NaNs"),
+        good.replace("1.25s", "-1.0s"),
+        good.replace("1.25s", "1.25ms"),
+        format!("{good}loading tensors completed, taking invalids\n"),
+    ] {
+        assert!(
+            parse_dms062_runtime_stages(&invalid).is_err(),
+            "accepted invalid timing log: {invalid}"
+        );
+    }
+}
+
+#[test]
+fn profiling_requires_flash_attention_and_proves_worker_reuse() {
+    assert!(validate_dms062_attention("DMS052_FLASH_ATTN mode=on\n", true).is_ok());
+    assert!(validate_dms062_attention("ordinary warm generation\n", false).is_ok());
+    for log in [
+        "",
+        "DMS052_FLASH_ATTN mode=off\n",
+        "DMS052_FLASH_ATTN mode=on\nflash attention auto: MTL0 -> on\n",
+        "DMS052_FLASH_ATTN mode=on\nDMS052_FLASH_ATTN mode=on\n",
+    ] {
+        assert!(
+            validate_dms062_attention(log, true).is_err(),
+            "accepted invalid cold attention evidence: {log}"
+        );
+    }
+    assert!(validate_dms062_attention("DMS052_FLASH_ATTN mode=on\n", false).is_err());
+    assert!(validate_dms062_attention("flash attention auto: MTL0 -> on\n", false).is_err());
+}
+
 #[test]
 fn rejects_blank_and_nearly_blank_reference_images() {
     let mut image = b"P6\n512 512\n255\n".to_vec();
@@ -180,6 +412,26 @@ fn reports_an_older_bridge_as_a_runtime_error_with_rebuild_guidance() {
     let failure = GenerationFailure::from_worker_error(&error).unwrap();
     assert_eq!(failure.code, "runtime_error");
     assert!(failure.recovery.contains("rebuild or reinstall"));
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires `make native-source`"]
+fn native_source_has_the_metal_group_norm_batch_patch() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let patch = root.join("patches/ggml/0001-metal-group-norm-batch.patch");
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root.join("third_party/stable-diffusion.cpp/ggml"))
+        .args(["apply", "--reverse", "--check"])
+        .arg(&patch)
+        .output()
+        .expect("git runs");
+    assert!(
+        output.status.success(),
+        "batched CFG on Metal needs the GROUP_NORM patch; run `make native`: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]
@@ -381,6 +633,7 @@ impl MeasuredWorker {
             let WorkerCommand::Generate {
                 job_id,
                 output_path,
+                preview_path,
                 ..
             } = &request.command
             else {
@@ -388,6 +641,8 @@ impl MeasuredWorker {
             };
             match event.event {
                 WorkerEventKind::Progress { job_id: actual, .. } if actual == *job_id => {}
+                WorkerEventKind::Preview { job_id: actual, .. }
+                    if actual == *job_id && preview_path.is_some() => {}
                 WorkerEventKind::Completed {
                     job_id: actual,
                     output_path: actual_output,
@@ -417,6 +672,484 @@ fn command_text(program: &str, arguments: &[&std::ffi::OsStr]) -> String {
         output.stderr
     );
     String::from_utf8(output.stdout).expect("provenance command prints UTF-8")
+}
+
+#[cfg(target_os = "macos")]
+fn dms062_measure_context_creation(
+    bridge: &std::path::Path,
+    model: &std::path::Path,
+    first_context: impl FnOnce(*mut std::ffi::c_void, &libloading::Library),
+) -> Vec<u128> {
+    use std::ffi::{c_char, c_void, CStr, CString};
+    use std::os::unix::ffi::OsStrExt;
+
+    #[repr(C)]
+    struct ModelFile {
+        slot: *const c_char,
+        path: *const c_char,
+    }
+
+    type Create = unsafe extern "C" fn(
+        *const ModelFile,
+        usize,
+        *const c_char,
+        i32,
+        i32,
+        *const c_char,
+        *mut c_char,
+        usize,
+    ) -> *mut c_void;
+    type Destroy = unsafe extern "C" fn(*mut c_void);
+
+    let library = unsafe { libloading::Library::new(bridge) }.expect("load native bridge");
+    let create: Create = *unsafe { library.get(b"dms_sd_create_with_flash_attention\0") }
+        .expect("load attention-aware bridge entry point");
+    let destroy: Destroy =
+        *unsafe { library.get(b"dms_sd_destroy\0") }.expect("load bridge destroy entry point");
+    let model_path =
+        CString::new(model.as_os_str().as_bytes()).expect("model path contains no NUL");
+    let file = ModelFile {
+        slot: c"model".as_ptr(),
+        path: model_path.as_ptr(),
+    };
+    let mut measurements = Vec::new();
+    let mut first_context = Some(first_context);
+    for _ in 0..3 {
+        let mut error = vec![0 as c_char; 2_048];
+        let calendar_started = SystemTime::now();
+        let started = Instant::now();
+        let context = unsafe {
+            create(
+                &file,
+                1,
+                c"metal".as_ptr(),
+                0,
+                0,
+                c"on".as_ptr(),
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        };
+        let elapsed_ms = started.elapsed().as_millis();
+        let calendar_ms = SystemTime::now()
+            .duration_since(calendar_started)
+            .expect("context-creation calendar clock moved backwards")
+            .as_millis();
+        validate_dms062_clock_consistency(elapsed_ms, calendar_ms)
+            .expect("context-creation clocks disagree");
+        if context.is_null() {
+            let message = unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy();
+            panic!("native context creation failed: {message}");
+        }
+        if let Some(first_context) = first_context.take() {
+            first_context(context, &library);
+        }
+        unsafe { destroy(context) };
+        measurements.push(elapsed_ms);
+    }
+    measurements
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "internal DMS-062 direct-bridge helper, invoked by the worker profile"]
+fn profiles_one_direct_bridge_cold_generation() {
+    use std::ffi::{c_char, c_void, CStr, CString};
+    use std::os::unix::ffi::OsStrExt;
+
+    #[repr(C)]
+    struct NativeGenerationParams {
+        prompt: *const c_char,
+        negative_prompt: *const c_char,
+        output_path: *const c_char,
+        preview_path: *const c_char,
+        sample_method: *const c_char,
+        scheduler: *const c_char,
+        width: i32,
+        height: i32,
+        steps: i32,
+        cfg_scale: f32,
+        seed: i64,
+    }
+
+    type Callback = unsafe extern "C" fn(i32, i32, *mut c_void);
+    type Generate = unsafe extern "C" fn(
+        *mut c_void,
+        *const NativeGenerationParams,
+        Option<Callback>,
+        Option<Callback>,
+        *mut c_void,
+        *mut c_char,
+        usize,
+    ) -> i32;
+
+    unsafe extern "C" fn observe_callback(_: i32, _: i32, _: *mut c_void) {}
+
+    let bridge = PathBuf::from(std::env::var_os("DMS_SD_BRIDGE").expect("set DMS_SD_BRIDGE"));
+    let model = PathBuf::from(std::env::var_os("DMS_SD_MODEL").expect("set DMS_SD_MODEL"));
+    let artifacts =
+        PathBuf::from(std::env::var_os("DMS062_DIRECT_DIR").expect("set DMS062_DIRECT_DIR"))
+            .canonicalize()
+            .expect("resolve direct bridge evidence directory");
+    let tmp = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tmp")
+        .canonicalize()
+        .expect("resolve repository-local tmp");
+    assert!(
+        artifacts.starts_with(tmp),
+        "direct bridge evidence must be under tmp"
+    );
+    let log = artifacts.join("native.stderr.log");
+    let output = artifacts.join("cold.ppm");
+    let preview = artifacts.join("cold.preview.ppm");
+    assert!(
+        !output.exists() && !preview.exists(),
+        "direct bridge evidence must be a fresh directory"
+    );
+    let output_path = CString::new(output.as_os_str().as_bytes()).expect("output path has no NUL");
+    let preview_path =
+        CString::new(preview.as_os_str().as_bytes()).expect("preview path has no NUL");
+    let request = NativeGenerationParams {
+        prompt: c"a red paper kite in a blue sky".as_ptr(),
+        negative_prompt: c"blurry, low quality".as_ptr(),
+        output_path: output_path.as_ptr(),
+        preview_path: preview_path.as_ptr(),
+        sample_method: c"dpm++2m".as_ptr(),
+        scheduler: c"karras".as_ptr(),
+        width: 512,
+        height: 512,
+        steps: 30,
+        cfg_scale: 8.0,
+        seed: 111_237_196,
+    };
+    let mut generation = None;
+    let context_creation_ms =
+        dms062_measure_context_creation(&bridge, &model, |context, library| {
+            let generate: Generate =
+                *unsafe { library.get(b"dms_sd_generate_ex\0") }.expect("load bridge generation");
+            let start_bytes = std::fs::metadata(&log)
+                .expect("stat direct bridge log")
+                .len();
+            let mut error = vec![0 as c_char; 2_048];
+            let calendar_started = SystemTime::now();
+            let started = Instant::now();
+            let status = unsafe {
+                generate(
+                    context,
+                    &request,
+                    Some(observe_callback),
+                    Some(observe_callback),
+                    std::ptr::null_mut(),
+                    error.as_mut_ptr(),
+                    error.len(),
+                )
+            };
+            let elapsed_ms = started.elapsed().as_millis();
+            let calendar_ms = SystemTime::now()
+                .duration_since(calendar_started)
+                .expect("direct-generation calendar clock moved backwards")
+                .as_millis();
+            validate_dms062_clock_consistency(elapsed_ms, calendar_ms)
+                .expect("direct-generation clocks disagree");
+            let message = unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy();
+            assert_eq!(status, 0, "direct bridge generation failed: {message}");
+            let end_bytes = std::fs::metadata(&log)
+                .expect("stat direct bridge log")
+                .len();
+            generation = Some((elapsed_ms, calendar_ms, start_bytes, end_bytes));
+        });
+    let (generation_ms, calendar_ms, start_bytes, end_bytes) =
+        generation.expect("measure the first direct context");
+    assert!(
+        meaningful_reference_image(&std::fs::read(&output).expect("read direct bridge output")),
+        "direct bridge output is blank or invalid"
+    );
+    assert!(preview.is_file(), "direct bridge did not write a preview");
+    let summary = serde_json::json!({
+        "context_creation_ms": context_creation_ms,
+        "generation_ms": generation_ms,
+        "calendar_elapsed_ms": calendar_ms,
+        "generation_log_start_bytes": start_bytes,
+        "generation_log_end_bytes": end_bytes,
+    });
+    std::fs::write(
+        artifacts.join("direct-bridge-profile.json"),
+        serde_json::to_string_pretty(&summary).expect("serialize direct bridge measurements"),
+    )
+    .expect("write direct bridge measurements");
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires a native Metal bridge and SD 1.5 model; runs eight generations"]
+fn profiles_cold_and_warm_native_worker_generation() {
+    use dmstudio_worker::protocol::{Sampler, Scheduler};
+    use dmstudio_worker::supervisor::file_sha256;
+
+    const PROMPT: &str = "a red paper kite in a blue sky";
+    const NEGATIVE_PROMPT: &str = "blurry, low quality";
+    const SEED: i64 = 111_237_196;
+
+    let bridge = PathBuf::from(std::env::var_os("DMS_SD_BRIDGE").expect("set DMS_SD_BRIDGE"))
+        .canonicalize()
+        .expect("resolve native bridge");
+    let model = PathBuf::from(std::env::var_os("DMS_SD_MODEL").expect("set DMS_SD_MODEL"))
+        .canonicalize()
+        .expect("resolve SD 1.5 checkpoint");
+    let executable = std::path::Path::new(env!("CARGO_BIN_EXE_dmstudio-inference-worker"));
+    let model_hash = file_sha256(&model).expect("hash model");
+    let bridge_hash = file_sha256(&bridge).expect("hash bridge");
+    let worker_hash = file_sha256(executable).expect("hash worker");
+    let run_id = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp/dms062-performance");
+    std::fs::create_dir_all(&root).expect("create repository-local evidence root");
+    let artifacts = root.join(format!("{run_id}-{}", std::process::id()));
+    std::fs::create_dir(&artifacts).expect("create a fresh evidence directory");
+    let stderr = artifacts.join("worker.stderr.log");
+    println!("DMS062 evidence={}", artifacts.display());
+
+    let mut worker = MeasuredWorker::start_configured(&bridge, &stderr, |command| {
+        command.env_remove("DMS_FLASH_ATTN");
+    })
+    .expect("start a fresh native worker");
+    let mut previous_log_len = 0;
+    let mut reference_hash = None;
+    let mut records = Vec::new();
+    for (index, label) in [
+        "cold", "warmup", "warm-1", "warm-2", "warm-3", "warm-4", "warm-5",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let output = artifacts.join(format!("{label}.ppm"));
+        let preview = artifacts.join(format!("{label}.preview.ppm"));
+        let request = WorkerRequest {
+            protocol_version: PROTOCOL_VERSION.to_owned(),
+            request_id: index as u64 + 1,
+            command: WorkerCommand::Generate {
+                job_id: format!("dms062-{label}"),
+                model_path: model.to_string_lossy().into_owned(),
+                output_path: output.to_string_lossy().into_owned(),
+                prompt: PROMPT.to_owned(),
+                width: 512,
+                height: 512,
+                steps: 30,
+                seed: SEED,
+                offload_to_cpu: false,
+                sampling: SamplingOptions {
+                    negative_prompt: Some(NEGATIVE_PROMPT.to_owned()),
+                    cfg_scale: Some(8.0),
+                    sampler: Some(Sampler::Dpmpp2m),
+                    scheduler: Some(Scheduler::Karras),
+                },
+                preview_path: Some(preview.to_string_lossy().into_owned()),
+                components: Vec::new(),
+            },
+        };
+        let calendar_started = SystemTime::now();
+        let started = Instant::now();
+        worker
+            .generate_with_timeout(&request, Duration::from_secs(10 * 60))
+            .unwrap_or_else(|error| panic!("{label} generation failed: {error}"));
+        let wall_ms = started.elapsed().as_millis();
+        let calendar_ms = SystemTime::now()
+            .duration_since(calendar_started)
+            .expect("calendar clock moved backwards during generation")
+            .as_millis();
+        validate_dms062_clock_consistency(wall_ms, calendar_ms)
+            .unwrap_or_else(|error| panic!("{label} measurement was interrupted: {error}"));
+        let log = std::fs::read(&stderr).expect("read native worker log");
+        assert!(log.len() >= previous_log_len, "worker log was truncated");
+        let current_log =
+            std::str::from_utf8(&log[previous_log_len..]).expect("worker log is UTF-8");
+        validate_dms062_attention(current_log, index == 0)
+            .expect("verify attention and worker reuse");
+        let stages = parse_dms062_runtime_stages(current_log).expect("parse runtime stage timings");
+        validate_dms062_timing_bounds(&stages, wall_ms)
+            .unwrap_or_else(|error| panic!("{label} has invalid runtime timings: {error}"));
+        let image = std::fs::read(&output).expect("read generated image");
+        assert!(
+            meaningful_reference_image(&image),
+            "{label} produced a blank or invalid image"
+        );
+        assert!(preview.is_file(), "{label} did not write a preview");
+        let output_hash = file_sha256(&output).expect("hash generated image");
+        if let Some(expected) = &reference_hash {
+            assert_eq!(
+                &output_hash, expected,
+                "{label} changed the fixed-seed worker output"
+            );
+        } else {
+            reference_hash = Some(output_hash.clone());
+        }
+        println!(
+            "DMS062 {label} wall_ms={wall_ms} text_ms={} sampling_ms={} decode_ms={} tensor_load_ms={:?}",
+            stages.text_encoding_ms, stages.sampling_ms, stages.vae_decode_ms, stages.tensor_load_ms
+        );
+        records.push(serde_json::json!({
+            "phase": label,
+            "worker_request_ms": wall_ms,
+            "calendar_elapsed_ms": calendar_ms,
+            "text_encoding_ms": stages.text_encoding_ms,
+            "sampling_ms": stages.sampling_ms,
+            "vae_decode_ms": stages.vae_decode_ms,
+            "nested_tensor_load_ms": stages.tensor_load_ms,
+            "output_sha256": output_hash,
+            "log_start_bytes": previous_log_len,
+            "log_end_bytes": log.len(),
+        }));
+        previous_log_len = log.len();
+    }
+    drop(worker);
+
+    let direct = artifacts.join("direct-bridge");
+    std::fs::create_dir(&direct).expect("create direct bridge evidence directory");
+    let direct_stderr = direct.join("native.stderr.log");
+    let direct_stdout = direct.join("native.stdout.log");
+    let mut direct_child = Command::new(std::env::current_exe().expect("resolve test executable"))
+        .args([
+            "profiles_one_direct_bridge_cold_generation",
+            "--exact",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("DMS_SD_BRIDGE", &bridge)
+        .env("DMS_SD_MODEL", &model)
+        .env("DMS062_DIRECT_DIR", &direct)
+        .env_remove("DMS_FLASH_ATTN")
+        .stdout(std::fs::File::create(&direct_stdout).expect("create direct stdout log"))
+        .stderr(std::fs::File::create(&direct_stderr).expect("create direct stderr log"))
+        .spawn()
+        .expect("start direct bridge measurement");
+    let deadline = Instant::now() + Duration::from_secs(10 * 60);
+    let status = loop {
+        if let Some(status) = direct_child
+            .try_wait()
+            .expect("check direct bridge measurement")
+        {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            direct_child
+                .kill()
+                .expect("stop timed-out direct bridge measurement");
+            direct_child
+                .wait()
+                .expect("reap timed-out direct bridge measurement");
+            panic!("direct bridge measurement timed out");
+        }
+        thread::sleep(Duration::from_millis(100));
+    };
+    assert!(
+        status.success(),
+        "direct bridge measurement failed; inspect {} and {}",
+        direct_stdout.display(),
+        direct_stderr.display()
+    );
+    let direct_summary: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(direct.join("direct-bridge-profile.json"))
+            .expect("read direct bridge measurements"),
+    )
+    .expect("parse direct bridge measurements");
+    let direct_log = std::fs::read(&direct_stderr).expect("read direct bridge log");
+    let start = usize::try_from(
+        direct_summary["generation_log_start_bytes"]
+            .as_u64()
+            .expect("direct generation log start"),
+    )
+    .expect("direct generation log start fits usize");
+    let end = usize::try_from(
+        direct_summary["generation_log_end_bytes"]
+            .as_u64()
+            .expect("direct generation log end"),
+    )
+    .expect("direct generation log end fits usize");
+    assert!(
+        start <= end && end <= direct_log.len(),
+        "invalid direct log bounds"
+    );
+    let context_log =
+        std::str::from_utf8(&direct_log[..start]).expect("direct context log is UTF-8");
+    let generation_log =
+        std::str::from_utf8(&direct_log[start..end]).expect("direct generation log is UTF-8");
+    validate_dms062_attention(context_log, true).expect("verify direct context attention");
+    validate_dms062_attention(generation_log, false).expect("verify direct generation attention");
+    let direct_stages =
+        parse_dms062_runtime_stages(generation_log).expect("parse direct generation stages");
+    let generation_ms = u128::from(
+        direct_summary["generation_ms"]
+            .as_u64()
+            .expect("direct generation duration"),
+    );
+    validate_dms062_timing_bounds(&direct_stages, generation_ms)
+        .expect("validate direct generation stages");
+    let context_creation_ms = direct_summary["context_creation_ms"]
+        .as_array()
+        .expect("direct context timings")
+        .iter()
+        .map(|value| u128::from(value.as_u64().expect("direct context timing")))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        context_creation_ms.len(),
+        3,
+        "expected three direct contexts"
+    );
+    let model_load_components_ms = dms062_model_load_components_ms(
+        context_creation_ms[0],
+        generation_ms,
+        &direct_stages.tensor_load_ms,
+    )
+    .expect("validate direct cold model-load components");
+    assert_eq!(
+        file_sha256(&direct.join("cold.ppm")).expect("hash direct bridge output"),
+        reference_hash.expect("worker reference hash"),
+        "direct bridge changed the fixed-seed worker output"
+    );
+    assert_eq!(file_sha256(&model).expect("rehash model"), model_hash);
+    assert_eq!(file_sha256(&bridge).expect("rehash bridge"), bridge_hash);
+    assert_eq!(file_sha256(executable).expect("rehash worker"), worker_hash);
+    let summary = serde_json::json!({
+        "schema": "dmstudio.dms062.worker-profile.v1",
+        "app_version": env!("CARGO_PKG_VERSION"),
+        "source_commit": command_text("git", &["rev-parse".as_ref(), "HEAD".as_ref()]).trim(),
+        "os": command_text("sw_vers", &[]).trim(),
+        "cpu": command_text("sysctl", &["-n".as_ref(), "machdep.cpu.brand_string".as_ref()]).trim(),
+        "memory_bytes": command_text("sysctl", &["-n".as_ref(), "hw.memsize".as_ref()]).trim(),
+        "runtime_version": dmstudio_worker::PINNED_RUNTIME_VERSION,
+        "backend": "metal",
+        "model_sha256": model_hash,
+        "bridge_sha256": bridge_hash,
+        "worker_sha256": worker_hash,
+        "flash_attention": "on",
+        "preview": "projection",
+        "prompt": PROMPT,
+        "negative_prompt": NEGATIVE_PROMPT,
+        "width": 512,
+        "height": 512,
+        "steps": 30,
+        "cfg_scale": 8.0,
+        "sampler": "dpmpp2m",
+        "scheduler": "karras",
+        "seed": SEED,
+        "context_creation_ms": context_creation_ms,
+        "direct_generation_ms": generation_ms,
+        "direct_nested_tensor_load_ms": direct_stages.tensor_load_ms,
+        "direct_model_load_components_ms": model_load_components_ms,
+        "runs": records,
+    });
+    std::fs::write(
+        artifacts.join("worker-profile.json"),
+        serde_json::to_string_pretty(&summary).expect("serialize worker measurements"),
+    )
+    .expect("write worker measurements");
+    println!("DMS062 context_creation_ms={context_creation_ms:?}");
+    println!(
+        "DMS062 direct_generation_ms={generation_ms} model_load_components_ms={model_load_components_ms}"
+    );
 }
 
 #[test]

@@ -55,6 +55,12 @@
 
 ### Phase 3 — Curated image workflow
 
+- [ ] Investigate the remaining SD 1.5 generation-speed gap (DMS-062):
+  [native worker and ComfyUI API measurements](research/dms-062-generation-speed.md)
+  localize most of the measured inference difference to sampling; paired
+  cold-load components are measured with documented limits. Owner verification
+  passed on 2026-11-03. A local Metal `GROUP_NORM` patch enables batched CFG
+  (about 6 s faster sampling, identical images); owner verification pending.
 - [x] Request deterministic flash attention without a Settings toggle, keep
   measured fit bound to the actual execution policy, and validate fixed-seed
   Metal output (DMS-052; `8652ad7`; owner approved on macOS 2026-11-02;

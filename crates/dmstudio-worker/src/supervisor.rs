@@ -18,12 +18,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 /// Binds measured workloads to the request semantics below: batch one, runtime
-/// sampling defaults (no overrides), no previews, batched CFG off, automatic
-/// fit, and flash attention enabled. Change it whenever those semantics change.
+/// sampling defaults (no overrides), no previews, batched CFG on Metal only
+/// (needs patches/ggml), automatic fit, and flash attention enabled. Change it whenever those semantics change.
 pub const EXECUTION_POLICY: &str =
-    "sdcpp-worker-v3-batch1-runtime-defaults-no-preview-batched-cfg-off-auto-fit-flash-attn-on";
+    "sdcpp-worker-v3-batch1-runtime-defaults-no-preview-batched-cfg-metal-auto-fit-flash-attn-on";
 const EXECUTION_POLICY_FLASH_ATTN_OFF: &str =
-    "sdcpp-worker-v3-batch1-runtime-defaults-no-preview-batched-cfg-off-auto-fit-flash-attn-off";
+    "sdcpp-worker-v3-batch1-runtime-defaults-no-preview-batched-cfg-metal-auto-fit-flash-attn-off";
 pub const FLASH_ATTENTION_ENV: &str = "DMS_FLASH_ATTN";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

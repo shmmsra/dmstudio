@@ -1,1 +1,3 @@
 * text=auto eol=lf
+# Unified diffs use a leading space for blank context lines.
+patches/** -whitespace

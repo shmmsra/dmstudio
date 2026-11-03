@@ -112,6 +112,90 @@ The app-path tests use the desktop core, queue, native worker, and saved-image
 metadata, but do not exercise Tauri IPC or the React interface. The full
 native desktop walkthrough is separate.
 
+## DMS-062 generation-speed investigation
+
+**Test command(s)** (native macOS, repository root):
+
+```bash
+# Use the absolute path to the checkpoint available on this machine.
+export DMS_SD_MODEL="/absolute/path/to/nsfw_v10.safetensors"
+make native
+export DMS_SD_BRIDGE="$PWD/target/native/bin/libdmstudio-sdcpp-bridge.dylib"
+caffeinate -i cargo test -p dmstudio-inference-worker --test native_smoke \
+  profiles_cold_and_warm_native_worker_generation --locked -- \
+  --ignored --nocapture --test-threads=1
+
+# Substitute the evidence directory printed by the preceding command.
+export DMS062_PPM="/absolute/path/to/printed-evidence-directory/warm-1.ppm"
+cargo test -p dmstudio --lib profiles_metadata_bearing_png_save --locked -- \
+  --ignored --nocapture --test-threads=1
+npm run tauri dev
+```
+
+**Setup**: Stop any DM Studio process using the bridge before `make native`.
+Use an SD 1.5 checkpoint and keep other generation workloads idle. The original
+comparison used `nsfw_v10.safetensors`, SHA-256
+`addc3ac90824def0cb18f18ea965c422d17d69e9c6b08686064077ee3d276a35`;
+a different compatible checkpoint is useful as a smoke test but does not
+reproduce those timings. The worker test runs seven worker generations and
+one paired direct-bridge generation, retaining images, logs, and JSON in a
+new ignored `tmp/dms062-performance/` directory. It removes any developer
+`DMS_FLASH_ATTN` override for the measurement. The save test runs the desktop
+core in a debug build.
+
+**What to observe**: The worker prints `DMS062 evidence=...`, one `cold`,
+one `warmup`, five `warm-*` lines with wall/text/sampling/decode times,
+`context_creation_ms`, and `model_load_components_ms`; the save test prints
+five `png_save_ms` values and `png_evidence=...`. In the desktop app select
+the same ready model in Create,
+choose 512×512, enter `a red paper kite in a blue sky`, and under Advanced set
+negative prompt `blurry, low quality`, 30 steps, Guidance (CFG) 8, DPM++ 2M,
+Karras, and seed 111237196 with Random seed unchecked. Generate twice,
+allowing each to finish; observe previews and the saved images. If using a
+stopwatch, record the boundary from clicking Generate until the saved image
+appears, and label it as UI time rather than worker time.
+
+**Pass criteria**: Both tests complete successfully. The worker reports seven
+nonblank fixed-seed images, a preview for each, flash attention requested
+`on` with no auto-probe, reused warm context, valid stage/clock bounds, and
+direct-bridge context plus lazy-load components from the same cold generation;
+the save test reads the expected embedded metadata back from five PNGs. Both
+desktop generations complete with previews and visibly matching fixed-seed
+images. Record the reported values and power/other workload conditions rather
+than imposing a universal speed threshold.
+
+**Fail indicators**: A test reports a missing/duplicate timing, cache or clock
+inconsistency, disabled/probed flash attention, blank or changing fixed-seed
+output, absent preview, or missing PNG metadata; the desktop job fails, hangs,
+or produces a blank image. The measured cold model-loading components and
+warm generation boundaries, comparison limitations, and a separately
+reproducible ComfyUI API workflow are in the
+[DMS-062 research report](research/dms-062-generation-speed.md).
+
+**Results (macOS)**: Guarded native and isolated ComfyUI backend comparisons
+passed the checks described in the report. On 2026-11-03, the owner repeated
+the worker profile (21.456 s warm median), generated two desktop images in
+approximately 22 s each, and confirmed matching nonblank images with previews.
+The agent ran the PNG-save measurement successfully using that worker output.
+
+### DMS-062 batched-CFG fix (owner verification pending)
+
+**Test command(s)**: Quit DM Studio, then run the same commands as above
+(`make native` applies the patch; the worker profile re-measures).
+
+**What to observe**: `make native` prints a `git -C …/ggml apply` line and
+completes. The worker profile's warm median, then the same two desktop
+generations as above.
+
+**Pass criteria**: Worker warm median roughly 15–17 s (was about 21.5 s);
+desktop generations about 16 s (was about 22 s); both desktop images nonblank,
+with previews, and visibly matching each other and the earlier fixed-seed
+images.
+
+**Fail indicators**: White or uniform images (the patch is missing or a cached
+kernel was used: run `make native` again), `make native` patch errors, or no
+speed change.
+
 ## DMS-061 generation queue event ordering
 
 **Test command(s)** (native macOS, repository root):
@@ -2371,7 +2455,8 @@ cargo build -p dmstudio-inference-worker --locked
 cargo test -p dmstudio-worker --tests --locked
 DMS_SD_BRIDGE="$PWD/tmp/dms024-build-mac/bin/libdmstudio-sdcpp-bridge.dylib" \
   DMS_SD_MODEL="$PWD/tmp/dms021-sd15.safetensors" \
-  cargo test -p dmstudio-inference-worker --test native_smoke -- --ignored --nocapture
+  cargo test -p dmstudio-inference-worker --test native_smoke \
+  generates_an_image_through_the_supervisor_and_native_worker -- --ignored --nocapture
 DMS_SD_BRIDGE="$PWD/tmp/dms024-build-mac/bin/libdmstudio-sdcpp-bridge.dylib" \
   npm run tauri dev
 ```
