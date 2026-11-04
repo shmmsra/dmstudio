@@ -1046,7 +1046,7 @@ including the queue ordering and both usability follow-ups, passed on
 
 **Dependencies**: none.
 
-#### DMS-062 · P2 · IN PROGRESS · Generation speed
+#### DMS-062 · P2 · DONE (2026-11-04; documentation commit pending) · Generation speed
 
 **Investigate the remaining SD 1.5 speed gap versus StabilityMatrix**
 
@@ -1078,7 +1078,7 @@ The owner repeated the worker measurement and confirmed two matching,
 nonblank desktop generations with previews; the agent verified PNG saving
 using that run's output.
 
-**Batched-CFG fix (owner-approved 2026-11-03; owner verification pending)**:
+**Batched-CFG fix (owner-approved 2026-11-03; owner-verified 2026-11-04)**:
 a DMS-052-era patch to the Metal `GROUP_NORM` kernel (upstream #2149) had
 fixed the white-image bug but was never measured. It cuts about 6 s of
 sampling at 30 steps (about 20 s to 14 s). `make native` now applies
@@ -1124,8 +1124,8 @@ measurements. The remaining kernel-level cause is not established.
 - [x] If a follow-up changes generation behavior or output quality, verify
   fixed-seed reproducibility and image quality on native Metal. Batched CFG:
   byte-identical to unbatched for the same seed; native smoke tests pass.
-- [ ] Owner verifies the batched-CFG build on native macOS (about 16 s
-  instead of about 22 s, matching nonblank images).
+- [x] Owner verified the batched-CFG build on native macOS; confirmed it
+  seems fine. See the [manual verification record](manual-testing.md#dms-062-batched-cfg-fix-owner-verified-2026-11-04).
 
 **Scope and constraints**: Investigation and measurement first; do not assume
 the gap is caused by flash attention or another particular setting. Do not add
@@ -1294,6 +1294,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-11-04 | DMS-062 · DONE | Recorded the SD 1.5 speed comparison and Metal profiling; implemented and owner-verified the Metal batched-CFG fix. The remaining cross-engine gap is documented but not attributed to an individual kernel; further profiling is paused. | pending |
 | 2026-11-02 | DMS-061 · DONE | Ordered generation queue notifications and sequence-aware UI reconciliation; clickable setup Required files; warned Gallery re-run fallback with compatible-settings preservation and explicit defaults. `make check` passed (313 Rust / 143 UI); owner native macOS walkthrough passed; Windows/Linux pending. | fc6f685 |
 | 2026-11-02 | DMS-052 · DONE | Deterministic flash attention `on` with no load-time probe; developer-only `DMS_FLASH_ATTN=off`; execution policy names the mode. Metal parity/app-path checks passed; owner macOS re-run faster (about 22 s, remaining gap DMS-062). Windows CUDA pending. | 8652ad7 |
 | 2026-11-02 | DMS-054 · DONE | Offline searchable Help with six grouped chapters and a plain-language reading pane. Owner manual verification passed on native macOS; Windows/Linux pending. | 19582bc |

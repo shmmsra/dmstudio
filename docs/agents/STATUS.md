@@ -43,12 +43,12 @@ See the [research report](../research/dms-062-generation-speed.md) and
 The owner's separate worker repeat had a 21.456 s warm median, and both
 desktop generations produced matching nonblank images with previews.
 
-**DMS-062 batched-CFG fix (owner verification pending)**: `make native` applies
+**DMS-062 batched-CFG fix (owner verified 2026-11-04)**: `make native` applies
 `patches/ggml/0001-metal-group-norm-batch.patch` (Metal `GROUP_NORM` batch fix)
 and the bridge enables batched CFG on Metal only. About 6 s less sampling at
-30 steps, byte-identical images. ggml is built without sccache because cached
-embedded Metal kernels hid the patch. `make check` passed (319 Rust, 20 ignored;
-143 UI).
+30 steps, byte-identical images. The owner confirmed the native macOS build
+"seems fine." ggml is built without sccache because cached embedded Metal
+kernels hid the patch. `make check` passed (319 Rust, 20 ignored; 143 UI).
 
 **DMS-062 remaining gap (profiling paused 2026-11-03)**: After the fix,
 warm worker medians were 15.847 s total, 13.630 s sampling, and 2.210 s
@@ -58,7 +58,8 @@ reproduce the GPU-interval gap, but a follow-up Shader Timeline capture
 reported an unsupported counter profile and yielded no shader samples.
 The desktop and worker were debug binaries, while the measured native C++
 bridge used a Release `-O3` build. No controlled Rust debug/release A/B or
-per-kernel attribution has been performed. See the
+per-kernel attribution has been performed. DMS-062 acceptance is complete;
+any further profiling is follow-up work. See the
 [research handoff](../research/dms-062-generation-speed.md#post-fix-comparison-the-remaining-gap).
 
 The earlier queue-only DMS-061 gate passed 306 Rust and 132 UI tests, with 16

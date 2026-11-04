@@ -178,7 +178,7 @@ the worker profile (21.456 s warm median), generated two desktop images in
 approximately 22 s each, and confirmed matching nonblank images with previews.
 The agent ran the PNG-save measurement successfully using that worker output.
 
-### DMS-062 batched-CFG fix (owner verification pending)
+### DMS-062 batched-CFG fix (owner verified 2026-11-04)
 
 **Test command(s)**: Quit DM Studio, then run the same commands as above
 (`make native` applies the patch; the worker profile re-measures).
@@ -195,6 +195,11 @@ images.
 **Fail indicators**: White or uniform images (the patch is missing or a cached
 kernel was used: run `make native` again), `make native` patch errors, or no
 speed change.
+
+**Owner result (native macOS, 2026-11-04)**: The owner confirmed the
+batched-CFG build was verified and "seems fine." This completes the owner
+verification criterion; it does not claim parity with ComfyUI or identify
+the cause of the remaining performance gap.
 
 ## DMS-061 generation queue event ordering
 

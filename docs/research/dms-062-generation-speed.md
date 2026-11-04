@@ -1,10 +1,10 @@
 # DMS-062 — SD 1.5 generation-speed investigation
 
-**Status**: The owner verified the original investigation. The
-[batched-CFG fix](#batched-cfg-fix) is implemented and awaits explicit owner
-verification. Follow-up profiling confirmed a remaining speed gap but did not
-identify its individual GPU-kernel causes; that investigation is paused for a
-later session.
+**Status**: The owner verified the original investigation and confirmed the
+batched-CFG fix "seems fine" on native macOS (2026-11-04). DMS-062 acceptance
+is complete. Follow-up profiling confirmed a remaining speed gap but did not
+identify its individual GPU-kernel causes; further profiling is paused and
+would be separate follow-up work.
 
 ## Result and limitations
 

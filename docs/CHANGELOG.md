@@ -6,6 +6,19 @@
 
 ---
 
+## 2026-11-04 — DMS-062 native verification complete
+
+**What changed**: Recorded the owner's native macOS verification of the
+batched-CFG build and completed DMS-062's remaining acceptance item.
+
+**Why**: The owner confirmed the build "seems fine." The performance
+investigation and fix are complete for this ticket.
+
+**Limitations**: The post-fix gap versus ComfyUI remains, and profiling did
+not identify an individual slow kernel. This is documented as follow-up
+work, not as a claim of performance parity. Documentation closeout commit is
+pending.
+
 ## 2026-11-03 — DMS-062 post-fix performance research
 
 **What changed**: Documented the warm post-batched-CFG worker/ComfyUI
@@ -22,11 +35,11 @@ bridge was already built with Release `-O3`.
 not prove workload identity or GPU utilization. Instruments rejected a
 counter profile and produced no shader samples, so individual kernel
 causes remain unknown. No controlled debug/release worker comparison has
-been run. The owner paused further profiling for a later session; batched-CFG
-owner verification remains pending. See the
+been run. The owner paused further profiling for a later session and
+subsequently verified the batched-CFG build on native macOS. See the
 [research report](research/dms-062-generation-speed.md#post-fix-comparison-the-remaining-gap).
 
-## 2026-11-03 — DMS-062 batched CFG on Metal (owner verification pending)
+## 2026-11-03 — DMS-062 batched CFG on Metal (owner verified 2026-11-04)
 
 **What changed**: `make native` applies `patches/ggml/0001-metal-group-norm-batch.patch` to a
 ggml copy in `target/native/ggml-src`, leaving the submodule clean
