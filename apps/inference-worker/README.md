@@ -23,8 +23,8 @@ Visual Studio developer prompt with the CUDA Toolkit and Ninja on `PATH`.
 `make native-source` fetches the source only. CMake refuses to configure if the
 checkout or its `ggml` differs from the recorded pins; it never fetches or
 changes the checkout. `cargo clean` also removes `target/native/`; rerun
-`make native`. This is a local development build, not a signed or distributable
-artifact.
+`make native`. This is a local development build; release bundles come from
+`make bundle` (DMS-030, see [dev setup](../../docs/dev-setup.md#releases-dms-030)).
 
 Debug desktop builds (`npm run tauri dev`) load the bridge from
 `target/native/bin/` automatically. Set `DMS_SD_BRIDGE` to use a different

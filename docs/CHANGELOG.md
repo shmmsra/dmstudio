@@ -6,6 +6,25 @@
 
 ---
 
+## 2026-11-04 — DMS-030 releases and one-line install (`pending`)
+
+**What changed**: Added a root `VERSION` file with `make version-sync` /
+`version-check`, `make bundle` for self-contained macOS arm64 and Windows x64
+bundles, a tag-on-version-bump workflow, a release workflow that publishes to
+GitHub Releases, and `scripts/install.sh` / `scripts/install.ps1` for
+one-line install and update. ADR-029 records the decision.
+
+**Why**: The owner chose a simple open-source flow: unsigned GitHub Releases,
+an explicitly controlled version file, and no first-run downloads. Windows
+bundles the CUDA runtime, cuBLAS, and cuBLASLt because the NVIDIA driver alone
+does not provide them.
+
+**Limitations**: Unsigned (Gatekeeper/SmartScreen apply to browser
+downloads). The Windows bundle is several hundred MB, above NFR-2's target,
+and needs an NVIDIA GPU. Linux and Intel Macs are not released. The release
+workflow and Windows bundle have not run yet; the macOS bundle was built and
+installed natively.
+
 ## 2026-11-04 — DMS-023 project governance (`f6e0bf6`)
 
 **What changed**: Kept the DM Studio name and MIT license; documented the

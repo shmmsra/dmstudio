@@ -8,6 +8,32 @@
 
 See [`docs/agents/STATUS.md`](docs/agents/STATUS.md) for current phase, in-progress work, and what's next.
 
+## Install or update
+
+Run the same command again to update to the latest
+[release](https://github.com/shmmsra/dmstudio/releases). Your models, settings,
+and images are kept.
+
+macOS (Apple Silicon, macOS 13.3 or later):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/shmmsra/dmstudio/main/scripts/install.sh | bash
+```
+
+Windows x64 (NVIDIA GPU with driver 527.41 or later), in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/shmmsra/dmstudio/main/scripts/install.ps1 | iex
+```
+
+Set `DMSTUDIO_VERSION=v0.1.0` (any release tag) to install a specific version,
+for example to roll back. Builds are unsigned: if you download a release asset
+in a browser instead, macOS Gatekeeper and Windows SmartScreen will warn. The
+Windows download is large because it includes NVIDIA's CUDA runtime
+libraries; Windows PCs without an NVIDIA GPU cannot generate images yet.
+Uninstall by deleting `DM Studio.app` on macOS or from **Settings → Apps** on
+Windows. See [ADR-029](docs/decisions/0029-bundled-runtime-and-unsigned-github-releases.md).
+
 ## Getting started
 
 Full setup — language toolchains, dependencies, tools, agent skills, MCP servers, git hooks — is documented in **[`docs/dev-setup.md`](docs/dev-setup.md)**. Read that first on a fresh clone.

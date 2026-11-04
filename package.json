@@ -13,7 +13,7 @@
     "test": "npm test --workspace @dmstudio/desktop --",
     "typecheck": "npm run typecheck --workspace @dmstudio/desktop --",
     "tauri": "npm run tauri --workspace @dmstudio/desktop --",
-    "format:check": "prettier --check *.json .prettierrc.json && npm run format:check --workspace @dmstudio/desktop --"
+    "format:check": "prettier --check *.json .prettierrc.json scripts/*.mjs && npm run format:check --workspace @dmstudio/desktop --"
   },
   "devDependencies": {
     "prettier": "3.9.10"

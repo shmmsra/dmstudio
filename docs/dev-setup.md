@@ -204,9 +204,7 @@ git, CMake 3.20+, and the ADR-007 compiler. On Windows, run it from an x64
 Visual Studio developer prompt with the CUDA Toolkit and Ninja on `PATH`.
 `make check` and CI do not need the submodule. Debug builds find the bridge
 automatically; `DMS_SD_BRIDGE` overrides it. Details are in
-[`apps/inference-worker/README.md`](../apps/inference-worker/README.md). Signed
-artifact publishing, first-run downloads, and verification are deferred to
-DMS-030. Keep existing `tmp/dms021-*` evidence; it does not need to move.
+[`apps/inference-worker/README.md`](../apps/inference-worker/README.md). Keep existing `tmp/dms021-*` evidence; it does not need to move.
 Older ignored root `dist/` output is not the current desktop build output.
 See [ADR-008](decisions/0008-repository-layout-and-naming.md) and the
 [placement rules](agents/CONVENTIONS.md#8-repository-layout-and-naming).
@@ -234,6 +232,26 @@ Advisory size-based estimates (ADR-018) are unaffected, and re-measurement is
 not required.
 Keep model and bridge files immutable while generating. Do not copy hardware
 serial numbers or raw provenance reports into committed evidence.
+
+### Releases (DMS-030)
+
+The root `VERSION` file is the release version. To release, edit it, run
+`make version-sync` (updates the Cargo, npm, and Tauri manifests and lockfiles),
+and merge to `main`. `.github/workflows/tag-on-version-bump.yml` then tags
+`vX.Y.Z` and starts `.github/workflows/release.yml`, which runs `make bundle`
+on macOS and Windows and publishes `DMStudio-macos-arm64.zip` and
+`DMStudio-windows-x64-setup.exe` to a GitHub Release. To rerun a failed
+release, start **Release** manually on the existing tag. `make check` fails if
+any manifest differs from `VERSION`.
+
+`make bundle` builds a portable bridge in `target/native-release/`
+(`GGML_NATIVE=OFF`, macOS 13.3 deployment target), the release worker, stages
+them with licenses in `target/bundle-runtime/`, and runs `tauri build` with
+`apps/desktop/src-tauri/tauri.bundle.conf.json`. Output is in `target/dist/`.
+On Windows it needs the `make native` prompt plus `CUDA_PATH`; the CUDA
+runtime, cuBLAS, and cuBLASLt DLLs and NVIDIA's EULA are copied from the
+toolkit. CI uses CUDA 12.6.3. Builds are unsigned (macOS is ad-hoc signed);
+see [ADR-029](decisions/0029-bundled-runtime-and-unsigned-github-releases.md).
 
 ---
 

@@ -320,10 +320,10 @@ These requirements describe the **eventual product**, not a commitment that ever
 ### 6.2 Non-functional
 
 - NFR-1: **No Python** anywhere in install or runtime.
-- NFR-2: Installer size target: < 150 MB excluding backend GPU libraries; GPU backends downloaded on first run for the detected vendor.
+- NFR-2: Installer size target: < 150 MB excluding backend GPU libraries; GPU backends downloaded on first run for the detected vendor. *Amended by [ADR-029](decisions/0029-bundled-runtime-and-unsigned-github-releases.md): the runtime is bundled; the Windows CUDA bundle exceeds 150 MB (recorded deviation).*
 - NFR-3: Worker crash or OOM must never crash the UI; surface a recoverable error.
 - NFR-4: Output parity: each recipe validated against a reference output (ComfyUI or upstream) with fixed seed; perceptual similarity threshold documented.
-- NFR-5: Signed binaries on every supported desktop platform before public release; the initial target is macOS (Developer ID signing and notarization), with Windows and Linux signing required as those platforms become supported.
+- NFR-5: Signed binaries on every supported desktop platform before public release; the initial target is macOS (Developer ID signing and notarization), with Windows and Linux signing required as those platforms become supported. *Deferred by [ADR-029](decisions/0029-bundled-runtime-and-unsigned-github-releases.md): open-source releases are unsigned for now.*
 - NFR-6: Works fully offline after models are downloaded; no telemetry by default.
 - NFR-7: Low-memory target: supported core image recipes usable on low-memory hardware (e.g., 16 GB unified-memory Apple Silicon Macs, 4–8 GB discrete GPUs) via quantization and offload; publish per-recipe and per-resolution limits rather than implying every recipe fits.
 - NFR-8: Platform-agnostic: core, resolver, recipes, worker protocol, and fit model make no OS- or GPU-vendor assumptions; platform-specific code sits behind interfaces, and CI builds and tests on macOS, Windows, and Linux.
@@ -370,7 +370,7 @@ The UI library, exact toolchain versions, and test runner remain DMS-022 work.
 | UI shell | Tauri v2 with a TypeScript web frontend; UI library deferred to DMS-022 | Avoids bundling a separate Chromium runtime; platform WebView dependencies are accepted and must be tested |
 | Inference integration | **Isolated Rust worker process** using the stable-diffusion.cpp C API through a C ABI adapter | Crash/OOM isolation while retaining a resident model and structured progress/cancellation callbacks |
 | Worker protocol | Versioned, length-prefixed UTF-8 JSON over stdio | Language-neutral, inspectable framing; details and limits belong to DMS-024 |
-| Backend distribution | Pinned, signed per-platform/backend artifact, downloaded during first-run setup, verified, and cached | Aligns with NFR-2; avoids packaging every GPU backend; cached artifacts permit offline operation |
+| Backend distribution | Pinned per-platform backend bundled in the app (Metal on macOS; CUDA with runtime libraries on Windows); see [ADR-029](decisions/0029-bundled-runtime-and-unsigned-github-releases.md) | Superseded the first-run download: no download host or signing identity; one backend per platform; works offline from install |
 | Model storage | Content-addressed store + logical model registry (SQLite) | Dedup shared encoders/VAEs; atomic downloads |
 | Architecture support | Versioned declarative recipes in a separate, independently published repository; resolver available as a standalone library | Community contributions without app releases; enables adoption outside dmstudio |
 

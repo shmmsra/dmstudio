@@ -130,6 +130,17 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
+**DMS-030 in progress (2026-11-04) — distribution.**
+Implemented per [ADR-029](../decisions/0029-bundled-runtime-and-unsigned-github-releases.md):
+the root `VERSION` file drives all manifests (`make version-sync`; checked by
+`make check`); merging a `VERSION` change into `main` tags `vX.Y.Z` and runs
+`release.yml`, which publishes unsigned macOS arm64 (Metal) and Windows x64
+(CUDA, with bundled CUDA runtime/cuBLAS DLLs) builds to GitHub Releases.
+`scripts/install.sh` and `scripts/install.ps1` install or update in one line.
+The macOS bundle was built and installed natively (25 MB zip). The first
+GitHub release run, the Windows bundle, and owner install/generation tests are
+pending; the hosted repository must be public for the scripts to work.
+
 **DMS-023 complete (2026-11-04; `f6e0bf6`) — project governance.**
 The owner retained the DM Studio name and MIT license, with no custom domain or
 standalone public launch planned; a future open-source project may use GitHub

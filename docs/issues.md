@@ -694,14 +694,21 @@ criteria describe the signed-index option and move to DMS-019.
 
 #### DMS-030 · P1 · OPEN · Distribution
 
-**Package, sign, and update the desktop app**
+**Package, release, and update the desktop app**
+
+Scope revised by the owner on 2026-11-04 ([ADR-029](decisions/0029-bundled-runtime-and-unsigned-github-releases.md)):
+open-source, unsigned GitHub Releases with a bundled runtime. Signing,
+notarization, an in-app updater, Vulkan, Linux, and Intel Macs are out of scope.
 
 **Acceptance criteria**:
 
-- [ ] Produce signed installers/packages for each platform advertised as supported (NFR-5): Developer ID signing and notarization for macOS first; Windows and Linux signing when those platforms are advertised.
-- [ ] Meet the NFR-2 installer-size target or record the deviation; if DMS-005 chose first-run backend download, download and verify the GPU backend for the detected vendor.
-- [ ] Define the app update and runtime/backend upgrade path, including pinning and rollback.
-- [ ] Build releases reproducibly in CI; manually test install, upgrade, and uninstall on each advertised combination.
+- [x] A root `VERSION` file drives every manifest version; `make version-sync` updates them and `make check` fails on drift. (`scripts/version.mjs`, tested by `scripts/version.test.mjs`.)
+- [x] Merging a `VERSION` change into `main` creates the `vX.Y.Z` tag and starts the release workflow, which builds macOS arm64 (Metal) and Windows x64 (CUDA) bundles and publishes them to GitHub Releases. (`.github/workflows/tag-on-version-bump.yml`, `release.yml`, `make bundle`.)
+- [x] Bundles are self-contained: release worker, native bridge, and licenses on both platforms, plus the CUDA runtime, cuBLAS, and cuBLASLt with NVIDIA's EULA on Windows; no first-run download. (`scripts/stage-runtime.mjs`, tested by `scripts/stage-runtime.test.mjs`. The macOS bundle was built and inspected natively; it links only system libraries.)
+- [x] One-line install/update scripts install the latest release (or `DMSTUDIO_VERSION` for rollback) and keep app data. (`scripts/install.sh`, `scripts/install.ps1`.)
+- [x] Record the NFR-2 size deviation and the NFR-5 signing deferral (ADR-029).
+- [ ] The first release workflow run succeeds on GitHub, including the Windows CUDA build.
+- [ ] Owner verification of install, update, generation, and uninstall on macOS and Windows ([manual test](manual-testing.md#dms-030-release-install-and-update)).
 
 **Dependencies**: DMS-005, DMS-023, and DMS-024.
 
@@ -1153,7 +1160,7 @@ timing metadata), DMS-051 (FLUX.1 performance).
 - [ ] Verify offline generation after models are downloaded and no telemetry is sent by default.
 - [ ] Verify worker crash/OOM recovery on the release matrix and that advisory fit estimates are shown, labeled, and never block actions (ADR-018; the measured OOM-rate gate was removed by DMS-042).
 - [ ] Demonstrate the target install-to-first-image time (<5 minutes excluding model download) with release installers on disclosed supported hardware.
-- [ ] Release only DMS-030 signed artifacts for platforms actually tested; do not advertise untested combinations.
+- [ ] Release only DMS-030 artifacts for platforms actually tested; do not advertise untested combinations.
 - [ ] Confirm DMS-029 recipe trust is complete, or that remote recipe updates are gated.
 - [ ] Update `STATUS.md`, `CHANGELOG.md`, `requirements.md`, `manual-testing.md`, `README.md`, and `dev-setup.md` as applicable.
 

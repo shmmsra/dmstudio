@@ -87,6 +87,7 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0026](0026-civitai-catalog-integration.md) | CivitAI catalog search, mature-content default, pinned downloads, and catalog-bound credentials | Accepted |
 | [0027](0027-local-diagnostics-and-content-provenance.md) | Local allowlisted diagnostics, source-based gallery labels, and inert catalog descriptions | Accepted |
 | [0028](0028-gallery-rerun-fallback.md) | Warned Gallery re-run fallback | Accepted |
+| [0029](0029-bundled-runtime-and-unsigned-github-releases.md) | Bundled runtime and unsigned GitHub Releases | Accepted |
 
 *Add new rows as ADRs accumulate.*
 

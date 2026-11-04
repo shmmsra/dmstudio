@@ -121,6 +121,8 @@ validation and capability allowlists.
   failure reporting, backend selection, and signed artifact verification.
 - DMS-023 and DMS-030 must settle release signing, security reporting, artifact
   provenance, packaging, and update/rollback policy before public distribution.
+  [ADR-029](0029-bundled-runtime-and-unsigned-github-releases.md) amends this:
+  the runtime is bundled (no first-run download) and releases are unsigned.
 - Linux is a build target, not a runtime-support claim. No Linux inference
   backend is approved by this ADR.
 - No SDXL 1024x1024 performance, FLUX.1 support, broad hardware compatibility,

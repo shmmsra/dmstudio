@@ -1,0 +1,52 @@
+# DMS-030: merging a VERSION change into main tags vX.Y.Z and starts the release.
+
+name: Tag on version bump
+
+on:
+  push:
+    branches: [main]
+    paths: [VERSION]
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  tag:
+    name: Tag the VERSION release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Read and check VERSION
+        id: version
+        run: |
+          node scripts/version.mjs check
+          echo "tag=v$(node scripts/version.mjs print)" >> "$GITHUB_OUTPUT"
+
+      - name: Create tag if it does not exist
+        id: tag
+        run: |
+          if git rev-parse -q --verify "refs/tags/${{ steps.version.outputs.tag }}" >/dev/null; then
+            echo "created=false" >> "$GITHUB_OUTPUT"
+            echo "${{ steps.version.outputs.tag }} already exists; nothing to release"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git tag -a "${{ steps.version.outputs.tag }}" -m "Release ${{ steps.version.outputs.tag }}"
+            git push origin "${{ steps.version.outputs.tag }}"
+            echo "created=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Tags pushed with GITHUB_TOKEN do not trigger other workflows, so the
+      # release is dispatched explicitly on the new tag.
+      - name: Start the release build
+        if: steps.tag.outputs.created == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run release.yml --ref "${{ steps.version.outputs.tag }}"

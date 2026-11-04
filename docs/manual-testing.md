@@ -112,6 +112,75 @@ The app-path tests use the desktop core, queue, native worker, and saved-image
 metadata, but do not exercise Tauri IPC or the React interface. The full
 native desktop walkthrough is separate.
 
+## DMS-030 release, install, and update
+
+**Test command(s)** (native macOS, then native Windows from an x64 Visual
+Studio developer prompt with the CUDA Toolkit, Ninja, and `CUDA_PATH`):
+
+```bash
+make check
+make bundle
+```
+
+After the first GitHub release exists, on each OS:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/shmmsra/dmstudio/main/scripts/install.sh | bash
+```
+
+```powershell
+irm https://raw.githubusercontent.com/shmmsra/dmstudio/main/scripts/install.ps1 | iex
+```
+
+**Setup**: An existing SD 1.5 model in My models (app data is shared with dev
+builds). Quit DM Studio and any `npm run tauri dev` before installing. To test
+the release pipeline, bump `VERSION`, run `make version-sync`, and merge to
+`main` on the hosted, public repository.
+
+**What to observe**:
+
+1. `make bundle` ends by listing `target/dist/DMStudio-macos-arm64.zip`
+   (macOS) or `target/dist/DMStudio-windows-x64-setup.exe` (Windows).
+   On macOS, `otool -L "target/release/bundle/macos/DM Studio.app/Contents/Resources/libdmstudio-sdcpp-bridge.dylib"`
+   lists only `/usr/lib` and `/System` libraries.
+2. After the merge, GitHub Actions shows **Tag on version bump** creating the
+   tag, then **Release** building both OSes and publishing a release with both
+   assets and install instructions.
+3. The install script prints `DM Studio <version> installed`. macOS: the app
+   opens from `/Applications` (or `~/Applications`) without a Gatekeeper
+   prompt. Windows: **DM Studio** is in the Start menu; no administrator prompt.
+4. In the installed app, generate one SD 1.5 image. It completes and appears
+   in Gallery. Existing models, settings, and images are still present.
+5. Run the script again: it replaces the app with the latest release, and
+   data remains. Set `DMSTUDIO_VERSION` to an older tag (when one exists): that
+   version installs.
+6. With DM Studio open, run the script: it refuses with "DM Studio is running".
+7. Uninstall (delete the app on macOS; **Settings → Apps → DM Studio →
+   Uninstall** on Windows); app data remains in the OS app-data folder.
+
+**Pass criteria**: Both bundles build; the workflows tag and publish once per
+`VERSION` bump; install, update, version pinning, and uninstall behave as
+above; a generation succeeds from the installed app on macOS Metal and Windows
+CUDA without the CUDA Toolkit on `PATH`.
+
+**Fail indicators**: `make check` passes with mismatched versions; a missing
+worker/bridge/CUDA DLL error in the app or worker log
+(`~/Library/Logs/com.dmstudio.desktop/` or
+`%LOCALAPPDATA%\com.dmstudio.desktop\logs`); macOS reports the app as
+damaged; Windows generation fails with `cudart64_12.dll`/`cublas64_12.dll`
+not found; a second release is created for an unchanged `VERSION`; app data is
+removed by install or update.
+
+**Recorded result (2026-11-04)**: Agent ran `make bundle` on macOS arm64: the
+25 MB zip contains the worker, bridge (minimum macOS 13.3, system libraries
+only), and licenses; the app is ad-hoc signed and `codesign --verify --deep
+--strict` passes. The install script was run twice against the local zip into
+`tmp/install-test` (fresh install and replacement), and the installed app
+launched. Generation from the installed app, Windows, the GitHub workflows, and
+owner verification are pending.
+
+---
+
 ## DMS-062 generation-speed investigation
 
 **Test command(s)** (native macOS, repository root):
