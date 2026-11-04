@@ -1288,7 +1288,7 @@ filed as DMS-052. The requested generation-time metadata is DMS-053.
 
 **Acceptance criteria**:
 
-- [ ] Use user evidence and maintainer/test-owner capacity to prioritize image-to-image, editing, LoRA, image-to-video, or additional OS/GPU combinations (e.g., Windows/Linux with NVIDIA, AMD, or Intel) not covered by the first release.
+- [ ] Use user evidence and maintainer/test-owner capacity to prioritize image-to-image (DMS-063), inpainting (DMS-064), other editing, LoRA, image-to-video, or additional OS/GPU combinations (e.g., Windows/Linux with NVIDIA, AMD, or Intel) not covered by the first release.
 - [ ] For each selected capability, define a tested model/runtime/hardware matrix and measurable exit criteria before implementation.
 - [ ] Do not advertise platform parity or general model compatibility without corresponding test evidence and an identified test owner.
 
@@ -1296,9 +1296,39 @@ filed as DMS-052. The requested generation-time metadata is DMS-053.
 
 **DMS-001 scope decision (2026-10-25)**: LoRA application is explicitly deferred here, not part of the first release.
 
+#### DMS-063 · P3 · OPEN · Image-to-image generation
+
+**Generate an image using a user-selected source image**
+
+**Acceptance criteria**:
+
+- [ ] Before implementation, record feasibility evidence for at least one model, pinned runtime/backend, and hardware combination; identify a test owner and define measurable exit criteria under DMS-020. Do not claim support for unverified combinations.
+- [ ] Let the user select, preview, replace, and remove a local source image and adjust a validated denoising strength. Explain supported formats and size handling, and surface missing, corrupt, unsupported, or oversized inputs.
+- [ ] Carry the bounded, validated source image and strength through Create, the versioned worker protocol, and the native bridge to the runtime. Ensure queued jobs use the selected input and settings or fail explicitly if the input changed. Preserve existing text-to-image behavior and queue progress, cancellation, retry, and error reporting.
+- [ ] Report model and setup compatibility for image-to-image separately from text-to-image; explain unsupported or uncertain combinations instead of treating all recognized models as compatible.
+- [ ] Record privacy-conscious source-image identity and generation settings for Gallery re-runs without logging raw image data. Re-run the same workflow when its input is available, and explicitly handle missing or changed inputs instead of silently falling back to text-to-image.
+- [ ] Add automated coverage and a native end-to-end test for the selected matrix, including checks that the output responds to the source image and strength, invalid inputs, re-runs, and text-to-image regressions. Update offline Help and the manual runbook.
+
+**Dependencies**: DMS-015 and the DMS-020 prioritization and matrix decision for image-to-image; completion of unrelated DMS-020 expansions is not required.
+
+#### DMS-064 · P3 · OPEN · Inpainting
+
+**Edit a selected region of a source image using a mask**
+
+**Acceptance criteria**:
+
+- [ ] Before implementation, record feasibility evidence for at least one inpainting-capable model, pinned runtime/backend, and hardware combination; identify a test owner and define measurable exit criteria under DMS-020, including expected behavior inside and outside the mask. Do not claim support for unverified combinations.
+- [ ] Let the user paint, erase, preview, and clear a mask over the source image, with the area to be edited clearly indicated. Keep the mask aligned with the image and explain how image and mask dimensions are handled.
+- [ ] Carry the source image and mask through the shared DMS-063 generation path to the native runtime. Validate the inputs, explicitly handle missing, empty, corrupt, or mismatched masks, and ensure queued jobs use the selected mask or fail explicitly if it changed. Do not log raw image or mask data.
+- [ ] Report compatibility for inpainting separately from other workflows. Support only validated models and variants; update detection and readiness for selected inpainting checkpoints without removing the existing exclusions for unverified variants.
+- [ ] Record privacy-conscious source and mask identities and generation settings for Gallery re-runs. Re-run the same workflow when its inputs are available, and explicitly handle missing or changed inputs instead of silently dropping the mask.
+- [ ] Add automated coverage and a native end-to-end test for the selected matrix, including mask alignment and region behavior, invalid inputs, re-runs, and regressions in image-to-image and text-to-image. Update offline Help and the manual runbook.
+
+**Dependencies**: DMS-063 and the DMS-020 prioritization and matrix decision for inpainting; completion of unrelated DMS-020 expansions is not required.
+
 ---
 
-_Add new tickets to their phase section using the next sequential ID (next: DMS-063). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
+_Add new tickets to their phase section using the next sequential ID (next: DMS-065). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
 
 ---
 

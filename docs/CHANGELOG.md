@@ -6,6 +6,18 @@
 
 ---
 
+## 2026-11-04 — DMS-063/064 image-editing candidates
+
+**What changed**: Added separate post-launch tickets for image-to-image
+generation and mask-based inpainting, with inpainting depending on the shared
+image-to-image foundation.
+
+**Why**: The workflows have different user interfaces, model compatibility,
+and validation needs, so each can be scoped and tracked independently.
+
+**Limitations**: Neither workflow is implemented or validated. DMS-020 still
+governs prioritization and the model/runtime/hardware scope for each.
+
 ## 2026-11-04 — DMS-030 releases and one-line install (`bd99b39`)
 
 **What changed**: Added a root `VERSION` file with `make version-sync` /

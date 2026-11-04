@@ -1,6 +1,6 @@
 # DM Studio — Current Status & Backlog
 
-> Updated: 2026-11-03
+> Updated: 2026-11-04
 > For the full feature history see [`docs/CHANGELOG.md`](../CHANGELOG.md).
 > For per-ticket detail see [`docs/issues.md`](../issues.md).
 > For the full phase breakdown see [`docs/requirements.md`](../requirements.md).
@@ -140,6 +140,11 @@ the root `VERSION` file drives all manifests (`make version-sync`; checked by
 The macOS bundle was built and installed natively (25 MB zip). The first
 GitHub release run, the Windows bundle, and owner install/generation tests are
 pending; the hosted repository must be public for the scripts to work.
+
+**Later candidates (P3)**: DMS-063 covers image-to-image generation and
+DMS-064 covers mask-based inpainting on the DMS-063 foundation. Both remain
+post-launch work, subject to DMS-020 prioritization and a validated
+model/runtime/hardware scope; neither workflow is implemented yet.
 
 **DMS-023 complete (2026-11-04; `f6e0bf6`) — project governance.**
 The owner retained the DM Studio name and MIT license, with no custom domain or

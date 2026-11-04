@@ -122,3 +122,5 @@
 
 - [ ] Publish and govern the independent resolver/recipe ecosystem, with an external adoption proof point (DMS-019)
 - [ ] Prioritize editing modalities, deferred LoRA application, and additional hardware platforms based on evidence and maintainer capacity (DMS-020)
+- [ ] Add image-to-image generation with a source image and adjustable denoising strength, subject to the DMS-020 scope and validation decision (DMS-063)
+- [ ] Add mask-based inpainting on the shared image-to-image foundation, subject to the DMS-020 scope and validation decision (DMS-064)
