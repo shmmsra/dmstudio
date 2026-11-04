@@ -1,5 +1,18 @@
 .PHONY: check whitespace version-check version-sync scripts-test rust-check frontend-check native-source native-bridge native bundle setup-hooks help
 
+# Recipes use POSIX sh. On Windows, GNU make falls back to cmd.exe when sh.exe
+# is not on PATH, so use the sh.exe bundled with Git for Windows (short path,
+# since make cannot handle spaces in SHELL).
+ifeq ($(OS),Windows_NT)
+ifneq ($(shell echo $$OS),Windows_NT)
+GIT_SH := $(shell for /f "delims=" %%G in ('git --exec-path') do @for %%S in ("%%G\..\..\..\usr\bin\sh.exe") do @if exist %%~sS echo %%~sS)
+ifneq ($(GIT_SH),)
+SHELL := $(subst \,/,$(GIT_SH))
+export PATH := $(patsubst %/sh.exe,%,$(SHELL));$(PATH)
+endif
+endif
+endif
+
 help:
 	@echo "Available targets: check, whitespace, version-check, version-sync, scripts-test, rust-check, frontend-check, native-source, native, bundle, setup-hooks"
 
