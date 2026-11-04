@@ -39,6 +39,8 @@
 
 ### Phase 2 — Resolver, hardware, and UI foundation
 
+- [ ] Replace OS keychain catalog-key storage with durable per-user app-data storage, explicit local-storage disclosure, and an approved existing-key transition (DMS-068; owner requested 2026-11-04; implementation plan and ADR pending).
+
 - [x] Searchable offline plain-language Help with six chapter entries and concept subsections in a reading pane for model families, files, inference parameters, and hardware tradeoffs (DMS-054; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
 - [x] Privacy-filtered, rotating local runtime/UI and performance diagnostics with visible log location (DMS-060; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
 
@@ -76,6 +78,8 @@
 - [x] Clearly distinguish saved catalog credentials and require explicit replacement before editing (DMS-055; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
 - [x] Source-based potentially-NSFW PNG labels, refreshed source evidence for older outputs, and persistent image-level mark/unmark controls in Create and Gallery; default thumbnail blurring and a separate persisted preference; unmarked/unrated never means assessed safe (DMS-056; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
 - [x] Preserve gallery thumbnail aspect ratio within square cards (DMS-057; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
+- [ ] Preserve edited Create parameters when changing models; apply defaults for explicit Models-tab launch actions, with approved handling of incompatible family controls (DMS-066).
+- [ ] Group effectively NSFW-marked Gallery images beneath the remaining images in a section collapsed on app launch, preserving independent blur and mark/unmark behavior (DMS-067).
 - [x] Show sanitized rich catalog descriptions with automatic HTTPS images, reveal descriptions/errors and files together, and retain compact name/creator/family/source results (DMS-058; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
 - [x] Check only selected catalog files with incremental progress and stale-result protection (DMS-059; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
 
@@ -104,6 +108,8 @@
 - [ ] Complete first-release reliability, support-boundary, and distribution gates (DMS-015)
 
 ### Phase 4 — Catalog expansion
+
+- [ ] Show available CivitAI version examples above Files and share an accessible image/info/re-run overlay with top-left zoom actions in Create and Gallery (DMS-065; remote metadata mapping, eligibility, and image content policy require implementation-plan approval).
 
 - [x] Add CivitAI only with default-safe content behavior, access handling, and separately measured coverage (DMS-016; implemented 2026-11-01 per [ADR-026](decisions/0026-civitai-catalog-integration.md): checkpoint search merged with Hugging Face, mature models hidden by default, API key in the OS credential store, pinned and checksum-verified downloads, and measured coverage in the [DMS-016 manual test](manual-testing.md#dms-016-civitai-search-and-downloads); `make check` passes; owner native check 2026-11-02 "mostly seems fine")
 

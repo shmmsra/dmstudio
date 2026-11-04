@@ -130,6 +130,17 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
+**Owner-requested enhancements recorded (2026-11-04; not implemented)**:
+DMS-065 groups CivitAI showcases above Files with a shared image/info/re-run
+dialog and Create/Gallery zoom actions. DMS-066 preserves Create edits during
+model switches while retaining explicit Models-tab defaults. DMS-067 groups
+NSFW-marked outputs in a section collapsed on launch. DMS-068 replaces
+keychain-backed catalog keys with local app-data storage. All UI work must
+follow the existing clean, restrained design and light/dark themes. File-level
+implementation plans still require approval; cross-family parameter handling,
+remote example re-run eligibility, and the existing-key transition must be
+resolved there. Current runtime behavior and release ordering are unchanged.
+
 **DMS-030 in progress (2026-11-04) — distribution.**
 Implemented per [ADR-029](../decisions/0029-bundled-runtime-and-unsigned-github-releases.md):
 the root `VERSION` file drives all manifests (`make version-sync`; checked by

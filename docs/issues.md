@@ -455,6 +455,32 @@ desktop checks also passed on the RTX A1000; see the
 
 **Dependencies**: DMS-024. Related: DMS-030.
 
+#### DMS-068 · P2 · OPEN · Disk-backed catalog keys
+
+**Replace OS keychain storage with local app-data storage**
+
+**Owner request (2026-11-04)**: Repeated keychain credential prompts disrupt
+catalog usage. Store API keys in a file or database under the existing
+`com.dmstudio.desktop` app-data directory instead.
+
+**Acceptance criteria**:
+
+- [ ] Store Hugging Face and CivitAI keys durably in the per-user app-data directory, without requiring the OS credential service for normal startup, catalog access, downloads, replacement, or removal. Use platform-resolved paths rather than hard-coded macOS paths.
+- [ ] Preserve independent provider entries and existing Saved / Replace / Cancel / Remove behavior. Never return saved key values to the frontend, log them, or send them to unrelated hosts.
+- [ ] Explain honestly in Settings that keys are stored locally on disk, not protected by Keychain. Use restrictive per-user access and transactional or atomic writes; surface storage and permission errors without silently discarding saved keys.
+- [ ] Approve the existing-key transition before implementation: decide between explicit one-time keychain import and asking users to re-enter keys. Do not silently read Keychain at every launch or delete old entries before durable replacement succeeds.
+- [ ] Record a new ADR explicitly superseding ADR-011's OS-store/no-plaintext requirement and reconcile affected credential guidance, including repository conventions. API keys still grant account access even though the owner accepts disk storage.
+- [ ] Cover both providers, persistence across restart, replacement/removal, failed writes, and the approved transition with automated tests and native manual steps. Update offline Help where relevant.
+
+**Implementation planning surfaces**: `crates/dmstudio-data/src/lib.rs`,
+`crates/dmstudio-data/Cargo.toml`, `Cargo.lock`,
+`apps/desktop/src-tauri/src/lib.rs`, `apps/desktop/src/App.tsx`,
+`apps/desktop/src/App.test.tsx`, and credential-related documentation.
+Choose the exact file/database layout in the approval-gated implementation plan.
+
+**Dependencies**: DMS-025 and DMS-055 (complete). Implementation requires
+approval of the replacement storage and existing-key transition plan.
+
 ### Phase 3 — Curated image workflow
 
 #### DMS-012 · P1 · DONE · Dependency resolution
@@ -1166,6 +1192,49 @@ timing metadata), DMS-051 (FLUX.1 performance).
 
 **Dependencies**: DMS-014, DMS-023, DMS-029, and DMS-030.
 
+#### DMS-066 · P2 · OPEN · Preserve Create parameters
+
+**Keep edited parameters when switching models inside Create**
+
+**Acceptance criteria**:
+
+- [ ] Changing the model in Create does not reset the prompt, negative prompt, seed, size, steps, guidance, sampler, or scheduler to defaults.
+- [ ] Explicit Models-tab "Create with this..." actions apply the selected model/setup defaults, including repeated actions for the same model. Distinguish an intentional launch action from merely revisiting Create.
+- [ ] Initialize an empty Create form with usable settings, but do not reset existing edits on queue updates, model-list refreshes, or tab navigation.
+- [ ] Define and approve cross-family handling before implementation: preserve edits without silently submitting invalid settings when the next model has different ranges, fixed guidance, unsupported samplers, or no negative-prompt support. Explain any required correction rather than silently defaulting unrelated fields.
+- [ ] Keep Gallery re-run prefill, seed preservation, warned replacement behavior, and final backend validation intact.
+- [ ] Add regression coverage for same-family switches, incompatible-family switches, repeated Models actions, re-runs, and refreshes; update misleading default-settings copy, offline Help, and manual steps.
+
+**Investigation (2026-11-04)**: `Create.tsx` currently calls
+`setSettings(next.options.defaults)` in the model selector and also initializes
+defaults in its model-selection effect. `App.tsx` passes only a preferred model
+ID, so repeated intentional actions for the same model need a distinct action
+identity rather than relying on an ID change.
+
+**Implementation planning surfaces**: `apps/desktop/src/Create.tsx`,
+`Create.test.tsx`, `App.tsx`, `App.test.tsx`, and shared request types if needed.
+
+**Dependencies**: DMS-026, DMS-043, and DMS-061 (complete).
+
+#### DMS-067 · P2 · OPEN · Collapsed NSFW Gallery section
+
+**Group NSFW-marked outputs beneath the remaining Gallery images**
+
+**Acceptance criteria**:
+
+- [ ] Partition images using the existing effective content rating, including explicit image mark/unmark overrides and source evidence. Do not introduce a classifier, filename guessing, or label unrated images safe.
+- [ ] Keep unmarked/unknown images first. Put all effectively NSFW-marked images in a clearly labeled expandable section immediately below, collapsed on app launch.
+- [ ] Expanding/collapsing is accessible by keyboard and announces its state and image count. Preserve existing thumbnail blur independently of the collapsed state.
+- [ ] Partition before pagination so hidden NSFW entries do not consume the ordinary image page or prevent ordinary images from being reached. Both groups remain fully browsable.
+- [ ] Mark/unmark moves an image to the correct group immediately. Preserve coherent selection, preview/dialog state, re-run, deletion, refresh, and empty/all-NSFW states.
+- [ ] Add regression coverage for rating overrides, collapsed startup, expansion, pagination, and rating changes; update offline Help and the manual runbook.
+
+**Implementation planning surfaces**: `apps/desktop/src/Gallery.tsx`,
+`Gallery.test.tsx`, and `styles.css`; reuse `galleryContentRating` in `core.ts`.
+
+**Dependencies**: DMS-027 and DMS-056 (complete). Coordinate with DMS-065's
+shared viewer; grouping does not depend on remote CivitAI preview support.
+
 ### Phase 4 — Catalog expansion
 
 #### DMS-016 · P2 · DONE (2026-11-02; 61e6562) · Catalog expansion
@@ -1197,6 +1266,44 @@ filed as DMS-052. The requested generation-time metadata is DMS-053.
 **Out of scope**: LoRA, VAE, and other CivitAI resource types (LoRA is DMS-020); preview images; OAuth; pickle and `.sft` files; CivitAI sources in recipes or dependency plans.
 
 **Dependencies**: DMS-015 (owner waived for this implementation, 2026-11-01).
+
+#### DMS-065 · P2 · OPEN · Model showcases and shared image viewer
+
+**Show CivitAI example images and use one elegant image-detail dialog**
+
+**Owner request (2026-11-04)**: Add a model-image gallery/carousel above Files
+in the model description page. Clicking a showcase image opens an overlay with
+the image on the left, an information pane on the right, and a re-run CTA.
+Add a top-left zoom action to Create and Gallery image previews using the same
+dialog design.
+
+**Acceptance criteria**:
+
+- [ ] Confirm CivitAI's available per-version image list and metadata with representative responses. Expose bounded, validated image entries through the Rust-to-TypeScript contract; do not scrape Stability Matrix or infer example images from description HTML.
+- [ ] Display the selected version's available examples directly above Files. Support keyboard-accessible carousel navigation, loading/error states, missing images, and stale model/version response protection; leave the files list usable when no examples exist.
+- [ ] Open the same reusable overlay from a showcase image or a top-left zoom button on Create/Gallery previews. Preserve aspect ratio; use an image-first layout with a right-hand information/action pane, responsive stacking at narrow sizes, restrained controls, and existing light/dark theme tokens.
+- [ ] Provide accessible labeling, focus containment/restoration, Escape/close behavior, and keyboard navigation. Keep existing inline previews and Gallery detail actions usable.
+- [ ] Show actual available prompt, negative prompt, seed, model/version, sampling, dimensions, and provenance without inventing missing metadata. Distinguish remote example metadata from DM Studio's own generation records and do not promise pixel-identical reproduction.
+- [ ] Re-run pre-fills Create for user review, never starts generation or downloads automatically. Reuse local-image availability/fallback checks; explicitly explain missing metadata, missing local models, unsupported resource requirements (including LoRAs), and incompatible settings for remote examples. Approve remote metadata mapping and eligibility rules before implementation.
+- [ ] Respect existing mature-content discovery and thumbnail protections using image-level source evidence where available; do not infer image safety from the model flag alone. Validate remote image URLs and preserve no-referrer/no-catalog-token behavior.
+- [ ] Add Rust contract/fixture coverage and UI regressions for all three entry points, metadata gaps, re-run eligibility, mature-content handling, accessibility, and responsive layout. Update offline Help and the native manual runbook.
+
+**Investigation (2026-11-04)**: The existing CivitAI test fixture includes
+`modelVersions[].images`, but `ApiVersion` and `CivitaiVersion` currently omit
+it. This establishes an existing fixture shape, not live API coverage.
+Gallery already has metadata display and checked re-run behavior to reuse.
+
+**Implementation planning surfaces**: `crates/dmstudio-data/src/civitai.rs`,
+`apps/desktop/src-tauri/src/lib.rs`, `apps/desktop/src/core.ts`,
+`ModelDetails.tsx`, `ModelSetup.tsx` and catalog tests where fixtures change,
+`Create.tsx`, `Create.test.tsx`, `Gallery.tsx`, `Gallery.test.tsx`,
+`App.tsx`, `App.test.tsx`, `styles.css`, and new shared viewer/metadata
+components with colocated tests under `apps/desktop/src/`. Record changes to
+ADR-026's no-showcase-image policy and the approved remote re-run contract.
+Finalize exact new filenames and caller changes in the implementation plan.
+
+**Dependencies**: DMS-016, DMS-027, DMS-056, and DMS-058 (complete).
+Coordinate Create handoff semantics with DMS-066.
 
 ### Phase 5 — Video
 
@@ -1328,7 +1435,7 @@ filed as DMS-052. The requested generation-time metadata is DMS-053.
 
 ---
 
-_Add new tickets to their phase section using the next sequential ID (next: DMS-065). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
+_Add new tickets to their phase section using the next sequential ID (next: DMS-069). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
 
 ---
 

@@ -6,6 +6,24 @@
 
 ---
 
+## 2026-11-04 — DMS-065–068 requested usability enhancements
+
+**What changed**: Recorded four open tickets: CivitAI showcases plus a shared
+image-detail/re-run overlay and Create/Gallery zoom actions; parameter
+preservation during Create model switches; a collapsed NSFW Gallery section;
+and disk-backed catalog keys. Added matching planned requirements and status.
+
+**Why**: Group the related image-viewer requests into one consistent design
+while keeping independent behavior and persistence changes separately scoped.
+Repeated keychain prompts are the owner's stated reason for requesting local
+key storage.
+
+**Limitations / next**: Tracking only; no runtime behavior or accepted ADR has
+changed. Implementation requires approved file-level plans, including
+cross-family parameter handling, remote example re-run eligibility, and an
+existing-key transition. Existing preview restrictions and OS credential
+storage must be explicitly superseded rather than silently bypassed.
+
 ## 2026-11-04 — DMS-063/064 image-editing candidates
 
 **What changed**: Added separate post-launch tickets for image-to-image
