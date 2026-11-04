@@ -31,7 +31,7 @@
 - [x] Evaluate zig-ai reuse/collaboration versus independent implementation (DMS-002; independent implementation with zig-ai as a reference approved 2026-10-26, ADR-003)
 - [x] Confirm the initial platform and hardware test matrix: macOS Apple M3 Max/48 GB, plus non-blocking Windows RTX A1000/4 GB; other Apple Silicon best-effort, Intel Macs and Linux out of scope until tested (DMS-003; ADR-004)
 - [x] Reconcile resolver and hardware-fit success thresholds (DMS-004; vision §§9, 10, 13)
-- [ ] Confirm the project name, licence, support policy, and security reporting (DMS-023)
+- [x] Confirm the project name, licence, support policy, and security reporting (DMS-023; retained DM Studio and MIT, documented best-effort support and private vulnerability reporting when enabled; no domain, backup-maintainer, or SLA commitment)
 - [x] Validate a native stable-diffusion.cpp worker spike, including CLI vs FFI integration (DMS-021; f2b1a85; macOS/Windows and MLX smoke images owner-accepted; Linux owner-deferred. MLX remains experimental, necessity unproven. Agent-defined resident SDXL 1024x1024/20-step goal: median ≤30 s, unverified; matched benchmarking carried to DMS-005 if needed.)
 - [x] Select the Rust core, Tauri v2 shell, isolated stable-diffusion.cpp worker, and first-run pinned backend-artifact distribution (DMS-005; ADR-005)
 - [x] Set up the product toolchain, test runner, and CI gate (DMS-022; owner smoke passed 2026-10-27; ADR-006 and ADR-007)

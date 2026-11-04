@@ -50,16 +50,21 @@ Tickets use the prefix `DMS-NNN`, numbered sequentially (e.g. `DMS-001`, `DMS-00
 
 ### Phase 1 — Decisions and feasibility
 
-#### DMS-023 · P2 · OPEN · Project governance
+#### DMS-023 · P2 · DONE (2026-11-04; documentation commit pending) · Project governance
 
 **Confirm the project name, licence, support policy, and security reporting**
 
 **Acceptance criteria**:
 
-- [ ] Check "dmstudio" availability (domain, GitHub org, package names, basic trademark search) and record the decision (vision §12, Q9).
-- [ ] Confirm the project licence; `LICENSE` is currently MIT from the bootstrap, and any change requires an ADR (vision §12, Q8).
-- [ ] Name a primary maintainer and backup for each release-critical area (release engineering, runtime upgrades, recipe review, security, each supported OS/GPU combination), or state plainly that support is best-effort (vision §5.6).
-- [ ] Add `SECURITY.md` with a reporting channel and expected response, and document the issue-triage policy and runtime support window.
+- [x] Check "dmstudio" availability (domain, GitHub org, package names, basic trademark search) and record the decision (vision §12, Q9). `dmstudio.com` is registered and the `DMStudio` GitHub organization exists; the exact npm package lookup was not found. The crates.io lookup was blocked, and public trademark searches were inconclusive, not legal clearance. Keep the current "DM Studio" name for now; no domain or organization is being claimed or acquired.
+- [x] Confirm the project licence; `LICENSE` remains MIT from the bootstrap (vision §12, Q8).
+- [x] Name a primary maintainer and backup for each release-critical area (release engineering, runtime upgrades, recipe review, security, each supported OS/GPU combination), or state plainly that support is best-effort (vision §5.6). Shivam Mishra remains the project owner and current test owner; no backups are named, so support is best-effort. The existing macOS-primary and non-blocking Windows test matrix remains unchanged; Linux and Intel Macs are outside the initial support boundary.
+- [x] Add `SECURITY.md` with a reporting channel and expected response, and document the issue-triage policy and runtime support window. GitHub private vulnerability reporting is the designated channel when enabled for the hosted repository; do not disclose vulnerability details publicly. Acknowledgment and remediation are best-effort with no response-time or runtime-support SLA; support targets the latest release with its pinned runtime. Feature and bug prioritization remains in this in-repository tracker.
+
+**Owner context (2026-11-04)**: No standalone public launch or custom domain is
+planned now; the project may be open source and use GitHub Pages. The current
+name and MIT license remain unchanged; no brand filing or namespace acquisition
+is planned. Keep governance and support commitments minimal.
 
 **Dependencies**: DMS-001 and DMS-003. Must be complete before DMS-030 packaging and the DMS-015 release.
 
@@ -1294,6 +1299,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                 | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 2026-11-04 | DMS-023 · DONE | Retained DM Studio and MIT; recorded preliminary name checks, best-effort support with no backups or SLA, current test boundary, private GitHub vulnerability reporting when enabled, issue triage, and the pinned-runtime support boundary. | pending |
 | 2026-11-04 | DMS-062 · DONE | Recorded the SD 1.5 speed comparison and Metal profiling; implemented and owner-verified the Metal batched-CFG fix. The remaining cross-engine gap is documented but not attributed to an individual kernel; further profiling is paused. | pending |
 | 2026-11-02 | DMS-061 · DONE | Ordered generation queue notifications and sequence-aware UI reconciliation; clickable setup Required files; warned Gallery re-run fallback with compatible-settings preservation and explicit defaults. `make check` passed (313 Rust / 143 UI); owner native macOS walkthrough passed; Windows/Linux pending. | fc6f685 |
 | 2026-11-02 | DMS-052 · DONE | Deterministic flash attention `on` with no load-time probe; developer-only `DMS_FLASH_ATTN=off`; execution policy names the mode. Metal parity/app-path checks passed; owner macOS re-run faster (about 22 s, remaining gap DMS-062). Windows CUDA pending. | 8652ad7 |

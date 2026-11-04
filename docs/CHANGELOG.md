@@ -6,6 +6,24 @@
 
 ---
 
+## 2026-11-04 — DMS-023 project governance (documentation commit pending)
+
+**What changed**: Kept the DM Studio name and MIT license; documented the
+preliminary name-availability findings, best-effort support boundary, issue
+triage, pinned-runtime support scope, and private vulnerability-reporting
+instructions.
+
+**Why**: The owner does not plan a standalone public launch or custom domain;
+the project may be open source and use GitHub Pages. No backup maintainers or
+response-time guarantees are currently available.
+
+**Limitations**: `dmstudio.com` is registered and the `DMStudio` GitHub
+organization exists. The exact npm lookup was not found, crates.io lookup was
+blocked, and public trademark searches did not establish legal clearance.
+GitHub private vulnerability reporting must be enabled for the hosted
+repository before it can be used; no alternate security email or SLA is
+configured.
+
 ## 2026-11-04 — DMS-062 native verification complete
 
 **What changed**: Recorded the owner's native macOS verification of the

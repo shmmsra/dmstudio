@@ -130,6 +130,17 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
+**DMS-023 complete (2026-11-04; documentation commit pending) — project governance.**
+The owner retained the DM Studio name and MIT license, with no custom domain or
+standalone public launch planned; a future open-source project may use GitHub
+Pages. The project owner remains the only named maintainer, so support is
+best-effort with no response-time or runtime-support SLA. GitHub private
+vulnerability reporting is the designated channel when enabled for the hosted
+repository. The existing macOS-primary, non-blocking Windows test boundary is
+unchanged. See [`SECURITY.md`](../../SECURITY.md) and DMS-023 in
+[`docs/issues.md`](../issues.md). DMS-030 is now the next release-blocking
+ticket; DMS-015 follows it.
+
 **DMS-061 complete (2026-11-02) — generation queue ordering and Gallery/model
 navigation follow-ups.**
 Queue snapshots are published in state-change order on a separate observer

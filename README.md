@@ -95,6 +95,15 @@ If you're a new contributor (human or agent), read in this order: this file → 
 
 PolyForm Strict 1.0.0 — see [`LICENSE`](LICENSE).
 
+## Support and security
+
+Support is best-effort and currently limited to the tested platform boundary
+in [ADR-004](docs/decisions/0004-initial-platform-and-hardware-matrix.md).
+Only the latest release with its pinned runtime is in scope; there is no
+response-time or runtime-support guarantee. Do not disclose vulnerabilities in
+public issues. See [`SECURITY.md`](SECURITY.md) for the private reporting
+channel and current limitations.
+
 ## Owner
 
 Shivam Mishra
