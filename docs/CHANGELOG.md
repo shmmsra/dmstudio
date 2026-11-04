@@ -6,7 +6,7 @@
 
 ---
 
-## 2026-11-04 — DMS-030 releases and one-line install (`pending`)
+## 2026-11-04 — DMS-030 releases and one-line install (`bd99b39`)
 
 **What changed**: Added a root `VERSION` file with `make version-sync` /
 `version-check`, `make bundle` for self-contained macOS arm64 and Windows x64
