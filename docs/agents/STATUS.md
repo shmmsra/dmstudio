@@ -130,7 +130,7 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
-**DMS-023 complete (2026-11-04; documentation commit pending) — project governance.**
+**DMS-023 complete (2026-11-04; `f6e0bf6`) — project governance.**
 The owner retained the DM Studio name and MIT license, with no custom domain or
 standalone public launch planned; a future open-source project may use GitHub
 Pages. The project owner remains the only named maintainer, so support is

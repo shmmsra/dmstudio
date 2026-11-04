@@ -6,7 +6,7 @@
 
 ---
 
-## 2026-11-04 — DMS-023 project governance (documentation commit pending)
+## 2026-11-04 — DMS-023 project governance (`f6e0bf6`)
 
 **What changed**: Kept the DM Studio name and MIT license; documented the
 preliminary name-availability findings, best-effort support boundary, issue
