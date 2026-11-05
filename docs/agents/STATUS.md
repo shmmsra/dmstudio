@@ -191,6 +191,16 @@ groups NSFW-marked outputs in a section collapsed on launch. DMS-068 replaces
 keychain-backed catalog keys with local app-data storage. Their file-level
 plans and significant behavior decisions still require approval.
 
+**New owner-requested backlog (2026-11-05)**: DMS-069 adds SQLite-backed model
+bookmarks; DMS-070 adds cross-session generation history; DMS-071 covers safe
+storage relocation; DMS-072 groups model filtering, sorting, and semantic
+search; DMS-073 adds Featured/Recents/Recommended sub-tabs; DMS-074 investigates
+Windows Vulkan feasibility. Existing Gallery persistence and DMS-045 storage
+visibility are related, not substitutes. Vulkan was mentioned as future work
+but had no dedicated ticket; current CUDA/Metal support and the release scope
+remain unchanged. All six tickets are OPEN, P2; implementation designs and
+behavioral choices still require approval. See [`docs/issues.md`](../issues.md).
+
 **DMS-030 in progress (2026-11-04) — distribution.**
 Implemented per [ADR-029](../decisions/0029-bundled-runtime-and-unsigned-github-releases.md):
 the root `VERSION` file drives all manifests (`make version-sync`; checked by

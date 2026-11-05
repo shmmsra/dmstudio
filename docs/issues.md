@@ -738,6 +738,10 @@ notarization, an in-app updater, Vulkan, Linux, and Intel Macs are out of scope.
 
 **Dependencies**: DMS-005, DMS-023, and DMS-024.
 
+**Related follow-ups**: DMS-071 covers changing local storage after installation;
+DMS-074 investigates a vendor-neutral Windows Vulkan backend. Neither changes
+the approved DMS-030 release scope.
+
 #### DMS-014 · P1 · DONE (2026-11-01; c8cd0a4) · First image workflow
 
 **Deliver the first end-to-end desktop image-generation path**
@@ -828,6 +832,9 @@ after queueing. Model files are 2–13 GB.
 - [ ] Add core and UI tests plus a manual test.
 
 **Dependencies**: DMS-038. Related: DMS-042 (advisory presentation), DMS-030 (storage location on install).
+
+**Related follow-up**: DMS-071 owns changing the storage location and migrating
+existing data; this ticket owns visibility and space warnings.
 
 **Dependencies**: DMS-026 and DMS-038. Related: DMS-039, DMS-040, DMS-042.
 
@@ -1235,6 +1242,48 @@ need a distinct action identity rather than relying on an ID change.
 **Dependencies**: DMS-027 and DMS-056 (complete). Coordinate with DMS-065's
 shared viewer; grouping does not depend on remote CivitAI preview support.
 
+#### DMS-070 · P2 · OPEN · Persistent generation history
+
+**Keep generation history across app sessions in the local database**
+
+Owner request (2026-11-05): Create history should survive app restarts, not just
+navigation or + New Session. DMS-027 already provides a persistent file-backed
+Gallery; this ticket adds durable job/session history rather than duplicating it.
+
+**Acceptance criteria**:
+
+- [ ] Persist generation records in the existing local SQLite database, including stable job/session identity, timestamps, requested parameters, model/component and runtime provenance, terminal status, and output references. Keep prompts and private history out of diagnostics and external services.
+- [ ] Restore history in Create across app restarts and distinguish completed, failed, cancelled, and interrupted jobs. Never present a previously running job as still active or automatically resume generation after restart; define queued-job recovery in the approved plan.
+- [ ] Selecting a historical item restores its preview and compatible parameters through the existing re-run/preparation checks, with explicit missing-model, changed-setting, or unavailable-output notices. Generation remains an explicit user action.
+- [ ] Reconcile database records with existing PNG metadata and Gallery deletion without rewriting image bytes or inventing unavailable past job/session information. Define legacy-output import, session grouping, retention, and history-only versus output deletion in the approved plan.
+- [ ] Use transactional migrations and preserve queue event ordering; handle interrupted writes and database errors explicitly. + New Session must not erase prior history or cancel active jobs.
+- [ ] Add persistence/reopen, migration, interrupted-job, deletion, missing-output, and stale-event regression tests plus a native restart walkthrough. Update offline Help, the manual runbook, and the persistence ADR as needed.
+
+**Dependencies**: DMS-025, DMS-026, DMS-027, and DMS-061.
+**Related**: DMS-053 (generation timing metadata), DMS-065 (Create history UX),
+DMS-066 (parameter preservation), and DMS-071 (storage relocation).
+
+#### DMS-071 · P2 · OPEN · Configurable local storage
+
+**Change the local storage location safely from Settings**
+
+Owner request (2026-11-05): allow changing where local data is stored. DMS-045
+covers displaying storage usage/free space, not relocation.
+
+**Acceptance criteria**:
+
+- [ ] Provide a native folder picker in Settings, show the current and proposed locations, and persist the selected location across launches. Before implementation, approve which data moves: managed models, partial downloads, outputs, SQLite/preferences/history, caches, logs, and any DMS-068 disk-backed credentials.
+- [ ] Validate destination access, available space, existing contents, and unsafe overlapping paths before changes. Preview the relocation scope and required space and require explicit confirmation.
+- [ ] Migrate existing in-scope data with integrity checks and consistent registry/output references. Keep imported original files outside managed storage untouched; do not redownload existing verified model bytes.
+- [ ] Coordinate active downloads, generation, and database access before switching roots. Define pause/restart requirements and use a recoverable migration journal or equivalent so cancellation, insufficient space, failed writes, or app interruption do not lose data or leave a half-switched root.
+- [ ] Retain recoverable source data until the move is verified; make cleanup explicit. An unavailable external drive or inaccessible selected root must produce actionable recovery guidance, never silently initialize a different empty library.
+- [ ] Add tests for persisted-root discovery, successful relocation, cross-volume moves, partial failure/recovery, imported files, and reference integrity. Update offline Help, the manual runbook, and the storage ADR; verify natively on the current device and leave other OS checks pending until supplied.
+
+**Dependencies**: DMS-025, DMS-011, DMS-027, and DMS-038.
+**Related**: DMS-045 (space visibility), DMS-068 (credential storage), and
+DMS-069/DMS-070 (new local database records). Relocation must support the schema
+available when implemented; these new features are not prerequisites.
+
 ### Phase 4 — Catalog expansion
 
 #### DMS-016 · P2 · DONE (2026-11-02; 61e6562) · Catalog expansion
@@ -1345,6 +1394,63 @@ as a visual reference rather than leaving an unrelated output visible.
 The owner confirmed the native DMS-065 walkthrough and the final model-switch
 correction on 2026-11-05; Windows/Linux verification remains pending.
 
+#### DMS-069 · P2 · OPEN · Model bookmarks
+
+**Bookmark models with a persistent local heart/favourite control**
+
+Owner request (2026-11-05): save model bookmarks in the local database.
+
+**Acceptance criteria**:
+
+- [ ] Add an accessible heart toggle to model list/detail surfaces and a way to view bookmarked models, with consistent state in catalog discovery and My models.
+- [ ] Persist bookmarks in the existing local SQLite database, not browser-only storage or a provider account. Use stable provider/model identifiers for remote entries and appropriate stable identities for local models; approve model-versus-version semantics and cross-source matching before implementation.
+- [ ] Bookmarking requires no download or catalog sign-in and survives app restarts. Retain enough local display metadata to browse saved entries offline; show unavailable/deleted remote entries honestly.
+- [ ] Support unbookmarking without deleting model files. Preserve mature-content visibility rules; a bookmark must not bypass existing content controls or imply model compatibility.
+- [ ] Surface save/load failures explicitly and keep list/detail state synchronized without duplicate bookmark rows.
+- [ ] Add migration, reopen/offline, identity, toggle, and content-visibility tests plus a native walkthrough. Update offline Help and the manual runbook.
+
+**Dependencies**: DMS-025, DMS-038, and DMS-016.
+**Related**: DMS-072 (bookmark filtering) and DMS-073 (discovery sub-tabs).
+
+#### DMS-072 · P2 · OPEN · Model search and ranking
+
+**Improve model discovery with filters, sorting, and semantic search**
+
+Owner request (2026-11-05): make model results easier to narrow and more
+relevant. Group structured filtering, sorting, and semantic relevance under one
+search contract rather than disconnected provider-specific controls.
+
+**Acceptance criteria**:
+
+- [ ] Approve a shared filter/sort contract for Hugging Face, CivitAI, and My models: assess source, family/type, local/downloaded/bookmarked state, usability, size, recency, popularity, and relevance. Expose only supported fields and explain missing/unknown metadata.
+- [ ] Combine text queries, filters, and sorting with stable pagination/deduplication. Distinguish provider-side filtering from filtering fetched results; never imply that a limited fetched page represents the entire catalog.
+- [ ] Add genuine semantic retrieval/reranking for natural-language model queries, not just a renamed keyword search. Assess provider capabilities versus an on-device index, approve metadata coverage, embedding model/license, distribution, storage, and resource costs before implementation; do not upload private local data or introduce a cloud inference dependency without explicit approval.
+- [ ] Define a representative judged query set and measurable relevance, latency, and memory acceptance thresholds in the approved plan. Compare semantic results against the existing lexical baseline and report coverage limits; support index rebuild/versioning if a local index is selected.
+- [ ] Preserve mature-content controls and resolver abstention. Rankings and metadata-based usability filters must not claim compatibility without existing detection evidence. Surface provider/index errors and any explicitly labeled lexical fallback; stale requests cannot replace newer results.
+- [ ] Add combined-filter, stable-sort/pagination, missing-metadata, stale-response, content-control, and semantic-relevance tests plus a native walkthrough. Update offline Help and the manual runbook.
+
+**Dependencies**: DMS-038 and DMS-016; DMS-069 for bookmark filtering only.
+**Related**: DMS-073 consumes the shared query/ranking contract.
+
+#### DMS-073 · P2 · OPEN · Model discovery sub-tabs
+
+**Add Featured, Recents, and Recommended model sub-tabs**
+
+Owner request (2026-11-05): provide focused model discovery views.
+
+**Acceptance criteria**:
+
+- [ ] Add accessible Featured, Recents, and Recommended sub-tabs within Models while preserving existing search, My models, detail selection, and download/import flows.
+- [ ] Before implementation, approve each tab's meaning and data source: curated versus provider-featured entries, recently viewed/used models versus recently published models, and hardware/family/preference-based recommendation signals. Label these distinctions clearly.
+- [ ] Persist personal recent-model activity locally when that definition is selected, with stable model identity and approved retention/clear controls. Do not send private generation history, prompts, bookmarks, or usage to catalog providers.
+- [ ] Explain why an entry is recommended and distinguish advisory hardware fit from verified compatibility. Do not auto-download or auto-select a model; preserve mature-content controls across all tabs.
+- [ ] Define ordering, deduplication, refresh, loading, empty/error, and offline states. Show cached/curated provenance and freshness rather than fabricating featured or recommended results when a provider is unavailable.
+- [ ] Add ordering, persisted-recents, recommendation-reason, content-control, offline/error, and tab-navigation tests plus a native walkthrough. Update offline Help and the manual runbook.
+
+**Dependencies**: DMS-038, DMS-016, and the DMS-072 shared search/ranking contract.
+**Related**: DMS-069 for bookmark-based signals and DMS-070 for usage-history
+signals if selected; neither is required for non-personalized recommendations.
+
 ### Phase 5 — Video
 
 #### DMS-017 · P2 · OPEN · Video generation
@@ -1443,6 +1549,9 @@ correction on 2026-11-05; Windows/Linux verification remains pending.
 
 **DMS-001 scope decision (2026-10-25)**: LoRA application is explicitly deferred here, not part of the first release.
 
+**Related**: DMS-074 is the dedicated Windows Vulkan feasibility investigation;
+it does not itself approve additional platform support.
+
 #### DMS-063 · P3 · OPEN · Image-to-image generation
 
 **Generate an image using a user-selected source image**
@@ -1473,9 +1582,34 @@ correction on 2026-11-05; Windows/Linux verification remains pending.
 
 **Dependencies**: DMS-063 and the DMS-020 prioritization and matrix decision for inpainting; completion of unrelated DMS-020 expansions is not required.
 
+#### DMS-074 · P2 · OPEN · Windows Vulkan feasibility
+
+**Explore vendor-neutral Windows GPU inference through Vulkan**
+
+Owner request (2026-11-05): investigate Vulkan GPU shaders to avoid separate
+NVIDIA/AMD/Intel inference dependencies. Vulkan appears in the product vision,
+DMS-021's original alternatives, and DMS-020 platform expansion, but has no
+dedicated implementation ticket. ADR-029 explicitly excludes Vulkan from the
+current release; the tested Windows product backend remains CUDA.
+
+**Acceptance criteria**:
+
+- [ ] Inspect the pinned stable-diffusion.cpp/ggml Vulkan backend and existing worker/build abstractions first. Establish available operators/shaders, model coverage, attention/precision limitations, device selection, and Windows build/runtime requirements before considering custom shaders.
+- [ ] Assess using existing upstream Vulkan support versus shader/backend work, including compiler/SDK build dependencies, redistributables, installer size/licensing, driver requirements, and supported Vulkan extensions. Vendor-neutral API support does not mean driver-free or universal GPU compatibility.
+- [ ] Define a bounded native Windows spike for at least one currently supported image model on the available NVIDIA baseline. Compare matched Vulkan and CUDA output quality, cold-load and warm-generation timings, and memory use; exercise progress, cancellation, crash recovery, and explicit backend reporting without silent CPU/CUDA fallback.
+- [ ] Record NVIDIA, AMD, and Intel evidence separately. Leave unavailable native devices pending and identify test owners before making cross-vendor claims; do not use containers, VMs, emulators, or remote environments for validation.
+- [ ] Produce a documented go/no-go recommendation with measurable exit criteria and gaps. If feasible, scope a separate approval-gated integration/packaging ticket covering backend selection, artifact distribution, diagnostics, and capability-specific fit evidence; do not reuse CUDA measurements as Vulkan guarantees.
+- [ ] Keep macOS Metal and the current Windows CUDA release unchanged during exploration. Record findings in a research report and the manual runbook; update the backend/distribution ADR and offline Help only if product support is subsequently approved.
+
+**Dependencies**: DMS-005 and DMS-024.
+**Related**: DMS-020 (support-matrix approval), DMS-030/ADR-029 (distribution),
+DMS-035 (CUDA-only measured fit), and DMS-052 (attention policy).
+Exploration is not a first-release blocker and does not require completion of
+unrelated DMS-020 capabilities.
+
 ---
 
-_Add new tickets to their phase section using the next sequential ID (next: DMS-069). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
+_Add new tickets to their phase section using the next sequential ID (next: DMS-075). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
 
 ---
 

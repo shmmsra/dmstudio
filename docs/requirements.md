@@ -79,6 +79,8 @@
 - [x] Source-based potentially-NSFW PNG labels, refreshed source evidence for older outputs, and persistent image-level mark/unmark controls in Create and Gallery; default thumbnail blurring and a separate persisted preference; unmarked/unrated never means assessed safe (DMS-056; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
 - [x] Preserve gallery thumbnail aspect ratio within square cards (DMS-057; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
 - [ ] Preserve edited Create parameters when changing models; the dropdown now retains edits and flags incompatible controls, while explicit Models-tab launch actions remain to be addressed (DMS-066).
+- [ ] Persist generation job/session history in local SQLite across app restarts, with interrupted-job recovery and existing Gallery/re-run integration (DMS-070).
+- [ ] Allow changing the local storage location through Settings with an approved data scope, verified migration, and interruption/failure recovery (DMS-071; complements DMS-045 space visibility).
 - [ ] Group effectively NSFW-marked Gallery images beneath the remaining images in a section collapsed on app launch, preserving independent blur and mark/unmark behavior (DMS-067).
 - [x] Show sanitized rich catalog descriptions with automatic HTTPS images, reveal descriptions/errors and files together, and retain compact name/creator/family/source results (DMS-058; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
 - [x] Check only selected catalog files with incremental progress and stale-result protection (DMS-059; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
@@ -109,6 +111,10 @@
 
 ### Phase 4 — Catalog expansion
 
+- [ ] Add local SQLite-backed model bookmarks with synchronized heart controls and offline saved-model browsing (DMS-069).
+- [ ] Add combined model filtering/sorting and genuine semantic search with approved data/resource scope and measurable relevance evaluation (DMS-072).
+- [ ] Add Featured, Recents, and Recommended model sub-tabs with explicit provenance, approved recommendation/recency semantics, and private local activity storage (DMS-073).
+
 - [x] Show bounded CivitAI version examples above Files in a continuous horizontal strip and share an accessible image/info/re-run dialog with top-left zoom actions in Create and Gallery (DMS-065; portrait/landscape containment, X close control, background scroll lock, explicit optional-metadata warnings, lossless source seeds, exact-model-first/first-ready fallback with individual parameter mapping and notices, retained no-model prefills, and image-level rating behavior). Create uses independently scrollable left history, center bounded preview, right controls with a fixed Generate footer, three shape presets plus custom dimensions, and collapsed preparation Notes. View larger is available only after completion; pinned + New Session resets the form and selected result while preserving history and running jobs. Owner confirmed the native walkthrough passed on 2026-11-05.
 - [x] Restore Create parameters when selecting session history, reuse Gallery re-run checks for completed outputs, disclose fallback models/settings, and show the actual Gallery/CivitAI re-run source as a visual reference until replaced or reset (DMS-065 follow-up; owner native verification passed 2026-11-05).
 
@@ -129,5 +135,6 @@
 
 - [ ] Publish and govern the independent resolver/recipe ecosystem, with an external adoption proof point (DMS-019)
 - [ ] Prioritize editing modalities, deferred LoRA application, and additional hardware platforms based on evidence and maintainer capacity (DMS-020)
+- [ ] Investigate upstream Vulkan GPU inference on native Windows, compare against CUDA, and scope vendor-neutral backend integration only if feasibility and support evidence justify it (DMS-074; research only, not a first-release blocker).
 - [ ] Add image-to-image generation with a source image and adjustable denoising strength, subject to the DMS-020 scope and validation decision (DMS-063)
 - [ ] Add mask-based inpainting on the shared image-to-image foundation, subject to the DMS-020 scope and validation decision (DMS-064)

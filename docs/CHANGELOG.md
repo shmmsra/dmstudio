@@ -6,6 +6,26 @@
 
 ---
 
+## 2026-11-05 — DMS-069–074 feature-request backlog
+
+**What changed**: Added six OPEN P2 tickets for local model bookmarks,
+cross-session SQLite generation history, configurable storage with safe
+relocation, combined filtering/sorting/semantic model search,
+Featured/Recents/Recommended model sub-tabs, and Windows Vulkan feasibility.
+Synchronized requirements and agent status and linked related existing work.
+
+**Why**: Capture the owner's requests as independently actionable scopes with
+acceptance criteria and dependencies. File-backed Gallery already persists
+outputs but is not durable Create job/session history. DMS-045 displays storage
+space but does not move data. Vulkan was previously mentioned as a future
+alternative, not tracked in a dedicated ticket.
+
+**Not changed / next**: No feature implementation, database migration, backend
+selection, or release-scope change. Approve file-level implementation plans and
+open behavior/design choices when each ticket is picked up; Vulkan begins as
+research, with native Windows and cross-vendor evidence required before support
+claims or a separate integration decision.
+
 ## 2026-11-04 — DMS-065 CivitAI examples and shared image viewer
 
 **What changed**: Added selected-version CivitAI example images with bounded
