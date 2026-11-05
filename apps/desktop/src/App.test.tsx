@@ -18,6 +18,7 @@ import {
   getDependencyPlan,
   getHardwareFit,
   type LocalImportsResponse,
+  type CivitaiVersionExamplesResponse,
 } from "./core";
 import { usesOverlayTitleBar } from "./desktopWindow";
 
@@ -282,6 +283,7 @@ const civitaiFile = (
   sizeVariant: "pruned",
   sizeBytes: 2_132_625_894,
   sha256: "e".repeat(64),
+  autoV2: "0123456789",
   primary: true,
   pickleScan: "Success",
   virusScan: "Success",
@@ -333,6 +335,43 @@ function civitaiCommands(command: string, rawArgs: unknown): unknown {
       apiVersion: "1.0",
       model: civitaiModel,
       credentialAvailable: false,
+    };
+  if (command === "get_civitai_version_examples")
+    return {
+      apiVersion: "1.0",
+      examples: {
+        modelId: args?.modelId,
+        versionId: args?.versionId,
+        images: [
+          {
+            url: "https://image.civitai.com/images/example.jpeg",
+            width: 1024,
+            height: 768,
+            nsfwLevel: 2,
+            metadata: {
+              prompt: "a red paper kite",
+              negativePrompt: "blur",
+              seed: 22,
+              sampler: "Euler a",
+              scheduler: "Karras",
+              steps: 24,
+              cfgScale: 8,
+              model: "DreamShaper",
+              modelHash: "0123456789",
+              version: "8",
+              size: "512x512",
+              resources: [
+                {
+                  kind: "model",
+                  name: "DreamShaper",
+                  hash: "0123456789",
+                },
+              ],
+              warnings: [],
+            },
+          },
+        ],
+      },
     };
   if (command === "check_civitai_files") {
     const fileIds = Array.isArray(args?.fileIds)
@@ -428,6 +467,20 @@ describe("application shell", () => {
 
       if (command === "list_local_imports") {
         return localImports;
+      }
+      if (command === "get_generation_options") {
+        return {
+          apiVersion: "1.0",
+          runtime: {
+            available: false,
+            message: "No local worker.",
+            recovery: "Build the worker.",
+          },
+          models: [],
+        };
+      }
+      if (command === "list_generation_jobs") {
+        return { apiVersion: "1.0", jobs: [] };
       }
       if (command === "list_download_jobs") {
         return { apiVersion: "1.0", jobs: [] };
@@ -1146,7 +1199,31 @@ describe("application shell", () => {
     fireEvent.click(screen.getByRole("button", { name: /DreamShaper/ }));
     expect(await screen.findByText("View on CivitAI")).toBeVisible();
     expect(screen.getByText("Not permitted by the creator")).toBeVisible();
-    expect(document.querySelector(".model-browser-detail img")).toBeNull();
+    const example = await screen.findByRole("button", {
+      name: "Open example 1 of 1",
+    });
+    expect(example).toHaveAttribute("data-blurred", "true");
+    fireEvent.click(example);
+    const exampleDialog = await screen.findByRole("dialog", {
+      name: "Example 1 · 8",
+    });
+    expect(
+      within(exampleDialog).getByText(
+        /Potentially NSFW — CivitAI image rating 2/,
+      ),
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        within(exampleDialog).getByRole("button", {
+          name: "Prepare re-run in Create",
+        }),
+      ).toBeEnabled(),
+    );
+    fireEvent.click(
+      within(exampleDialog).getByRole("button", {
+        name: "Close image details",
+      }),
+    );
     expect(
       screen.getByText("Only SafeTensors and GGUF files can be downloaded."),
     ).toBeVisible();
@@ -1204,6 +1281,153 @@ describe("application shell", () => {
     });
     expect(screen.getByText(/This version is in early access/)).toBeVisible();
     expect(screen.getByText("dreamshaper_7.safetensors")).toBeVisible();
+  });
+
+  it("shows a continuous example strip and opens the clicked image without paging controls", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, args) => {
+      const handled = civitaiCommands(command, args);
+      if (command === "get_civitai_version_examples") {
+        const response = handled as CivitaiVersionExamplesResponse;
+        const first = response.examples.images[0];
+        return {
+          ...response,
+          examples: {
+            ...response.examples,
+            images: [
+              first,
+              {
+                ...first,
+                url: "https://image.civitai.com/images/portrait.jpeg",
+                width: 768,
+                height: 1304,
+                metadata: {
+                  ...first.metadata,
+                  seed: "18446744073709551615",
+                  warnings: [
+                    "CivitAI supplied a seed outside the supported local range.",
+                  ],
+                },
+              },
+            ],
+          },
+        };
+      }
+      return handled === null ? defaultInvoke(command, args) : handled;
+    });
+    render(<App />);
+    await openSearch();
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.click(await screen.findByRole("button", { name: /DreamShaper/ }));
+    const examples = await screen.findByRole("region", {
+      name: "CivitAI example images",
+    });
+    expect(
+      await within(examples).findByRole("button", {
+        name: "Open example 1 of 2",
+      }),
+    ).toBeVisible();
+    const second = within(examples).getByRole("button", {
+      name: "Open example 2 of 2",
+    });
+    expect(
+      within(examples).queryByRole("button", { name: "Next example" }),
+    ).toBeNull();
+    expect(
+      within(examples).queryByRole("button", { name: "Previous example" }),
+    ).toBeNull();
+    fireEvent.keyDown(
+      within(examples).getByRole("button", { name: "Open example 1 of 2" }),
+      { key: "ArrowRight" },
+    );
+    expect(second).toHaveFocus();
+    fireEvent.click(second);
+    const dialog = await screen.findByRole("dialog", { name: "Example 2 · 8" });
+    expect(within(dialog).getByRole("img")).toHaveAttribute(
+      "src",
+      "https://image.civitai.com/images/portrait.jpeg",
+    );
+    expect(within(dialog).getByText("18446744073709551615")).toBeVisible();
+    expect(
+      within(dialog).getByText(/outside the supported local range/),
+    ).toBeVisible();
+    const prepare = within(dialog).getByRole("button", {
+      name: "Prepare re-run in Create",
+    });
+    await waitFor(() => expect(prepare).toBeEnabled());
+    fireEvent.click(prepare);
+    expect(
+      await screen.findByText(/Remote CivitAI example prepared/),
+    ).toBeVisible();
+    expect(
+      await screen.findByAltText("Source image for re-run: a red paper kite"),
+    ).toHaveAttribute("src", "https://image.civitai.com/images/portrait.jpeg");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    expect(screen.getByLabelText("Model")).toBeDisabled();
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "enqueue_generation",
+      expect.anything(),
+    );
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "enqueue_civitai_download",
+      expect.anything(),
+    );
+  });
+
+  it("discards CivitAI examples returned for a version that is no longer selected", async () => {
+    let resolveOldExamples!: (value: unknown) => void;
+    const oldExamples = new Promise((resolve) => {
+      resolveOldExamples = resolve;
+    });
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, rawArgs) => {
+      const args =
+        rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)
+          ? (rawArgs as Record<string, unknown>)
+          : undefined;
+      if (
+        command === "get_civitai_version_examples" &&
+        args?.versionId === 128713
+      ) {
+        return oldExamples;
+      }
+      const handled = civitaiCommands(command, rawArgs);
+      return handled === null ? defaultInvoke(command, rawArgs) : handled;
+    });
+    render(<App />);
+    await openSearch();
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.click(await screen.findByRole("button", { name: /DreamShaper/ }));
+    expect(await screen.findByText("Loading examples for 8…")).toBeVisible();
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Version" }), {
+      target: { value: "128000" },
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open example 1 of 1" }),
+    );
+    expect(
+      await screen.findByRole("dialog", { name: "Example 1 · 7" }),
+    ).toBeVisible();
+
+    await act(async () => {
+      resolveOldExamples({
+        apiVersion: "1.0",
+        examples: {
+          modelId: 4384,
+          versionId: 128713,
+          images: [],
+        },
+      });
+    });
+    expect(screen.getByRole("dialog", { name: "Example 1 · 7" })).toBeVisible();
+    expect(
+      within(screen.getByRole("dialog", { name: "Example 1 · 7" })).getByRole(
+        "img",
+        { name: "CivitAI example 1 for DreamShaper, version 7" },
+      ),
+    ).toBeVisible();
   });
 
   it("keeps results from one catalog when the other search fails", async () => {
@@ -2246,7 +2470,7 @@ describe("application shell", () => {
     await waitFor(() => expect(model).toHaveValue(`file:${"c".repeat(64)}`));
     expect(
       await screen.findByText(
-        "Uses the Stable Diffusion 1.5 default settings (revision 1).",
+        "Settings profile: Stable Diffusion 1.5 (revision 1).",
       ),
     ).toBeVisible();
   });
@@ -2924,6 +3148,7 @@ describe("application shell", () => {
       expect(screen.getByLabelText("Model")).toHaveValue(fallbackModelId),
     );
     const create = screen.getByRole("region", { name: "Create workspace" });
+    fireEvent.click(within(create).getByText(/^Notes \(/));
     expect(within(create).getByText(/another checkpoint/)).toBeVisible();
     expect(screen.getByLabelText("Prompt")).toHaveValue("a red paper kite");
     expect(screen.getByLabelText("Seed")).toHaveValue("99");

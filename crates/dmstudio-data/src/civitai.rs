@@ -16,6 +16,9 @@ const CIVITAI_SITE: &str = "https://civitai.com/";
 const MAX_SEARCH_RESULTS: usize = 20;
 const MAX_API_RESPONSE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_RANGE_BYTES: u64 = 16 * 1024 * 1024 + 8;
+const MAX_SHOWCASE_IMAGES: usize = 24;
+const MAX_IMAGE_RESOURCES: usize = 32;
+const MAX_EXAMPLE_TEXT_BYTES: usize = 8192;
 /// CivitAI IDs are database integers; keep them within JavaScript's exact range.
 const MAX_ID: u64 = (1 << 53) - 1;
 
@@ -46,6 +49,57 @@ pub struct CivitaiVersion {
     pub files: Vec<CivitaiFile>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CivitaiVersionExamples {
+    pub model_id: u64,
+    pub version_id: u64,
+    pub images: Vec<CivitaiExampleImage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CivitaiExampleImage {
+    pub url: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub nsfw_level: Option<u32>,
+    pub metadata: CivitaiExampleMetadata,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CivitaiExampleMetadata {
+    pub prompt: Option<String>,
+    pub negative_prompt: Option<String>,
+    pub seed: Option<CivitaiExampleSeed>,
+    pub sampler: Option<String>,
+    pub scheduler: Option<String>,
+    pub steps: Option<u32>,
+    pub cfg_scale: Option<f64>,
+    pub model: Option<String>,
+    pub model_hash: Option<String>,
+    pub version: Option<String>,
+    pub size: Option<String>,
+    pub resources: Vec<CivitaiExampleResource>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CivitaiExampleSeed {
+    Number(u32),
+    Text(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CivitaiExampleResource {
+    pub kind: Option<String>,
+    pub name: Option<String>,
+    pub hash: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CivitaiFile {
@@ -57,6 +111,7 @@ pub struct CivitaiFile {
     pub size_variant: Option<String>,
     pub size_bytes: Option<u64>,
     pub sha256: Option<String>,
+    pub auto_v2: Option<String>,
     pub primary: bool,
     pub pickle_scan: Option<String>,
     pub virus_scan: Option<String>,
@@ -200,6 +255,57 @@ impl CivitaiClient {
         model.into_public()
     }
 
+    /// Reads public examples for a selected model version. The model detail
+    /// read enforces the mature-content setting and confirms the version belongs
+    /// to the requested model before the separate version endpoint is queried.
+    pub fn get_version_examples(
+        &self,
+        model_id: u64,
+        version_id: u64,
+        include_mature: bool,
+    ) -> Result<CivitaiVersionExamples, DataError> {
+        validate_id(model_id, "model")?;
+        validate_id(version_id, "model version")?;
+        let model = self.get_model(model_id, None, include_mature)?;
+        if !model
+            .versions
+            .iter()
+            .any(|version| version.id == version_id)
+        {
+            return Err(DataError::new(
+                "CivitAI model version does not belong to this model.",
+            ));
+        }
+        let url = self
+            .base_url
+            .join(&format!("v1/model-versions/{version_id}"))
+            .map_err(|error| {
+                DataError::new(format!("Cannot construct CivitAI version URL: {error}"))
+            })?;
+        let response = self
+            .client
+            .get(url)
+            .send()
+            .map_err(|error| api_request_error("version examples", error))?;
+        let version = parse_response::<ApiVersionExamples>(response, "version examples")?;
+        if version.id != version_id || version.model_id != model_id {
+            return Err(DataError::new(
+                "CivitAI returned examples for a different model version.",
+            ));
+        }
+        let images = version
+            .images
+            .into_iter()
+            .take(MAX_SHOWCASE_IMAGES)
+            .map(ApiExampleImage::into_public)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(CivitaiVersionExamples {
+            model_id,
+            version_id,
+            images,
+        })
+    }
+
     /// Reads a bounded byte range of a pinned file for header inspection. The
     /// download endpoint redirects to signed storage; the API key is sent only
     /// to CivitAI because cross-host redirects drop the Authorization header.
@@ -310,6 +416,40 @@ struct ApiVersion {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct ApiVersionExamples {
+    id: u64,
+    model_id: u64,
+    #[serde(default)]
+    images: Vec<ApiExampleImage>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiExampleImage {
+    url: String,
+    #[serde(default)]
+    width: Option<u32>,
+    #[serde(default)]
+    height: Option<u32>,
+    #[serde(default)]
+    nsfw_level: Option<u32>,
+    #[serde(default)]
+    meta: Option<Value>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiExampleResource {
+    #[serde(default, rename = "type")]
+    kind: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    hash: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ApiFile {
     id: u64,
     name: String,
@@ -379,6 +519,225 @@ impl ApiVersion {
     }
 }
 
+impl ApiExampleImage {
+    fn into_public(self) -> Result<CivitaiExampleImage, DataError> {
+        let url = Url::parse(&self.url)
+            .map_err(|_| DataError::new("CivitAI returned an invalid example image URL."))?;
+        if url.scheme() != "https"
+            || url.host_str() != Some("image.civitai.com")
+            || url.port().is_some()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.fragment().is_some()
+            || self.url.len() > 2048
+        {
+            return Err(DataError::new(
+                "CivitAI returned an example image URL outside the approved image host.",
+            ));
+        }
+        let width = bounded_dimension(self.width, "width")?;
+        let height = bounded_dimension(self.height, "height")?;
+        if self.nsfw_level.is_some_and(|level| level > 31) {
+            return Err(DataError::new(
+                "CivitAI returned an invalid example image rating.",
+            ));
+        }
+        let mut warnings = Vec::new();
+        let metadata: HashMap<String, Value> = match self.meta {
+            None | Some(Value::Null) => HashMap::new(),
+            Some(Value::Object(metadata)) => metadata.into_iter().collect(),
+            Some(_) => {
+                warnings.push("CivitAI supplied unreadable generation metadata.".to_owned());
+                HashMap::new()
+            }
+        };
+        let prompt = metadata_text(&metadata, "prompt", &mut warnings)?;
+        let negative_prompt = metadata_text(&metadata, "negativePrompt", &mut warnings)?;
+        let sampler = metadata_text(&metadata, "sampler", &mut warnings)?;
+        let scheduler = metadata_text(&metadata, "scheduler", &mut warnings)?;
+        let model = metadata_text(&metadata, "Model", &mut warnings)?;
+        let model_hash = metadata_text(&metadata, "Model hash", &mut warnings)?;
+        let version = metadata_text(&metadata, "Version", &mut warnings)?;
+        let size = metadata_text(&metadata, "Size", &mut warnings)?;
+        let seed = metadata_seed(&metadata, &mut warnings)?;
+        let steps = metadata_u32(&metadata, "steps", &mut warnings);
+        let cfg_scale = metadata_f64(&metadata, "cfgScale", &mut warnings);
+        let resources = match metadata.get("resources") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(resources)) if resources.len() <= MAX_IMAGE_RESOURCES => resources
+                .iter()
+                .map(|resource| {
+                    let value = match serde_json::from_value::<ApiExampleResource>(resource.clone())
+                    {
+                        Ok(value) => value,
+                        Err(_) => {
+                            warnings
+                                .push("CivitAI supplied unreadable resource metadata.".to_owned());
+                            return Ok(None);
+                        }
+                    };
+                    Ok(Some(CivitaiExampleResource {
+                        kind: bounded_metadata_text(value.kind, "resource type")?,
+                        name: bounded_metadata_text(value.name, "resource name")?,
+                        hash: bounded_metadata_text(value.hash, "resource hash")?,
+                    }))
+                })
+                .collect::<Result<Vec<_>, DataError>>()?
+                .into_iter()
+                .flatten()
+                .collect(),
+            Some(Value::Array(_)) => {
+                return Err(DataError::new(
+                    "CivitAI returned too many resources for an example image.",
+                ));
+            }
+            Some(_) => {
+                warnings.push("CivitAI supplied unreadable resource metadata.".to_owned());
+                Vec::new()
+            }
+        };
+        Ok(CivitaiExampleImage {
+            url: url.to_string(),
+            width,
+            height,
+            nsfw_level: self.nsfw_level,
+            metadata: CivitaiExampleMetadata {
+                prompt,
+                negative_prompt,
+                seed,
+                sampler,
+                scheduler,
+                steps,
+                cfg_scale,
+                model,
+                model_hash,
+                version,
+                size,
+                resources,
+                warnings,
+            },
+        })
+    }
+}
+
+fn bounded_dimension(value: Option<u32>, field: &str) -> Result<Option<u32>, DataError> {
+    if value.is_some_and(|dimension| dimension == 0 || dimension > 16_384) {
+        return Err(DataError::new(format!(
+            "CivitAI returned an invalid example image {field}."
+        )));
+    }
+    Ok(value)
+}
+
+fn bounded_metadata_text(value: Option<String>, field: &str) -> Result<Option<String>, DataError> {
+    if value
+        .as_ref()
+        .is_some_and(|text| text.len() > MAX_EXAMPLE_TEXT_BYTES)
+    {
+        return Err(DataError::new(format!(
+            "CivitAI returned oversized example {field}."
+        )));
+    }
+    Ok(value.filter(|text| !text.trim().is_empty()))
+}
+
+fn metadata_text(
+    metadata: &HashMap<String, Value>,
+    field: &str,
+    warnings: &mut Vec<String>,
+) -> Result<Option<String>, DataError> {
+    match metadata.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) => bounded_metadata_text(Some(value.clone()), field),
+        Some(_) => {
+            warn_metadata(warnings, field);
+            Ok(None)
+        }
+    }
+}
+
+fn warn_metadata(warnings: &mut Vec<String>, field: &str) {
+    warnings.push(format!(
+        "CivitAI supplied unusable {field} metadata; this field is unavailable."
+    ));
+}
+
+fn metadata_seed(
+    metadata: &HashMap<String, Value>,
+    warnings: &mut Vec<String>,
+) -> Result<Option<CivitaiExampleSeed>, DataError> {
+    let text = match metadata.get("seed") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Number(value)) => value.to_string(),
+        Some(Value::String(value)) => {
+            bounded_metadata_text(Some(value.clone()), "seed")?;
+            value.trim().to_owned()
+        }
+        Some(_) => {
+            warn_metadata(warnings, "seed");
+            return Ok(None);
+        }
+    };
+    if let Ok(seed) = text.parse::<u32>() {
+        return Ok(Some(CivitaiExampleSeed::Number(seed)));
+    }
+    if let Ok(seed) = text.parse::<f64>() {
+        if seed.is_finite() {
+            if (0.0..=u32::MAX as f64).contains(&seed) && seed.fract() == 0.0 {
+                return Ok(Some(CivitaiExampleSeed::Number(seed as u32)));
+            }
+            warnings.push("CivitAI supplied a seed outside the supported local integer range; it is shown unchanged and cannot be re-run.".to_owned());
+            return Ok(Some(CivitaiExampleSeed::Text(text)));
+        }
+    }
+    warn_metadata(warnings, "seed");
+    Ok(None)
+}
+
+fn metadata_number(value: &Value) -> Option<f64> {
+    match value {
+        Value::Number(value) => value.as_f64(),
+        Value::String(value) => value.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+fn metadata_u32(
+    metadata: &HashMap<String, Value>,
+    field: &str,
+    warnings: &mut Vec<String>,
+) -> Option<u32> {
+    match metadata.get(field) {
+        None | Some(Value::Null) => None,
+        Some(value) => match metadata_number(value) {
+            Some(number) if (0.0..=u32::MAX as f64).contains(&number) && number.fract() == 0.0 => {
+                Some(number as u32)
+            }
+            _ => {
+                warn_metadata(warnings, field);
+                None
+            }
+        },
+    }
+}
+
+fn metadata_f64(
+    metadata: &HashMap<String, Value>,
+    field: &str,
+    warnings: &mut Vec<String>,
+) -> Option<f64> {
+    match metadata.get(field) {
+        None | Some(Value::Null) => None,
+        Some(value) => match metadata_number(value) {
+            Some(number) if number.is_finite() && (0.0..=100.0).contains(&number) => Some(number),
+            _ => {
+                warn_metadata(warnings, field);
+                None
+            }
+        },
+    }
+}
+
 impl ApiFile {
     fn into_public(self) -> Result<CivitaiFile, DataError> {
         validate_id(self.id, "file")?;
@@ -399,6 +758,13 @@ impl ApiFile {
             .and_then(Value::as_str)
             .filter(|sha| sha.len() == 64 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()))
             .map(str::to_ascii_lowercase);
+        let auto_v2 = self
+            .hashes
+            .as_ref()
+            .and_then(|hashes| hashes.get("AutoV2"))
+            .and_then(Value::as_str)
+            .filter(|hash| hash.len() == 10 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .map(str::to_ascii_lowercase);
         let size_bytes = self
             .size_kb
             .filter(|size| size.is_finite() && *size >= 0.0)
@@ -412,6 +778,7 @@ impl ApiFile {
             size_variant,
             size_bytes,
             sha256,
+            auto_v2,
             primary: self.primary.unwrap_or(false),
             pickle_scan: self.pickle_scan_result,
             virus_scan: self.virus_scan_result,
@@ -523,7 +890,7 @@ fn api_request_error(operation: &str, error: reqwest::Error) -> DataError {
 
 #[cfg(test)]
 mod tests {
-    use super::{CivitaiClient, CivitaiFile, CivitaiModel};
+    use super::{ApiExampleImage, CivitaiClient, CivitaiExampleSeed, CivitaiFile, CivitaiModel};
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::thread;
@@ -544,6 +911,29 @@ mod tests {
             )
             .unwrap();
             String::from_utf8_lossy(&request[..count]).into_owned()
+        });
+        (format!("http://{address}/api/"), thread)
+    }
+
+    fn serve_sequence(bodies: Vec<String>) -> (String, thread::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let thread = thread::spawn(move || {
+            bodies
+                .into_iter()
+                .map(|body| {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut request = [0; 4096];
+                    let count = stream.read(&mut request).unwrap();
+                    write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .unwrap();
+                    String::from_utf8_lossy(&request[..count]).into_owned()
+                })
+                .collect()
         });
         (format!("http://{address}/api/"), thread)
     }
@@ -761,6 +1151,134 @@ mod tests {
             model.versions[0].description.as_deref(),
             Some("<p>Version notes</p>")
         );
+    }
+
+    #[test]
+    fn loads_bounded_public_examples_for_the_selected_version_without_a_key() {
+        let model = model_json(1, false, "Checkpoint", &[]);
+        let version = r#"{"id":10,"modelId":1,"images":[{"url":"https://image.civitai.com/images/example.jpeg","width":1024,"height":768,"nsfwLevel":2,"meta":{"prompt":"a landscape","negativePrompt":"blur","seed":123,"sampler":"Euler","scheduler":"Karras","steps":24,"cfgScale":7,"Model":"Model 1","Model hash":"abc","Version":"v1","Size":"1024x768","resources":[{"type":"Checkpoint","hash":"abc","name":"Model 1"}]}}]}"#;
+        let (base, server) = serve_sequence(vec![model, version.to_owned()]);
+        let examples = CivitaiClient::with_base_url(&base)
+            .unwrap()
+            .get_version_examples(1, 10, false)
+            .unwrap();
+        let requests = server.join().unwrap();
+        assert!(requests[0].starts_with("GET /api/v1/models/1 "));
+        assert!(requests[1].starts_with("GET /api/v1/model-versions/10 "));
+        assert!(!requests
+            .iter()
+            .any(|request| request.contains("Authorization:")));
+        assert_eq!(examples.model_id, 1);
+        assert_eq!(examples.version_id, 10);
+        assert_eq!(examples.images.len(), 1);
+        let image = &examples.images[0];
+        assert_eq!(image.url, "https://image.civitai.com/images/example.jpeg");
+        assert_eq!(image.nsfw_level, Some(2));
+        assert_eq!(image.metadata.prompt.as_deref(), Some("a landscape"));
+        assert_eq!(image.metadata.seed, Some(CivitaiExampleSeed::Number(123)));
+        assert_eq!(image.metadata.steps, Some(24));
+        assert_eq!(
+            image.metadata.resources[0].kind.as_deref(),
+            Some("Checkpoint")
+        );
+    }
+
+    #[test]
+    fn rejects_example_urls_outside_civitais_image_host() {
+        let model = model_json(1, false, "Checkpoint", &[]);
+        let version =
+            r#"{"id":10,"modelId":1,"images":[{"url":"https://example.com/image.jpeg"}]}"#;
+        let (base, server) = serve_sequence(vec![model, version.to_owned()]);
+        let error = CivitaiClient::with_base_url(&base)
+            .unwrap()
+            .get_version_examples(1, 10, false)
+            .unwrap_err();
+        server.join().unwrap();
+        assert!(error
+            .to_string()
+            .contains("outside the approved image host"));
+    }
+
+    #[test]
+    fn accepts_public_image_rating_bits_but_rejects_blocked_ratings() {
+        for rating in [0, 1, 2, 4, 8, 16, 31] {
+            let image = serde_json::from_value::<ApiExampleImage>(serde_json::json!({
+                "url": "https://image.civitai.com/example.jpeg", "nsfwLevel": rating
+            }))
+            .unwrap()
+            .into_public()
+            .unwrap();
+            assert_eq!(image.nsfw_level, Some(rating));
+        }
+        for rating in [32, 33, 63] {
+            assert!(
+                serde_json::from_value::<ApiExampleImage>(serde_json::json!({
+                    "url": "https://image.civitai.com/example.jpeg", "nsfwLevel": rating
+                }))
+                .unwrap()
+                .into_public()
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn keeps_images_with_string_large_and_negative_seeds() {
+        for (seed, expected) in [
+            (serde_json::json!("123"), serde_json::json!(123)),
+            (
+                serde_json::json!(4294967296_u64),
+                serde_json::json!("4294967296"),
+            ),
+            (
+                serde_json::json!(369558361399480_u64),
+                serde_json::json!("369558361399480"),
+            ),
+            (
+                serde_json::json!(18446744073709551615_u64),
+                serde_json::json!("18446744073709551615"),
+            ),
+            (serde_json::json!(-1), serde_json::json!("-1")),
+        ] {
+            let image = serde_json::from_value::<ApiExampleImage>(serde_json::json!({
+                "url": "https://image.civitai.com/example.jpeg",
+                "meta": {"seed": seed, "steps": "24", "cfgScale": "7.5"}
+            }))
+            .unwrap()
+            .into_public()
+            .unwrap();
+            let metadata = serde_json::to_value(&image.metadata).unwrap();
+            assert_eq!(metadata["seed"], expected);
+            assert_eq!(image.metadata.steps, Some(24));
+            assert_eq!(image.metadata.cfg_scale, Some(7.5));
+            assert_eq!(
+                metadata["warnings"].as_array().unwrap().is_empty(),
+                expected.is_number()
+            );
+        }
+    }
+
+    #[test]
+    fn reports_unusable_optional_metadata_without_losing_the_image() {
+        for meta in [
+            serde_json::json!({
+                "seed": "unknown", "steps": {}, "cfgScale": false,
+                "prompt": ["unexpected"], "resources": [{"type": 42}]
+            }),
+            serde_json::json!("unexpected metadata"),
+        ] {
+            let image = serde_json::from_value::<ApiExampleImage>(serde_json::json!({
+                "url": "https://image.civitai.com/example.jpeg", "meta": meta
+            }))
+            .unwrap()
+            .into_public()
+            .unwrap();
+            assert!(image.metadata.seed.is_none());
+            assert!(!serde_json::to_value(&image.metadata).unwrap()["warnings"]
+                .as_array()
+                .unwrap()
+                .is_empty());
+        }
     }
 
     #[test]

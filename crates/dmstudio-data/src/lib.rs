@@ -15,7 +15,11 @@ mod download;
 pub mod gallery;
 mod hugging_face;
 
-pub use civitai::{CivitaiClient, CivitaiFile, CivitaiModel, CivitaiVersion, CIVITAI_SOURCE_TYPE};
+pub use civitai::{
+    CivitaiClient, CivitaiExampleImage, CivitaiExampleMetadata, CivitaiExampleResource,
+    CivitaiExampleSeed, CivitaiFile, CivitaiModel, CivitaiVersion, CivitaiVersionExamples,
+    CIVITAI_SOURCE_TYPE,
+};
 pub use download::{
     ComponentStore, DownloadCancellation, DownloadPhase, DownloadProgress, DownloadSpec,
     FileRemovalReview, PartialDownload, StoredComponent,

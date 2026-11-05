@@ -434,6 +434,20 @@ describe("Gallery", () => {
         name: "Saved image: a red paper kite",
       }),
     ).toHaveAttribute("src", expect.stringMatching(/^data:image\/png;base64,/));
+    fireEvent.click(
+      within(details).getByRole("button", { name: "Open image details" }),
+    );
+    expect(
+      await screen.findByRole("dialog", { name: "Saved image details" }),
+    ).toBeVisible();
+    expect(
+      within(
+        screen.getByRole("dialog", { name: "Saved image details" }),
+      ).getByText("a red paper kite"),
+    ).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Close image details" }),
+    );
     const facts = within(details);
     expect(facts.getByText("Negative prompt").nextSibling).toHaveTextContent(
       "blurry",

@@ -1,9 +1,9 @@
 use dmstudio_data::{
-    AppDataPaths, CatalogProvider, CivitaiClient, CivitaiFile, CivitaiModel, ComponentStore,
-    DownloadCancellation, DownloadJob, DownloadJobKind, DownloadJobStatus, DownloadPhase,
-    DownloadProgress, DownloadSpec, FileRemovalReview, HuggingFaceClient, HuggingFaceModel,
-    LocalImportRecord, OsCredentialStore, PartialDownload, RegisteredComponent, Registry,
-    StoredComponent, UserSettings, CIVITAI_SOURCE_TYPE,
+    AppDataPaths, CatalogProvider, CivitaiClient, CivitaiFile, CivitaiModel,
+    CivitaiVersionExamples, ComponentStore, DownloadCancellation, DownloadJob, DownloadJobKind,
+    DownloadJobStatus, DownloadPhase, DownloadProgress, DownloadSpec, FileRemovalReview,
+    HuggingFaceClient, HuggingFaceModel, LocalImportRecord, OsCredentialStore, PartialDownload,
+    RegisteredComponent, Registry, StoredComponent, UserSettings, CIVITAI_SOURCE_TYPE,
 };
 use dmstudio_resolver::{
     detect_gguf_header_with, detect_safetensors_header_with, estimate_fit, file_usability,
@@ -1339,6 +1339,33 @@ async fn get_civitai_model(
     })
     .await
     .map_err(|error| format!("CivitAI model detail task failed: {error}"))?
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CivitaiVersionExamplesResponse {
+    api_version: &'static str,
+    examples: CivitaiVersionExamples,
+}
+
+#[tauri::command]
+async fn get_civitai_version_examples(
+    model_id: u64,
+    version_id: u64,
+    storage: State<'_, StorageState>,
+) -> Result<CivitaiVersionExamplesResponse, String> {
+    let include_mature = show_mature_catalog_results(&storage)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let examples = CivitaiClient::new()
+            .and_then(|client| client.get_version_examples(model_id, version_id, include_mature))
+            .map_err(|error| error.to_string())?;
+        Ok(CivitaiVersionExamplesResponse {
+            api_version: API_VERSION,
+            examples,
+        })
+    })
+    .await
+    .map_err(|error| format!("CivitAI version examples task failed: {error}"))?
 }
 
 /// Header-only compatibility checks for CivitAI files. File names and block
@@ -3019,6 +3046,7 @@ pub fn run() {
             enqueue_hugging_face_download,
             search_civitai_models,
             get_civitai_model,
+            get_civitai_version_examples,
             check_civitai_files,
             enqueue_civitai_download,
             open_civitai_model_page,
@@ -4205,6 +4233,7 @@ mod tests {
                     size_variant: Some("pruned".to_owned()),
                     size_bytes: Some(2_132_625_894),
                     sha256: Some("a".repeat(64)),
+                    auto_v2: Some("0123456789".to_owned()),
                     primary: true,
                     pickle_scan: Some("Success".to_owned()),
                     virus_scan: Some("Success".to_owned()),

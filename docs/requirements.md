@@ -58,27 +58,27 @@
 ### Phase 3 — Curated image workflow
 
 - [ ] Investigate the remaining SD 1.5 generation-speed gap (DMS-062):
-  [native worker and ComfyUI API measurements](research/dms-062-generation-speed.md)
-  localize most of the measured inference difference to sampling; paired
-  cold-load components are measured with documented limits. Owner verification
-  passed on 2026-11-03. A local Metal `GROUP_NORM` patch enables batched CFG
-  (about 6 s faster sampling, identical images); owner verification pending.
+      [native worker and ComfyUI API measurements](research/dms-062-generation-speed.md)
+      localize most of the measured inference difference to sampling; paired
+      cold-load components are measured with documented limits. Owner verification
+      passed on 2026-11-03. A local Metal `GROUP_NORM` patch enables batched CFG
+      (about 6 s faster sampling, identical images); owner verification pending.
 - [x] Request deterministic flash attention without a Settings toggle, keep
-  measured fit bound to the actual execution policy, and validate fixed-seed
-  Metal output (DMS-052; `8652ad7`; owner approved on macOS 2026-11-02;
-  Windows CUDA validation pending).
+      measured fit bound to the actual execution policy, and validate fixed-seed
+      Metal output (DMS-052; `8652ad7`; owner approved on macOS 2026-11-02;
+      Windows CUDA validation pending).
 - [x] Preserve generation-queue observer event order under concurrent
-  scheduling and prevent stale desktop job snapshots (DMS-061; `make check`
-  passed with 313 Rust and 143 UI tests; owner native macOS walkthrough passed
-  2026-11-02; Windows/Linux pending).
+      scheduling and prevent stale desktop job snapshots (DMS-061; `make check`
+      passed with 313 Rust and 143 UI tests; owner native macOS walkthrough passed
+      2026-11-02; Windows/Linux pending).
 - [x] Open available setup Required files in My models and offer an explicit
-  warning before a Gallery re-run uses the first ready replacement (DMS-061;
-  [ADR-028](decisions/0028-gallery-rerun-fallback.md); owner native macOS
-  walkthrough passed 2026-11-02; Windows/Linux pending).
+      warning before a Gallery re-run uses the first ready replacement (DMS-061;
+      [ADR-028](decisions/0028-gallery-rerun-fallback.md); owner native macOS
+      walkthrough passed 2026-11-02; Windows/Linux pending).
 - [x] Clearly distinguish saved catalog credentials and require explicit replacement before editing (DMS-055; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
 - [x] Source-based potentially-NSFW PNG labels, refreshed source evidence for older outputs, and persistent image-level mark/unmark controls in Create and Gallery; default thumbnail blurring and a separate persisted preference; unmarked/unrated never means assessed safe (DMS-056; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
 - [x] Preserve gallery thumbnail aspect ratio within square cards (DMS-057; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
-- [ ] Preserve edited Create parameters when changing models; apply defaults for explicit Models-tab launch actions, with approved handling of incompatible family controls (DMS-066).
+- [ ] Preserve edited Create parameters when changing models; the dropdown now retains edits and flags incompatible controls, while explicit Models-tab launch actions remain to be addressed (DMS-066).
 - [ ] Group effectively NSFW-marked Gallery images beneath the remaining images in a section collapsed on app launch, preserving independent blur and mark/unmark behavior (DMS-067).
 - [x] Show sanitized rich catalog descriptions with automatic HTTPS images, reveal descriptions/errors and files together, and retain compact name/creator/family/source results (DMS-058; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
 - [x] Check only selected catalog files with incremental progress and stale-result protection (DMS-059; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
@@ -109,7 +109,8 @@
 
 ### Phase 4 — Catalog expansion
 
-- [ ] Show available CivitAI version examples above Files and share an accessible image/info/re-run overlay with top-left zoom actions in Create and Gallery (DMS-065; remote metadata mapping, eligibility, and image content policy require implementation-plan approval).
+- [x] Show bounded CivitAI version examples above Files in a continuous horizontal strip and share an accessible image/info/re-run dialog with top-left zoom actions in Create and Gallery (DMS-065; portrait/landscape containment, X close control, background scroll lock, explicit optional-metadata warnings, lossless source seeds, exact-model-first/first-ready fallback with individual parameter mapping and notices, retained no-model prefills, and image-level rating behavior). Create uses independently scrollable left history, center bounded preview, right controls with a fixed Generate footer, three shape presets plus custom dimensions, and collapsed preparation Notes. View larger is available only after completion; pinned + New Session resets the form and selected result while preserving history and running jobs. Owner confirmed the native walkthrough passed on 2026-11-05.
+- [x] Restore Create parameters when selecting session history, reuse Gallery re-run checks for completed outputs, disclose fallback models/settings, and show the actual Gallery/CivitAI re-run source as a visual reference until replaced or reset (DMS-065 follow-up; owner native verification passed 2026-11-05).
 
 - [x] Add CivitAI only with default-safe content behavior, access handling, and separately measured coverage (DMS-016; implemented 2026-11-01 per [ADR-026](decisions/0026-civitai-catalog-integration.md): checkpoint search merged with Hugging Face, mature models hidden by default, API key in the OS credential store, pinned and checksum-verified downloads, and measured coverage in the [DMS-016 manual test](manual-testing.md#dms-016-civitai-search-and-downloads); `make check` passes; owner native check 2026-11-02 "mostly seems fine")
 

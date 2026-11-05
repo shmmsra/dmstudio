@@ -23,6 +23,7 @@ import {
   searchCivitaiModels,
   searchHuggingFaceModels,
   type CatalogRecipe,
+  type CivitaiExampleRerunPrefill,
   type CivitaiModel,
   type DependencyPlan,
   type DownloadJob,
@@ -118,14 +119,18 @@ function sameSelection(left: Selection | null, right: Selection): boolean {
 export default function ModelSetup({
   hardwareFit,
   catalogCredentialAvailable,
+  blurMatureImages,
   onOpenSettings,
   onCreate,
+  onRerunExample,
 }: {
   hardwareFit: HardwareFitResponse | null;
   catalogCredentialAvailable: boolean | null;
+  blurMatureImages: boolean;
   onOpenSettings: () => void;
   /** Opens Create with a model id: `setup:<recipe-id>` or `file:<sha256>`. */
   onCreate: (modelId: string) => void;
+  onRerunExample: (prefill: CivitaiExampleRerunPrefill) => void;
 }) {
   const [mode, setMode] = useState<Mode>("library");
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -997,12 +1002,14 @@ export default function ModelSetup({
         )}
         {selection?.kind === "civitai" && (
           <CivitaiDetail
+            blurMatureImages={blurMatureImages}
             imports={imports}
             key={selection.modelId}
             modelId={selection.modelId}
             onClose={() => setSelection(null)}
             onOpenSettings={onOpenSettings}
             onQueued={onQueued}
+            onRerunExample={onRerunExample}
           />
         )}
       </section>

@@ -42,7 +42,11 @@ public REST API on 2026-11-01 found:
   details, compatibility checks, and queued downloads refuse a flagged model,
   so a hidden model cannot be opened or downloaded directly. The filter uses
   the model flag, not `nsfwLevel`, which would hide mainstream checkpoints.
-  DM Studio never shows CivitAI preview images.
+  DMS-065 adds selected-version example images. Their own `nsfwLevel` is
+  independent evidence: positive values use the existing mature-thumbnail
+  blur preference, missing ratings stay Unknown, and intentionally opening an
+  image reveals it with its rating shown. Neither the model flag nor the image
+  rating is an independent safety assessment.
 - **Pinning and integrity**: a download job stores the model, version, and
   file IDs, the file name, and the published SHA-256. When it runs, it reads
   the model again. It refuses the file if the version or file was removed, the
@@ -70,6 +74,57 @@ public REST API on 2026-11-01 found:
 - **Search UI**: one search box queries both catalogs in parallel. Results are
   interleaved in one list with source badges (FR-1), and each catalog's
   failure is reported separately without hiding the other's results.
+- **Version examples and remote re-runs (DMS-065)**: examples are fetched
+  lazily from the selected version endpoint after confirming that version
+  belongs to the selected model. The response is bounded to 24 images and
+  validated before reaching the UI; image URLs must use HTTPS on
+  `image.civitai.com`, and image requests send no referrer. Metadata is shown
+  only when supplied by CivitAI. Examples appear together in a horizontally
+  scrollable strip, without previous/next buttons or autoplay. Optional
+  malformed metadata does not hide otherwise valid images: display explicit
+  warnings. Numeric strings for supported settings are
+  normalized; out-of-range seeds are displayed losslessly as text and cannot
+  be re-run locally. URL, response, image-count, dimension, rating, text, and
+  resource-count bounds remain enforced. The shared viewer contains portrait
+  and landscape images within a viewport-bounded stage, scrolls information
+  independently, and uses an accessible X close control. It is portaled to
+  the document body outside background scroll panes, locks body/root overflow
+  while open, and contains information-pane overscroll. Closing restores
+  prior overflow values and focus.
+  The rating bound is 31, covering CivitAI's public rating bits 1, 2, 4, 8,
+  and 16; the Blocked bit 32 remains excluded
+  ([upstream definitions](https://github.com/civitai/civitai/blob/main/src/server/common/enums.ts)).
+  **Owner-approved best-effort re-run amendment**: the original exact-model
+  blocking policy is superseded. Prefer the exact ready local checkpoint
+  identified by source AutoV2 and version-file SHA-256; otherwise choose the
+  first ready local model and explicitly disclose the substitution. Copy each
+  compatible parameter independently, including valid non-preset dimensions.
+  Missing/unsupported controls use local defaults with notices; missing text
+  stays blank, and missing/unsupported seeds use random with a notice while
+  the original metadata remains unchanged. Known combined sampler/scheduler
+  names are mapped conservatively, never replacing an unknown algorithm with
+  a different one. Additional unsupported resources, including LoRAs, are
+  disclosed but not applied. With no ready model, retain source metadata and
+  editable text in Create and disable Generate. Create rechecks current
+  availability/capabilities on entry and remaps source controls when a model
+  becomes ready, retaining edited text/seed. Explicitly choosing another model
+  preserves all current controls; incompatible settings remain visible and
+  must be corrected before generation.
+  Availability-read failures remain explicit errors, not an empty model list.
+  The action never downloads or starts generation; the user reviews and
+  explicitly selects Generate. This amendment does not change Gallery policy
+  or the remaining explicit Models-tab launch behavior tracked by DMS-066.
+- **Create review workspace (DMS-065 owner follow-up)**: session history sits
+  left, the preview in the center, and generation controls right. Bound the
+  workspace to the available window height, including native title-bar space;
+  scroll panes independently rather than the whole Create tab. Generate sits
+  in a non-scrolling controls footer. Cap live/output preview height at
+  `min(52dvh, 560px)` with contain scaling; retain View larger. Offer only
+  model-provided Square/Portrait/Landscape presets followed by editable
+  Width/Height inputs honoring model bounds and dimension multiples.
+  Custom source dimensions populate the same inputs, not an extra preset.
+  Collapse preparation notes and non-blocking warnings by default with a
+  count and short source status; keep blocking errors visible.
 - **Registry**: schema v7 rebuilds `download_jobs` to allow the
   `civitai_file` kind and preserves existing rows and their order.
 
@@ -82,11 +137,11 @@ public REST API on 2026-11-01 found:
   [DMS-016 manual test](../manual-testing.md#dms-016-civitai-search-and-downloads).
 - CivitAI's API terms apply: keys are account-scoped and revocable, creators'
   permissions and download requirements must be respected, and rate limits
-  apply. DM Studio only searches, inspects headers, and downloads files a user
-  confirms. It does not mirror or bulk-download.
+  apply. DM Studio searches, inspects headers, shows selected-version example
+  images, and downloads files a user confirms. It does not mirror or
+  bulk-download.
 - CivitAI sources are not used in recipes or dependency plans. VAE, LoRA, and
-  other resource types, OAuth, preview images, and pickle files remain out of
-  scope.
+  other resource types, OAuth, and pickle files remain out of scope.
 
 ## Alternatives considered
 

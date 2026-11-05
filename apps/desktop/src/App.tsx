@@ -11,13 +11,14 @@ import {
   getLoggingStatus,
   setUserSettings,
   type CatalogProviderId,
+  type CivitaiExampleRerunPrefill,
   type ColorScheme,
   type CoreCapabilities,
   type CoreStatus,
   type HardwareReport,
   type HardwareFitResponse,
 } from "./core";
-import Create, { type CreateRerun } from "./Create";
+import Create, { type CreateRerun, type CreateExamplePrefill } from "./Create";
 import {
   applyColorScheme,
   readCachedColorScheme,
@@ -615,6 +616,8 @@ export default function App() {
   >(null);
   const [createModelId, setCreateModelId] = useState<string | null>(null);
   const [createRerun, setCreateRerun] = useState<CreateRerun | null>(null);
+  const [createExamplePrefill, setCreateExamplePrefill] =
+    useState<CreateExamplePrefill | null>(null);
   const [colorScheme, setColorScheme] = useState<ColorScheme>(
     readCachedColorScheme,
   );
@@ -781,7 +784,11 @@ export default function App() {
       </aside>
 
       <main
-        className="main-content"
+        className={
+          activeSection === "generation"
+            ? "main-content main-content-create"
+            : "main-content"
+        }
         id="main-content"
         ref={mainRef}
         tabIndex={-1}
@@ -845,6 +852,7 @@ export default function App() {
             <ModelSetup
               hardwareFit={hardwareFit}
               catalogCredentialAvailable={catalogCredentialAvailable}
+              blurMatureImages={blurMatureImages}
               onOpenSettings={() => {
                 setActiveSection("settings");
                 mainRef.current?.focus();
@@ -854,11 +862,22 @@ export default function App() {
                 setActiveSection("generation");
                 mainRef.current?.focus();
               }}
+              onRerunExample={(prefill: CivitaiExampleRerunPrefill) => {
+                setCreateModelId(null);
+                setCreateRerun(null);
+                setCreateExamplePrefill((current) => ({
+                  ...prefill,
+                  nonce: (current?.nonce ?? 0) + 1,
+                }));
+                setActiveSection("generation");
+                mainRef.current?.focus();
+              }}
             />
           )}
         </section>
 
         <section
+          className="create-workspace-panel"
           hidden={activeSection !== "generation"}
           aria-label="Create workspace"
         >
@@ -867,6 +886,7 @@ export default function App() {
               active={activeSection === "generation"}
               preferredModelId={createModelId}
               rerun={createRerun}
+              examplePrefill={createExamplePrefill}
               onOpenModels={() => {
                 setActiveSection("models");
                 mainRef.current?.focus();
@@ -889,6 +909,7 @@ export default function App() {
               }}
               onRerun={(request) => {
                 setCreateModelId(null);
+                setCreateExamplePrefill(null);
                 setCreateRerun((current) => ({
                   ...request,
                   nonce: (current?.nonce ?? 0) + 1,

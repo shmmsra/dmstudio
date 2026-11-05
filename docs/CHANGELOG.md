@@ -6,23 +6,87 @@
 
 ---
 
+## 2026-11-04 — DMS-065 CivitAI examples and shared image viewer
+
+**What changed**: Added selected-version CivitAI example images with bounded
+metadata, image-level rating and thumbnail blur, and a shared accessible
+image-detail dialog for catalog examples, Create outputs, and Gallery images.
+Remote examples prepare Create with the exact ready checkpoint when available,
+otherwise the first ready local model with explicit substitution/default
+notices; the user must review and explicitly generate.
+Updated ADR-026, offline Help, the DMS-065 tracker, and native manual runbook.
+Owner-requested revisions replace paging with a continuous horizontal image
+strip, preserve images with explicit optional-metadata warnings and lossless
+unsupported seeds, contain portrait/landscape images within the dialog, and
+use an accessible X close control.
+The approved follow-up portals the dialog outside background scroll panes,
+locks/restores document scrolling, and contains metadata overscroll. Re-run
+now copies compatible parameters independently, leaves missing text blank,
+defaults unsupported controls with warnings, and uses random for unsupported
+seeds while retaining the original source metadata. LoRAs are disclosed but
+not applied. With no ready model, Create retains source parameters and editable
+text with Generate disabled, then remaps when a model becomes ready.
+Corrected the rating bound to include CivitAI's public bit 16 while excluding
+Blocked bit 32.
+The Create workspace follow-up moves session history left, preview center,
+and controls right, bounded to the window with independently scrollable panes.
+Generate stays in the controls footer. Three shape presets synchronize
+custom Width/Height inputs; long preparation warnings collapse under Notes.
+Tall live/output previews use a viewport-height cap and contain scaling,
+retaining View larger for completed outputs only. A pinned + New Session
+action resets the form and selected result while preserving history and
+running jobs.
+History selection now restores generation parameters as well as the preview.
+Completed history items reuse Gallery's re-run checks; unfinished items keep
+compatible recorded settings and disclose model/default substitutions.
+Gallery and CivitAI re-run handoffs display the selected source image as a
+visual reference until a new job, history selection, or New Session replaces
+it. Async history checks cannot overwrite a newer preparation or reset.
+The Create model selector preserves current parameters instead of restoring
+defaults; incompatible values stay visible and must be corrected before
+generation. Fixed guidance can be corrected when it conflicts with the newly
+selected model, and unsupported sampler choices are labeled explicitly.
+
+**Why**: Reuse one image-first viewer while preserving the distinction between
+remote metadata and DM Studio generation records. The owner-approved
+best-effort amendment supersedes initial strict local-model blocking; explicit
+notices prevent silent substitution, and generation/download stay opt-in.
+OmnigenXL's public examples use seeds beyond u32; rejecting these optional
+values hid otherwise valid images. Unsupported values no longer block viewing
+or preparation; local defaults are explained rather than silently substituted.
+Autoplay, duplicate infinite-loop images, and seed clamping were not introduced.
+
+**Limitations / next**: The earlier re-run follow-up full `make check` passed with 324 Rust and
+172 UI tests (20 ignored). The live application client accepted all ten
+OmnigenXL examples. Chromium checks verified wide/narrow image containment,
+independent metadata scrolling, and horizontal strip scrolling. Follow-up
+wheel checks at 1440×900 and 500×700 verified stationary background panes
+while scrolling the dialog and restoration after closing. The owner confirmed
+the native walkthrough and model-switch follow-up passed on 2026-11-05;
+Windows/Linux verification remains pending. The final focused Create/App/Help
+run passed 135 tests; the pre-commit hook runs the full gate. For the earlier
+UI-only layout revision, the owner requested focused validation: 56 Create/Help
+tests, TypeScript, changed-file lint/format, and actual-component Chromium
+layout checks at 1600×1000 and 960×640 passed. Document height matched viewport
+height, Generate stayed fixed during controls scrolling, and tall previews
+stayed within 52% of viewport height. No unrelated Rust/full-suite reruns.
+
 ## 2026-11-04 — DMS-065–068 requested usability enhancements
 
-**What changed**: Recorded four open tickets: CivitAI showcases plus a shared
+**What changed**: Recorded four owner requests: CivitAI showcases plus a shared
 image-detail/re-run overlay and Create/Gallery zoom actions; parameter
 preservation during Create model switches; a collapsed NSFW Gallery section;
-and disk-backed catalog keys. Added matching planned requirements and status.
+and disk-backed catalog keys. Added matching requirements and issue tracking.
 
 **Why**: Group the related image-viewer requests into one consistent design
 while keeping independent behavior and persistence changes separately scoped.
 Repeated keychain prompts are the owner's stated reason for requesting local
 key storage.
 
-**Limitations / next**: Tracking only; no runtime behavior or accepted ADR has
-changed. Implementation requires approved file-level plans, including
-cross-family parameter handling, remote example re-run eligibility, and an
-existing-key transition. Existing preview restrictions and OS credential
-storage must be explicitly superseded rather than silently bypassed.
+**Limitations / next**: DMS-065 was subsequently implemented under the
+approved plan above; native owner verification remains pending. DMS-066–068
+remain open and require approved plans, including cross-family parameter
+handling and an existing-key transition.
 
 ## 2026-11-04 — DMS-063/064 image-editing candidates
 

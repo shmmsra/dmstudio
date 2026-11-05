@@ -229,6 +229,7 @@ export interface CivitaiFile {
   sizeVariant: string | null;
   sizeBytes: number | null;
   sha256: string | null;
+  autoV2: string | null;
   primary: boolean;
   pickleScan: string | null;
   virusScan: string | null;
@@ -269,6 +270,47 @@ export interface CivitaiModelResponse {
   apiVersion: string;
   model: CivitaiModel;
   credentialAvailable: boolean;
+}
+
+export interface CivitaiExampleResource {
+  kind: string | null;
+  name: string | null;
+  hash: string | null;
+}
+
+export interface CivitaiExampleMetadata {
+  prompt: string | null;
+  negativePrompt: string | null;
+  seed: number | string | null;
+  sampler: string | null;
+  scheduler: string | null;
+  steps: number | null;
+  cfgScale: number | null;
+  model: string | null;
+  modelHash: string | null;
+  version: string | null;
+  size: string | null;
+  resources: CivitaiExampleResource[];
+  warnings: string[];
+}
+
+export interface CivitaiExampleImage {
+  url: string;
+  width: number | null;
+  height: number | null;
+  nsfwLevel: number | null;
+  metadata: CivitaiExampleMetadata;
+}
+
+export interface CivitaiVersionExamples {
+  modelId: number;
+  versionId: number;
+  images: CivitaiExampleImage[];
+}
+
+export interface CivitaiVersionExamplesResponse {
+  apiVersion: string;
+  examples: CivitaiVersionExamples;
 }
 
 export type DownloadJobKind = "hugging_face_file" | "civitai_file" | "recipe";
@@ -756,6 +798,7 @@ function isCivitaiFile(value: unknown): value is CivitaiFile {
       value.format,
       value.precision,
       value.sizeVariant,
+      value.autoV2,
       value.pickleScan,
       value.virusScan,
       value.blockedReason,
@@ -811,6 +854,94 @@ function isCivitaiModelResponse(value: unknown): value is CivitaiModelResponse {
     supportsContractVersion(value) &&
     typeof value.credentialAvailable === "boolean" &&
     isCivitaiModel(value.model)
+  );
+}
+
+function isBoundedNullableText(
+  value: unknown,
+  maximumLength = 8192,
+): value is string | null {
+  return (
+    value === null ||
+    (typeof value === "string" && value.length <= maximumLength)
+  );
+}
+
+function isCivitaiExampleImage(value: unknown): value is CivitaiExampleImage {
+  if (!isRecord(value) || typeof value.url !== "string") return false;
+  try {
+    const url = new URL(value.url);
+    if (
+      url.protocol !== "https:" ||
+      url.hostname !== "image.civitai.com" ||
+      url.port !== "" ||
+      url.username !== "" ||
+      url.password !== "" ||
+      url.hash !== "" ||
+      value.url.length > 2048
+    ) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+  const isDimension = (dimension: unknown) =>
+    dimension === null ||
+    (isCount(dimension) && dimension > 0 && dimension <= 16_384);
+  const metadata = value.metadata;
+  return (
+    isDimension(value.width) &&
+    isDimension(value.height) &&
+    (value.nsfwLevel === null ||
+      (isCount(value.nsfwLevel) && value.nsfwLevel <= 31)) &&
+    isRecord(metadata) &&
+    [
+      metadata.prompt,
+      metadata.negativePrompt,
+      metadata.sampler,
+      metadata.scheduler,
+      metadata.model,
+      metadata.modelHash,
+      metadata.version,
+      metadata.size,
+    ].every((text) => isBoundedNullableText(text)) &&
+    (metadata.seed === null ||
+      (isCount(metadata.seed) && metadata.seed <= 4_294_967_295) ||
+      (typeof metadata.seed === "string" && metadata.seed.length <= 8192)) &&
+    (metadata.steps === null || isCount(metadata.steps)) &&
+    (metadata.cfgScale === null ||
+      (typeof metadata.cfgScale === "number" &&
+        Number.isFinite(metadata.cfgScale) &&
+        metadata.cfgScale >= 0 &&
+        metadata.cfgScale <= 100)) &&
+    Array.isArray(metadata.resources) &&
+    Array.isArray(metadata.warnings) &&
+    metadata.warnings.length <= 48 &&
+    metadata.warnings.every(
+      (warning) => typeof warning === "string" && warning.length <= 1024,
+    ) &&
+    metadata.resources.length <= 32 &&
+    metadata.resources.every(
+      (resource) =>
+        isRecord(resource) &&
+        [resource.kind, resource.name, resource.hash].every((text) =>
+          isBoundedNullableText(text, 1024),
+        ),
+    )
+  );
+}
+
+function isCivitaiVersionExamplesResponse(
+  value: unknown,
+): value is CivitaiVersionExamplesResponse {
+  return (
+    supportsContractVersion(value) &&
+    isRecord(value.examples) &&
+    isCivitaiId(value.examples.modelId) &&
+    isCivitaiId(value.examples.versionId) &&
+    Array.isArray(value.examples.images) &&
+    value.examples.images.length <= 24 &&
+    value.examples.images.every(isCivitaiExampleImage)
   );
 }
 
@@ -1135,6 +1266,17 @@ export function getCivitaiModel(
     "get_civitai_model",
     { modelId },
     isCivitaiModelResponse,
+  );
+}
+
+export function getCivitaiVersionExamples(
+  modelId: number,
+  versionId: number,
+): Promise<CivitaiVersionExamplesResponse> {
+  return requestDependency(
+    "get_civitai_version_examples",
+    { modelId, versionId },
+    isCivitaiVersionExamplesResponse,
   );
 }
 
@@ -1517,6 +1659,245 @@ export interface GenerationModel {
   readiness: "ready" | "needs_files" | "unavailable";
   message: string | null;
   options: GenerationOptions | null;
+}
+
+export interface CivitaiExampleRerunPrefill {
+  modelSha256: string | null;
+  modelName: string;
+  versionName: string;
+  metadata: CivitaiExampleMetadata;
+  image?: Pick<CivitaiExampleImage, "url" | "width" | "height">;
+}
+
+export interface CivitaiExampleRerunPreparation {
+  prefill: CivitaiExampleRerunPrefill;
+  modelId: string | null;
+  prompt: string;
+  negativePrompt: string;
+  settings: GenerationSettings | null;
+  seed: number | null;
+  notices: string[];
+}
+
+export function prepareCivitaiExampleRerun(
+  example: CivitaiExampleImage,
+  model: CivitaiModel,
+  version: CivitaiVersion,
+  models: GenerationModel[],
+): CivitaiExampleRerunPreparation {
+  const metadata = example.metadata;
+  const hashes = [
+    metadata.modelHash,
+    ...metadata.resources
+      .filter((resource) =>
+        ["model", "checkpoint"].includes(
+          resource.kind?.trim().toLowerCase() ?? "",
+        ),
+      )
+      .map((resource) => resource.hash),
+  ].map((hash) => hash?.trim().toLowerCase());
+  const file = version.files.find(
+    (candidate) =>
+      candidate.sha256 !== null &&
+      candidate.autoV2 !== null &&
+      hashes.includes(candidate.autoV2.toLowerCase()),
+  );
+  return resolveCivitaiExampleRerun(
+    {
+      modelSha256: file?.sha256 ?? null,
+      modelName: model.name,
+      versionName: version.name,
+      metadata,
+      image: { url: example.url, width: example.width, height: example.height },
+    },
+    models,
+  );
+}
+
+export function resolveCivitaiExampleRerun(
+  prefill: CivitaiExampleRerunPrefill,
+  models: GenerationModel[],
+  selectedModelId?: string,
+): CivitaiExampleRerunPreparation {
+  const metadata = prefill.metadata;
+  const readyModels = models.filter(
+    (candidate) =>
+      candidate.readiness === "ready" && candidate.options !== null,
+  );
+  const exact = readyModels.find(
+    (candidate) =>
+      prefill.modelSha256 !== null &&
+      candidate.modelSha256?.toLowerCase() ===
+        prefill.modelSha256.toLowerCase(),
+  );
+  const target =
+    (selectedModelId
+      ? readyModels.find((candidate) => candidate.id === selectedModelId)
+      : undefined) ??
+    exact ??
+    readyModels[0];
+  const notices = [...metadata.warnings];
+  const prompt = metadata.prompt ?? "";
+  const negativePrompt = metadata.negativePrompt ?? "";
+  if (!prompt.trim())
+    notices.push(
+      "CivitAI did not provide a prompt; it is left blank for you to enter.",
+    );
+  if (!negativePrompt.trim())
+    notices.push("The negative prompt is left blank.");
+  const seed =
+    typeof metadata.seed === "number" &&
+    Number.isInteger(metadata.seed) &&
+    metadata.seed >= 0 &&
+    metadata.seed <= 4_294_967_295
+      ? metadata.seed
+      : null;
+  if (seed === null) {
+    notices.push(
+      metadata.seed === null
+        ? "CivitAI did not provide a seed; using a random seed."
+        : "The source seed cannot be used locally; using a random seed.",
+    );
+  }
+  const unsupported = metadata.resources.filter(
+    (resource) =>
+      !["model", "checkpoint"].includes(
+        resource.kind?.trim().toLowerCase() ?? "",
+      ),
+  );
+  if (unsupported.length > 0) {
+    notices.push(
+      `Unsupported resources (${unsupported.map((resource) => (resource.kind?.toLowerCase() === "lora" ? "LoRA" : resource.kind || "unknown")).join(", ")}) are not applied. Results will differ.`,
+    );
+  }
+  if (metadata.resources.length - unsupported.length > 1) {
+    notices.push(
+      "Only the selected local model is used; additional source model resources are not applied.",
+    );
+  }
+  if (!target?.options) {
+    notices.push(
+      "No model is ready locally. Your source parameters are retained; add a model in Models, then return to Create.",
+    );
+    return {
+      prefill,
+      modelId: null,
+      prompt,
+      negativePrompt,
+      settings: null,
+      seed,
+      notices,
+    };
+  }
+  if (target !== exact) {
+    notices.push(
+      `Using ${target.displayName} instead of the original ${prefill.modelName} (${prefill.versionName}); an exact source model match is not selected. Results will differ.`,
+    );
+  }
+  const options = target.options;
+  const settings = { ...options.defaults };
+  const size = metadata.size?.match(/^\s*(\d{1,5})\s*[xX×]\s*(\d{1,5})\s*$/);
+  const width = size ? Number(size[1]) : 0;
+  const height = size ? Number(size[2]) : 0;
+  if (
+    size &&
+    width >= options.width.minimum &&
+    width <= options.width.maximum &&
+    height >= options.height.minimum &&
+    height <= options.height.maximum &&
+    width % options.dimensionMultiple === 0 &&
+    height % options.dimensionMultiple === 0
+  ) {
+    settings.width = width;
+    settings.height = height;
+  } else {
+    notices.push(
+      `Missing or unsupported source dimensions; using ${settings.width} × ${settings.height}, the local model's default.`,
+    );
+  }
+  if (
+    metadata.steps !== null &&
+    Number.isInteger(metadata.steps) &&
+    metadata.steps >= options.steps.minimum &&
+    metadata.steps <= options.steps.maximum
+  ) {
+    settings.steps = metadata.steps;
+  } else {
+    notices.push(
+      `Missing or unsupported source steps; using ${settings.steps}, the local model's default.`,
+    );
+  }
+  if (
+    metadata.cfgScale !== null &&
+    Number.isFinite(metadata.cfgScale) &&
+    metadata.cfgScale >= options.cfgScale.minimum &&
+    metadata.cfgScale <= options.cfgScale.maximum
+  ) {
+    settings.cfgScale = metadata.cfgScale;
+  } else {
+    notices.push(
+      `Missing or unsupported source CFG scale; using ${settings.cfgScale}, the local model's default.`,
+    );
+  }
+  const normalize = (value: string) =>
+    value
+      .trim()
+      .toLowerCase()
+      .replace(/[_\s]+/g, " ");
+  let samplerName = normalize(metadata.sampler ?? "");
+  const schedulerNames = new Map<string, GenerationSchedulerOption>([
+    ["normal", "normal"],
+    ["karras", "karras"],
+    ["exponential", "exponential"],
+    ["sgm uniform", "sgm_uniform"],
+  ]);
+  let inferredScheduler: GenerationSchedulerOption | undefined;
+  for (const [name, scheduler] of schedulerNames) {
+    if (samplerName.endsWith(` ${name}`)) {
+      samplerName = samplerName.slice(0, -name.length).trim();
+      inferredScheduler = scheduler;
+      break;
+    }
+  }
+  const sampler = new Map<string, GenerationSampler>([
+    ["euler", "euler"],
+    ["euler a", "euler_a"],
+    ["euler ancestral", "euler_a"],
+    ["heun", "heun"],
+    ["dpm++ 2m", "dpmpp2m"],
+    ["dpmpp2m", "dpmpp2m"],
+  ]).get(samplerName);
+  if (sampler && options.samplers.includes(sampler)) {
+    settings.sampler = sampler;
+  } else {
+    notices.push(
+      `Missing or unsupported source sampler${metadata.sampler ? ` (${metadata.sampler})` : ""}; using ${settings.sampler}, the local model's default.`,
+    );
+  }
+  const scheduler = metadata.scheduler?.trim()
+    ? schedulerNames.get(normalize(metadata.scheduler))
+    : inferredScheduler;
+  if (scheduler && options.schedulers.includes(scheduler)) {
+    settings.scheduler = scheduler;
+  } else {
+    notices.push(
+      `Missing or unsupported source scheduler${metadata.scheduler ? ` (${metadata.scheduler})` : ""}; using ${settings.scheduler}, the local model's default.`,
+    );
+  }
+  if (negativePrompt && options.cfgScale.maximum <= 1) {
+    notices.push(
+      "The selected model does not use a negative prompt; it will not be applied.",
+    );
+  }
+  return {
+    prefill,
+    modelId: target.id,
+    prompt,
+    negativePrompt,
+    settings,
+    seed,
+    notices: [...new Set(notices)],
+  };
 }
 
 export interface GenerationOptionsResponse {

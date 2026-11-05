@@ -11,7 +11,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import Create, { jobStatusLabel } from "./Create";
-import { isGenerationJob, type GenerationJob } from "./core";
+import {
+  isGenerationJob,
+  type CivitaiExampleRerunPrefill,
+  type GenerationJob,
+} from "./core";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -218,6 +222,7 @@ function mockCore(
       case "enqueue_generation":
         return { apiVersion: "1.0", job: job() };
       case "get_generation_image":
+      case "get_gallery_image":
         return pngBytes.buffer;
       case "get_gallery_image_details":
         return {
@@ -247,18 +252,219 @@ function mockCore(
 function renderCreate(
   onOpenModels = vi.fn(),
   preferredModelId: string | null = null,
+  examplePrefill:
+    (CivitaiExampleRerunPrefill & { nonce: number }) | null = null,
 ) {
   render(
     <Create
       active
       onOpenModels={onOpenModels}
       preferredModelId={preferredModelId}
+      examplePrefill={examplePrefill}
     />,
   );
   return onOpenModels;
 }
 
+function civitaiPrefill(): CivitaiExampleRerunPrefill & { nonce: number } {
+  return {
+    modelSha256: "a".repeat(64),
+    modelName: "DreamShaper",
+    versionName: "8",
+    metadata: {
+      prompt: "a red paper kite",
+      negativePrompt: "blur",
+      size: "640x512",
+      steps: 24,
+      cfgScale: 7.25,
+      sampler: "Euler a Karras",
+      scheduler: null,
+      seed: 42,
+      model: "DreamShaper",
+      modelHash: null,
+      version: "8",
+      resources: [],
+      warnings: [],
+    },
+    nonce: 1,
+  };
+}
+
+async function openNotes() {
+  const summary = await screen.findByText(/^Notes \(/);
+  if (!summary.closest("details")!.open) fireEvent.click(summary);
+}
+
 describe("Create", () => {
+  it("synchronizes three size presets with custom dimension inputs and rejects invalid sizes", async () => {
+    mockCore();
+    renderCreate();
+    const width = await screen.findByLabelText("Width");
+    const height = screen.getByLabelText("Height");
+    expect(screen.getAllByRole("radio")).toHaveLength(3);
+    fireEvent.click(screen.getByRole("radio", { name: /Portrait/ }));
+    expect(width).toHaveValue(512);
+    expect(height).toHaveValue(768);
+    fireEvent.change(width, { target: { value: "640" } });
+    expect(
+      screen
+        .getAllByRole("radio")
+        .every((radio) => !(radio as HTMLInputElement).checked),
+    ).toBe(true);
+    fireEvent.change(height, { target: { value: "960" } });
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Describe the image");
+    fireEvent.change(screen.getByLabelText("Prompt"), {
+      target: { value: "a landscape" },
+    });
+    fireEvent.change(width, { target: { value: "641" } });
+    expect(width).toBeInvalid();
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "enqueue_generation",
+      expect.anything(),
+    );
+    fireEvent.change(width, { target: { value: "640" } });
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("enqueue_generation", {
+        input: expect.objectContaining({
+          settings: expect.objectContaining({ width: 640, height: 960 }),
+        }),
+      }),
+    );
+    fireEvent.click(screen.getByRole("radio", { name: /Square/ }));
+    expect(width).toHaveValue(512);
+    expect(height).toHaveValue(512);
+  });
+
+  it("starts preparation notes collapsed while keeping a short source status visible", async () => {
+    mockCore();
+    renderCreate(vi.fn(), null, {
+      ...civitaiPrefill(),
+      modelSha256: "f".repeat(64),
+    });
+    const notes = await screen.findByText(/^Notes \(/);
+    const details = notes.closest("details")!;
+    expect(details).not.toHaveAttribute("open");
+    expect(screen.getByText(/Using Stable Diffusion/)).not.toBeVisible();
+    expect(screen.getByText(/Remote CivitAI example prepared/)).toBeVisible();
+    fireEvent.click(notes);
+    expect(screen.getByText(/Using Stable Diffusion/)).toBeVisible();
+  });
+
+  it("separates history and preview from the controls scroll area and Generate footer", async () => {
+    mockCore();
+    renderCreate();
+    const form = await screen.findByRole("form", { name: "Image settings" });
+    const footer = form.querySelector(".create-controls-footer")!;
+    expect(footer).toContainElement(
+      screen.getByRole("button", { name: "Generate" }),
+    );
+    expect(form.querySelector(".create-controls-scroll")).toContainElement(
+      screen.getByLabelText("Prompt"),
+    );
+    expect(
+      screen.getByRole("region", { name: "Generation queue" }).parentElement,
+    ).toBe(form.parentElement);
+    expect(screen.getByRole("region", { name: "Result" }).parentElement).toBe(
+      form.parentElement,
+    );
+    const queue = screen.getByRole("region", { name: "Generation queue" });
+    const newSession = screen.getByRole("button", { name: "+ New Session" });
+    expect(queue.querySelector(".create-queue-header")).toContainElement(
+      newSession,
+    );
+    expect(queue.querySelector(".create-queue-scroll")).not.toContainElement(
+      newSession,
+    );
+  });
+
+  it("starts a default session without losing history or restoring a consumed example", async () => {
+    mockCore(
+      {
+        list_generation_jobs: () => ({
+          apiVersion: "1.0",
+          jobs: [job({ status: "running", step: 5, totalSteps: 20 })],
+        }),
+      },
+      optionsResponse({ files: [fileModel] }),
+    );
+    const source = { ...civitaiPrefill(), modelSha256: "b".repeat(64) };
+    const props = {
+      active: true,
+      preferredModelId: fileModel.id,
+      examplePrefill: source,
+      onOpenModels: vi.fn(),
+    };
+    const { rerender } = render(<Create {...props} />);
+    await waitFor(() =>
+      expect(screen.getByLabelText("Model")).toHaveValue(fileModel.id),
+    );
+    await openNotes();
+    fireEvent.click(screen.getByRole("button", { name: "+ New Session" }));
+    expect(screen.getByLabelText("Model")).toHaveValue(setupModel("ready").id);
+    expect(screen.getByLabelText("Prompt")).toHaveValue("");
+    expect(screen.getByLabelText("Negative prompt")).toHaveValue("");
+    expect(screen.getByLabelText("Width")).toHaveValue(512);
+    expect(screen.getByLabelText("Height")).toHaveValue(512);
+    expect(screen.getByLabelText("Steps")).toHaveValue(20);
+    expect(screen.getByLabelText("Guidance (CFG)")).toHaveValue(7);
+    expect(screen.getByLabelText("Random seed")).toBeChecked();
+    expect(screen.getByText("Advanced").closest("details")).not.toHaveAttribute(
+      "open",
+    );
+    expect(screen.queryByText(/^Notes \(/)).not.toBeInTheDocument();
+    const result = screen.getByRole("region", { name: "Result" });
+    expect(
+      within(result).getByText("Every image starts with an idea"),
+    ).toBeVisible();
+    emit(sequencedJob(1, { status: "running", step: 6, totalSteps: 20 }));
+    expect(within(result).queryByText("Step 6 of 20")).not.toBeInTheDocument();
+    const history = screen.getByRole("region", { name: "Generation queue" });
+    const previous = within(history).getByRole("button", {
+      name: /a red paper kite.*Step 6 of 20/,
+    });
+    expect(previous).toHaveAttribute("aria-pressed", "false");
+    rerender(<Create {...props} active={false} />);
+    rerender(<Create {...props} />);
+    await waitFor(() =>
+      expect(
+        invokeMock.mock.calls.filter(
+          ([name]) => name === "get_generation_options",
+        ),
+      ).toHaveLength(2),
+    );
+    expect(screen.getByLabelText("Prompt")).toHaveValue("");
+    expect(screen.getByLabelText("Model")).toHaveValue(setupModel("ready").id);
+    fireEvent.click(previous);
+    expect(within(result).getByText("Step 6 of 20")).toBeVisible();
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "cancel_generation",
+      expect.anything(),
+    );
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "enqueue_generation",
+      expect.anything(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "+ New Session" }));
+    fireEvent.change(screen.getByLabelText("Prompt"), {
+      target: { value: "a fresh generation" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("enqueue_generation", {
+        input: {
+          modelId: setupModel("ready").id,
+          prompt: "a fresh generation",
+          negativePrompt: "",
+          settings: sd15Options.defaults,
+          seed: null,
+        },
+      }),
+    );
+    expect(within(result).getByText("Step 6 of 20")).toBeVisible();
+  });
   it("lets a completed image be marked and unmarked without affecting the model", async () => {
     mockCore({
       list_generation_jobs: () => ({
@@ -278,6 +484,7 @@ describe("Create", () => {
         },
       }),
     });
+
     renderCreate();
     const mark = await screen.findByRole("checkbox", {
       name: "Mark image as NSFW",
@@ -297,6 +504,706 @@ describe("Create", () => {
       { name: "gen-1.png", flagged: false },
     );
   });
+
+  it.each(["queued", "running", "failed", "cancelled"] as const)(
+    "restores recorded parameters when selecting a %s history item",
+    async (status) => {
+      const recorded = job({
+        status,
+        spec: {
+          ...job().spec,
+          prompt: "a portrait of a bird",
+          negativePrompt: "blur",
+          width: 640,
+          height: 960,
+          steps: 30,
+          cfgScale: 5.5,
+          sampler: "dpmpp2m",
+          scheduler: "sgm_uniform",
+          seed: 99,
+        },
+      });
+      mockCore({
+        list_generation_jobs: () => ({ apiVersion: "1.0", jobs: [recorded] }),
+      });
+      renderCreate();
+      fireEvent.change(await screen.findByLabelText("Prompt"), {
+        target: { value: "unrelated draft" },
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: /a portrait of a bird/ }),
+      );
+      expect(screen.getByLabelText("Prompt")).toHaveValue(recorded.spec.prompt);
+      expect(screen.getByLabelText("Negative prompt")).toHaveValue("blur");
+      expect(screen.getByLabelText("Width")).toHaveValue(640);
+      expect(screen.getByLabelText("Height")).toHaveValue(960);
+      expect(screen.getByLabelText("Steps")).toHaveValue(30);
+      expect(screen.getByLabelText("Guidance (CFG)")).toHaveValue(5.5);
+      expect(screen.getByLabelText("Sampler")).toHaveValue("dpmpp2m");
+      expect(screen.getByLabelText("Scheduler")).toHaveValue("sgm_uniform");
+      expect(screen.getByLabelText("Random seed")).not.toBeChecked();
+      expect(screen.getByLabelText("Seed")).toHaveValue("99");
+      expect(screen.getByText("Advanced").closest("details")).toHaveAttribute(
+        "open",
+      );
+      expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+      expect(invokeMock).not.toHaveBeenCalledWith(
+        "enqueue_generation",
+        expect.anything(),
+      );
+    },
+  );
+
+  it("uses Gallery's refreshed fallback settings when selecting a completed history item", async () => {
+    const recorded = job({
+      status: "completed",
+      outputPath: "/outputs/gen-1.png",
+    });
+    const request = {
+      modelId: fileModel.id,
+      prompt: recorded.spec.prompt,
+      negativePrompt: "blur",
+      settings: { ...sd15Options.defaults, height: 768, scheduler: "karras" },
+      seed: 55,
+    };
+    mockCore(
+      {
+        list_generation_jobs: () => ({ apiVersion: "1.0", jobs: [recorded] }),
+        check_gallery_rerun: () => ({
+          apiVersion: "1.0",
+          name: "gen-1.png",
+          status: "changed",
+          differences: [
+            {
+              code: "model_changed",
+              blocking: false,
+              message: "Using a replacement local checkpoint.",
+            },
+          ],
+          request,
+        }),
+      },
+      optionsResponse({ files: [fileModel] }),
+    );
+    renderCreate();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /a red paper kite.*Done/ }),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("Model")).toHaveValue(fileModel.id),
+    );
+    expect(invokeMock).toHaveBeenCalledWith("check_gallery_rerun", {
+      name: "gen-1.png",
+    });
+    expect(screen.getByLabelText("Prompt")).toHaveValue(request.prompt);
+    expect(screen.getByLabelText("Negative prompt")).toHaveValue("blur");
+    expect(screen.getByLabelText("Height")).toHaveValue(768);
+    expect(screen.getByLabelText("Scheduler")).toHaveValue("karras");
+    expect(screen.getByLabelText("Seed")).toHaveValue("55");
+    await openNotes();
+    expect(
+      screen.getByText("Using a replacement local checkpoint."),
+    ).toBeVisible();
+    fireEvent.change(screen.getByLabelText("Model"), {
+      target: { value: setupModel("ready").id },
+    });
+    expect(screen.getByLabelText("Prompt")).toHaveValue(request.prompt);
+    expect(screen.getByLabelText("Negative prompt")).toHaveValue("blur");
+    expect(screen.getByLabelText("Height")).toHaveValue(768);
+    expect(screen.getByLabelText("Scheduler")).toHaveValue("karras");
+    expect(screen.getByLabelText("Seed")).toHaveValue("55");
+  });
+
+  it("preserves compatible settings for an unfinished history item and explains the replacement model", async () => {
+    const recorded = job({
+      spec: { ...job().spec, modelSha256: "e".repeat(64), height: 768 },
+    });
+    mockCore({
+      list_generation_jobs: () => ({ apiVersion: "1.0", jobs: [recorded] }),
+    });
+    renderCreate();
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: /a red paper kite.*Waiting/,
+      }),
+    );
+    expect(screen.getByLabelText("Prompt")).toHaveValue(recorded.spec.prompt);
+    expect(screen.getByLabelText("Height")).toHaveValue(768);
+    expect(screen.getByLabelText("Seed")).toHaveValue("1234");
+    await openNotes();
+    expect(
+      screen.getByText(/original model\/settings are unavailable/),
+    ).toBeVisible();
+  });
+
+  it("defaults unsupported recorded history settings and explains why", async () => {
+    mockCore({
+      list_generation_jobs: () => ({
+        apiVersion: "1.0",
+        jobs: [job({ spec: { ...job().spec, width: 2048 } })],
+      }),
+    });
+    renderCreate();
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: /a red paper kite.*Waiting/,
+      }),
+    );
+    expect(screen.getByLabelText("Width")).toHaveValue(512);
+    expect(screen.getByLabelText("Seed")).toHaveValue("1234");
+    await openNotes();
+    expect(
+      screen.getByText(/recorded settings are no longer supported/),
+    ).toBeVisible();
+  });
+
+  it.each(["gallery", "civitai"] as const)(
+    "shows the %s re-run source instead of the previous generation, then replaces it only on Generate",
+    async (kind) => {
+      const old = job({
+        status: "completed",
+        outputPath: "/outputs/gen-1.png",
+      });
+      const request = {
+        modelId: setupModel("ready").id,
+        prompt: "the source prompt",
+        negativePrompt: "",
+        settings: {
+          ...sd15Options.defaults,
+          sampler: "euler_a" as const,
+          scheduler: "normal" as const,
+        },
+        seed: 42,
+      };
+      mockCore({
+        list_generation_jobs: () => ({ apiVersion: "1.0", jobs: [old] }),
+        check_gallery_rerun: ({ name }) => ({
+          apiVersion: "1.0",
+          name,
+          status: "ready",
+          differences: [],
+          request,
+        }),
+        enqueue_generation: () => ({
+          apiVersion: "1.0",
+          job: job({ id: "gen-2" }),
+        }),
+      });
+      const props = {
+        active: true,
+        preferredModelId: null,
+        onOpenModels: vi.fn(),
+      };
+      const { rerender } = render(<Create {...props} />);
+      expect(
+        await screen.findByAltText("Generated image: a red paper kite"),
+      ).toBeVisible();
+      const handoff =
+        kind === "gallery"
+          ? {
+              rerun: { ...request, imageName: "source.png", nonce: 1 },
+            }
+          : {
+              examplePrefill: {
+                ...civitaiPrefill(),
+                metadata: {
+                  ...civitaiPrefill().metadata,
+                  prompt: request.prompt,
+                },
+                image: {
+                  url: "https://image.civitai.com/source.jpeg",
+                  width: 512,
+                  height: 512,
+                },
+              },
+            };
+      rerender(<Create {...props} {...handoff} />);
+      const source = await screen.findByAltText(
+        "Source image for re-run: the source prompt",
+      );
+      expect(source).toBeVisible();
+      expect(
+        screen.queryByAltText("Generated image: a red paper kite"),
+      ).not.toBeInTheDocument();
+      expect(screen.getByLabelText("Prompt")).toHaveValue(request.prompt);
+      if (kind === "civitai")
+        expect(source).toHaveAttribute(
+          "src",
+          handoff.examplePrefill!.image.url,
+        );
+      else
+        expect(invokeMock).toHaveBeenCalledWith("get_gallery_image", {
+          name: "source.png",
+        });
+      expect(invokeMock).not.toHaveBeenCalledWith(
+        "enqueue_generation",
+        expect.anything(),
+      );
+      rerender(<Create {...props} {...handoff} active={false} />);
+      rerender(<Create {...props} {...handoff} />);
+      expect(source).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+      await waitFor(() =>
+        expect(
+          screen.queryByAltText("Source image for re-run: the source prompt"),
+        ).not.toBeInTheDocument(),
+      );
+      const result = screen.getByRole("region", { name: "Result" });
+      expect(within(result).getByText("Waiting in queue")).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "+ New Session" }));
+      expect(
+        within(result).getByText("Every image starts with an idea"),
+      ).toBeVisible();
+    },
+  );
+
+  it.each(["new-session", "another-history"] as const)(
+    "ignores a late history check after choosing %s",
+    async (next) => {
+      const response = deferred<unknown>();
+      const old = job({
+        status: "completed",
+        outputPath: "/outputs/gen-1.png",
+      });
+      const other = job({
+        id: "gen-2",
+        spec: { ...job().spec, prompt: "another image" },
+      });
+      mockCore({
+        list_generation_jobs: () => ({
+          apiVersion: "1.0",
+          jobs: [old, other],
+        }),
+        check_gallery_rerun: () => response.promise,
+      });
+      renderCreate();
+      fireEvent.click(
+        await screen.findByRole("button", { name: /a red paper kite.*Done/ }),
+      );
+      expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+      fireEvent.click(
+        screen.getByRole("button", {
+          name:
+            next === "new-session" ? "+ New Session" : /another image.*Waiting/,
+        }),
+      );
+      await act(async () => {
+        response.resolve({
+          apiVersion: "1.0",
+          name: "gen-1.png",
+          status: "ready",
+          differences: [],
+          request: {
+            modelId: setupModel("ready").id,
+            prompt: "stale prompt",
+            negativePrompt: "",
+            settings: sd15Options.defaults,
+            seed: 999,
+          },
+        });
+        await response.promise;
+      });
+      expect(screen.getByLabelText("Prompt")).toHaveValue(
+        next === "new-session" ? "" : "another image",
+      );
+      expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+    },
+  );
+
+  it("reports a history check failure instead of allowing an unrelated draft to generate", async () => {
+    mockCore({
+      list_generation_jobs: () => ({
+        apiVersion: "1.0",
+        jobs: [job({ status: "completed", outputPath: "/outputs/gen-1.png" })],
+      }),
+      check_gallery_rerun: () => {
+        throw new Error("Saved metadata could not be read.");
+      },
+    });
+    renderCreate();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /a red paper kite.*Done/ }),
+    );
+    expect(
+      await screen.findByText("Saved metadata could not be read."),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+  });
+
+  it("surfaces a source image failure without restoring the old generation preview", async () => {
+    const source = {
+      ...civitaiPrefill(),
+      image: {
+        url: "https://image.civitai.com/unavailable.jpeg",
+        width: 512,
+        height: 512,
+      },
+    };
+    mockCore({
+      list_generation_jobs: () => ({
+        apiVersion: "1.0",
+        jobs: [job({ status: "completed", outputPath: "/outputs/gen-1.png" })],
+      }),
+    });
+    renderCreate(vi.fn(), null, source);
+    const image = await screen.findByAltText(
+      "Source image for re-run: a red paper kite",
+    );
+    fireEvent.error(image);
+    expect(
+      screen.getByText("The source image could not be displayed."),
+    ).toBeVisible();
+    expect(
+      screen.queryByAltText("Generated image: a red paper kite"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "+ New Session" }));
+    expect(
+      screen.queryByText("The source image could not be displayed."),
+    ).not.toBeInTheDocument();
+  });
+  it("opens a completed output in the shared image details dialog", async () => {
+    mockCore({
+      list_generation_jobs: () => ({
+        apiVersion: "1.0",
+        jobs: [job({ status: "completed", outputPath: "/outputs/gen-1.png" })],
+      }),
+    });
+    renderCreate();
+    expect(
+      await screen.findByRole("img", {
+        name: "Generated image: a red paper kite",
+      }),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Open image details" }));
+    expect(
+      await screen.findByRole("dialog", { name: "Generated image" }),
+    ).toBeVisible();
+    expect(
+      within(screen.getByRole("dialog", { name: "Generated image" })).getByRole(
+        "img",
+        { name: "Generated image: a red paper kite" },
+      ),
+    ).toBeVisible();
+  });
+  it("rechecks a CivitAI prefill and waits for explicit Generate", async () => {
+    const examplePrefill = civitaiPrefill();
+    examplePrefill.metadata.seed = "18446744073709551615";
+    mockCore();
+    renderCreate(vi.fn(), null, examplePrefill);
+    expect(await screen.findByLabelText("Prompt")).toHaveValue(
+      "a red paper kite",
+    );
+    expect(screen.getByLabelText("Negative prompt")).toHaveValue("blur");
+    expect(screen.getByLabelText(/Random seed/)).toBeChecked();
+    expect(screen.getByLabelText("Steps")).toHaveValue(24);
+    expect(screen.getByLabelText("Scheduler")).toHaveValue("karras");
+    expect(screen.getByLabelText("Width")).toHaveValue(640);
+    expect(screen.getByLabelText("Height")).toHaveValue(512);
+    expect(screen.getByLabelText("Guidance (CFG)")).toBeValid();
+    expect(
+      await screen.findByText(/Remote CivitAI example prepared/),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "enqueue_generation",
+      expect.anything(),
+    );
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "enqueue_civitai_download",
+      expect.anything(),
+    );
+  });
+
+  it("warns and uses the first ready model if the exact model is absent", async () => {
+    mockCore();
+    const source = { ...civitaiPrefill(), modelSha256: "f".repeat(64) };
+    renderCreate(vi.fn(), null, source);
+    await openNotes();
+    expect(
+      await screen.findByText(
+        /Using Stable Diffusion 1.5 instead of the original DreamShaper/i,
+      ),
+    ).toBeVisible();
+    expect(screen.getByLabelText("Prompt")).toHaveValue("a red paper kite");
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "enqueue_generation",
+      expect.anything(),
+    );
+  });
+
+  it("preserves example settings on model changes and requires incompatible values to be corrected", async () => {
+    mockCore({}, optionsResponse({ files: [fluxModel] }));
+    renderCreate(vi.fn(), null, civitaiPrefill());
+    await screen.findByText(/Remote CivitAI example prepared/);
+    fireEvent.change(screen.getByLabelText("Prompt"), {
+      target: { value: "edited prompt" },
+    });
+    fireEvent.change(screen.getByLabelText("Model"), {
+      target: { value: fluxModel.id },
+    });
+    expect(screen.getByLabelText("Prompt")).toHaveValue("edited prompt");
+    expect(screen.getByLabelText("Width")).toHaveValue(640);
+    expect(screen.getByLabelText("Height")).toHaveValue(512);
+    expect(screen.getByLabelText("Steps")).toHaveValue(24);
+    expect(screen.getByLabelText("Guidance (CFG)")).toHaveValue(7.25);
+    expect(screen.getByLabelText("Guidance (CFG)")).not.toHaveAttribute(
+      "readonly",
+    );
+    expect(screen.getByLabelText("Sampler")).toHaveValue("euler_a");
+    expect(
+      screen.getByRole("option", { name: "Euler a (not supported)" }),
+    ).toBeDisabled();
+    expect(screen.getByLabelText("Scheduler")).toHaveValue("karras");
+    expect(
+      screen.getByRole("option", { name: "Karras (not supported)" }),
+    ).toBeDisabled();
+    expect(screen.getByLabelText("Negative prompt")).toBeDisabled();
+    expect(screen.getByLabelText("Seed")).toHaveValue("42");
+    expect(
+      screen.getByText(
+        /Update these settings for FLUX\.1 schnell: Steps, Guidance \(CFG\), Sampler, Scheduler/,
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText("Steps"), {
+      target: { value: "4" },
+    });
+    fireEvent.change(screen.getByLabelText("Guidance (CFG)"), {
+      target: { value: "1" },
+    });
+    fireEvent.change(screen.getByLabelText("Sampler"), {
+      target: { value: "euler" },
+    });
+    fireEvent.change(screen.getByLabelText("Scheduler"), {
+      target: { value: "normal" },
+    });
+    expect(screen.getByLabelText("Guidance (CFG)")).toHaveAttribute("readonly");
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "enqueue_generation",
+        expect.objectContaining({
+          input: expect.objectContaining({
+            modelId: fluxModel.id,
+            prompt: "edited prompt",
+            negativePrompt: "",
+            settings: {
+              width: 640,
+              height: 512,
+              steps: 4,
+              cfgScale: 1,
+              sampler: "euler",
+              scheduler: "normal",
+            },
+            seed: 42,
+          }),
+        }),
+      ),
+    );
+  });
+
+  it("keeps all edited parameters when switching between compatible models", async () => {
+    const alternate = {
+      ...fileModel,
+      options: {
+        ...sd15Options,
+        defaults: { ...sd15Options.defaults, height: 768, steps: 40 },
+      },
+    };
+    mockCore({}, optionsResponse({ files: [alternate] }));
+    renderCreate();
+    fireEvent.change(await screen.findByLabelText("Prompt"), {
+      target: { value: "my prompt" },
+    });
+    fireEvent.click(screen.getByRole("radio", { name: /Landscape/ }));
+    fireEvent.click(screen.getByText("Advanced"));
+    fireEvent.change(screen.getByLabelText("Negative prompt"), {
+      target: { value: "blur" },
+    });
+    fireEvent.change(screen.getByLabelText("Steps"), {
+      target: { value: "31" },
+    });
+    fireEvent.change(screen.getByLabelText("Guidance (CFG)"), {
+      target: { value: "5.5" },
+    });
+    fireEvent.change(screen.getByLabelText("Sampler"), {
+      target: { value: "dpmpp2m" },
+    });
+    fireEvent.change(screen.getByLabelText("Scheduler"), {
+      target: { value: "karras" },
+    });
+    fireEvent.click(screen.getByLabelText("Random seed"));
+    fireEvent.change(screen.getByLabelText("Seed"), {
+      target: { value: "42" },
+    });
+    fireEvent.change(screen.getByLabelText("Model"), {
+      target: { value: alternate.id },
+    });
+    expect(screen.getByLabelText("Prompt")).toHaveValue("my prompt");
+    expect(screen.getByLabelText("Negative prompt")).toHaveValue("blur");
+    expect(screen.getByLabelText("Width")).toHaveValue(768);
+    expect(screen.getByLabelText("Height")).toHaveValue(512);
+    expect(screen.getByLabelText("Steps")).toHaveValue(31);
+    expect(screen.getByLabelText("Guidance (CFG)")).toHaveValue(5.5);
+    expect(screen.getByLabelText("Sampler")).toHaveValue("dpmpp2m");
+    expect(screen.getByLabelText("Scheduler")).toHaveValue("karras");
+    expect(screen.getByLabelText("Random seed")).not.toBeChecked();
+    expect(screen.getByLabelText("Seed")).toHaveValue("42");
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+  });
+
+  it("preserves unsupported dimensions and requires correcting them before generation", async () => {
+    const larger = {
+      ...fileModel,
+      options: {
+        ...sd15Options,
+        width: { minimum: 768, maximum: 1024 },
+        height: { minimum: 768, maximum: 1024 },
+      },
+    };
+    mockCore({}, optionsResponse({ files: [larger] }));
+    renderCreate();
+    await screen.findByLabelText("Prompt");
+    fireEvent.change(screen.getByLabelText("Model"), {
+      target: { value: larger.id },
+    });
+    expect(screen.getByLabelText("Width")).toHaveValue(512);
+    expect(screen.getByLabelText("Height")).toHaveValue(512);
+    expect(
+      screen.getByText(/Update these settings.*Width, Height/),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Width"), {
+      target: { value: "768" },
+    });
+    fireEvent.change(screen.getByLabelText("Height"), {
+      target: { value: "768" },
+    });
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "enqueue_generation",
+      expect.anything(),
+    );
+  });
+
+  it("retains a no-model prefill and applies it when a model becomes ready", async () => {
+    let response = optionsResponse({ readiness: "needs_files" });
+    mockCore({ get_generation_options: () => response });
+    const source = civitaiPrefill();
+    const props = {
+      onOpenModels: vi.fn(),
+      preferredModelId: null,
+      examplePrefill: source,
+    };
+    const { rerender } = render(<Create {...props} active />);
+    expect(await screen.findByLabelText("Prompt")).toHaveValue(
+      "a red paper kite",
+    );
+    expect(screen.getByLabelText("Negative prompt")).toHaveValue("blur");
+    expect(screen.getByLabelText("Model")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    expect(screen.getByText(/Seed: 42/)).toBeVisible();
+    fireEvent.change(screen.getByLabelText("Prompt"), {
+      target: { value: "edited while waiting" },
+    });
+    rerender(<Create {...props} active={false} />);
+    response = optionsResponse();
+    rerender(<Create {...props} active />);
+    expect(await screen.findByLabelText("Steps")).toHaveValue(24);
+    expect(screen.getByLabelText("Prompt")).toHaveValue("edited while waiting");
+    expect(screen.getByLabelText("Seed")).toHaveValue("42");
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "enqueue_generation",
+      expect.anything(),
+    );
+  });
+
+  it("keeps reviewed controls on re-entry but remaps when capabilities change", async () => {
+    let response = optionsResponse();
+    mockCore({ get_generation_options: () => response });
+    const props = {
+      onOpenModels: vi.fn(),
+      preferredModelId: null,
+      examplePrefill: civitaiPrefill(),
+    };
+    const { rerender } = render(<Create {...props} active />);
+    await screen.findByText(/Remote CivitAI example prepared/);
+    fireEvent.change(screen.getByLabelText("Steps"), {
+      target: { value: "30" },
+    });
+    rerender(<Create {...props} active={false} />);
+    rerender(<Create {...props} active />);
+    await waitFor(() =>
+      expect(
+        invokeMock.mock.calls.filter(
+          ([command]) => command === "get_generation_options",
+        ),
+      ).toHaveLength(2),
+    );
+    expect(screen.getByLabelText("Steps")).toHaveValue(30);
+    rerender(<Create {...props} active={false} />);
+    response = {
+      ...optionsResponse(),
+      models: [
+        {
+          ...setupModel("ready"),
+          options: {
+            ...sd15Options,
+            steps: { minimum: 1, maximum: 8 },
+            defaults: { ...sd15Options.defaults, steps: 4 },
+          },
+        },
+      ],
+    };
+    rerender(<Create {...props} active />);
+    await waitFor(() => expect(screen.getByLabelText("Steps")).toHaveValue(4));
+    await openNotes();
+    expect(screen.getByText(/unsupported source steps/i)).toBeVisible();
+  });
+
+  it.each([false, true])(
+    "prefers a newly ready exact model unless a replacement was explicitly selected (%s)",
+    async (explicit) => {
+      let response = optionsResponse({ files: [fileModel] });
+      mockCore({ get_generation_options: () => response });
+      const source = { ...civitaiPrefill(), modelSha256: "f".repeat(64) };
+      const props = {
+        onOpenModels: vi.fn(),
+        preferredModelId: null,
+        examplePrefill: source,
+      };
+      const { rerender } = render(<Create {...props} active />);
+      await screen.findByText(/Remote CivitAI example prepared/);
+      if (explicit) {
+        fireEvent.change(screen.getByLabelText("Model"), {
+          target: { value: fileModel.id },
+        });
+      }
+      rerender(<Create {...props} active={false} />);
+      const exact = {
+        ...fileModel,
+        id: "file:exact",
+        modelSha256: source.modelSha256,
+        displayName: "DreamShaper",
+      };
+      response = optionsResponse({ files: [fileModel, exact] });
+      rerender(<Create {...props} active />);
+      await waitFor(() =>
+        expect(screen.getByLabelText("Model")).toHaveValue(
+          explicit ? fileModel.id : exact.id,
+        ),
+      );
+      expect(invokeMock).not.toHaveBeenCalledWith(
+        "enqueue_generation",
+        expect.anything(),
+      );
+    },
+  );
   beforeEach(() => {
     invokeMock.mockReset();
     vi.mocked(listen).mockClear();
@@ -344,7 +1251,7 @@ describe("Create", () => {
     );
     expect(
       await screen.findByText(
-        "Uses the Stable Diffusion 1.5 setup's settings.",
+        "Settings profile: Stable Diffusion 1.5 (revision 2).",
       ),
     ).toBeVisible();
     expect(await screen.findByRole("radio", { name: /Square/ })).toBeChecked();
@@ -400,6 +1307,9 @@ describe("Create", () => {
       id: "gen-1",
       kind: "preview",
     });
+    expect(
+      within(result).queryByRole("button", { name: "Open image details" }),
+    ).not.toBeInTheDocument();
 
     emit(
       sequencedJob(3, {
@@ -418,6 +1328,9 @@ describe("Create", () => {
       kind: "output",
     });
     expect(within(result).getByText("Done")).toBeVisible();
+    expect(
+      within(result).getByRole("button", { name: "Open image details" }),
+    ).toBeEnabled();
     expect(within(result).getByText("1234")).toBeVisible();
     expect(
       within(result).queryByRole("button", { name: "Cancel" }),
@@ -827,7 +1740,7 @@ describe("Create", () => {
     ).toBeInTheDocument();
     expect(
       await screen.findByText(
-        "Uses the Stable Diffusion 1.5 default settings (revision 1).",
+        "Settings profile: Stable Diffusion 1.5 (revision 1).",
       ),
     ).toBeVisible();
     expect(await screen.findByRole("radio", { name: /Square/ })).toBeChecked();
@@ -900,6 +1813,17 @@ describe("Create", () => {
     fireEvent.change(screen.getByLabelText("Model"), {
       target: { value: fluxModel.id },
     });
+    expect(screen.getByLabelText("Negative prompt")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Steps"), {
+      target: { value: "4" },
+    });
+    fireEvent.change(screen.getByLabelText("Guidance (CFG)"), {
+      target: { value: "1" },
+    });
+    fireEvent.change(screen.getByLabelText("Sampler"), {
+      target: { value: "euler" },
+    });
     fireEvent.change(screen.getByLabelText("Prompt"), {
       target: { value: "a lighthouse" },
     });
@@ -912,6 +1836,10 @@ describe("Create", () => {
         }),
       ),
     );
+    fireEvent.change(screen.getByLabelText("Model"), {
+      target: { value: setupModel("ready").id },
+    });
+    expect(screen.getByLabelText("Negative prompt")).toHaveValue("blurry");
   });
 
   it("shows only ready files when no setup is ready", async () => {
@@ -1196,8 +2124,9 @@ describe("Create", () => {
         rerun={rerun}
       />,
     );
+    await openNotes();
     expect(
-      await screen.findByText(/Settings loaded from a saved image/),
+      screen.getByText(/Settings loaded from a saved image/),
     ).toBeVisible();
     expect(screen.getByLabelText("Model")).toHaveValue(fileModel.id);
     expect(screen.getByLabelText("Prompt")).toHaveValue(
@@ -1303,9 +2232,8 @@ describe("Create", () => {
         rerun={rerun}
       />,
     );
-    expect(
-      await screen.findByText(/Re-run will use FLUX\.1 schnell/),
-    ).toBeVisible();
+    await openNotes();
+    expect(screen.getByText(/Re-run will use FLUX\.1 schnell/)).toBeVisible();
     expect(screen.getByText(/using model defaults/)).toBeVisible();
     expect(
       screen.getByText(/saved negative prompt won't be used/),
@@ -1405,8 +2333,9 @@ describe("Create", () => {
         rerun={rerun}
       />,
     );
+    await openNotes();
     expect(
-      await screen.findByText(/Settings loaded from a saved image/),
+      screen.getByText(/Settings loaded from a saved image/),
     ).toBeVisible();
     expect(screen.getByLabelText("Model")).toHaveValue(fileModel.id);
 

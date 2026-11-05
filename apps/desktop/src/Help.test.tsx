@@ -65,6 +65,27 @@ it("explains that runtime updates can change a fixed-seed re-run", () => {
   ).toBeVisible();
 });
 
+it("explains bounded Create panes, custom dimensions, and collapsed preparation notes", () => {
+  render(<Help />);
+  fireEvent.click(screen.getByRole("button", { name: /Inference controls/ }));
+  const explanation = screen.getByRole("region", {
+    name: "Concept explanation",
+  });
+  expect(explanation).toHaveTextContent(/session history is on the left/i);
+  expect(explanation).toHaveTextContent(/controls are on the right/i);
+  expect(explanation).toHaveTextContent(/Each pane scrolls independently/i);
+  expect(explanation).toHaveTextContent(/Generate stays at the bottom/i);
+  expect(explanation).toHaveTextContent(
+    /Changing the model keeps the current parameters/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /adjust any settings that the new model does not support/i,
+  );
+  expect(explanation).toHaveTextContent(/collapsed under Notes/i);
+  expect(explanation).toHaveTextContent(/Width and Height fields/i);
+  expect(explanation).toHaveTextContent(/displayed pixel multiple/i);
+});
+
 it("explains the warning and defaults when a saved model is unavailable", () => {
   render(<Help />);
   fireEvent.change(screen.getByRole("searchbox"), {
@@ -78,6 +99,38 @@ it("explains the warning and defaults when a saved model is unavailable", () => 
   expect(explanation).toHaveTextContent(/saved settings.*defaults/i);
   expect(explanation).toHaveTextContent(/prompt and seed/i);
   expect(explanation).toHaveTextContent(/may.*different/i);
+});
+
+it("explains CivitAI example ratings and the explicit Create handoff", () => {
+  render(<Help />);
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "CivitAI example" },
+  });
+  expect(
+    screen.getByRole("heading", { name: "CivitAI example images" }),
+  ).toBeVisible();
+  const explanation = screen.getByRole("region", {
+    name: "Concept explanation",
+  });
+  expect(explanation).toHaveTextContent(/missing rating remains Unknown/i);
+  expect(explanation).toHaveTextContent(/continuous image strip/i);
+  expect(explanation).toHaveTextContent(/background cannot scroll/i);
+  expect(explanation).toHaveTextContent(/dialog shows warnings/i);
+  expect(explanation).toHaveTextContent(
+    /even if the original model is not installed/i,
+  );
+  expect(explanation).toHaveTextContent(/otherwise the first ready model/i);
+  expect(explanation).toHaveTextContent(/parameters are copied individually/i);
+  expect(explanation).toHaveTextContent(
+    /Choosing another local model preserves your current parameters/i,
+  );
+  expect(explanation).toHaveTextContent(/Generate stays disabled/i);
+  expect(explanation).toHaveTextContent(/LoRAs.*not applied/i);
+  expect(explanation).toHaveTextContent(/shown unchanged, not rounded/i);
+  expect(explanation).toHaveTextContent(/fills Create for review/i);
+  expect(explanation).toHaveTextContent(
+    /never downloads a model or starts generation/i,
+  );
 });
 
 it("finds a family by its subsection name", () => {

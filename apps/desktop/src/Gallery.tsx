@@ -15,6 +15,7 @@ import {
 import { jobSchedulerLabels, samplerLabels } from "./Create";
 import { architectureLabel, errorMessage, formatBytes } from "./modelLabels";
 import ImageContentRating from "./ImageContentRating";
+import ImageDetailDialog from "./ImageDetailDialog";
 
 const PAGE_SIZE = 48;
 
@@ -292,6 +293,16 @@ function ImageDetails({
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [zoomSrc, setZoomSrc] = useState<string | null>(null);
+  const [zoomError, setZoomError] = useState<string | null>(null);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   // Invalidate the previous visit before its result can be used again.
   if (checkScope.active !== active || checkScope.recorded !== recorded) {
@@ -335,6 +346,16 @@ function ImageDetails({
     }
   };
 
+  const openZoom = async () => {
+    setZoomError(null);
+    try {
+      const source = await load(image.name);
+      if (mounted.current) setZoomSrc(source);
+    } catch (failure: unknown) {
+      if (mounted.current) setZoomError(errorMessage(failure));
+    }
+  };
+
   return (
     <article className="gallery-detail-body">
       <button
@@ -363,6 +384,14 @@ function ImageDetails({
           name={image.name}
           width={image.width}
         />
+        <button
+          aria-label="Open image details"
+          className="image-zoom-button"
+          onClick={() => void openZoom()}
+          type="button"
+        >
+          View larger
+        </button>
       </div>
 
       {image.metadata.state === "recorded" && (
@@ -484,6 +513,45 @@ function ImageDetails({
         <p className="dependency-error" role="alert">
           {error}
         </p>
+      )}
+      {zoomError && (
+        <p className="dependency-error" role="alert">
+          Could not open image details: {zoomError}
+        </p>
+      )}
+      {zoomSrc && (
+        <ImageDetailDialog
+          alt={
+            recorded
+              ? `Saved image: ${imageLabel(image)}`
+              : `Saved image ${image.name}`
+          }
+          onClose={() => setZoomSrc(null)}
+          src={zoomSrc}
+          title={recorded ? "Saved image details" : "Saved image"}
+        >
+          {image.metadata.state === "recorded" ? (
+            <>
+              <MetadataFacts image={image} metadata={image.metadata.metadata} />
+              <div className="detail-actions">
+                <button
+                  className="button-primary"
+                  disabled={!result?.request || busy}
+                  onClick={() => {
+                    if (!result?.request) return;
+                    setZoomSrc(null);
+                    onRerun({ ...result.request, imageName: image.name });
+                  }}
+                  type="button"
+                >
+                  Re-run with these settings
+                </button>
+              </div>
+            </>
+          ) : (
+            <p className="muted-copy">{explanation}</p>
+          )}
+        </ImageDetailDialog>
       )}
       <p className="muted-copy gallery-file-name">
         {image.name} · {formatBytes(image.sizeBytes)}

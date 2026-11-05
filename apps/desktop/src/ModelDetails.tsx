@@ -6,16 +6,24 @@ import {
   enqueueCivitaiDownload,
   enqueueHuggingFaceDownload,
   getCivitaiModel,
+  getCivitaiVersionExamples,
+  getGenerationOptions,
   getHuggingFaceModel,
   getHuggingFaceDescription,
   openCivitaiModelPage,
   openHuggingFaceModelPage,
+  prepareCivitaiExampleRerun,
   removeLocalFile,
   revealLocalModelFile,
   reviewLocalFileRemoval,
   type CatalogRecipe,
+  type CivitaiExampleImage,
+  type CivitaiExampleRerunPreparation,
   type CivitaiFile,
   type CivitaiModel,
+  type CivitaiVersion,
+  type CivitaiVersionExamples,
+  type CivitaiExampleRerunPrefill,
   type DependencyPlan,
   type DependencyRole,
   type DependencyStatus,
@@ -41,6 +49,7 @@ import {
   FitEstimateSummary,
   useFitEstimates,
 } from "./FitEstimate";
+import ImageDetailDialog from "./ImageDetailDialog";
 import ModelDescription from "./ModelDescription";
 
 const MAX_FILE_ESTIMATES = 200;
@@ -894,16 +903,164 @@ export function HuggingFaceDetail({
   );
 }
 
+type ExampleRerunState =
+  | { image: CivitaiExampleImage; status: "loading" }
+  | { image: CivitaiExampleImage; status: "error"; message: string }
+  | {
+      image: CivitaiExampleImage;
+      status: "ready";
+      eligibility: CivitaiExampleRerunPreparation;
+    };
+
+function CivitaiExampleFacts({
+  image,
+  model,
+  version,
+  rerun,
+  onPrepareRerun,
+}: {
+  image: CivitaiExampleImage;
+  model: CivitaiModel;
+  version: CivitaiVersion;
+  rerun: ExampleRerunState | null;
+  onPrepareRerun: (prefill: CivitaiExampleRerunPrefill) => void;
+}) {
+  const metadata = image.metadata;
+  const sampling = [
+    metadata.steps === null ? null : `${metadata.steps} steps`,
+    metadata.sampler,
+    metadata.scheduler,
+    metadata.cfgScale === null ? null : `CFG ${metadata.cfgScale}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const eligibility =
+    rerun?.image === image && rerun.status === "ready"
+      ? rerun.eligibility
+      : null;
+  return (
+    <>
+      {metadata.warnings.length > 0 && (
+        <section
+          aria-label="Metadata warnings"
+          className="image-detail-metadata-warning"
+          role="status"
+        >
+          <p>Some CivitAI metadata cannot be used for a local re-run:</p>
+          <ul>
+            {metadata.warnings.map((warning, index) => (
+              <li key={index}>{warning}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <dl className="image-detail-facts">
+        <div className="image-detail-fact-wide">
+          <dt>Prompt</dt>
+          <dd>{metadata.prompt ?? "Not provided by CivitAI"}</dd>
+        </div>
+        <div className="image-detail-fact-wide">
+          <dt>Negative prompt</dt>
+          <dd>{metadata.negativePrompt ?? "Not provided by CivitAI"}</dd>
+        </div>
+        <div>
+          <dt>Seed</dt>
+          <dd>{metadata.seed ?? "Not provided by CivitAI"}</dd>
+        </div>
+        <div>
+          <dt>Sampling</dt>
+          <dd>{sampling || "Not provided by CivitAI"}</dd>
+        </div>
+        <div>
+          <dt>Model in image metadata</dt>
+          <dd>{metadata.model ?? "Not provided by CivitAI"}</dd>
+        </div>
+        <div>
+          <dt>Version in image metadata</dt>
+          <dd>{metadata.version ?? "Not provided by CivitAI"}</dd>
+        </div>
+        <div>
+          <dt>Generation dimensions</dt>
+          <dd>{metadata.size ?? "Not provided by CivitAI"}</dd>
+        </div>
+        <div>
+          <dt>Image dimensions</dt>
+          <dd>
+            {image.width && image.height
+              ? `${image.width} × ${image.height}`
+              : "Not provided by CivitAI"}
+          </dd>
+        </div>
+        <div>
+          <dt>Image rating</dt>
+          <dd>
+            {image.nsfwLevel === null
+              ? "Unknown — CivitAI did not provide an image rating."
+              : image.nsfwLevel > 0
+                ? `Potentially NSFW — CivitAI image rating ${image.nsfwLevel}.`
+                : "CivitAI image rating 0; this is not an independent safety assessment."}
+          </dd>
+        </div>
+        <div className="image-detail-fact-wide">
+          <dt>Provenance</dt>
+          <dd>
+            CivitAI · {model.name} ({model.id}) · {version.name} ({version.id})
+          </dd>
+        </div>
+      </dl>
+      <div className="detail-actions">
+        <button
+          className="button-primary"
+          disabled={!eligibility}
+          onClick={() => eligibility && onPrepareRerun(eligibility.prefill)}
+          type="button"
+        >
+          Prepare re-run in Create
+        </button>
+        {rerun?.image === image && rerun.status === "loading" && (
+          <p className="muted-copy" role="status">
+            Checking available local models and settings…
+          </p>
+        )}
+        {rerun?.image === image && rerun.status === "error" && (
+          <p className="dependency-error" role="alert">
+            {rerun.message}
+          </p>
+        )}
+        {eligibility && (
+          <ul className="muted-copy" aria-label="Re-run preparation notes">
+            {eligibility.notices
+              .filter((notice) => !metadata.warnings.includes(notice))
+              .map((notice) => (
+                <li key={notice}>{notice}</li>
+              ))}
+          </ul>
+        )}
+        {eligibility && (
+          <p className="muted-copy">
+            Create will be prefilled for review. Results may differ from this
+            remote example.
+          </p>
+        )}
+      </div>
+    </>
+  );
+}
+
 export function CivitaiDetail({
   modelId,
   imports,
+  blurMatureImages,
   onOpenSettings,
+  onRerunExample,
   onQueued,
   onClose,
 }: {
   modelId: number;
   imports: LocalImport[] | null;
+  blurMatureImages: boolean;
   onOpenSettings: () => void;
+  onRerunExample: (prefill: CivitaiExampleRerunPrefill) => void;
   onQueued: (jobs: DownloadJob[]) => void;
   onClose: () => void;
 }) {
@@ -911,6 +1068,26 @@ export function CivitaiDetail({
   const [credentialAvailable, setCredentialAvailable] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [versionId, setVersionId] = useState<number | null>(null);
+  const version =
+    model?.versions.find((candidate) => candidate.id === versionId) ?? null;
+  const [examplesRetry, setExamplesRetry] = useState(0);
+  const [examples, setExamples] = useState<
+    | { versionId: number; status: "loading" }
+    | { versionId: number; status: "error"; message: string }
+    | {
+        versionId: number;
+        status: "ready";
+        value: CivitaiVersionExamples;
+      }
+    | null
+  >(null);
+  const [exampleIndex, setExampleIndex] = useState(0);
+  const [failedExampleUrls, setFailedExampleUrls] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [selectedExample, setSelectedExample] =
+    useState<CivitaiExampleImage | null>(null);
+  const [rerunCheck, setRerunCheck] = useState<ExampleRerunState | null>(null);
   const [checks, setChecks] = useState<Record<string, RemoteFileCompatibility>>(
     {},
   );
@@ -949,8 +1126,82 @@ export function CivitaiDetail({
     };
   }, [modelId]);
 
-  const version =
-    model?.versions.find((candidate) => candidate.id === versionId) ?? null;
+  useEffect(() => {
+    if (!model || versionId === null) {
+      setExamples(null);
+      return;
+    }
+    let active = true;
+    const requestedModelId = model.id;
+    const requestedVersionId = versionId;
+    setExamples({ versionId: requestedVersionId, status: "loading" });
+    setExampleIndex(0);
+    setFailedExampleUrls(new Set());
+    void getCivitaiVersionExamples(requestedModelId, requestedVersionId)
+      .then((response) => {
+        if (!active) return;
+        if (
+          response.examples.modelId !== requestedModelId ||
+          response.examples.versionId !== requestedVersionId
+        ) {
+          throw new Error(
+            "CivitAI returned examples for a different model version.",
+          );
+        }
+        setExamples({
+          versionId: requestedVersionId,
+          status: "ready",
+          value: response.examples,
+        });
+      })
+      .catch((failure: unknown) => {
+        if (active)
+          setExamples({
+            versionId: requestedVersionId,
+            status: "error",
+            message: errorMessage(failure),
+          });
+      });
+    return () => {
+      active = false;
+    };
+  }, [model, versionId, examplesRetry]);
+
+  useEffect(() => {
+    if (!selectedExample || !model || !version) {
+      setRerunCheck(null);
+      return;
+    }
+    let active = true;
+    const image = selectedExample;
+    setRerunCheck({ image, status: "loading" });
+    void getGenerationOptions()
+      .then((response) => {
+        if (active)
+          setRerunCheck({
+            image,
+            status: "ready",
+            eligibility: prepareCivitaiExampleRerun(
+              image,
+              model,
+              version,
+              response.models,
+            ),
+          });
+      })
+      .catch((failure: unknown) => {
+        if (active)
+          setRerunCheck({
+            image,
+            status: "error",
+            message: `Could not check local model availability: ${errorMessage(failure)}`,
+          });
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedExample, model, version]);
+
   const files = version?.files ?? [];
   const eligible = (file: CivitaiFile) =>
     file.blockedReason === null && file.sha256 !== null;
@@ -1002,6 +1253,8 @@ export function CivitaiDetail({
     setVersionId(id);
     setChecks({});
     setSelectedIds([]);
+    setSelectedExample(null);
+    setRerunCheck(null);
     setConfirmed(false);
     setError(null);
     setNotice(null);
@@ -1070,6 +1323,10 @@ export function CivitaiDetail({
     setConfirmed(false);
     setQueueing(false);
   };
+
+  const currentExamples = examples?.versionId === versionId ? examples : null;
+  const exampleImages =
+    currentExamples?.status === "ready" ? currentExamples.value.images : [];
 
   return (
     <article aria-labelledby="civitai-title" className="detail-card">
@@ -1182,6 +1439,150 @@ export function CivitaiDetail({
               </button>
             </div>
           )}
+          <section
+            aria-label="CivitAI example images"
+            className="civitai-showcase"
+          >
+            <h3>Examples</h3>
+            {!version && (
+              <p className="muted-copy">
+                Select a version to see its available examples.
+              </p>
+            )}
+            {currentExamples?.status === "loading" && (
+              <p className="muted-copy" role="status">
+                Loading examples for {version?.name}…
+              </p>
+            )}
+            {currentExamples?.status === "error" && (
+              <div>
+                <p className="dependency-error" role="alert">
+                  {currentExamples.message}
+                </p>
+                <button
+                  className="button-secondary"
+                  onClick={() => setExamplesRetry((retry) => retry + 1)}
+                  type="button"
+                >
+                  Retry examples
+                </button>
+              </div>
+            )}
+            {currentExamples?.status === "ready" &&
+              currentExamples.value.images.length === 0 && (
+                <p className="muted-copy">
+                  No examples are available for this version. The files list
+                  below remains available.
+                </p>
+              )}
+            {exampleImages.length > 0 && version && model && (
+              <div
+                aria-label="Scrollable example images"
+                className="civitai-showcase-carousel"
+                role="group"
+                onKeyDown={(event) => {
+                  if (
+                    !["ArrowLeft", "ArrowRight", "Home", "End"].includes(
+                      event.key,
+                    )
+                  )
+                    return;
+                  const buttons = Array.from(
+                    event.currentTarget.querySelectorAll<HTMLButtonElement>(
+                      "button:not([disabled])",
+                    ),
+                  );
+                  const index = buttons.findIndex(
+                    (button) => button === event.target,
+                  );
+                  if (index < 0) return;
+                  event.preventDefault();
+                  const nextIndex =
+                    event.key === "Home"
+                      ? 0
+                      : event.key === "End"
+                        ? buttons.length - 1
+                        : Math.max(
+                            0,
+                            Math.min(
+                              buttons.length - 1,
+                              index + (event.key === "ArrowRight" ? 1 : -1),
+                            ),
+                          );
+                  buttons[nextIndex]?.focus();
+                }}
+              >
+                {exampleImages.map((image, index) => (
+                  <button
+                    aria-label={`Open example ${index + 1} of ${exampleImages.length}`}
+                    className="civitai-showcase-image"
+                    key={`${image.url}-${index}`}
+                    style={{
+                      aspectRatio:
+                        image.width && image.height
+                          ? `${image.width} / ${image.height}`
+                          : "1 / 1",
+                    }}
+                    data-blurred={
+                      blurMatureImages &&
+                      image.nsfwLevel !== null &&
+                      image.nsfwLevel > 0
+                    }
+                    disabled={failedExampleUrls.has(image.url)}
+                    onClick={() => {
+                      setExampleIndex(index);
+                      setSelectedExample(image);
+                    }}
+                    type="button"
+                  >
+                    {failedExampleUrls.has(image.url) ? (
+                      <span role="img" aria-label="Example image unavailable">
+                        This example image could not be loaded.
+                      </span>
+                    ) : (
+                      <img
+                        alt=""
+                        loading="lazy"
+                        onError={() =>
+                          setFailedExampleUrls((current) =>
+                            new Set(current).add(image.url),
+                          )
+                        }
+                        referrerPolicy="no-referrer"
+                        src={image.url}
+                      />
+                    )}
+                    {image.nsfwLevel !== null && image.nsfwLevel > 0 && (
+                      <span className="gallery-content-label">
+                        Potentially NSFW · CivitAI rating {image.nsfwLevel}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+            {selectedExample && version && model && (
+              <ImageDetailDialog
+                alt={`CivitAI example ${exampleIndex + 1} for ${model.name}, version ${version.name}`}
+                onClose={() => setSelectedExample(null)}
+                src={selectedExample.url}
+                title={`Example ${exampleIndex + 1} · ${version.name}`}
+              >
+                <CivitaiExampleFacts
+                  image={selectedExample}
+                  model={model}
+                  onPrepareRerun={(prefill) => {
+                    setSelectedExample(null);
+                    onRerunExample(prefill);
+                  }}
+                  rerun={
+                    rerunCheck?.image === selectedExample ? rerunCheck : null
+                  }
+                  version={version}
+                />
+              </ImageDetailDialog>
+            )}
+          </section>
           <div className="section-heading">
             <h3>Files</h3>
             {eligibleIds.length > 0 && (

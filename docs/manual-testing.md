@@ -292,7 +292,7 @@ with the queue before the first image finishes.
    **Waiting in queue**. Switch to Models and back to Create while it is
    running; the running status and subsequent progress remain current.
 2. Before it finishes, submit `queue ordering second` and `queue ordering
-   third`. Select the second job under **This session** and cancel it while it
+third`. Select the second job under **This session** and cancel it while it
    says **Waiting in queue**. It becomes **Cancelled** without starting.
    Choose **Retry with the same settings** and confirm the new job retains the
    same seed and waits behind the third job.
@@ -571,8 +571,8 @@ test. Never paste the key into an issue or log.
    hint says both catalogs are searched. One list mixes **Hugging Face** and
    **CivitAI** badges. CivitAI rows show the creator, the declared base model,
    and source. License/access warnings now live in the details pane. The note "Models CivitAI marks as mature are hidden.
-   Change in Settings" appears. No thumbnails or preview images appear
-   anywhere.
+   Change in Settings" appears. Search results do not load thumbnails; selected-version examples in model details are
+   covered by [DMS-065](#dms-065-civitai-examples-and-shared-image-viewer).
 2. **Details.** Open **DreamShaper**. The pane shows a CivitAI badge, **View
    on CivitAI** (opens the system browser at that version), Creator,
    Commercial use, and Declared base model, plus a **Version** selector when
@@ -605,12 +605,12 @@ test. Never paste the key into an issue or log.
    holds for every result.
 
 **Pass criteria**: Results from both catalogs appear in one list with badges,
-and no CivitAI images are shown. Mature models stay hidden until enabled.
+and search results do not load CivitAI images. Mature models stay hidden until enabled.
 Header checks run without a full download. The downloaded file is verified,
 appears in My models, and generates. Sign-in failures name the CivitAI API key,
 and the key is never displayed. The live test passes.
 
-**Fail indicators**: A CivitAI image appears. A mature-flagged model appears
+**Fail indicators**: A CivitAI image loads in a search result. A mature-flagged model appears
 or opens while the setting is off. Selecting a pickle or unscanned file is
 possible. A download proceeds after the file's checksum changed. Errors
 mention Hugging Face for a CivitAI problem, or show the key. A search failure
@@ -655,6 +655,190 @@ download, signed-in coverage, and owner Windows walkthrough were not run.
 that generation with a downloaded CivitAI SD 1.5 checkpoint was much slower than
 StabilityMatrix. That comes from the runtime's flash-attention probe, not the
 catalog (DMS-052).
+
+## DMS-065 CivitAI examples and shared image viewer
+
+See the approved metadata, image-rating, and best-effort re-run policies in
+[ADR-026](decisions/0026-civitai-catalog-integration.md).
+
+**Test command(s)** (native macOS, repository root):
+
+```bash
+make check
+npm run tauri dev
+```
+
+**Setup**: Network access and a public CivitAI model version with example
+images. Have at least one supported ready local model; optionally keep the
+exact source checkpoint for comparison. To test no-ready retention, temporarily
+remove model files through the app or use an otherwise empty local library.
+No catalog key is needed for public examples.
+
+**What to observe**:
+
+1. In Models → **Find a model**, open a CivitAI model. Its **Examples** section
+   appears above **Files** and loads only for the selected version. Change
+   versions while loading; old examples must not replace the new selection.
+   Scroll the continuous side-by-side image strip using a trackpad or its
+   horizontal scrollbar; no previous/next buttons should appear. Focus an
+   image and use Left/Right arrows and Home/End to move between images,
+   including those initially offscreen. Select a later image and confirm its
+   matching image and metadata open. A version with no
+   images reports that clearly while Files remains usable; failed image loads
+   do not break model details.
+2. With a positively rated example, confirm its carousel thumbnail is blurred
+   when mature-image blurring is enabled. Toggle the existing blur preference
+   and confirm the thumbnail follows it without changing the model-level
+   mature-catalog setting. A missing image rating remains Unknown. Open the
+   example: the image is intentionally revealed, its rating is visible, and
+   only metadata actually returned by CivitAI is shown.
+3. Check the dialog's metadata and provenance, including prompt, negative
+   prompt, seed, sampler/scheduler, steps, guidance, model/version, generation
+   dimensions, image dimensions, resources, and CivitAI source. Any absent
+   value says it was not provided; generation dimensions are not confused with
+   the example image's dimensions.
+   Open OmnigenXL (model 203014, version 228559) if still publicly available;
+   its examples must load despite seeds larger than u32. Confirm a source seed
+   such as `369558361399480` is displayed unchanged, a metadata warning explains
+   the unsupported local range, and re-run preparation remains enabled after
+   local availability is checked. Other unusable
+   optional metadata must produce visible warnings without hiding valid images
+   or silently substituting defaults. Its examples with CivitAI rating 16
+   must also remain viewable and follow the existing blur preference.
+4. Confirm **Prepare re-run in Create** is enabled after availability is
+   checked, even if the source checkpoint is not installed. With the exact
+   ready checkpoint, it is preferred; otherwise Create selects the first
+   ready local model and explicitly identifies the substitution. Compatible
+   parameters copy individually, including valid non-preset sizes and known
+   combined names such as Euler a Karras. Missing text stays blank;
+   unsupported/missing controls use local defaults with notices. Unsupported
+   seeds become Random seed with an explanation, without altering the source
+   seed displayed in the dialog. LoRAs and other unsupported resources are
+   disclosed but never applied. Change the local model in Create: prompt,
+   negative prompt, seed, size, steps, guidance, sampler, and scheduler
+   remain unchanged. If any are incompatible, they stay visible, an
+   explanation identifies them, and Generate stays disabled until corrected.
+   A fixed-guidance model must allow correcting an incompatible retained value;
+   unsupported sampler/scheduler choices must be labeled, not silently shown
+   as a different choice. A model that does not use a negative prompt disables
+   it without deleting the text; switching back restores it.
+   With no model ready, Create retains editable prompt/negative prompt and
+   source parameters, shows a Go to Models action, and disables Generate.
+   Add/restore a ready model and return to Create: compatible source settings
+   appear without losing text edits. No download or generation starts during
+   any handoff or model selection. Explicit Generate is always required.
+5. In Create, confirm a running preview has no **View larger** action. After
+   completion, use its top-left **Open image details** action.
+   Confirm the shared dialog preserves aspect
+   ratio, displays the image's available generation metadata, and closes with
+   the **X** (accessible name **Close image details**). In Gallery, select a saved image and use the same
+   action. Confirm its dialog shows saved-image metadata while the inline
+   details and re-run/delete/reveal controls remain usable after closing.
+   Scroll the history pane and confirm **+ New Session** stays at its top.
+   Select it after editing controls or preparing a re-run: the selected result
+   clears, prompt/negative prompt are blank, the first ready model and its
+   default settings are selected, Random seed is enabled, and Advanced is
+   collapsed. History and running jobs remain; selecting an old history card
+   shows its result again. Leave and return to Create: the reset form must
+   not restore the old re-run. A new image starts only on explicit Generate.
+   Select a history card after changing the right-hand controls: its prompt,
+   negative prompt, model, dimensions, steps, guidance, sampler, scheduler,
+   and fixed seed must be restored. Completed cards use Gallery re-run checks;
+   replacements or defaulted settings must be explained in Notes. Select a
+   queued/running/failed card too; it restores compatible recorded settings
+   without submitting a new job. Quickly switch cards or select New Session
+   while a check is pending; a late check must not overwrite the new selection.
+   After showing one generated output in Create, prepare a different image
+   from Gallery and then from a CivitAI example. Each handoff must show its own
+   source image, not the previous output, with a source/reference label.
+   It is a reference only, not an image-to-image input. Leave and return to
+   Create; the source remains. Generate replaces it with the new job's preview;
+   New Session clears it. An unavailable source image shows an error without
+   displaying the unrelated previous output.
+6. Use keyboard navigation to open and close each dialog. Focus stays inside
+   while open, Escape closes it, and focus returns to the opener. At a narrow
+   window width, the image and information pane stack without obscuring
+   controls. Check portrait, very tall portrait, and landscape images at both
+   wide and narrow widths: the entire image must fit without cropping or
+   distortion, the X stays visible, and long metadata scrolls independently
+   without pushing the image beyond the dialog. While it is open, scroll over
+   the image, backdrop, and information pane (including beyond its ends):
+   background Models/Create/Gallery scrollbars must remain stationary.
+   Close with X or Escape: background scrolling must resume at its prior
+   position. Verify both light and dark themes.
+7. In Create, resize from a normal window to the native minimum 960×640.
+   Session history is left, preview center, and controls right. Add several
+   session jobs and expand Advanced and Notes. Scroll each pane: the whole
+   Create tab must not move and Generate must stay visible at the bottom of
+   its controls box. Tall live previews and finished images must be contained
+   within a maximum `min(52dvh, 560px)` height, not stretch the page; View
+   larger still opens the shared dialog. Notes starts collapsed with a count;
+   opening it reveals preparation/default warnings, while blocking errors
+   remain visible outside it. Square/Portrait/Landscape are the only shape
+   presets. Select each and verify Width/Height update; enter a supported
+   custom size (for SD 1.5, 640×960) and confirm those dimensions reach the
+   generated job. Out-of-range, empty, or off-multiple dimensions must block
+   submission rather than queue an invalid job. Switching presets restores
+   their dimensions in both inputs.
+
+**Pass criteria**: Version examples remain scoped to the selected model and
+version. The image rating and blur preference work independently of the
+model-level mature filter. The shared dialog is accessible from all three
+entry points, contains the full image, and preserves each surface's existing
+actions. Unusable optional metadata never hides a valid image, and source
+seeds remain unchanged. Re-run prefers the exact ready model, otherwise
+explains the first-ready substitution and every default/ignored resource.
+No-ready preparation retains source parameters with Generate disabled.
+The dialog prevents background scrolling while its information pane scrolls
+independently, and restores normal scrolling on close. Preparation never
+downloads or starts generation automatically.
+Create has no document-level overflow at the native minimum window size;
+history/settings scroll separately, Generate remains pinned, and custom
+dimensions are visible/editable and validated.
+
+**Fail indicators**: A stale version's examples replace the selected version;
+an unknown rating is presented as safe; a model-level flag is treated as an
+image rating; image metadata is invented; substitution/defaults or ignored
+resources are not explained; Generate is enabled without a ready model;
+invalid optional metadata hides all examples; a source seed is
+rounded or silently replaced; background scrolling moves while the dialog
+is open or stays locked after close; the dialog crops a portrait, loses focus, fails to close, or obscures
+controls at narrow widths; Create starts generation or downloads files during
+the handoff.
+Whole-Create scrolling, a disappearing Generate button, a tall preview
+stretching the page, lost custom dimensions, invalid dimensions reaching a
+job, or preparation Notes initially expanded also indicate failure.
+
+**Verification**: The follow-up `make check` passed on 2026-11-04 with 324 Rust
+and 172 UI tests (20 ignored). A temporary native helper invoked the real
+application client against OmnigenXL model 203014/version 228559 and accepted
+all ten images, including rating 16, unchanged large seeds, and explicit
+metadata warnings. Chromium rendered the actual shared dialog with synthetic
+896×1152, 512×2048, and 2048×512 images at 1440×900 and 500×700 viewports;
+image elements stayed within the stage and viewport with `object-fit: contain`,
+and metadata scrolled independently. A ten-image strip using the real styles
+preserved aspect ratios and scrolled horizontally without page overflow at
+both widths. Follow-up Chromium wheel checks used the actual portaled viewer
+at 1440×900 and 500×700: background scrollTop remained 120 while scrolling
+the image stage and information pane (including beyond its boundary);
+metadata scrolled from 0 to 600. After closing, prior body/root overflow
+values were restored and background scrolling advanced from 120 to 720.
+UI regressions cover missing-original-model fallback, no-ready retention and
+later readiness, explicit local selection, unchanged reviewed settings on
+re-entry, capability changes, conservative combined sampler names, and no
+automatic downloads/generation.
+The owner confirmed the native Tauri walkthrough and the model-switch
+correction passed on 2026-11-05. Windows/Linux verification remains pending.
+
+**Latest Create layout revision**: Per owner request, only Create/Help tests
+(56 passed), TypeScript, changed-frontend lint/format, and a focused Chromium
+check were run; the full gate/Rust suites were not rerun. The real Create
+component with synthetic 40-job history, tall preview, and long notes was
+checked at 1600×1000 and 960×640: document height equaled viewport height,
+history/settings scrolled independently, Generate's position stayed fixed,
+and preview height was bounded to 520px / 332.8px respectively. View larger
+opened and closed successfully. This is layout evidence, not native generation
+verification. Native owner walkthrough remains pending.
 
 ## DMS-040 FLUX.1 schnell multi-file setup
 
@@ -918,8 +1102,8 @@ quit the app and run `killall Dock` to refresh the icon cache.
    list/detail panel fills the window; the space below it equals the space
    above it, with no empty band at the bottom. "A good image starts with the right model.",
    the other intro lines, and "Local image studio" are gone. Empty states and
-   subsection labels (for example *My models*, *Size*, *Images you create
-   appear here.*) remain. With VoiceOver (⌘F5), each page is still announced
+   subsection labels (for example _My models_, _Size_, _Images you create
+   appear here._) remain. With VoiceOver (⌘F5), each page is still announced
    by its name as a heading.
 4. **Minimum size**: Restore the window and drag it as small as possible. It
    stops at 960×640. On each tab, navigation shows full labels, and Settings
@@ -1430,7 +1614,7 @@ the plain `npm run tauri dev` launch. Do not delete existing `tmp/` evidence.
 **What to observe**:
 
 1. `git submodule status` lists `e41fbcf455e0fbb45e08bd535b00d6cba865e921
-   third_party/stable-diffusion.cpp` (a leading `-` before `make native` is
+third_party/stable-diffusion.cpp` (a leading `-` before `make native` is
    fine: not yet initialised) and, after `make native`, `ggml` at `a5915eb…`
    with no leading `+`. The `examples/server/frontend`, `libwebm`, and
    `libwebp` submodules stay uninitialised (leading `-`).
@@ -1536,10 +1720,10 @@ preserved. Images created before this change may already exist in `outputs/`.
    Windows, the model file checksum, created time, and DM Studio version. No
    "What's different now" notice.
 3. **Embedded chunks.** Run the optional command on that file: an `iTXt
-   dmstudio` chunk with JSON (`"schema":"dmstudio.generation","version":1`,
+dmstudio` chunk with JSON (`"schema":"dmstudio.generation","version":1`,
    the same values, and a `bridgeSha256`), and a `tEXt parameters` chunk
    beginning `a red paper kite…` with `Steps: 25, Sampler: DPM++ 2M, Schedule
-   type: Karras, CFG scale: 6.5, Seed: 1234, Size: 768x512, Model hash: …`.
+type: Karras, CFG scale: 6.5, Seed: 1234, Size: 768x512, Model hash: …`.
 4. **Re-run.** Select **Re-run with these settings**. Create opens with focus
    on the page, the same model, prompt, negative prompt, size, steps, CFG,
    sampler, scheduler, **Random seed** unchecked with seed 1234, Advanced open,
@@ -2119,7 +2303,7 @@ unsupported test file is not evidence that the detected-model copy path works.
    names, declared license (or “Not declared”), gated status, and
    **Fit: Unknown** are visible. A non-commercial license is flagged. Search
    and inspection alone must not download a file or claim that repository
-   metadata proves resolver support or    hardware fit. In a narrow window, selection opens a dedicated detail view;
+   metadata proves resolver support or hardware fit. In a narrow window, selection opens a dedicated detail view;
    **Back to results** restores the list, query, and focus to the selected
    result. Returning while details load must not reopen them later.
    **View on Hugging Face** opens that repository page in the system browser,
@@ -2379,7 +2563,7 @@ npm run tauri dev
   reports 2 passing tests.
 - After the appended comment, `bundled_recipes_and_family_cards_match_the_recipe_lock`
   fails with `recipe stable-diffusion-1-5 revision 3 does not match its locked
-  SHA-256`.
+SHA-256`.
 - After lowering the revision to 2, it fails with a message that revision 2 is
   older than locked revision 3. Changing the revision field also changes the
   hash, but the rollback check runs first.

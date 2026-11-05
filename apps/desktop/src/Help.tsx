@@ -72,9 +72,14 @@ const concepts = [
     "How the noise levels are spaced across the refinement steps, like deciding how long to spend on each part of the route. Karras, exponential, and uniform schedules distribute effort differently. DM Studio shows runtime normal scheduling as Normal. Use a sampler/scheduler combination recommended for the family.",
   ],
   [
+    "Create workspace",
+    "Inference controls",
+    "Create stays within the window: session history is on the left, the image preview is in the middle, and generation controls are on the right. Each pane scrolls independently; Generate stays at the bottom of the controls while the settings above it scroll. Selecting a history card restores its prompt, model, compatible settings, and fixed seed for review; completed images use the same availability checks as Gallery re-run. Model substitutions and unsupported settings are explained in Notes. Re-runs from Gallery or CivitAI show their source image in the center instead of an unrelated previous generation. This image is a visual reference only, not an image-to-image input; it is replaced when you select another history item, start New Session, or queue a new generation. Changing the model keeps the current parameters; adjust any settings that the new model does not support before generating. Use + New Session at the top of history to clear the selected result and reset the form to fresh-launch defaults; previous generations and running jobs are preserved. Tall previews are contained rather than filling the page; View larger becomes available after generation completes. Preparation details and non-blocking warnings start collapsed under Notes, with a count. Review Notes before generating; blocking errors remain visible.",
+  ],
+  [
     "Resolution and aspect ratio",
     "Inference controls",
-    "Width and height choose the shape and pixel count. Twice the width and height means four times as many pixels, often much more work and memory. Use the family's square, portrait, or landscape presets first. Stretching a small model far beyond its training size can duplicate subjects or distort anatomy.",
+    "Width and height choose the shape and pixel count. Twice the width and height means four times as many pixels, often much more work and memory. Use the family's Square, Portrait, or Landscape presets first, or edit the Width and Height fields below them for a custom size. Selecting a preset updates both fields. Custom dimensions must stay within the selected model's limits and use the displayed pixel multiple. Stretching a small model far beyond its training size can duplicate subjects or distort anatomy.",
   ],
   [
     "Memory and fit estimates",
@@ -95,6 +100,11 @@ const concepts = [
     "Gallery and potentially NSFW labels",
     "Gallery",
     "New PNGs keep their generation settings for inspection and re-run. If the original model or its files are unavailable, Gallery warns before choosing the first available model. The saved prompt and seed are kept; saved settings are reused if compatible, otherwise the replacement model's defaults are used. The new image may be different, and some models do not use negative prompts. If no model is ready, re-run is unavailable. A CivitAI warning means the source marked the model mature, not that DM Studio analyzed the image. Unrated images are Unknown, not verified safe. Use Mark image as NSFW below a completed Create result or in Gallery to label that image yourself. Unchecking it overrides source-based blurring only for that image, not other outputs from the model. Your local labels persist without rewriting the PNG. Flagged thumbnails are blurred by default; selecting one intentionally shows the full image. Gallery blurring and showing mature catalog results are separate settings.",
+  ],
+  [
+    "CivitAI example images",
+    "Gallery",
+    "The selected CivitAI model version may have example images above Files. Scroll horizontally through the continuous image strip, or focus an image and use Left/Right arrows or Home/End. Select any image to open its details; the X or Escape closes the dialog. The background cannot scroll while it is open; long image information scrolls independently. Ratings belong to each image: a positive CivitAI rating blurs its thumbnail when mature-image blurring is enabled, and a missing rating remains Unknown. Opening an example intentionally reveals it and shows the metadata CivitAI provided. Unusable optional metadata does not hide the image: the dialog shows warnings. Seeds outside the local supported range are shown unchanged, not rounded. Prepare re-run fills Create for review even if the original model is not installed. It prefers the exact ready local model, otherwise the first ready model, and explains any substitution. Compatible parameters are copied individually; missing or unsupported settings use the selected model's defaults, missing text stays blank, and a missing or unsupported seed becomes random with a notice. Unsupported resources, including LoRAs, are not applied. With no ready model, source parameters are retained and Generate stays disabled; add a model in Models and return to Create to match its settings. Choosing another local model preserves your current parameters; adjust unsupported values before generating. It never downloads a model or starts generation. Results may differ: review everything and select Generate yourself.",
   ],
 ] as const;
 

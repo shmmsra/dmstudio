@@ -11,17 +11,22 @@ import {
   checkGalleryRerun,
   enqueueGeneration,
   getGenerationImage,
+  getGalleryImage,
   getGenerationOptions,
   listGenerationJobs,
   onGenerationQueueChanged,
   retryGeneration,
+  resolveCivitaiExampleRerun,
   type GenerationJob,
   type GenerationModel,
+  type GenerationOptions,
   type GenerationOptionsResponse,
   type GenerationSampler,
   type GenerationSchedulerOption,
   type GenerationSettings,
   type RerunDifference,
+  type CivitaiExampleRerunPrefill,
+  type GalleryRerunResponse,
 } from "./core";
 import {
   describeFitEstimate,
@@ -30,11 +35,57 @@ import {
 } from "./FitEstimate";
 import type { RerunRequest } from "./Gallery";
 import ImageContentRating from "./ImageContentRating";
+import ImageDetailDialog from "./ImageDetailDialog";
 
 /** A gallery re-run request; `nonce` distinguishes repeated requests. */
 export type CreateRerun = RerunRequest & { nonce: number };
+export type CreateExamplePrefill = CivitaiExampleRerunPrefill & {
+  nonce: number;
+};
 
 const MAX_SEED = 4294967295;
+
+type RerunSourceImage =
+  | { kind: "gallery"; name: string; prompt: string }
+  | { kind: "civitai"; url: string; prompt: string };
+
+function SourceImage({ image }: { image: RerunSourceImage }) {
+  const [loaded, setLoaded] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (image.kind !== "gallery") return;
+    let current = true;
+    void getGalleryImage(image.name)
+      .then((source) => {
+        if (current) setLoaded(source);
+      })
+      .catch((failure: unknown) => {
+        if (current)
+          setError(errorText(failure, "The source image could not be loaded."));
+      });
+    return () => {
+      current = false;
+    };
+  }, [image]);
+  if (error)
+    return (
+      <p className="dependency-error" role="alert">
+        {error}
+      </p>
+    );
+  const source = image.kind === "civitai" ? image.url : loaded;
+  if (!source) return <p role="status">Loading re-run source image…</p>;
+  return (
+    <div className="create-image-frame">
+      <img
+        className="create-image"
+        src={source}
+        alt={`Source image for re-run: ${image.prompt}`}
+        onError={() => setError("The source image could not be displayed.")}
+      />
+    </div>
+  );
+}
 
 export const samplerLabels: Record<GenerationSampler, string> = {
   euler_a: "Euler a",
@@ -62,6 +113,43 @@ export const jobSchedulerLabels: Record<
 
 function errorText(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
+}
+
+function incompatibleSettings(
+  settings: GenerationSettings,
+  options: GenerationOptions,
+): string[] {
+  const invalid: string[] = [];
+  if (
+    !Number.isInteger(settings.width) ||
+    settings.width < options.width.minimum ||
+    settings.width > options.width.maximum ||
+    settings.width % options.dimensionMultiple !== 0
+  )
+    invalid.push("Width");
+  if (
+    !Number.isInteger(settings.height) ||
+    settings.height < options.height.minimum ||
+    settings.height > options.height.maximum ||
+    settings.height % options.dimensionMultiple !== 0
+  )
+    invalid.push("Height");
+  if (
+    !Number.isInteger(settings.steps) ||
+    settings.steps < options.steps.minimum ||
+    settings.steps > options.steps.maximum
+  )
+    invalid.push("Steps");
+  if (
+    !Number.isFinite(settings.cfgScale) ||
+    settings.cfgScale < options.cfgScale.minimum ||
+    settings.cfgScale > options.cfgScale.maximum
+  )
+    invalid.push("Guidance (CFG)");
+  if (!options.samplers.includes(settings.sampler)) invalid.push("Sampler");
+  if (!options.schedulers.includes(settings.scheduler))
+    invalid.push("Scheduler");
+  return invalid;
 }
 
 export function jobStatusLabel(job: GenerationJob): string {
@@ -138,6 +226,7 @@ function JobImage({ job }: { job: GenerationJob }) {
     source: string | null;
     error: string | null;
   } | null>(null);
+  const [zoomed, setZoomed] = useState(false);
 
   useEffect(() => {
     if (revision === null) return;
@@ -183,19 +272,78 @@ function JobImage({ job }: { job: GenerationJob }) {
       />
     );
   }
+  const alt =
+    kind === "output"
+      ? `Generated image: ${job.spec.prompt}`
+      : `Preview at step ${job.previewStep ?? 0}: ${job.spec.prompt}`;
   return (
-    <img
-      className="create-image"
-      data-preview={kind === "preview" ? "true" : undefined}
-      src={source}
-      width={job.spec.width}
-      height={job.spec.height}
-      alt={
-        kind === "output"
-          ? `Generated image: ${job.spec.prompt}`
-          : `Preview at step ${job.previewStep ?? 0}: ${job.spec.prompt}`
-      }
-    />
+    <>
+      <div className="create-image-frame">
+        <img
+          className="create-image"
+          data-preview={kind === "preview" ? "true" : undefined}
+          src={source}
+          width={job.spec.width}
+          height={job.spec.height}
+          alt={alt}
+        />
+        {kind === "output" && (
+          <button
+            aria-label="Open image details"
+            className="image-zoom-button"
+            onClick={() => setZoomed(true)}
+            type="button"
+          >
+            View larger
+          </button>
+        )}
+      </div>
+      {zoomed && kind === "output" && source && (
+        <ImageDetailDialog
+          alt={alt}
+          onClose={() => setZoomed(false)}
+          src={source}
+          title={kind === "output" ? "Generated image" : "Generation preview"}
+        >
+          <dl className="image-detail-facts">
+            <div className="image-detail-fact-wide">
+              <dt>Prompt</dt>
+              <dd>{job.spec.prompt}</dd>
+            </div>
+            <div className="image-detail-fact-wide">
+              <dt>Negative prompt</dt>
+              <dd>{job.spec.negativePrompt || "Not provided"}</dd>
+            </div>
+            <div>
+              <dt>Model</dt>
+              <dd>{job.spec.modelDisplayName}</dd>
+            </div>
+            <div>
+              <dt>Dimensions</dt>
+              <dd>
+                {job.spec.width} × {job.spec.height}
+              </dd>
+            </div>
+            <div>
+              <dt>Seed</dt>
+              <dd>{job.spec.seed}</dd>
+            </div>
+            <div>
+              <dt>Sampling</dt>
+              <dd>
+                {job.spec.steps} steps · CFG {job.spec.cfgScale} ·{" "}
+                {samplerLabels[job.spec.sampler]} ·{" "}
+                {jobSchedulerLabels[job.spec.scheduler]}
+              </dd>
+            </div>
+            <div className="image-detail-fact-wide">
+              <dt>Provenance</dt>
+              <dd>Generated locally by DM Studio.</dd>
+            </div>
+          </dl>
+        </ImageDetailDialog>
+      )}
+    </>
   );
 }
 
@@ -216,88 +364,100 @@ function JobResult({
   const outputName =
     job.status === "completed" ? job.outputPath?.split(/[\\/]/).pop() : null;
   return (
-    <div className="create-result-body">
-      <JobImage job={job} />
-      <div className="create-result-status">
-        <p role="status">
-          <strong>{jobStatusLabel(job)}</strong>
-          {job.status === "running" && job.previewStep !== null && " · preview"}
-        </p>
-        {job.status === "running" && (
-          <progress
-            aria-label="Generation progress"
-            max={job.totalSteps || 1}
-            value={job.step}
-          />
-        )}
-        {active && (
-          <button
-            className="button-secondary"
-            disabled={busy || job.cancelRequested}
-            onClick={() => onCancel(job.id)}
-            type="button"
-          >
-            Cancel
-          </button>
-        )}
+    <>
+      <div className="create-result-preview">
+        <JobImage job={job} />
       </div>
-      {job.failure && (
-        <div className="create-failure" role="alert">
-          <p>
-            <strong>{job.failure.message}</strong>
+      <div
+        aria-label="Generation details"
+        className="create-result-info"
+        role="region"
+      >
+        <div className="create-result-status">
+          <p role="status">
+            <strong>{jobStatusLabel(job)}</strong>
+            {job.status === "running" &&
+              job.previewStep !== null &&
+              " · preview"}
           </p>
-          <p>{job.failure.recovery}</p>
-          <details>
-            <summary>Technical details</summary>
-            <p className="create-failure-details">{job.failure.details}</p>
-          </details>
-        </div>
-      )}
-      {(job.status === "failed" || job.status === "cancelled") && (
-        <button
-          className="button-secondary"
-          disabled={busy}
-          onClick={() => onRetry(job.id)}
-          type="button"
-        >
-          Retry with the same settings
-        </button>
-      )}
-      <dl className="create-job-facts">
-        <div>
-          <dt>Model</dt>
-          <dd>{job.spec.modelDisplayName}</dd>
-        </div>
-        <div>
-          <dt>Size</dt>
-          <dd>
-            {job.spec.width} × {job.spec.height}
-          </dd>
-        </div>
-        <div>
-          <dt>Seed</dt>
-          <dd>
-            {job.spec.seed}{" "}
+          {job.status === "running" && (
+            <progress
+              aria-label="Generation progress"
+              max={job.totalSteps || 1}
+              value={job.step}
+            />
+          )}
+          {active && (
             <button
-              className="link-button"
-              onClick={() => onUseSeed(job.spec.seed)}
+              className="button-secondary"
+              disabled={busy || job.cancelRequested}
+              onClick={() => onCancel(job.id)}
               type="button"
             >
-              Reuse seed
+              Cancel
             </button>
-          </dd>
+          )}
         </div>
-        <div>
-          <dt>Sampling</dt>
-          <dd>
-            {job.spec.steps} steps · CFG {job.spec.cfgScale} ·{" "}
-            {samplerLabels[job.spec.sampler]} ·{" "}
-            {jobSchedulerLabels[job.spec.scheduler]}
-          </dd>
-        </div>
-      </dl>
-      {outputName && <ImageContentRating key={outputName} name={outputName} />}
-    </div>
+        {job.failure && (
+          <div className="create-failure" role="alert">
+            <p>
+              <strong>{job.failure.message}</strong>
+            </p>
+            <p>{job.failure.recovery}</p>
+            <details>
+              <summary>Technical details</summary>
+              <p className="create-failure-details">{job.failure.details}</p>
+            </details>
+          </div>
+        )}
+        {(job.status === "failed" || job.status === "cancelled") && (
+          <button
+            className="button-secondary"
+            disabled={busy}
+            onClick={() => onRetry(job.id)}
+            type="button"
+          >
+            Retry with the same settings
+          </button>
+        )}
+        <dl className="create-job-facts">
+          <div>
+            <dt>Model</dt>
+            <dd>{job.spec.modelDisplayName}</dd>
+          </div>
+          <div>
+            <dt>Size</dt>
+            <dd>
+              {job.spec.width} × {job.spec.height}
+            </dd>
+          </div>
+          <div>
+            <dt>Seed</dt>
+            <dd>
+              {job.spec.seed}{" "}
+              <button
+                className="link-button"
+                onClick={() => onUseSeed(job.spec.seed)}
+                type="button"
+              >
+                Reuse seed
+              </button>
+            </dd>
+          </div>
+          <div>
+            <dt>Sampling</dt>
+            <dd>
+              {job.spec.steps} steps · CFG {job.spec.cfgScale} ·{" "}
+              {samplerLabels[job.spec.sampler]} ·{" "}
+              {jobSchedulerLabels[job.spec.scheduler]}
+            </dd>
+          </div>
+        </dl>
+        {outputName && (
+          <ImageContentRating key={outputName} name={outputName} />
+        )}
+      </div>
+    </>
   );
 }
 
@@ -305,11 +465,13 @@ export default function Create({
   active,
   preferredModelId,
   rerun = null,
+  examplePrefill = null,
   onOpenModels,
 }: {
   active: boolean;
   preferredModelId: string | null;
   rerun?: CreateRerun | null;
+  examplePrefill?: CreateExamplePrefill | null;
   onOpenModels: () => void;
 }) {
   const [options, setOptions] = useState<GenerationOptionsResponse | null>(
@@ -325,7 +487,12 @@ export default function Create({
     jobs: [],
     retired: new Set<string>(),
   });
-  const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [selectedJobId, setSelectedJobId] = useState<string | null | undefined>(
+    undefined,
+  );
+  const [sourceImage, setSourceImage] = useState<RerunSourceImage | null>(null);
+  const [preparingHistory, setPreparingHistory] = useState(false);
+  const historyRequest = useRef(0);
   const [modelId, setModelId] = useState<string | null>(null);
   const [prompt, setPrompt] = useState("");
   const [negativePrompt, setNegativePrompt] = useState("");
@@ -336,14 +503,110 @@ export default function Create({
   const [actionBusy, setActionBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [rerunNotice, setRerunNotice] = useState(false);
+  const [rerunSource, setRerunSource] = useState<
+    "gallery" | "civitai" | "history" | null
+  >(null);
   const [rerunDifferences, setRerunDifferences] = useState<RerunDifference[]>(
     [],
   );
   const [rerunBlocked, setRerunBlocked] = useState(false);
+  const exampleSource = useRef<CivitaiExampleRerunPrefill | null>(null);
+  const exampleTarget = useRef<GenerationModel | null>(null);
+  const exampleSelection = useRef<string | undefined>(undefined);
+  const applyExample = useCallback(
+    (
+      source: CivitaiExampleRerunPrefill,
+      models: GenerationModel[],
+      selectedModelId?: string,
+      preserveText = false,
+    ) => {
+      const mapped = resolveCivitaiExampleRerun(
+        source,
+        models,
+        selectedModelId,
+      );
+      exampleSource.current = source;
+      exampleTarget.current =
+        models.find((candidate) => candidate.id === mapped.modelId) ?? null;
+      exampleSelection.current = selectedModelId;
+      setModelId(mapped.modelId);
+      setSettings(mapped.settings);
+      if (!preserveText) {
+        setPrompt(mapped.prompt);
+        setNegativePrompt(mapped.negativePrompt);
+        setRandomSeed(mapped.seed === null);
+        setSeed(String(mapped.seed ?? 0));
+      }
+      setFormError(null);
+      setRerunBlocked(false);
+      setRerunDifferences(
+        mapped.notices.map((message, index) => ({
+          code: `civitai_mapping_${index}`,
+          blocking: false,
+          message,
+        })),
+      );
+      setRerunSource("civitai");
+      setRerunNotice(true);
+    },
+    [],
+  );
   const [checkedRerun, setCheckedRerun] = useState<number | null>(null);
+  const [checkedExamplePrefill, setCheckedExamplePrefill] = useState<
+    number | null
+  >(null);
   const advancedRef = useRef<HTMLDetailsElement>(null);
   const appliedRerun = useRef<number | null>(null);
+  const appliedExamplePrefill = useRef<number | null>(null);
   const appliedPreference = useRef<string | null>(null);
+  const applySavedRerun = useCallback(
+    (
+      request: GalleryRerunResponse["request"],
+      models: GenerationModel[],
+      differences: RerunDifference[],
+      source: "gallery" | "history",
+    ) => {
+      exampleSource.current = null;
+      exampleTarget.current = null;
+      exampleSelection.current = undefined;
+      setRerunSource(source);
+      const target =
+        request &&
+        models.find(
+          (candidate) =>
+            candidate.id === request.modelId &&
+            candidate.readiness === "ready" &&
+            candidate.options !== null,
+        );
+      if (!request || !target) {
+        setRerunNotice(false);
+        setRerunDifferences([]);
+        setRerunBlocked(true);
+        setFormError(
+          request && source === "gallery"
+            ? "Models changed while this image was being checked. Return to Gallery and try again."
+            : differences
+                .filter((difference) => difference.blocking)
+                .map((difference) => difference.message)
+                .join(" ") ||
+                "The source model is no longer ready. Select an available model or start a New Session.",
+        );
+        return;
+      }
+      setModelId(target.id);
+      setSettings(request.settings);
+      setPrompt(request.prompt);
+      setNegativePrompt(request.negativePrompt);
+      setRandomSeed(false);
+      setSeed(String(request.seed));
+      setFormError(null);
+      setRerunBlocked(false);
+      setRerunDifferences(differences);
+      setRerunNotice(true);
+      advancedRef.current?.setAttribute("open", "");
+    },
+    [],
+  );
   const pendingQueueChanges = useRef<Set<string> | null>(null);
   const recordJob = useCallback((job: GenerationJob) => {
     pendingQueueChanges.current?.add(job.id);
@@ -384,9 +647,15 @@ export default function Create({
   // Readiness can change while elsewhere, including between Gallery and Create.
   useEffect(() => {
     if (!active || subscribedAttempt !== attempt) return;
+    historyRequest.current += 1;
     let current = true;
     const pendingRerun =
       rerun && appliedRerun.current !== rerun.nonce ? rerun : null;
+    const pendingExamplePrefill =
+      examplePrefill && appliedExamplePrefill.current !== examplePrefill.nonce
+        ? examplePrefill
+        : null;
+    const preparationRevision = historyRequest.current;
     const interveningJobs = new Set<string>();
     pendingQueueChanges.current = interveningJobs;
     const load = async () => {
@@ -395,6 +664,27 @@ export default function Create({
         listGenerationJobs(),
       ]);
       if (!current) return;
+      if (preparationRevision === historyRequest.current) {
+        setPreparingHistory(false);
+        if (pendingRerun || pendingExamplePrefill) {
+          setSelectedJobId(null);
+          setSourceImage(
+            pendingExamplePrefill?.image
+              ? {
+                  kind: "civitai",
+                  url: pendingExamplePrefill.image.url,
+                  prompt: pendingExamplePrefill.metadata.prompt ?? "",
+                }
+              : pendingRerun
+                ? {
+                    kind: "gallery",
+                    name: pendingRerun.imageName,
+                    prompt: pendingRerun.prompt,
+                  }
+                : null,
+          );
+        }
+      }
       const check = pendingRerun
         ? await checkGalleryRerun(pendingRerun.imageName)
         : null;
@@ -412,57 +702,60 @@ export default function Create({
       });
       if (pendingQueueChanges.current === interveningJobs)
         pendingQueueChanges.current = null;
+      if (
+        (pendingRerun || pendingExamplePrefill) &&
+        preparationRevision !== historyRequest.current
+      )
+        return;
+      if (pendingExamplePrefill) {
+        appliedExamplePrefill.current = pendingExamplePrefill.nonce;
+        setCheckedExamplePrefill(pendingExamplePrefill.nonce);
+        appliedPreference.current = preferredModelId;
+        applyExample(pendingExamplePrefill, response.models);
+        return;
+      }
+      if (!pendingRerun && exampleSource.current) {
+        const mapped = resolveCivitaiExampleRerun(
+          exampleSource.current,
+          response.models,
+          exampleSelection.current,
+        );
+        const target = response.models.find(
+          (candidate) => candidate.id === mapped.modelId,
+        );
+        const previous = exampleTarget.current;
+        if (
+          mapped.modelId !== (previous?.id ?? null) ||
+          JSON.stringify(target?.options) !== JSON.stringify(previous?.options)
+        ) {
+          applyExample(
+            exampleSource.current,
+            response.models,
+            exampleSelection.current,
+            true,
+          );
+        }
+      }
       if (!pendingRerun || !check) return;
       appliedRerun.current = pendingRerun.nonce;
       appliedPreference.current = preferredModelId;
       setCheckedRerun(pendingRerun.nonce);
-      if (!check.request) {
-        setRerunNotice(false);
-        setRerunDifferences([]);
-        setRerunBlocked(true);
-        setFormError(
-          check.differences
-            .filter((difference) => difference.blocking)
-            .map((difference) => difference.message)
-            .join(" ") ||
-            "This image can no longer be re-run. Return to Gallery and check it again.",
-        );
-        return;
-      }
-      const request = check.request;
-      const target = response.models.find(
-        (candidate) =>
-          candidate.id === request.modelId &&
-          candidate.readiness === "ready" &&
-          candidate.options !== null,
-      );
-      if (!target) {
-        setRerunNotice(false);
-        setRerunDifferences([]);
-        setRerunBlocked(true);
-        setFormError(
-          "Models changed while this image was being checked. Return to Gallery and try again.",
-        );
-        return;
-      }
       const differences = [...check.differences];
-      if (request.modelId !== pendingRerun.modelId) {
+      const target = response.models.find(
+        (candidate) => candidate.id === check.request?.modelId,
+      );
+      if (
+        check.request &&
+        target &&
+        check.request.modelId !== pendingRerun.modelId
+      ) {
         differences.unshift({
           code: "availability_changed",
           blocking: false,
           message: `Model availability changed since Gallery. Create now uses ${target.displayName}; review the settings before generating.`,
         });
       }
-      setModelId(target.id);
-      setSettings(request.settings);
-      setPrompt(request.prompt);
-      setNegativePrompt(request.negativePrompt);
-      setRandomSeed(false);
-      setSeed(String(request.seed));
-      setFormError(null);
-      setRerunBlocked(false);
-      setRerunDifferences(differences);
-      setRerunNotice(true);
+      applySavedRerun(check.request, response.models, differences, "gallery");
     };
     void load().catch((failure: unknown) => {
       if (!current) return;
@@ -472,10 +765,20 @@ export default function Create({
     });
     return () => {
       current = false;
+      historyRequest.current += 1;
       if (pendingQueueChanges.current === interveningJobs)
         pendingQueueChanges.current = null;
     };
-  }, [active, attempt, preferredModelId, rerun, subscribedAttempt]);
+  }, [
+    active,
+    applyExample,
+    applySavedRerun,
+    attempt,
+    examplePrefill,
+    preferredModelId,
+    rerun,
+    subscribedAttempt,
+  ]);
 
   const readyModels = useMemo(
     () =>
@@ -490,6 +793,8 @@ export default function Create({
   );
   const model =
     readyModels.find((candidate) => candidate.id === modelId) ?? null;
+  const invalidSettings =
+    model && settings ? incompatibleSettings(settings, model.options) : [];
   // At guidance 1 the runtime skips the unconditional pass, so a negative
   // prompt has no effect.
   const guidanceFixed =
@@ -520,14 +825,29 @@ export default function Create({
         (candidate) => candidate.id === preferredModelId,
       );
       if (preferred) {
+        exampleSource.current = null;
+        exampleTarget.current = null;
+        exampleSelection.current = undefined;
         appliedPreference.current = preferredModelId;
         target = preferred;
         usedPreference = true;
       }
     }
     target ??= readyModels[0];
+    if (exampleSource.current) {
+      if (target.id !== modelId || settings === null) {
+        applyExample(
+          exampleSource.current,
+          readyModels,
+          exampleSelection.current,
+          true,
+        );
+      }
+      return;
+    }
     if (usedPreference) {
       setRerunNotice(false);
+      setRerunSource(null);
       setRerunDifferences([]);
       setRerunBlocked(false);
       setFormError(null);
@@ -541,16 +861,166 @@ export default function Create({
     }
     if (target.id !== modelId || settings === null) {
       setModelId(target.id);
-      setSettings(target.options.defaults);
+      setSettings((current) => current ?? target.options.defaults);
     }
-  }, [readyModels, preferredModelId, modelId, settings, rerunNotice]);
+  }, [
+    readyModels,
+    preferredModelId,
+    modelId,
+    settings,
+    rerunNotice,
+    applyExample,
+  ]);
 
   useEffect(() => {
     if (rerunNotice) advancedRef.current?.setAttribute("open", "");
   }, [rerunNotice]);
 
   const selectedJob =
-    jobs.find((job) => job.id === selectedJobId) ?? jobs[jobs.length - 1];
+    selectedJobId === null
+      ? undefined
+      : (jobs.find((job) => job.id === selectedJobId) ?? jobs[jobs.length - 1]);
+
+  const startNewSession = () => {
+    historyRequest.current += 1;
+    setPreparingHistory(false);
+    setSourceImage(null);
+    appliedRerun.current = rerun?.nonce ?? appliedRerun.current;
+    appliedExamplePrefill.current =
+      examplePrefill?.nonce ?? appliedExamplePrefill.current;
+    if (rerun) setCheckedRerun(rerun.nonce);
+    if (examplePrefill) setCheckedExamplePrefill(examplePrefill.nonce);
+    const defaultModel = readyModels[0];
+    exampleSource.current = null;
+    exampleTarget.current = null;
+    exampleSelection.current = undefined;
+    appliedPreference.current = preferredModelId;
+    setSelectedJobId(null);
+    setModelId(defaultModel?.id ?? null);
+    setSettings(defaultModel?.options.defaults ?? null);
+    setPrompt("");
+    setNegativePrompt("");
+    setRandomSeed(true);
+    setSeed("0");
+    setFormError(null);
+    setRerunNotice(false);
+    setRerunSource(null);
+    setRerunDifferences([]);
+    setRerunBlocked(false);
+    advancedRef.current?.removeAttribute("open");
+  };
+
+  const selectHistoryJob = async (job: GenerationJob) => {
+    const revision = ++historyRequest.current;
+    setSelectedJobId(job.id);
+    setSourceImage(null);
+    setPreparingHistory(true);
+    setRerunBlocked(true);
+    setRerunNotice(false);
+    setRerunDifferences([]);
+    setFormError(null);
+    setPrompt(job.spec.prompt);
+    setNegativePrompt(job.spec.negativePrompt);
+    setRandomSeed(false);
+    setSeed(String(job.spec.seed));
+    appliedRerun.current = rerun?.nonce ?? appliedRerun.current;
+    appliedExamplePrefill.current =
+      examplePrefill?.nonce ?? appliedExamplePrefill.current;
+    if (rerun) setCheckedRerun(rerun.nonce);
+    if (examplePrefill) setCheckedExamplePrefill(examplePrefill.nonce);
+    exampleSource.current = null;
+    exampleTarget.current = null;
+    exampleSelection.current = undefined;
+    appliedPreference.current = preferredModelId;
+    try {
+      const outputName =
+        job.status === "completed"
+          ? job.outputPath?.split(/[\\/]/).pop()
+          : null;
+      if (outputName) {
+        const check = await checkGalleryRerun(outputName);
+        if (revision !== historyRequest.current) return;
+        if (check.name !== outputName)
+          throw new Error("The saved image check returned a different image.");
+        applySavedRerun(
+          check.request,
+          options?.models ?? [],
+          check.differences,
+          "history",
+        );
+      } else {
+        const exact = readyModels.find(
+          (candidate) =>
+            candidate.modelSha256 === job.spec.modelSha256 &&
+            candidate.settings.kind === job.spec.settings.kind &&
+            candidate.settings.id === job.spec.settings.id &&
+            candidate.settings.revision === job.spec.settings.revision,
+        );
+        const target = exact ?? readyModels[0];
+        const differences: RerunDifference[] = [];
+        const recorded: GenerationSettings = {
+          width: job.spec.width,
+          height: job.spec.height,
+          steps: job.spec.steps,
+          cfgScale: job.spec.cfgScale,
+          sampler: job.spec.sampler,
+          scheduler:
+            job.spec.scheduler === "discrete" ? "normal" : job.spec.scheduler,
+        };
+        const bounds = target?.options;
+        const compatible =
+          bounds &&
+          recorded.width >= bounds.width.minimum &&
+          recorded.width <= bounds.width.maximum &&
+          recorded.height >= bounds.height.minimum &&
+          recorded.height <= bounds.height.maximum &&
+          recorded.width % bounds.dimensionMultiple === 0 &&
+          recorded.height % bounds.dimensionMultiple === 0 &&
+          recorded.steps >= bounds.steps.minimum &&
+          recorded.steps <= bounds.steps.maximum &&
+          recorded.cfgScale >= bounds.cfgScale.minimum &&
+          recorded.cfgScale <= bounds.cfgScale.maximum &&
+          bounds.samplers.includes(recorded.sampler) &&
+          bounds.schedulers.includes(recorded.scheduler);
+        if (target && !exact) {
+          differences.push({
+            code: "history_model_changed",
+            blocking: false,
+            message: `The original model/settings are unavailable. Using ${target.displayName}; results will differ.`,
+          });
+        }
+        if (target && !compatible) {
+          differences.push({
+            code: "settings_defaulted",
+            blocking: false,
+            message:
+              "The recorded settings are no longer supported. Using the model's recommended settings.",
+          });
+        }
+        applySavedRerun(
+          target
+            ? {
+                modelId: target.id,
+                prompt: job.spec.prompt,
+                negativePrompt: job.spec.negativePrompt,
+                settings: compatible ? recorded : target.options.defaults,
+                seed: job.spec.seed,
+              }
+            : null,
+          options?.models ?? [],
+          differences,
+          "history",
+        );
+      }
+    } catch (failure: unknown) {
+      if (revision === historyRequest.current)
+        setFormError(
+          errorText(failure, "Could not prepare this history item."),
+        );
+    } finally {
+      if (revision === historyRequest.current) setPreparingHistory(false);
+    }
+  };
 
   const updateSetting = useCallback(
     <K extends keyof GenerationSettings>(
@@ -570,6 +1040,7 @@ export default function Create({
     try {
       const { job } = await action();
       recordJob(job);
+      setSourceImage(null);
       setSelectedJobId(job.id);
     } catch (failure: unknown) {
       setFormError(errorText(failure, "The request failed."));
@@ -579,7 +1050,8 @@ export default function Create({
   };
 
   const submit = async () => {
-    if (!model || !settings || rerunBlocked) return;
+    if (!model || !settings || rerunBlocked || invalidSettings.length > 0)
+      return;
     if (!prompt.trim()) {
       setFormError("Describe the image you want to create.");
       return;
@@ -597,6 +1069,7 @@ export default function Create({
     }
     setSubmitting(true);
     setFormError(null);
+    const preparationRevision = historyRequest.current;
     try {
       const { job } = await enqueueGeneration({
         modelId: model.id,
@@ -606,9 +1079,12 @@ export default function Create({
         seed: randomSeed ? null : seedValue,
       });
       recordJob(job);
-      setSelectedJobId(job.id);
-      setRerunNotice(false);
-      setRerunDifferences([]);
+      if (preparationRevision === historyRequest.current) {
+        setSourceImage(null);
+        setSelectedJobId(job.id);
+        setRerunNotice(false);
+        setRerunDifferences([]);
+      }
     } catch (failure: unknown) {
       setFormError(errorText(failure, "The image could not be queued."));
     } finally {
@@ -650,7 +1126,18 @@ export default function Create({
       </p>
     );
   }
-  if (readyModels.length === 0) {
+  if (
+    active &&
+    examplePrefill &&
+    checkedExamplePrefill !== examplePrefill.nonce
+  ) {
+    return (
+      <p className="loading-state" role="status">
+        Preparing the selected example…
+      </p>
+    );
+  }
+  if (readyModels.length === 0 && rerunSource !== "civitai") {
     const waiting = options.models.find(
       (candidate) => candidate.readiness === "needs_files",
     );
@@ -670,7 +1157,12 @@ export default function Create({
     );
   }
 
-  const presets = model?.options.presets ?? [];
+  const presets = ["Square", "Portrait", "Landscape"].flatMap((label) => {
+    const preset = model?.options.presets.find(
+      (candidate) => candidate.label === label,
+    );
+    return preset ? [preset] : [];
+  });
   const setupModels = readyModels.filter(
     (candidate) => candidate.kind === "setup",
   );
@@ -687,335 +1179,30 @@ export default function Create({
 
   return (
     <div className="create-layout">
-      <form
-        aria-label="Image settings"
-        className="create-controls"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!submitting && !runtimeBlocked && !rerunBlocked) void submit();
-        }}
-      >
-        <label htmlFor="create-model">Model</label>
-        <select
-          aria-describedby={model ? "create-model-settings" : undefined}
-          id="create-model"
-          value={modelId ?? ""}
-          onChange={(event) => {
-            const next = readyModels.find(
-              (candidate) => candidate.id === event.target.value,
-            );
-            if (next) {
-              setModelId(next.id);
-              setSettings(next.options.defaults);
-              setRerunNotice(false);
-              setRerunDifferences([]);
-              if (rerunBlocked) {
-                setRerunBlocked(false);
-                setFormError(null);
-              }
-            }
-          }}
-        >
-          {fileModels.length === 0 ? (
-            setupModels.map(modelOption)
+      <section aria-label="Generation queue" className="create-queue">
+        <header className="create-queue-header">
+          <h2>This session</h2>
+          <button
+            className="button-secondary"
+            disabled={submitting || actionBusy}
+            onClick={startNewSession}
+            type="button"
+          >
+            + New Session
+          </button>
+        </header>
+        <div className="create-queue-scroll">
+          {orderedJobs.length === 0 ? (
+            <p className="muted-copy">No generations this session yet.</p>
           ) : (
-            <>
-              {setupModels.length > 0 && (
-                <optgroup label="Setups">
-                  {setupModels.map(modelOption)}
-                </optgroup>
-              )}
-              <optgroup label="Your files">
-                {fileModels.map(modelOption)}
-              </optgroup>
-            </>
-          )}
-        </select>
-        {model && (
-          <p className="muted-copy" id="create-model-settings">
-            {model.kind === "file"
-              ? `Uses the ${model.settingsName} default settings (revision ${model.settings.revision}).`
-              : `Uses the ${model.settingsName} setup's settings.`}
-          </p>
-        )}
-
-        <label htmlFor="create-prompt">Prompt</label>
-        <textarea
-          id="create-prompt"
-          placeholder="A red paper kite in a blue sky"
-          rows={4}
-          value={prompt}
-          onChange={(event) => {
-            setPrompt(event.target.value);
-            if (rerunBlocked) {
-              setRerunBlocked(false);
-              setFormError(null);
-            }
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-              event.preventDefault();
-              event.currentTarget.form?.requestSubmit();
-            }
-          }}
-        />
-
-        {settings && (
-          <fieldset className="create-presets">
-            <legend>Size</legend>
-            {presets.map((preset) => (
-              <label key={`${preset.width}x${preset.height}`}>
-                <input
-                  checked={
-                    settings.width === preset.width &&
-                    settings.height === preset.height
-                  }
-                  name="create-size"
-                  onChange={() =>
-                    setSettings({
-                      ...settings,
-                      width: preset.width,
-                      height: preset.height,
-                    })
-                  }
-                  type="radio"
-                />
-                <span>
-                  {preset.label}
-                  <small>
-                    {preset.width} × {preset.height}
-                  </small>
-                </span>
-              </label>
-            ))}
-          </fieldset>
-        )}
-
-        {settings && model && (
-          <details className="create-advanced" ref={advancedRef}>
-            <summary>Advanced</summary>
-            <label htmlFor="create-negative">Negative prompt</label>
-            <textarea
-              id="create-negative"
-              aria-describedby={
-                usesNegativePrompt ? undefined : "create-negative-unused"
-              }
-              disabled={!usesNegativePrompt}
-              placeholder="What to avoid"
-              rows={2}
-              value={usesNegativePrompt ? negativePrompt : ""}
-              onChange={(event) => setNegativePrompt(event.target.value)}
-            />
-            {!usesNegativePrompt && (
-              <p className="muted-copy" id="create-negative-unused">
-                This model doesn't use a negative prompt.
-              </p>
-            )}
-            <div className="create-advanced-grid">
-              <div>
-                <label htmlFor="create-steps">Steps</label>
-                <input
-                  id="create-steps"
-                  type="number"
-                  min={model.options.steps.minimum}
-                  max={model.options.steps.maximum}
-                  step={1}
-                  value={settings.steps}
-                  onChange={(event) =>
-                    updateSetting("steps", Number(event.target.value))
-                  }
-                />
-              </div>
-              <div>
-                <label htmlFor="create-cfg">Guidance (CFG)</label>
-                <input
-                  id="create-cfg"
-                  type="number"
-                  aria-describedby={
-                    guidanceFixed ? "create-cfg-fixed" : undefined
-                  }
-                  min={model.options.cfgScale.minimum}
-                  max={model.options.cfgScale.maximum}
-                  readOnly={guidanceFixed}
-                  step={0.5}
-                  value={settings.cfgScale}
-                  onChange={(event) =>
-                    updateSetting("cfgScale", Number(event.target.value))
-                  }
-                />
-                {guidanceFixed && (
-                  <small id="create-cfg-fixed">
-                    Fixed at {model.options.cfgScale.minimum} for this model.
-                  </small>
-                )}
-              </div>
-              <div>
-                <label htmlFor="create-sampler">Sampler</label>
-                <select
-                  id="create-sampler"
-                  value={settings.sampler}
-                  onChange={(event) =>
-                    updateSetting(
-                      "sampler",
-                      event.target.value as GenerationSampler,
-                    )
-                  }
-                >
-                  {model.options.samplers.map((sampler) => (
-                    <option key={sampler} value={sampler}>
-                      {samplerLabels[sampler]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor="create-scheduler">Scheduler</label>
-                <select
-                  id="create-scheduler"
-                  value={settings.scheduler}
-                  onChange={(event) =>
-                    updateSetting(
-                      "scheduler",
-                      event.target.value as GenerationSchedulerOption,
-                    )
-                  }
-                >
-                  {model.options.schedulers.map((scheduler) => (
-                    <option key={scheduler} value={scheduler}>
-                      {schedulerLabels[scheduler]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            <div className="create-seed">
-              <label>
-                <input
-                  checked={randomSeed}
-                  onChange={(event) => setRandomSeed(event.target.checked)}
-                  type="checkbox"
-                />{" "}
-                Random seed
-              </label>
-              <label htmlFor="create-seed-value" className="visually-hidden">
-                Seed
-              </label>
-              <input
-                id="create-seed-value"
-                disabled={randomSeed}
-                inputMode="numeric"
-                value={seed}
-                onChange={(event) => setSeed(event.target.value)}
-              />
-            </div>
-            <button
-              className="link-button"
-              onClick={() => {
-                setSettings(model.options.defaults);
-                setNegativePrompt("");
-                setRandomSeed(true);
-              }}
-              type="button"
-            >
-              Reset to recommended settings
-            </button>
-          </details>
-        )}
-
-        {fitEstimate && (
-          <p className="create-fit-estimate">
-            <span>Memory</span>
-            <FitEstimateBadge estimate={fitEstimate} />
-            <span className="fit-estimate-tag">Estimate</span>
-            {describeFitEstimate(fitEstimate) && (
-              <span className="create-fit-detail">
-                {describeFitEstimate(fitEstimate)}
-              </span>
-            )}
-          </p>
-        )}
-        {rerunNotice && (
-          <>
-            {rerunDifferences.length > 0 && (
-              <section
-                aria-label="What's different now"
-                className="create-blocker gallery-differences"
-              >
-                <p>
-                  <strong>Review what changed before generating.</strong>
-                </p>
-                <ul>
-                  {rerunDifferences.map((difference) => (
-                    <li key={difference.code}>{difference.message}</li>
-                  ))}
-                </ul>
-              </section>
-            )}
-            <p className="create-rerun-notice" role="status">
-              {rerunDifferences.some(
-                (difference) => difference.code === "settings_defaulted",
-              )
-                ? "Prompt and seed loaded from a saved image. Review the replacement settings, then select Generate."
-                : "Settings loaded from a saved image, including its seed. Select Generate to make it again."}
-            </p>
-          </>
-        )}
-        {runtimeBlocked && (
-          <div className="create-blocker" role="alert">
-            <p>
-              <strong>{options.runtime.message}</strong>
-            </p>
-            <p>{options.runtime.recovery}</p>
-          </div>
-        )}
-        {formError && (
-          <p className="dependency-error" role="alert">
-            {formError}
-          </p>
-        )}
-        <button
-          className="button-primary"
-          disabled={submitting || runtimeBlocked || rerunBlocked || !settings}
-          type="submit"
-        >
-          {submitting ? "Adding…" : "Generate"}
-        </button>
-      </form>
-
-      <div className="create-result">
-        <section aria-label="Result">
-          {selectedJob ? (
-            <JobResult
-              busy={actionBusy}
-              job={selectedJob}
-              onCancel={(id) => void runAction(() => cancelGeneration(id))}
-              onRetry={(id) => void runAction(() => retryGeneration(id))}
-              onUseSeed={(value) => {
-                setRandomSeed(false);
-                setSeed(String(value));
-                advancedRef.current?.setAttribute("open", "");
-              }}
-            />
-          ) : (
-            <div className="create-result-empty">
-              <p className="eyebrow">Every image starts with an idea</p>
-              <p className="empty-copy">
-                Describe what you want to see and select Generate. Your image
-                appears here as it forms.
-              </p>
-            </div>
-          )}
-        </section>
-        {orderedJobs.length > 0 && (
-          <section aria-label="Generation queue" className="create-queue">
-            <h2>This session</h2>
             <ul>
               {orderedJobs.map((job) => (
                 <li key={job.id}>
                   <button
                     aria-pressed={job.id === selectedJob?.id}
                     className="create-queue-item"
-                    onClick={() => setSelectedJobId(job.id)}
+                    disabled={submitting || actionBusy}
+                    onClick={() => void selectHistoryJob(job)}
                     type="button"
                   >
                     <span className="create-queue-prompt">
@@ -1031,13 +1218,499 @@ export default function Create({
                 </li>
               ))}
             </ul>
-            <p className="muted-copy">
-              Finished images are saved on this device. The queue resets when DM
-              Studio restarts.
-            </p>
-          </section>
+          )}
+          <p className="muted-copy">
+            Finished images are saved on this device. The queue resets when DM
+            Studio restarts.
+          </p>
+        </div>
+      </section>
+      <section aria-label="Result" className="create-result">
+        {selectedJob ? (
+          <JobResult
+            busy={actionBusy}
+            job={selectedJob}
+            onCancel={(id) => void runAction(() => cancelGeneration(id))}
+            onRetry={(id) => void runAction(() => retryGeneration(id))}
+            onUseSeed={(value) => {
+              setRandomSeed(false);
+              setSeed(String(value));
+              advancedRef.current?.setAttribute("open", "");
+            }}
+          />
+        ) : sourceImage ? (
+          <>
+            <div className="create-result-preview">
+              <SourceImage
+                key={
+                  sourceImage.kind === "gallery"
+                    ? sourceImage.name
+                    : sourceImage.url
+                }
+                image={sourceImage}
+              />
+            </div>
+            <div
+              aria-label="Generation details"
+              className="create-result-info"
+              role="region"
+            >
+              <p className="eyebrow">
+                Re-run source ·{" "}
+                {sourceImage.kind === "gallery" ? "Gallery" : "CivitAI"}
+              </p>
+              <p className="muted-copy">
+                This is the source image, not a new generation. Review the
+                parameters before selecting Generate.
+              </p>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="create-result-preview">
+              <div className="create-result-empty">
+                <p className="eyebrow">Every image starts with an idea</p>
+                <p className="empty-copy">
+                  Describe what you want to see and select Generate. Your image
+                  appears here as it forms.
+                </p>
+              </div>
+            </div>
+            <div
+              aria-label="Generation details"
+              className="create-result-info"
+              role="region"
+            >
+              <p className="muted-copy">
+                Status, settings, and seed for the selected generation appear
+                here.
+              </p>
+            </div>
+          </>
         )}
-      </div>
+      </section>
+      <form
+        aria-label="Image settings"
+        className="create-controls"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!submitting && !runtimeBlocked && !rerunBlocked) void submit();
+        }}
+      >
+        <div className="create-controls-scroll">
+          {preparingHistory && (
+            <p role="status">Checking selected generation…</p>
+          )}
+          {readyModels.length === 0 && (
+            <div className="create-blocker">
+              <p>
+                No model is ready to create with yet. Your source parameters are
+                retained.
+              </p>
+              <button
+                type="button"
+                className="button-primary"
+                onClick={onOpenModels}
+              >
+                Go to Models
+              </button>
+            </div>
+          )}
+          <label htmlFor="create-model">Model</label>
+          <select
+            disabled={readyModels.length === 0}
+            aria-describedby={model ? "create-model-settings" : undefined}
+            id="create-model"
+            value={modelId ?? ""}
+            onChange={(event) => {
+              const next = readyModels.find(
+                (candidate) => candidate.id === event.target.value,
+              );
+              if (next) {
+                historyRequest.current += 1;
+                setPreparingHistory(false);
+                exampleSource.current = null;
+                exampleTarget.current = null;
+                exampleSelection.current = undefined;
+                appliedPreference.current = preferredModelId;
+                setModelId(next.id);
+                setSettings((current) => current ?? next.options.defaults);
+                setRerunNotice(false);
+                setRerunSource(null);
+                setRerunDifferences([]);
+                if (rerunBlocked) {
+                  setRerunBlocked(false);
+                  setFormError(null);
+                }
+              }
+            }}
+          >
+            {readyModels.length === 0 && (
+              <option value="">No ready local model</option>
+            )}
+            {fileModels.length === 0 ? (
+              setupModels.map(modelOption)
+            ) : (
+              <>
+                {setupModels.length > 0 && (
+                  <optgroup label="Setups">
+                    {setupModels.map(modelOption)}
+                  </optgroup>
+                )}
+                <optgroup label="Your files">
+                  {fileModels.map(modelOption)}
+                </optgroup>
+              </>
+            )}
+          </select>
+          {model && (
+            <p className="muted-copy" id="create-model-settings">
+              Settings profile: {model.settingsName} (revision{" "}
+              {model.settings.revision}).
+            </p>
+          )}
+          {model && invalidSettings.length > 0 && (
+            <p className="dependency-error" role="status">
+              Update these settings for {model.displayName}:{" "}
+              {invalidSettings.join(", ")}.
+            </p>
+          )}
+
+          <label htmlFor="create-prompt">Prompt</label>
+          <textarea
+            id="create-prompt"
+            placeholder="A red paper kite in a blue sky"
+            rows={4}
+            value={prompt}
+            onChange={(event) => {
+              setPrompt(event.target.value);
+              if (rerunBlocked) {
+                setRerunBlocked(false);
+                setFormError(null);
+              }
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }
+            }}
+          />
+
+          {!settings && rerunSource === "civitai" && (
+            <>
+              <label htmlFor="create-negative">Negative prompt</label>
+              <textarea
+                id="create-negative"
+                value={negativePrompt}
+                onChange={(event) => setNegativePrompt(event.target.value)}
+              />
+              <p>
+                Seed: {randomSeed ? "Random" : seed}. Other source settings will
+                be matched when a model is ready.
+              </p>
+            </>
+          )}
+          {settings && (
+            <>
+              <fieldset className="create-presets">
+                <legend>Size</legend>
+                {presets.map((preset) => (
+                  <label key={`${preset.width}x${preset.height}`}>
+                    <input
+                      checked={
+                        settings.width === preset.width &&
+                        settings.height === preset.height
+                      }
+                      name="create-size"
+                      onChange={() =>
+                        setSettings({
+                          ...settings,
+                          width: preset.width,
+                          height: preset.height,
+                        })
+                      }
+                      type="radio"
+                    />
+                    <span>
+                      {preset.label}
+                      <small>
+                        {preset.width} × {preset.height}
+                      </small>
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+              {model && (
+                <div className="create-dimensions">
+                  <div>
+                    <label htmlFor="create-width">Width</label>
+                    <input
+                      id="create-width"
+                      type="number"
+                      required
+                      min={model.options.width.minimum}
+                      max={model.options.width.maximum}
+                      step={model.options.dimensionMultiple}
+                      value={settings.width}
+                      onChange={(event) =>
+                        updateSetting("width", Number(event.target.value))
+                      }
+                      aria-describedby="create-dimensions-help"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="create-height">Height</label>
+                    <input
+                      id="create-height"
+                      type="number"
+                      required
+                      min={model.options.height.minimum}
+                      max={model.options.height.maximum}
+                      step={model.options.dimensionMultiple}
+                      value={settings.height}
+                      onChange={(event) =>
+                        updateSetting("height", Number(event.target.value))
+                      }
+                      aria-describedby="create-dimensions-help"
+                    />
+                  </div>
+                  <small id="create-dimensions-help">
+                    Pixels, in multiples of {model.options.dimensionMultiple}.
+                  </small>
+                </div>
+              )}
+            </>
+          )}
+
+          {settings && model && (
+            <details className="create-advanced" ref={advancedRef}>
+              <summary>Advanced</summary>
+              <label htmlFor="create-negative">Negative prompt</label>
+              <textarea
+                id="create-negative"
+                aria-describedby={
+                  usesNegativePrompt ? undefined : "create-negative-unused"
+                }
+                disabled={!usesNegativePrompt}
+                placeholder="What to avoid"
+                rows={2}
+                value={usesNegativePrompt ? negativePrompt : ""}
+                onChange={(event) => setNegativePrompt(event.target.value)}
+              />
+              {!usesNegativePrompt && (
+                <p className="muted-copy" id="create-negative-unused">
+                  This model doesn't use a negative prompt.
+                </p>
+              )}
+              <div className="create-advanced-grid">
+                <div>
+                  <label htmlFor="create-steps">Steps</label>
+                  <input
+                    id="create-steps"
+                    type="number"
+                    min={model.options.steps.minimum}
+                    max={model.options.steps.maximum}
+                    step={1}
+                    value={settings.steps}
+                    onChange={(event) =>
+                      updateSetting("steps", Number(event.target.value))
+                    }
+                  />
+                </div>
+                <div>
+                  <label htmlFor="create-cfg">Guidance (CFG)</label>
+                  <input
+                    id="create-cfg"
+                    type="number"
+                    aria-describedby={
+                      guidanceFixed ? "create-cfg-fixed" : undefined
+                    }
+                    min={model.options.cfgScale.minimum}
+                    max={model.options.cfgScale.maximum}
+                    readOnly={
+                      guidanceFixed &&
+                      settings.cfgScale === model.options.cfgScale.minimum
+                    }
+                    step="any"
+                    value={settings.cfgScale}
+                    onChange={(event) =>
+                      updateSetting("cfgScale", Number(event.target.value))
+                    }
+                  />
+                  {guidanceFixed && (
+                    <small id="create-cfg-fixed">
+                      {settings.cfgScale === model.options.cfgScale.minimum
+                        ? `Fixed at ${model.options.cfgScale.minimum} for this model.`
+                        : `This model requires ${model.options.cfgScale.minimum}. Change the value to continue.`}
+                    </small>
+                  )}
+                </div>
+                <div>
+                  <label htmlFor="create-sampler">Sampler</label>
+                  <select
+                    id="create-sampler"
+                    value={settings.sampler}
+                    onChange={(event) =>
+                      updateSetting(
+                        "sampler",
+                        event.target.value as GenerationSampler,
+                      )
+                    }
+                  >
+                    {!model.options.samplers.includes(settings.sampler) && (
+                      <option value={settings.sampler} disabled>
+                        {samplerLabels[settings.sampler]} (not supported)
+                      </option>
+                    )}
+                    {model.options.samplers.map((sampler) => (
+                      <option key={sampler} value={sampler}>
+                        {samplerLabels[sampler]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="create-scheduler">Scheduler</label>
+                  <select
+                    id="create-scheduler"
+                    value={settings.scheduler}
+                    onChange={(event) =>
+                      updateSetting(
+                        "scheduler",
+                        event.target.value as GenerationSchedulerOption,
+                      )
+                    }
+                  >
+                    {!model.options.schedulers.includes(settings.scheduler) && (
+                      <option value={settings.scheduler} disabled>
+                        {schedulerLabels[settings.scheduler]} (not supported)
+                      </option>
+                    )}
+                    {model.options.schedulers.map((scheduler) => (
+                      <option key={scheduler} value={scheduler}>
+                        {schedulerLabels[scheduler]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="create-seed">
+                <label>
+                  <input
+                    checked={randomSeed}
+                    onChange={(event) => setRandomSeed(event.target.checked)}
+                    type="checkbox"
+                  />{" "}
+                  Random seed
+                </label>
+                <label htmlFor="create-seed-value" className="visually-hidden">
+                  Seed
+                </label>
+                <input
+                  id="create-seed-value"
+                  disabled={randomSeed}
+                  inputMode="numeric"
+                  value={seed}
+                  onChange={(event) => setSeed(event.target.value)}
+                />
+              </div>
+              <button
+                className="link-button"
+                onClick={() => {
+                  setSettings(model.options.defaults);
+                  setNegativePrompt("");
+                  setRandomSeed(true);
+                }}
+                type="button"
+              >
+                Reset to recommended settings
+              </button>
+            </details>
+          )}
+
+          {fitEstimate && (
+            <p className="create-fit-estimate">
+              <span>Memory</span>
+              <FitEstimateBadge estimate={fitEstimate} />
+              <span className="fit-estimate-tag">Estimate</span>
+              {describeFitEstimate(fitEstimate) && (
+                <span className="create-fit-detail">
+                  {describeFitEstimate(fitEstimate)}
+                </span>
+              )}
+            </p>
+          )}
+          {rerunNotice && (
+            <>
+              <p className="muted-copy" role="status">
+                {rerunSource === "civitai"
+                  ? "Remote CivitAI example prepared."
+                  : rerunSource === "history"
+                    ? "Session generation prepared."
+                    : "Saved image prepared."}{" "}
+                Review Notes before generating.
+              </p>
+              <details className="create-notes">
+                <summary>Notes ({rerunDifferences.length + 1})</summary>
+                {rerunDifferences.length > 0 && (
+                  <section
+                    aria-label="What's different now"
+                    className="create-blocker gallery-differences"
+                  >
+                    <p>
+                      <strong>Review what changed before generating.</strong>
+                    </p>
+                    <ul>
+                      {rerunDifferences.map((difference) => (
+                        <li key={difference.code}>{difference.message}</li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+                <p className="create-rerun-notice" role="status">
+                  {rerunSource === "civitai"
+                    ? "Available prompt and compatible source settings are ready for review. No generation or download starts automatically."
+                    : rerunDifferences.some(
+                          (difference) =>
+                            difference.code === "settings_defaulted",
+                        )
+                      ? "Prompt and seed loaded from a saved image. Review the replacement settings, then select Generate."
+                      : "Settings loaded from a saved image, including its seed. Select Generate to make it again."}
+                </p>
+              </details>
+            </>
+          )}
+          {runtimeBlocked && (
+            <div className="create-blocker" role="alert">
+              <p>
+                <strong>{options.runtime.message}</strong>
+              </p>
+              <p>{options.runtime.recovery}</p>
+            </div>
+          )}
+        </div>
+        <footer className="create-controls-footer">
+          {formError && (
+            <p className="dependency-error" role="alert">
+              {formError}
+            </p>
+          )}
+          <button
+            className="button-primary"
+            disabled={
+              submitting ||
+              runtimeBlocked ||
+              rerunBlocked ||
+              !settings ||
+              invalidSettings.length > 0
+            }
+            type="submit"
+          >
+            {submitting ? "Adding…" : "Generate"}
+          </button>
+        </footer>
+      </form>
     </div>
   );
 }
