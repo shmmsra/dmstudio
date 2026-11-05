@@ -9,11 +9,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+mod bookmarks;
 mod civitai;
 mod download;
 pub mod gallery;
 mod hugging_face;
 
+pub use bookmarks::{
+    BookmarkKind, BookmarkLink, BookmarkLocalState, DownloadedModel, ModelBookmark, ModelBookmarks,
+};
 pub use civitai::{
     CivitaiClient, CivitaiExampleImage, CivitaiExampleMetadata, CivitaiExampleResource,
     CivitaiExampleSeed, CivitaiFile, CivitaiModel, CivitaiVersion, CivitaiVersionExamples,
@@ -25,7 +29,7 @@ pub use download::{
 };
 pub use hugging_face::{HuggingFaceClient, HuggingFaceFile, HuggingFaceModel};
 
-pub const SCHEMA_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: i64 = 13;
 const SETTINGS_KEY: &str = "user_preferences";
 
 #[derive(Debug)]
@@ -322,21 +326,7 @@ impl Registry {
     }
 
     pub fn get_settings(&self) -> Result<UserSettings, DataError> {
-        let connection = self.connection()?;
-        let stored = connection
-            .query_row(
-                "SELECT value_json FROM settings WHERE key = ?1",
-                [SETTINGS_KEY],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?;
-        let settings = stored
-            .map(|json| {
-                serde_json::from_str(&json)
-                    .map_err(|error| DataError::new(format!("Invalid persisted settings: {error}")))
-            })
-            .transpose()?;
-        Ok(settings.unwrap_or_default())
+        settings_from_connection(&self.connection()?)
     }
 
     pub fn set_settings(&self, settings: &UserSettings) -> Result<(), DataError> {
@@ -878,6 +868,23 @@ impl Registry {
     }
 }
 
+fn settings_from_connection(connection: &Connection) -> Result<UserSettings, DataError> {
+    let stored = connection
+        .query_row(
+            "SELECT value_json FROM settings WHERE key = ?1",
+            [SETTINGS_KEY],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?;
+    let settings = stored
+        .map(|json| {
+            serde_json::from_str(&json)
+                .map_err(|error| DataError::new(format!("Invalid persisted settings: {error}")))
+        })
+        .transpose()?;
+    Ok(settings.unwrap_or_default())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegisteredComponent {
@@ -1261,6 +1268,61 @@ fn open_and_migrate(path: &Path) -> Result<(), DataError> {
         )?;
         transaction.commit()?;
     }
+    if version < 11 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute_batch(
+            "CREATE TABLE model_bookmarks (
+                 kind TEXT NOT NULL CHECK (kind IN ('huggingface', 'civitai', 'recipe', 'local')),
+                 model_id TEXT NOT NULL,
+                 display_name TEXT NOT NULL,
+                 creator TEXT,
+                 architecture TEXT,
+                 source_path TEXT,
+                 mature INTEGER CHECK (mature IS NULL OR mature IN (0, 1)),
+                 created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                 updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                 PRIMARY KEY (kind, model_id),
+                 CHECK ((kind = 'civitai' AND mature IS NOT NULL)
+                     OR (kind != 'civitai' AND mature IS NULL)),
+                 CHECK ((kind = 'local' AND source_path IS NOT NULL)
+                     OR (kind != 'local' AND source_path IS NULL))
+             );
+             CREATE TABLE bookmark_catalog_files (
+                 kind TEXT NOT NULL CHECK (kind IN ('huggingface', 'civitai')),
+                 model_id TEXT NOT NULL,
+                 sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
+                 mature INTEGER CHECK (mature IS NULL OR mature IN (0, 1)),
+                 PRIMARY KEY (kind, model_id, sha256)
+             );
+             CREATE INDEX bookmark_catalog_files_sha256 ON bookmark_catalog_files(sha256);
+             PRAGMA user_version = 11;",
+        )?;
+        transaction.commit()?;
+    }
+    if version < 12 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute_batch(
+            "CREATE TABLE bookmark_observation_clock (
+                 id INTEGER PRIMARY KEY CHECK (id = 1),
+                 sequence INTEGER NOT NULL CHECK (sequence >= 0)
+             );
+             INSERT INTO bookmark_observation_clock (id, sequence) VALUES (1, 0);
+             CREATE TABLE bookmark_observations (
+                 kind TEXT NOT NULL CHECK (kind IN ('huggingface', 'civitai')),
+                 model_id TEXT NOT NULL,
+                 sequence INTEGER NOT NULL CHECK (sequence > 0),
+                 PRIMARY KEY (kind, model_id)
+             );
+             PRAGMA user_version = 12;",
+        )?;
+        transaction.commit()?;
+    }
+    if version < 13 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        bookmarks::migrate_model_page_bookmarks(&transaction)?;
+        transaction.execute_batch("PRAGMA user_version = 13;")?;
+        transaction.commit()?;
+    }
     connection.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
     Ok(())
 }
@@ -1471,7 +1533,7 @@ mod tests {
         registry
             .connection()
             .unwrap()
-            .execute_batch("DROP TABLE catalog_credentials; DROP TABLE gallery_content_overrides; PRAGMA user_version = 8;")
+            .execute_batch("DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files; DROP TABLE model_bookmarks; DROP TABLE catalog_credentials; DROP TABLE gallery_content_overrides; PRAGMA user_version = 8;")
             .unwrap();
         let reopened = Registry::open(&database).unwrap();
         assert_eq!(reopened.schema_version().unwrap(), SCHEMA_VERSION);
@@ -1482,7 +1544,7 @@ mod tests {
         fs::remove_dir_all(directory).unwrap();
     }
 
-    fn temp_dir() -> std::path::PathBuf {
+    pub(super) fn temp_dir() -> std::path::PathBuf {
         static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
         let repository_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .ancestors()
@@ -1520,6 +1582,94 @@ mod tests {
 
         let reopened = Registry::open(&database_path).unwrap();
         assert_eq!(reopened.get_settings().unwrap(), settings);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn migrates_v10_for_model_bookmarks_without_losing_existing_data() {
+        let directory = temp_dir();
+        let database_path = directory.join("registry.sqlite3");
+        let registry = Registry::open(&database_path).unwrap();
+        let settings = UserSettings {
+            color_scheme: ColorScheme::Dark,
+            ..UserSettings::default()
+        };
+        registry.set_settings(&settings).unwrap();
+        CatalogCredentialStore::new(registry.clone())
+            .set(CatalogProvider::HuggingFace, "test-credential")
+            .unwrap();
+        registry
+            .connection()
+            .unwrap()
+            .execute_batch(
+                "DROP TABLE IF EXISTS bookmark_observations; DROP TABLE IF EXISTS bookmark_observation_clock; DROP TABLE IF EXISTS bookmark_catalog_files;
+                 DROP TABLE IF EXISTS model_bookmarks;
+                 PRAGMA user_version = 10;",
+            )
+            .unwrap();
+        drop(registry);
+
+        let reopened = Registry::open(&database_path).unwrap();
+        assert_eq!(reopened.schema_version().unwrap(), SCHEMA_VERSION);
+        assert_eq!(reopened.get_settings().unwrap(), settings);
+        assert_eq!(
+            CatalogCredentialStore::new(reopened.clone())
+                .get_optional(CatalogProvider::HuggingFace)
+                .unwrap()
+                .as_deref(),
+            Some("test-credential")
+        );
+        let table_count: i64 = reopened
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                 WHERE type = 'table'
+                   AND name IN ('model_bookmarks', 'bookmark_catalog_files')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(table_count, 2);
+        drop(reopened);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn migrates_v11_without_losing_existing_bookmarks() {
+        let directory = temp_dir();
+        let database_path = directory.join("registry.sqlite3");
+        let registry = Registry::open(&database_path).unwrap();
+        let bookmark = crate::ModelBookmark {
+            kind: crate::BookmarkKind::HuggingFace,
+            model_id: "owner/model".to_owned(),
+            display_name: "owner/model".to_owned(),
+            creator: Some("owner".to_owned()),
+            architecture: None,
+            source_path: None,
+            mature: None,
+            file_hashes: Vec::new(),
+        };
+        registry.set_model_bookmark(&bookmark, true).unwrap();
+        registry
+            .connection()
+            .unwrap()
+            .execute_batch(
+                "DROP TABLE bookmark_observations;
+                 DROP TABLE bookmark_observation_clock;
+                 PRAGMA user_version = 11;",
+            )
+            .unwrap();
+        drop(registry);
+
+        let reopened = Registry::open(&database_path).unwrap();
+        assert_eq!(reopened.schema_version().unwrap(), SCHEMA_VERSION);
+        assert_eq!(
+            reopened.list_model_bookmarks().unwrap().bookmarks,
+            [bookmark]
+        );
+        assert_eq!(reopened.begin_catalog_observation().unwrap(), 1);
+        drop(reopened);
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -1575,7 +1725,7 @@ mod tests {
         drop(registry);
         Connection::open(&path)
             .unwrap()
-            .execute_batch("DROP TABLE catalog_credentials; DROP TABLE gallery_content_overrides; DROP TABLE model_content_ratings; PRAGMA user_version = 7;")
+            .execute_batch("DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files; DROP TABLE model_bookmarks; DROP TABLE catalog_credentials; DROP TABLE gallery_content_overrides; DROP TABLE model_content_ratings; PRAGMA user_version = 7;")
             .unwrap();
         let reopened = Registry::open(&path).unwrap();
         assert_eq!(reopened.schema_version().unwrap(), SCHEMA_VERSION);
@@ -1770,6 +1920,8 @@ mod tests {
             "detection_evidence",
             "local_imports",
             "download_jobs",
+            "model_bookmarks",
+            "bookmark_catalog_files",
             "settings",
         ] {
             assert!(tables.iter().any(|table| table == expected));
@@ -1805,7 +1957,7 @@ mod tests {
         drop(registry);
         let connection = Connection::open(&database_path).unwrap();
         connection
-            .execute_batch("DROP TABLE catalog_credentials; DROP TABLE recipe_components; DROP TABLE gallery_content_overrides; DROP TABLE model_content_ratings; PRAGMA user_version = 2;")
+            .execute_batch("DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files; DROP TABLE model_bookmarks; DROP TABLE catalog_credentials; DROP TABLE recipe_components; DROP TABLE gallery_content_overrides; DROP TABLE model_content_ratings; PRAGMA user_version = 2;")
             .unwrap();
         drop(connection);
 
@@ -1835,7 +1987,9 @@ mod tests {
         let connection = Connection::open(&database_path).unwrap();
         connection
             .execute_batch(
-                "DROP TABLE catalog_credentials;
+                "DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files;
+                 DROP TABLE model_bookmarks;
+                 DROP TABLE catalog_credentials;
                  DROP TABLE gallery_content_overrides;
                 DROP TABLE model_content_ratings;
                 DROP TABLE recipe_components;
@@ -2002,7 +2156,7 @@ mod tests {
         registry
             .connection()
             .unwrap()
-            .execute_batch("DROP TABLE catalog_credentials; PRAGMA user_version = 9;")
+            .execute_batch("DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files; DROP TABLE model_bookmarks; DROP TABLE catalog_credentials; PRAGMA user_version = 9;")
             .unwrap();
         drop(registry);
 
@@ -2017,7 +2171,7 @@ mod tests {
             )
             .unwrap();
         assert!(exists);
-        assert_eq!(registry.schema_version().unwrap(), 10);
+        assert_eq!(registry.schema_version().unwrap(), SCHEMA_VERSION);
         drop(registry);
         fs::remove_dir_all(directory).unwrap();
     }
@@ -2146,7 +2300,9 @@ mod tests {
         let connection = Connection::open(&database_path).unwrap();
         connection
             .execute_batch(
-                "DROP TABLE catalog_credentials;
+                "DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files;
+                DROP TABLE model_bookmarks;
+                DROP TABLE catalog_credentials;
                 DROP TABLE gallery_content_overrides;
                 DROP TABLE model_content_ratings;
                 DROP TABLE download_jobs;

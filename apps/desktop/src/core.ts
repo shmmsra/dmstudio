@@ -191,6 +191,32 @@ export interface CatalogRecipesResponse {
   recipes: CatalogRecipe[];
 }
 
+export type BookmarkKind = "huggingface" | "civitai" | "recipe" | "local";
+
+export interface ModelBookmark {
+  kind: BookmarkKind;
+  modelId: string;
+  displayName: string;
+  creator: string | null;
+  architecture: string | null;
+  sourcePath: string | null;
+  mature: boolean | null;
+  fileHashes: string[];
+}
+
+export interface ModelBookmarksResponse {
+  apiVersion: string;
+  bookmarks: ModelBookmark[];
+  links: {
+    kind: "huggingface" | "civitai";
+    modelId: string;
+    sha256: string;
+  }[];
+  localStates: { sourcePath: string; bookmarked: boolean }[];
+  hiddenCount: number;
+  downloadedModels?: { kind: "huggingface" | "civitai"; modelId: string }[];
+}
+
 export interface HuggingFaceFile {
   path: string;
   sizeBytes: number | null;
@@ -212,12 +238,14 @@ export interface HuggingFaceModel {
 export interface HuggingFaceModelsResponse {
   apiVersion: string;
   models: HuggingFaceModel[];
+  bookmarkWarning?: string | null;
 }
 
 export interface HuggingFaceModelResponse {
   apiVersion: string;
   model: HuggingFaceModel;
   credentialAvailable: boolean;
+  bookmarkWarning?: string | null;
 }
 
 export interface CivitaiFile {
@@ -264,12 +292,15 @@ export interface CivitaiModelsResponse {
   models: CivitaiModel[];
   /** Whether models CivitAI marks as mature were excluded. */
   matureHidden: boolean;
+  hiddenModelIds?: number[];
+  bookmarkWarning?: string | null;
 }
 
 export interface CivitaiModelResponse {
   apiVersion: string;
   model: CivitaiModel;
   credentialAvailable: boolean;
+  bookmarkWarning?: string | null;
 }
 
 export interface CivitaiExampleResource {
@@ -524,6 +555,23 @@ export class DependencyRequestError extends Error {
   }
 }
 
+export class CivitaiVisibilityError extends DependencyRequestError {
+  constructor(
+    message: string,
+    readonly modelIds: number[] | null = null,
+  ) {
+    super(message);
+    this.name = "CivitaiVisibilityError";
+  }
+}
+
+export class MatureCatalogHiddenError extends CivitaiVisibilityError {
+  constructor(message: string) {
+    super(message);
+    this.name = "MatureCatalogHiddenError";
+  }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
@@ -709,6 +757,115 @@ function isCatalogRecipesResponse(
   );
 }
 
+function isBookmarkKind(value: unknown): value is BookmarkKind {
+  return (
+    value === "huggingface" ||
+    value === "civitai" ||
+    value === "recipe" ||
+    value === "local"
+  );
+}
+
+function isBookmarkIdentity(kind: BookmarkKind, id: string): boolean {
+  if (kind === "huggingface") {
+    const segments = id.split("/");
+    return (
+      segments.length === 2 &&
+      segments.every(
+        (segment) =>
+          segment.length > 0 &&
+          segment.length <= 96 &&
+          !segment.startsWith(".") &&
+          !segment.endsWith(".") &&
+          /^[a-z0-9._-]+$/i.test(segment),
+      )
+    );
+  }
+  if (kind === "civitai") {
+    const number = Number(id);
+    return isCivitaiId(number) && String(number) === id;
+  }
+  if (kind === "recipe") return /^[a-z0-9._-]{1,200}$/i.test(id);
+  return /^sha256:[a-f0-9]{64}$/.test(id) || id.startsWith("path:");
+}
+
+function isModelBookmark(value: unknown): value is ModelBookmark {
+  if (
+    !isRecord(value) ||
+    !isBookmarkKind(value.kind) ||
+    typeof value.modelId !== "string" ||
+    !isBookmarkIdentity(value.kind, value.modelId) ||
+    typeof value.displayName !== "string" ||
+    value.displayName.trim().length === 0 ||
+    !isOptionalString(value.creator) ||
+    !isOptionalString(value.architecture) ||
+    !isOptionalString(value.sourcePath) ||
+    !Array.isArray(value.fileHashes) ||
+    !value.fileHashes.every(
+      (hash) => typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash),
+    )
+  ) {
+    return false;
+  }
+  if (value.kind === "local") {
+    return (
+      value.sourcePath !== null &&
+      value.sourcePath.length > 0 &&
+      (value.modelId.startsWith("sha256:") ||
+        value.modelId === `path:${value.sourcePath}`) &&
+      value.mature === null &&
+      value.fileHashes.length === 0
+    );
+  }
+  if (value.sourcePath !== null) return false;
+  if (value.kind === "civitai")
+    return value.mature === null || typeof value.mature === "boolean";
+  return (
+    value.mature === null &&
+    (value.kind !== "recipe" || value.fileHashes.length === 0)
+  );
+}
+
+function isModelBookmarksResponse(
+  value: unknown,
+): value is ModelBookmarksResponse {
+  return (
+    supportsContractVersion(value) &&
+    Array.isArray(value.bookmarks) &&
+    value.bookmarks.every(isModelBookmark) &&
+    Array.isArray(value.links) &&
+    value.links.every(
+      (link) =>
+        isRecord(link) &&
+        (link.kind === "huggingface" || link.kind === "civitai") &&
+        typeof link.modelId === "string" &&
+        isBookmarkIdentity(link.kind, link.modelId) &&
+        typeof link.sha256 === "string" &&
+        /^[a-f0-9]{64}$/.test(link.sha256),
+    ) &&
+    Array.isArray(value.localStates) &&
+    value.localStates.every(
+      (state) =>
+        isRecord(state) &&
+        typeof state.sourcePath === "string" &&
+        state.sourcePath.length > 0 &&
+        typeof state.bookmarked === "boolean",
+    ) &&
+    (value.downloadedModels === undefined ||
+      (Array.isArray(value.downloadedModels) &&
+        value.downloadedModels.every(
+          (model) =>
+            isRecord(model) &&
+            (model.kind === "huggingface" || model.kind === "civitai") &&
+            typeof model.modelId === "string" &&
+            isBookmarkIdentity(model.kind, model.modelId),
+        ))) &&
+    typeof value.hiddenCount === "number" &&
+    Number.isSafeInteger(value.hiddenCount) &&
+    value.hiddenCount >= 0
+  );
+}
+
 function isHuggingFaceModel(value: unknown): value is HuggingFaceModel {
   return (
     isRecord(value) &&
@@ -768,6 +925,8 @@ function isHuggingFaceModelsResponse(
 ): value is HuggingFaceModelsResponse {
   return (
     supportsContractVersion(value) &&
+    (value.bookmarkWarning === undefined ||
+      isOptionalString(value.bookmarkWarning)) &&
     Array.isArray(value.models) &&
     value.models.every(isHuggingFaceModel)
   );
@@ -778,6 +937,8 @@ function isHuggingFaceModelResponse(
 ): value is HuggingFaceModelResponse {
   return (
     supportsContractVersion(value) &&
+    (value.bookmarkWarning === undefined ||
+      isOptionalString(value.bookmarkWarning)) &&
     typeof value.credentialAvailable === "boolean" &&
     isRecord(value.model) &&
     isHuggingFaceModel(value.model)
@@ -843,7 +1004,12 @@ function isCivitaiModelsResponse(
 ): value is CivitaiModelsResponse {
   return (
     supportsContractVersion(value) &&
+    (value.bookmarkWarning === undefined ||
+      isOptionalString(value.bookmarkWarning)) &&
     typeof value.matureHidden === "boolean" &&
+    (value.hiddenModelIds === undefined ||
+      (Array.isArray(value.hiddenModelIds) &&
+        value.hiddenModelIds.every(isCivitaiId))) &&
     Array.isArray(value.models) &&
     value.models.every(isCivitaiModel)
   );
@@ -852,6 +1018,8 @@ function isCivitaiModelsResponse(
 function isCivitaiModelResponse(value: unknown): value is CivitaiModelResponse {
   return (
     supportsContractVersion(value) &&
+    (value.bookmarkWarning === undefined ||
+      isOptionalString(value.bookmarkWarning)) &&
     typeof value.credentialAvailable === "boolean" &&
     isCivitaiModel(value.model)
   );
@@ -1185,6 +1353,25 @@ export function listCatalogRecipes(): Promise<CatalogRecipesResponse> {
   );
 }
 
+export function listModelBookmarks(): Promise<ModelBookmarksResponse> {
+  return requestDependency(
+    "list_model_bookmarks",
+    {},
+    isModelBookmarksResponse,
+  );
+}
+
+export function setModelBookmark(
+  bookmark: ModelBookmark,
+  bookmarked: boolean,
+): Promise<ModelBookmarksResponse> {
+  return requestDependency(
+    "set_model_bookmark",
+    { bookmark, bookmarked },
+    isModelBookmarksResponse,
+  );
+}
+
 export function searchHuggingFaceModels(
   query: string,
 ): Promise<HuggingFaceModelsResponse> {
@@ -1248,6 +1435,39 @@ export function listDownloadJobs(): Promise<DownloadJobsResponse> {
   return requestDependency("list_download_jobs", {}, isDownloadJobsResponse);
 }
 
+function handleCivitaiError(error: unknown): never {
+  if (error instanceof DependencyRequestError) {
+    const hiddenPrefix = "CIVITAI_MATURE_HIDDEN: ";
+    if (error.message.startsWith(hiddenPrefix))
+      throw new MatureCatalogHiddenError(
+        error.message.slice(hiddenPrefix.length),
+      );
+    const visibilityPrefix = "CIVITAI_VISIBILITY_UNKNOWN: ";
+    if (error.message.startsWith(visibilityPrefix)) {
+      let payload: unknown;
+      try {
+        payload = JSON.parse(error.message.slice(visibilityPrefix.length));
+      } catch {
+        throw new CivitaiVisibilityError(
+          "Cannot check model visibility: The desktop core returned an invalid visibility error.",
+        );
+      }
+      if (
+        isRecord(payload) &&
+        typeof payload.message === "string" &&
+        Array.isArray(payload.modelIds) &&
+        payload.modelIds.every(isCivitaiId)
+      ) {
+        throw new CivitaiVisibilityError(payload.message, payload.modelIds);
+      }
+      throw new CivitaiVisibilityError(
+        "Cannot check model visibility: The desktop core returned an invalid visibility error.",
+      );
+    }
+  }
+  throw error;
+}
+
 /** Checkpoint search; mature models are excluded unless enabled in Settings. */
 export function searchCivitaiModels(
   query: string,
@@ -1256,7 +1476,7 @@ export function searchCivitaiModels(
     "search_civitai_models",
     { query },
     isCivitaiModelsResponse,
-  );
+  ).catch(handleCivitaiError);
 }
 
 export function getCivitaiModel(
@@ -1266,7 +1486,7 @@ export function getCivitaiModel(
     "get_civitai_model",
     { modelId },
     isCivitaiModelResponse,
-  );
+  ).catch(handleCivitaiError);
 }
 
 export function getCivitaiVersionExamples(

@@ -22,12 +22,13 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
-**Latest full-suite baseline (before the Create layout follow-up)**: On
-2026-11-04, the DMS-065 macOS `make check` passed
-**324 Rust tests and 172 UI tests**, with 20 ignored tests. The DMS-061 queue
-fix and owner-requested usability follow-ups are implemented; the owner
-confirmed their native macOS walkthrough passed on 2026-11-02. The original
-DMS-062 investigation passed owner verification on 2026-11-03; Windows/Linux
+**Latest full-suite baseline**: The DMS-069 macOS `make check` passed on
+2026-11-05 with **352 Rust tests and 234 UI tests**, with 19 ignored Rust
+tests. The applicable owner native walkthrough steps passed. The earlier DMS-065 gate
+passed 324 Rust and 172 UI tests with 20 ignored. The DMS-061 queue fix and
+owner-requested usability follow-ups are implemented; the owner confirmed
+their native macOS walkthrough passed on 2026-11-02. The original DMS-062
+investigation passed owner verification on 2026-11-03; Windows/Linux
 verification remains pending.
 
 **DMS-062 investigation (owner-verified 2026-11-03; review pending)**: Five
@@ -195,8 +196,18 @@ passed 2026-11-05. Windows/Linux verification is pending. See
 [ADR-030](../decisions/0030-local-catalog-credentials.md) and the
 [DMS-068 runbook](../manual-testing.md#dms-068-local-catalog-credentials).
 
-**New owner-requested backlog (2026-11-05)**: DMS-069 adds SQLite-backed model
-bookmarks; DMS-070 adds cross-session generation history; DMS-071 covers safe
+**DMS-069 complete (2026-11-05)**: Local model bookmarks use accessible
+stars and the existing SQLite registry (schema v13), with offline
+cached metadata and automatic source-page bookmarks after downloads per
+[ADR-031](../decisions/0031-local-model-bookmarks.md). CivitAI mature-content
+visibility and failed-write handling remain explicit. Owner revisions remove
+file-level stars and Last saved labels, align header icons, add Downloaded
+badges, and preserve manual unstar choices. Bookmarks appear newest first.
+The full `make check` and applicable [native macOS owner walkthrough](../manual-testing.md#dms-069-local-model-bookmarks)
+steps passed. Windows/Linux verification remains pending.
+
+**New owner-requested backlog (2026-11-05)**: DMS-070 adds cross-session
+generation history; DMS-071 covers safe
 storage relocation; DMS-072 groups model filtering, sorting, and semantic
 search; DMS-073 adds Featured/Recents/Recommended sub-tabs. DMS-074's native
 Windows Vulkan feasibility research is complete: the NVIDIA RTX A1000 and
@@ -880,6 +891,7 @@ The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.
 
 | Date       | Ticket  | Summary                                                                                                                                                                                                                                    | Commit  |
 | ---------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| 2026-11-05 | DMS-069 | Local model-page and setup bookmarks, automatic download bookmarks, and offline browsing; applicable native macOS walkthrough steps passed, Windows/Linux pending. | pending |
 | 2026-11-05 | DMS-068 | Local SQLite catalog credentials in the existing app-data registry, explicit storage disclosure, Unix per-user directory permissions, and owner-approved re-entry after upgrade. `make check` and owner native macOS walkthrough passed; Windows/Linux pending. | 40b7c35 |
 | 2026-11-02 | DMS-052 | Deterministic flash attention `on`, developer-only `DMS_FLASH_ATTN=off`, attention-aware execution policy; Metal checks passed; owner approved on macOS; Windows CUDA pending                                                              | 8652ad7 |
 | 2026-11-01 | DMS-029 | Bundled-recipe trust: recipe lock pins every released recipe/family-card revision by SHA-256; `make check` rejects tampered, stale, rolled-back, incompatible, and unbundled data; remote updates and import gated until DMS-019 (ADR-023) | b61c6aa |

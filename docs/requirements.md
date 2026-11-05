@@ -111,7 +111,7 @@
 
 ### Phase 4 — Catalog expansion
 
-- [ ] Add local SQLite-backed model bookmarks with synchronized heart controls and offline saved-model browsing (DMS-069).
+- [x] Add local SQLite-backed model-page/setup bookmarks with synchronized stars, automatic bookmarks after file downloads, Downloaded badges, persistent manual unstar choices, and offline browsing (DMS-069; [ADR-031](decisions/0031-local-model-bookmarks.md); applicable owner native macOS walkthrough steps passed 2026-11-05; Windows/Linux pending).
 - [ ] Add combined model filtering/sorting and genuine semantic search with approved data/resource scope and measurable relevance evaluation (DMS-072).
 - [ ] Add Featured, Recents, and Recommended model sub-tabs with explicit provenance, approved recommendation/recency semantics, and private local activity storage (DMS-073).
 

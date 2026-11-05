@@ -10,11 +10,13 @@ import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   cancelDownloadJob,
+  CivitaiVisibilityError,
   getDependencyPlan,
   importLocalModels,
   listCatalogRecipes,
   listDownloadJobs,
   listLocalImports,
+  listModelBookmarks,
   listPartialDownloads,
   onDownloadQueueChanged,
   pickLocalModelPaths,
@@ -22,6 +24,7 @@ import {
   retryDownloadJob,
   searchCivitaiModels,
   searchHuggingFaceModels,
+  setModelBookmark,
   type CatalogRecipe,
   type CivitaiExampleRerunPrefill,
   type CivitaiModel,
@@ -30,14 +33,26 @@ import {
   type HardwareFitResponse,
   type HuggingFaceModel,
   type LocalImport,
+  type ModelBookmark,
+  type ModelBookmarksResponse,
   type PartialDownload,
 } from "./core";
 import {
   CivitaiDetail,
+  CloseDetails,
   HuggingFaceDetail,
   LocalFileDetail,
   RecipeSetup,
+  UnavailableBookmarkDetail,
 } from "./ModelDetails";
+import {
+  BookmarkButton,
+  ModelBookmarks,
+  civitaiBookmark,
+  huggingFaceBookmark,
+  recipeBookmark,
+  type BookmarkControls,
+} from "./ModelBookmarks";
 import {
   activeJobStatuses,
   downloadStatusLabel,
@@ -52,7 +67,7 @@ import {
   retryableJobStatuses,
 } from "./modelLabels";
 
-type Mode = "library" | "search";
+type Mode = "library" | "search" | "bookmarks";
 type Selection =
   | { kind: "recipe"; id: string }
   | { kind: "file"; sourcePath: string }
@@ -116,10 +131,42 @@ function sameSelection(left: Selection | null, right: Selection): boolean {
   }
 }
 
+function bookmarkSelection(
+  bookmark: ModelBookmark,
+  imports: LocalImport[] | null,
+): Selection {
+  switch (bookmark.kind) {
+    case "recipe":
+      return { kind: "recipe", id: bookmark.modelId };
+    case "huggingface":
+      return { kind: "hf", modelId: bookmark.modelId };
+    case "civitai":
+      return { kind: "civitai", modelId: Number(bookmark.modelId) };
+    case "local": {
+      if (bookmark.sourcePath === null)
+        throw new Error("A local bookmark has no registered path.");
+      const item =
+        imports?.find(
+          (candidate) => candidate.sourcePath === bookmark.sourcePath,
+        ) ??
+        imports?.find(
+          (candidate) =>
+            candidate.sha256 !== null &&
+            bookmark.modelId === `sha256:${candidate.sha256}`,
+        );
+      return {
+        kind: "file",
+        sourcePath: item?.sourcePath ?? bookmark.sourcePath,
+      };
+    }
+  }
+}
+
 export default function ModelSetup({
   hardwareFit,
   catalogCredentialAvailable,
   blurMatureImages,
+  showMatureCatalogResults,
   onOpenSettings,
   onCreate,
   onRerunExample,
@@ -127,6 +174,7 @@ export default function ModelSetup({
   hardwareFit: HardwareFitResponse | null;
   catalogCredentialAvailable: boolean | null;
   blurMatureImages: boolean;
+  showMatureCatalogResults: boolean;
   onOpenSettings: () => void;
   /** Opens Create with a model id: `setup:<recipe-id>` or `file:<sha256>`. */
   onCreate: (modelId: string) => void;
@@ -170,9 +218,147 @@ export default function ModelSetup({
   const [searching, setSearching] = useState(false);
   const [searchErrors, setSearchErrors] = useState<string[]>([]);
   const [matureHidden, setMatureHidden] = useState(false);
+  const [bookmarks, setBookmarks] = useState<ModelBookmarksResponse | null>(
+    null,
+  );
+  const [bookmarksLoadError, setBookmarksLoadError] = useState<string | null>(
+    null,
+  );
+  const [bookmarksSaveError, setBookmarksSaveError] = useState<string | null>(
+    null,
+  );
+  const [bookmarksObservationWarning, setBookmarksObservationWarning] =
+    useState<string | null>(null);
+  const [hiddenCivitai, setHiddenCivitai] = useState<Map<string, string>>(
+    () => new Map(),
+  );
+  const [hideAllCivitai, setHideAllCivitai] = useState(false);
+  const [failedBookmark, setFailedBookmark] = useState<{
+    bookmark: ModelBookmark;
+    bookmarked: boolean;
+  } | null>(null);
+  const [savingBookmark, setSavingBookmark] = useState(false);
 
   const importsRequest = useRef(0);
   const queueRequest = useRef(0);
+  const bookmarkRequest = useRef(0);
+  const bookmarkSave = useRef<Promise<void> | null>(null);
+  const maturityRevision = useRef(0);
+  const matureBlockedAt = useRef(new Map<string, number>());
+  const mounted = useRef(true);
+
+  const refreshBookmarks =
+    useCallback(async (): Promise<ModelBookmarksResponse | null> => {
+      if (bookmarkSave.current) await bookmarkSave.current;
+      if (!mounted.current) return null;
+      const request = ++bookmarkRequest.current;
+      try {
+        const response = await listModelBookmarks();
+        if (mounted.current && request === bookmarkRequest.current) {
+          setBookmarks(response);
+          setBookmarksLoadError(null);
+          return response;
+        }
+        return null;
+      } catch (failure: unknown) {
+        if (mounted.current && request === bookmarkRequest.current)
+          setBookmarksLoadError(errorMessage(failure));
+        return null;
+      }
+    }, []);
+
+  const catalogObserved = useCallback(
+    (warning?: string | null): Promise<ModelBookmarksResponse | null> => {
+      if (warning && mounted.current) setBookmarksObservationWarning(warning);
+      return refreshBookmarks();
+    },
+    [refreshBookmarks],
+  );
+  const hideCivitai = useCallback((modelId: number, reason: string) => {
+    if (!mounted.current) return;
+    matureBlockedAt.current.set(String(modelId), ++maturityRevision.current);
+    setHiddenCivitai((current) =>
+      new Map(current).set(String(modelId), reason),
+    );
+  }, []);
+  const startCivitaiObservation = useCallback(
+    () => maturityRevision.current,
+    [],
+  );
+  const observeCivitaiMaturity = useCallback(
+    (
+      model: CivitaiModel,
+      warning: string | null | undefined,
+      startedAt: number,
+    ) => {
+      if (!mounted.current) return;
+      if (model.nsfw) {
+        hideCivitai(
+          model.id,
+          "CivitAI marks this model as mature. Turn on mature CivitAI models in Settings to view it.",
+        );
+      } else if (!warning) {
+        const hiddenAt = matureBlockedAt.current.get(String(model.id));
+        // A stale safe response must not clear a newer unsaved mature flag.
+        if (hiddenAt === undefined || hiddenAt > startedAt) return;
+        matureBlockedAt.current.delete(String(model.id));
+        setHiddenCivitai((current) => {
+          if (!current.has(String(model.id))) return current;
+          const next = new Map(current);
+          next.delete(String(model.id));
+          return next;
+        });
+      }
+    },
+    [hideCivitai],
+  );
+
+  const toggleBookmark = useCallback(
+    (bookmark: ModelBookmark, bookmarked: boolean) => {
+      if (bookmarkSave.current) return;
+      const request = ++bookmarkRequest.current;
+      setSavingBookmark(true);
+      setBookmarksSaveError(null);
+      setFailedBookmark(null);
+      const save = (async () => {
+        try {
+          const response = await setModelBookmark(bookmark, bookmarked);
+          if (mounted.current && request === bookmarkRequest.current)
+            setBookmarks(response);
+        } catch (failure: unknown) {
+          if (mounted.current && request === bookmarkRequest.current) {
+            setBookmarksSaveError(errorMessage(failure));
+            setFailedBookmark({ bookmark, bookmarked });
+          }
+        } finally {
+          bookmarkSave.current = null;
+          if (mounted.current) setSavingBookmark(false);
+        }
+      })();
+      bookmarkSave.current = save;
+    },
+    [],
+  );
+  const bookmarkControls: BookmarkControls = {
+    snapshot: bookmarks,
+    pending: savingBookmark || Boolean(bookmarksLoadError),
+    onToggle: toggleBookmark,
+  };
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      bookmarkRequest.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    const load = () => void refreshBookmarks();
+    load();
+    window.addEventListener("focus", load);
+    return () => window.removeEventListener("focus", load);
+  }, [inventoryRevision, refreshBookmarks, showMatureCatalogResults]);
 
   useEffect(() => {
     let active = true;
@@ -393,6 +579,37 @@ export default function ModelSetup({
       searchHuggingFaceModels(query),
       searchCivitaiModels(query),
     ]);
+    const warnings = [
+      huggingFace.status === "fulfilled" && huggingFace.value.bookmarkWarning
+        ? `Hugging Face: ${huggingFace.value.bookmarkWarning}`
+        : null,
+      civitai.status === "fulfilled" && civitai.value.bookmarkWarning
+        ? `CivitAI: ${civitai.value.bookmarkWarning}`
+        : null,
+    ].filter((warning): warning is string => warning !== null);
+    if (warnings.length) setBookmarksObservationWarning(warnings.join(" "));
+    if (civitai.status === "fulfilled") {
+      for (const id of civitai.value.hiddenModelIds ?? [])
+        hideCivitai(
+          id,
+          "CivitAI marks this model as mature. Turn on mature CivitAI models in Settings to view it.",
+        );
+      for (const model of civitai.value.models) {
+        if (model.nsfw)
+          hideCivitai(
+            model.id,
+            "CivitAI marks this model as mature. Turn on mature CivitAI models in Settings to view it.",
+          );
+      }
+    } else if (civitai.reason instanceof CivitaiVisibilityError) {
+      if (civitai.reason.modelIds === null) {
+        setHideAllCivitai(true);
+      } else {
+        for (const id of civitai.reason.modelIds)
+          hideCivitai(id, civitai.reason.message);
+      }
+    }
+    void refreshBookmarks();
     const errors: string[] = [];
     if (huggingFace.status === "rejected")
       errors.push(`Hugging Face: ${errorMessage(huggingFace.reason)}`);
@@ -468,6 +685,64 @@ export default function ModelSetup({
     selection?.kind === "file"
       ? imports?.find((item) => item.sourcePath === selection.sourcePath)
       : undefined;
+  const visibleResults = results?.filter(
+    (result) =>
+      result.source !== "civitai" ||
+      showMatureCatalogResults ||
+      (!hideAllCivitai &&
+        !result.model.nsfw &&
+        !hiddenCivitai.has(String(result.model.id))),
+  );
+  const selectedSaved = bookmarks?.bookmarks.find((bookmark) =>
+    sameSelection(selection, bookmarkSelection(bookmark, imports)),
+  );
+  const selectedHuggingFaceResult =
+    selection?.kind === "hf"
+      ? results?.find(
+          (result) =>
+            result.source === "hf" && result.model.id === selection.modelId,
+        )
+      : undefined;
+  const selectedCivitaiResult =
+    selection?.kind === "civitai"
+      ? results?.find(
+          (result) =>
+            result.source === "civitai" &&
+            result.model.id === selection.modelId,
+        )
+      : undefined;
+  const selectedCivitaiBookmark =
+    selectedSaved?.kind === "civitai"
+      ? selectedSaved
+      : selectedCivitaiResult?.source === "civitai"
+        ? civitaiBookmark(selectedCivitaiResult.model)
+        : null;
+  const selectedHuggingFaceBookmark =
+    selectedSaved?.kind === "huggingface"
+      ? selectedSaved
+      : selectedHuggingFaceResult?.source === "hf"
+        ? huggingFaceBookmark(selectedHuggingFaceResult.model)
+        : selection?.kind === "hf"
+          ? {
+              kind: "huggingface" as const,
+              modelId: selection.modelId,
+              displayName: selection.modelId,
+              creator: selection.modelId.split("/")[0],
+              architecture: null,
+              sourcePath: null,
+              mature: null,
+              fileHashes: [],
+            }
+          : null;
+  const civitaiHidden =
+    !showMatureCatalogResults &&
+    (hideAllCivitai ||
+      (selection?.kind === "civitai" &&
+        hiddenCivitai.has(String(selection.modelId))) ||
+      (selectedCivitaiResult?.source === "civitai" &&
+        selectedCivitaiResult.model.nsfw) ||
+      (selectedCivitaiBookmark?.kind === "civitai" &&
+        selectedCivitaiBookmark.mature !== false));
 
   return (
     <div className="model-browser" data-detail-open={selection !== null}>
@@ -487,7 +762,80 @@ export default function ModelSetup({
           >
             Find a model
           </button>
+          <button
+            aria-pressed={mode === "bookmarks"}
+            onClick={() => setMode("bookmarks")}
+            type="button"
+          >
+            Bookmarks
+          </button>
         </div>
+
+        {bookmarksLoadError && (
+          <div className="bookmark-error" role="alert">
+            <p>Bookmarks could not be loaded: {bookmarksLoadError}</p>
+            <button
+              className="button-secondary button-small"
+              onClick={() => void refreshBookmarks()}
+              type="button"
+            >
+              Retry bookmarks
+            </button>
+          </div>
+        )}
+        {bookmarksSaveError && (
+          <div className="bookmark-error" role="alert">
+            <p>Bookmark could not be saved: {bookmarksSaveError}</p>
+            {failedBookmark && (
+              <button
+                className="button-secondary button-small"
+                disabled={savingBookmark || Boolean(bookmarksLoadError)}
+                onClick={() =>
+                  toggleBookmark(
+                    failedBookmark.bookmark,
+                    failedBookmark.bookmarked,
+                  )
+                }
+                type="button"
+              >
+                Retry saving bookmark
+              </button>
+            )}
+          </div>
+        )}
+        {bookmarksObservationWarning && (
+          <div className="bookmark-error" role="alert">
+            <p>
+              Bookmark matching could not be refreshed:{" "}
+              {bookmarksObservationWarning} Check local storage, then retry the
+              search or reopen the model.
+            </p>
+            <button
+              className="button-secondary button-small"
+              onClick={() => setBookmarksObservationWarning(null)}
+              type="button"
+            >
+              Dismiss warning
+            </button>
+          </div>
+        )}
+
+        {mode === "bookmarks" && (
+          <ModelBookmarks
+            controls={bookmarkControls}
+            isSelected={(bookmark) =>
+              sameSelection(selection, bookmarkSelection(bookmark, imports))
+            }
+            hiddenCivitaiIds={new Set(hiddenCivitai.keys())}
+            hideAllCivitai={hideAllCivitai}
+            onOpenSettings={onOpenSettings}
+            onSelect={(bookmark, trigger) =>
+              select(bookmarkSelection(bookmark, imports), trigger)
+            }
+            showMature={showMatureCatalogResults}
+            unavailable={Boolean(bookmarksLoadError)}
+          />
+        )}
 
         {mode === "library" && (
           <section aria-label="My models" className="library">
@@ -781,6 +1129,8 @@ export default function ModelSetup({
                 return (
                   <SelectableRow
                     badge="Setup"
+                    bookmark={recipeBookmark(recipe)}
+                    bookmarkControls={bookmarkControls}
                     key={recipe.id}
                     name={recipe.displayName}
                     onSelect={(trigger) => select(next, trigger)}
@@ -814,6 +1164,7 @@ export default function ModelSetup({
                 return (
                   <SelectableRow
                     badge={isDownloadedFile(item) ? "Downloaded" : "Imported"}
+                    bookmarkControls={bookmarkControls}
                     key={item.sourcePath}
                     name={item.displayName}
                     onSelect={(trigger) => select(next, trigger)}
@@ -858,42 +1209,43 @@ export default function ModelSetup({
               Searching Hugging Face and CivitAI. Choose a result to check which
               files DM Studio can use before downloading.
             </p>
-            {matureHidden && (
-              <p className="model-search-hint">
-                Models CivitAI marks as mature are hidden.{" "}
-                <button
-                  className="button-link"
-                  onClick={onOpenSettings}
-                  type="button"
-                >
-                  Change in Settings
-                </button>
-              </p>
-            )}
+            {(matureHidden || results !== null) &&
+              !showMatureCatalogResults && (
+                <p className="model-search-hint">
+                  Models CivitAI marks as mature are hidden.{" "}
+                  <button
+                    className="button-link"
+                    onClick={onOpenSettings}
+                    type="button"
+                  >
+                    Change in Settings
+                  </button>
+                </p>
+              )}
             {searchErrors.map((error) => (
               <p className="dependency-error" key={error} role="alert">
                 {error}
               </p>
             ))}
-            {results && (
+            {visibleResults && (
               <p className="model-count" role="status">
-                {results.length} results returned
+                {visibleResults.length} results returned
               </p>
             )}
-            {results?.length === 0 && (
+            {visibleResults?.length === 0 && (
               <p className="catalog-empty">
                 No models matched. Try a different name or creator.
               </p>
             )}
-            {results && results.length > 0 && (
+            {visibleResults && visibleResults.length > 0 && (
               <ul className="model-search-results">
-                {results.map((result) => {
+                {visibleResults.map((result) => {
                   const next: Selection =
                     result.source === "hf"
                       ? { kind: "hf", modelId: result.model.id }
                       : { kind: "civitai", modelId: result.model.id };
                   return (
-                    <li key={result.key}>
+                    <li className="bookmark-row" key={result.key}>
                       <button
                         aria-pressed={sameSelection(selection, next)}
                         className="model-search-result"
@@ -931,6 +1283,14 @@ export default function ModelSetup({
                           </div>
                         )}
                       </button>
+                      <BookmarkButton
+                        bookmark={
+                          result.source === "hf"
+                            ? huggingFaceBookmark(result.model)
+                            : civitaiBookmark(result.model)
+                        }
+                        controls={bookmarkControls}
+                      />
                     </li>
                   );
                 })}
@@ -952,6 +1312,7 @@ export default function ModelSetup({
         )}
         {selectedRecipe && (
           <RecipeSetup
+            bookmarkControls={bookmarkControls}
             hardwareFit={hardwareFit}
             imports={imports}
             key={selectedRecipe.id}
@@ -967,6 +1328,16 @@ export default function ModelSetup({
             recipe={selectedRecipe}
           />
         )}
+        {selection?.kind === "recipe" &&
+          !selectedRecipe &&
+          recipes &&
+          selectedSaved?.kind === "recipe" && (
+            <UnavailableBookmarkDetail
+              bookmark={selectedSaved}
+              bookmarkControls={bookmarkControls}
+              onClose={() => setSelection(null)}
+            />
+          )}
         {selectedFile && (
           <LocalFileDetail
             item={selectedFile}
@@ -986,30 +1357,61 @@ export default function ModelSetup({
             usedBy={recipesUsingFile(selectedFile, recipes, plans)}
           />
         )}
-        {selection?.kind === "file" && imports && !selectedFile && (
-          <p className="muted-copy">This file is no longer in My models.</p>
-        )}
-        {selection?.kind === "hf" && (
+        {selection?.kind === "file" &&
+          imports &&
+          !selectedFile &&
+          (selectedSaved?.kind === "local" ? (
+            <UnavailableBookmarkDetail
+              bookmark={selectedSaved}
+              bookmarkControls={bookmarkControls}
+              onClose={() => setSelection(null)}
+            />
+          ) : (
+            <p className="muted-copy">This file is no longer in My models.</p>
+          ))}
+        {selection?.kind === "hf" && selectedHuggingFaceBookmark && (
           <HuggingFaceDetail
+            bookmark={selectedHuggingFaceBookmark}
+            bookmarkControls={bookmarkControls}
             catalogCredentialAvailable={catalogCredentialAvailable}
             imports={imports}
             key={selection.modelId}
             modelId={selection.modelId}
             onClose={() => setSelection(null)}
+            onCatalogObserved={catalogObserved}
             onOpenSettings={onOpenSettings}
             onQueued={onQueued}
           />
         )}
-        {selection?.kind === "civitai" && (
+        {selection?.kind === "civitai" && civitaiHidden && (
+          <article className="detail-card">
+            <div className="detail-heading">
+              <h2>CivitAI model</h2>
+              <CloseDetails onClose={() => setSelection(null)} />
+            </div>
+            <p role="alert">
+              This model is hidden by your mature-content setting.{" "}
+              {hiddenCivitai.get(String(selection.modelId))}
+            </p>
+          </article>
+        )}
+        {selection?.kind === "civitai" && !civitaiHidden && (
           <CivitaiDetail
+            bookmark={selectedCivitaiBookmark}
+            bookmarkControls={bookmarkControls}
             blurMatureImages={blurMatureImages}
             imports={imports}
-            key={selection.modelId}
+            key={`${selection.modelId}:${showMatureCatalogResults ? "mature" : "safe"}`}
             modelId={selection.modelId}
             onClose={() => setSelection(null)}
+            onCatalogObserved={catalogObserved}
+            onMatureHidden={hideCivitai}
+            onMaturityObservationStart={startCivitaiObservation}
+            onMaturityObserved={observeCivitaiMaturity}
             onOpenSettings={onOpenSettings}
             onQueued={onQueued}
             onRerunExample={onRerunExample}
+            showMature={showMatureCatalogResults}
           />
         )}
       </section>
@@ -1035,6 +1437,8 @@ function LibraryGroup({
 function SelectableRow({
   name,
   badge,
+  bookmark,
+  bookmarkControls,
   status,
   tone,
   size,
@@ -1043,6 +1447,8 @@ function SelectableRow({
 }: {
   name: string;
   badge: string;
+  bookmark?: ModelBookmark;
+  bookmarkControls: BookmarkControls;
   status: string;
   tone: string;
   size: string;
@@ -1050,7 +1456,7 @@ function SelectableRow({
   onSelect: (trigger: HTMLButtonElement) => void;
 }) {
   return (
-    <li>
+    <li className="bookmark-row">
       <button
         aria-label={`${name}, ${badge}, ${status}, ${size}`}
         aria-pressed={selected}
@@ -1074,6 +1480,9 @@ function SelectableRow({
           ›
         </span>
       </button>
+      {bookmark && (
+        <BookmarkButton bookmark={bookmark} controls={bookmarkControls} />
+      )}
     </li>
   );
 }

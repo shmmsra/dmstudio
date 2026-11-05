@@ -37,6 +37,7 @@ Full ADRs in [`docs/decisions/`](../decisions/). Read the ADR before changing an
 | [ADR-007](../decisions/0007-native-cpp-toolchain-baseline.md) | Native C++ toolchain baselines | C++17 and per-OS compiler/CMake versions |
 | [ADR-008](../decisions/0008-repository-layout-and-naming.md) | Purpose-based repository layout and naming | Desktop app grouped under `apps/desktop/`; reusable prefixed crates; isolated spikes |
 | [ADR-028](../decisions/0028-gallery-rerun-fallback.md) | Warned Gallery re-run fallback | Prefer the exact component set; explicitly explain any replacement and settings defaults |
+| [ADR-031](../decisions/0031-local-model-bookmarks.md) | Local model bookmarks | SQLite model-page bookmarks, automatic download bookmarks, and persistent manual unstar choices |
 
 *Add new rows as ADRs accumulate.*
 
@@ -47,7 +48,7 @@ Full ADRs in [`docs/decisions/`](../decisions/). Read the ADR before changing an
 | Layer | Tech | Key files |
 |-------|------|-----------|
 | Core / resolver / worker | Rust 1.93.1; standalone resolver and worker-supervisor crates; C++17 stable-diffusion.cpp through a C ABI inside the isolated worker | `crates/dmstudio-resolver/`, `crates/dmstudio-worker/`, `apps/inference-worker/`, `rust-toolchain.toml`; compiler baselines in ADR-007 |
-| Local data | SQLite registry, typed preferences, and local disk-backed catalog credentials | `crates/dmstudio-data/`; [ADR-011](../decisions/0011-local-data-storage.md), [ADR-030](../decisions/0030-local-catalog-credentials.md) |
+| Local data | SQLite registry, typed preferences, model bookmarks, and local disk-backed catalog credentials | `crates/dmstudio-data/`; [ADR-011](../decisions/0011-local-data-storage.md), [ADR-030](../decisions/0030-local-catalog-credentials.md), [ADR-031](../decisions/0031-local-model-bookmarks.md) |
 | Desktop UI | Tauri v2 with React 19, TypeScript, and Vite | `apps/desktop/src-tauri/`, `apps/desktop/src/`; [ADR-005](../decisions/0005-rust-tauri-inference-worker.md) |
 | Worker protocol | Versioned, length-prefixed UTF-8 JSON over stdio | DMS-024 specification and tests |
 | Local diagnostics | `log` + `tauri-plugin-log` v2, rotating local-only allowlisted events and timings | `apps/desktop/src-tauri/src/logging.rs`, `apps/desktop/src/diagnostics.ts`; [ADR-027](../decisions/0027-local-diagnostics-and-content-provenance.md) |

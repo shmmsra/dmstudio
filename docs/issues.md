@@ -1395,20 +1395,38 @@ as a visual reference rather than leaving an unrelated output visible.
 The owner confirmed the native DMS-065 walkthrough and the final model-switch
 correction on 2026-11-05; Windows/Linux verification remains pending.
 
-#### DMS-069 · P2 · OPEN · Model bookmarks
+#### DMS-069 · P2 · DONE (2026-11-05) · Model bookmarks
 
-**Bookmark models with a persistent local heart/favourite control**
+**Bookmark models with a persistent local star control**
 
-Owner request (2026-11-05): save model bookmarks in the local database.
+Owner request (2026-11-05): save model bookmarks in the local database. The
+owner approved a star instead of a heart and the existing app-data SQLite
+registry. The approved identity, matching, and maturity policy is recorded in
+[ADR-031](decisions/0031-local-model-bookmarks.md).
 
 **Acceptance criteria**:
 
-- [ ] Add an accessible heart toggle to model list/detail surfaces and a way to view bookmarked models, with consistent state in catalog discovery and My models.
-- [ ] Persist bookmarks in the existing local SQLite database, not browser-only storage or a provider account. Use stable provider/model identifiers for remote entries and appropriate stable identities for local models; approve model-versus-version semantics and cross-source matching before implementation.
-- [ ] Bookmarking requires no download or catalog sign-in and survives app restarts. Retain enough local display metadata to browse saved entries offline; show unavailable/deleted remote entries honestly.
-- [ ] Support unbookmarking without deleting model files. Preserve mature-content visibility rules; a bookmark must not bypass existing content controls or imply model compatibility.
-- [ ] Surface save/load failures explicitly and keep list/detail state synchronized without duplicate bookmark rows.
-- [ ] Add migration, reopen/offline, identity, toggle, and content-visibility tests plus a native walkthrough. Update offline Help and the manual runbook.
+- [x] Add an accessible star toggle to model list/detail surfaces and a Bookmarks view, with consistent state in catalog discovery and My models.
+- [x] Persist model-page and setup bookmarks in the existing local SQLite registry, not browser-only storage or a provider account. Hugging Face repositories and CivitAI models encompass all revisions/versions; recipe IDs identify setups. Individual files have no star.
+- [x] Automatically bookmark pages after successful downloads and backfill verified existing downloads. Show Downloaded while known files remain available; allow unstar without deleting files and preserve that choice until another download completes.
+- [x] Bookmark without downloading or signing in; retain last-saved metadata for offline browsing without asserting current availability.
+- [x] Unbookmark without deleting files. Hide mature CivitAI bookmarks and details when the setting is off; do not imply compatibility.
+- [x] Surface save/load and catalog-evidence refresh failures explicitly and keep list/detail state synchronized without duplicate bookmark rows.
+- [x] Add migration, reopen/offline, identity, toggle, stale-observation, and content-visibility regression tests. Update offline Help and the manual runbook.
+- [x] Complete the applicable [native macOS owner walkthrough](manual-testing.md#dms-069-local-model-bookmarks) steps; Windows/Linux verification remains pending.
+
+**Implementation**: Schema v11 adds local bookmark records and relevant
+catalog/checksum evidence; v12 orders observations before remote requests.
+Schema v13 converts legacy file bookmarks to unambiguous source pages and
+tracks processed download events. Header star/close controls share explicit
+icon dimensions; repeated Last saved row labels were removed. Bookmarks are
+ordered newest first by their bookmark time.
+Observation-write failures leave otherwise usable catalog results available
+with a warning. A newly mature model is hidden immediately for the current
+session even if its updated rating could not be persisted; visibility-read
+failures also hide affected cached details and report the error. The native
+macOS `make check` passed; the applicable owner native walkthrough steps
+passed. Windows/Linux verification remains pending.
 
 **Dependencies**: DMS-025, DMS-038, and DMS-016.
 **Related**: DMS-072 (bookmark filtering) and DMS-073 (discovery sub-tabs).
@@ -1619,6 +1637,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
 | 2026-11-05 | DMS-074 · DONE | Native Windows Vulkan feasibility: NVIDIA RTX A1000 and Intel Iris Xe SD 1.5 runs, matched CUDA comparison, progress/cancellation/crash evidence, and packaging/licensing review. AMD unavailable; disk-cold load and per-operator CPU fallback remain unverified. Product support unchanged; any integration evaluation requires owner approval. | 4d69461 |
+| 2026-11-05 | DMS-069 · DONE | Persistent model-page and setup bookmarks, automatic download bookmarks, Downloaded badges, and offline browsing; applicable native macOS walkthrough steps passed, Windows/Linux pending. | pending |
 | 2026-11-05 | DMS-068 · DONE | Local SQLite credentials for Hugging Face and CivitAI in the existing app-data registry; per-user directory permissions, explicit disk-storage disclosure, and owner-approved key re-entry after upgrade. `make check` and native macOS walkthrough passed; Windows/Linux pending. | 40b7c35 |
 | 2026-11-05 | DMS-065 · DONE | CivitAI model examples, shared image viewer, best-effort re-run preparation, and the Create workspace follow-ups; owner native walkthrough passed. | This commit |
 | 2026-11-04 | DMS-023 · DONE | Retained DM Studio and MIT; recorded preliminary name checks, best-effort support with no backups or SLA, current test boundary, private GitHub vulnerability reporting when enabled, issue triage, and the pinned-runtime support boundary.                                                                                                                                                                                                                                                                 | f6e0bf6 |

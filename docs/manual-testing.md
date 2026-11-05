@@ -705,12 +705,14 @@ No catalog key is needed for public examples.
    matching image and metadata open. A version with no
    images reports that clearly while Files remains usable; failed image loads
    do not break model details.
-2. With a positively rated example, confirm its carousel thumbnail is blurred
-   when mature-image blurring is enabled. Toggle the existing blur preference
-   and confirm the thumbnail follows it without changing the model-level
+2. With examples rated 2 and greater than 2, confirm the former is not flagged
+   or blurred and the latter is marked Potentially NSFW and blurred when
+   mature-image blurring is enabled. Toggle the existing blur preference and
+   confirm the flagged thumbnail follows it without changing the model-level
    mature-catalog setting. A missing image rating remains Unknown. Open the
-   example: the image is intentionally revealed, its rating is visible, and
-   only metadata actually returned by CivitAI is shown.
+   examples: each image is intentionally revealed, its rating is visible, and
+   only metadata actually returned by CivitAI is shown. Record unavailable
+   rating fixtures as not run.
 3. Check the dialog's metadata and provenance, including prompt, negative
    prompt, seed, sampler/scheduler, steps, guidance, model/version, generation
    dimensions, image dimensions, resources, and CivitAI source. Any absent
@@ -1422,12 +1424,12 @@ the SQLite file. Catalog credential storage is now covered by DMS-068; this
 section records the original DMS-025 app-data/registry setup.
 
 **What to observe**: `dmstudio-data` tests pass. The desktop starts and creates
-the registry under the app-data directory. SQLite prints schema version `10`
+the registry under the app-data directory. SQLite prints schema version `13`
 and integrity result `ok`. The cache directory is separate at
 `~/Library/Caches/com.dmstudio.desktop`.
 
 **Pass criteria**: The Rust test command passes, the app opens normally, and
-the registry reports version `10` and `ok`. No catalog token is entered or
+the registry reports version `12` and `ok`. No catalog token is entered or
 printed during the check.
 
 **Fail indicators**: The app cannot initialize its data directories, the
@@ -1470,7 +1472,7 @@ not imported, read, or deleted by this test.
    cancelled draft does not change the stored status. Remove each saved key
    and confirm its status returns to missing.
 4. The `stat` command reports app-data directory mode `700`. SQLite reports
-   schema version `10`, integrity `ok`, and only provider identifiers from
+   schema version `13`, integrity `ok`, and only provider identifiers from
    `catalog_credentials`; do not query or print the secret column.
 
 **Pass criteria**: Both Rust and UI test commands pass; the native app persists
@@ -1485,6 +1487,88 @@ appear in the UI/logs, or database/permission errors are hidden.
 
 **Recorded result (2026-11-05, native macOS)**: Owner confirmed the walkthrough
 passed. Windows/Linux verification is pending.
+
+## DMS-069 local model bookmarks
+
+**Test command(s)** (from the repository root on native macOS):
+
+```bash
+npm run tauri dev
+```
+
+Close the app and stop the development command with Ctrl-C before running the
+same command again for the restart and offline checks. After the final close,
+inspect only the schema and integrity, not credential or bookmark values:
+
+```bash
+sqlite3 "$HOME/Library/Application Support/com.dmstudio.desktop/registry.sqlite3" \
+  'PRAGMA user_version; PRAGMA integrity_check;'
+```
+
+**Setup**: Catalog access is needed initially; no account or new download is
+required to bookmark a public result. Use an existing verified catalog download
+for the automatic-backfill and Downloaded checks. Test a new completed download
+only with a file you already intend to download, and file removal only with a
+disposable fixture; otherwise record those checks as **not run**. Use a
+CivitAI model whose detail says “Marked mature by
+CivitAI” for the visibility check; enabling that setting can expose mature
+catalog content. Record any missing fixture as **not run**, not as a pass.
+Remember the original mature setting and pre-existing stars so they can be
+restored. Temporarily disconnect the device from the network for the offline
+check, then reconnect it.
+
+**What to observe**:
+
+1. In Models → My models, star a setup and open its details. The header's star
+   and close controls have consistent sizes and alignment. The list and
+   detail controls both read “Remove bookmark for …” when saved. Open
+   Bookmarks and confirm one Setup row appears.
+2. In Find a model, search the public catalog, star a Hugging Face model and a
+   non-mature CivitAI model, and open their details. Their list/detail stars
+   agree and Bookmarks shows the newest stars first without a repeated
+   “Last saved” label. Changing a remote version does not create another
+   bookmark. No download starts from starring a page.
+3. Existing verified downloads appear as source model-page bookmarks with a
+   Downloaded badge while their files remain available. Individual files have
+   no stars in My models or file details, and no file rows in Bookmarks.
+   Unstar a downloaded page; its file remains available and the page stays
+   unstarred after restarting. Legacy unambiguous file bookmarks migrate to
+   source pages; unlinked imported files remain in My models.
+4. If testing a new download, confirm its source page becomes bookmarked only
+   after the file succeeds and shows Downloaded. Another completed file from
+   a previously unstarred page bookmarks it again without a duplicate row.
+   Failed/cancelled transfers do not create a new bookmark. If removing a
+   disposable downloaded fixture, its page remains bookmarked but loses the
+   badge after the last available file is removed.
+5. With mature results enabled, star a model whose detail says it is marked
+   mature. Disable that setting in Settings while the detail is selected.
+   Return to Models: its cached name, details, and star are hidden, and
+   Bookmarks reports a hidden count. Re-enable the setting and verify the
+   saved entry returns; restore the original setting afterward.
+6. Close the app, disconnect the network, and relaunch with `npm run tauri
+   dev`. Bookmarks still lists the saved setup and non-mature remote models.
+   Opening a remote bookmark reports the network error and keeps its
+   last-saved context without claiming live availability. Search Help for
+   “bookmark” and check the offline guidance. Remove a remote star offline and
+   confirm it stays removed after reconnecting and restarting.
+7. Restore the original network connection, preference, and any stars changed
+   only for this walkthrough. Close the app; the SQLite command reports `13`
+   and `ok`.
+
+**Pass criteria**: Stars remain synchronized and persistent, one saved row
+represents each unambiguous identity, offline browsing/removal works with clear
+errors, automatic page bookmarks do not override an explicit unstar on restart,
+Downloaded badges reflect available files, no individual-file stars remain,
+mature details stay hidden while the setting is off, and the registry has
+schema `13` with integrity `ok`.
+
+**Fail indicators**: A star silently reverts, creates duplicate rows, changes
+an unrelated or ambiguous model, starts a download, deletes/unregisters a
+file, claims a stale model is currently available or compatible, leaks mature
+details while hidden, or loses saved entries on restart without an error.
+
+**Recorded result**: Owner confirmed the applicable native macOS walkthrough
+steps passed on 2026-11-05. Windows/Linux verification remains pending.
 
 ## DMS-011 verified downloads and component storage
 

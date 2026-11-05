@@ -1,9 +1,10 @@
 use dmstudio_data::{
-    AppDataPaths, CatalogCredentialStore, CatalogProvider, CivitaiClient, CivitaiFile,
-    CivitaiModel, CivitaiVersionExamples, ComponentStore, DownloadCancellation, DownloadJob,
-    DownloadJobKind, DownloadJobStatus, DownloadPhase, DownloadProgress, DownloadSpec,
-    FileRemovalReview, HuggingFaceClient, HuggingFaceModel, LocalImportRecord, PartialDownload,
-    RegisteredComponent, Registry, StoredComponent, UserSettings, CIVITAI_SOURCE_TYPE,
+    AppDataPaths, BookmarkKind, CatalogCredentialStore, CatalogProvider, CivitaiClient,
+    CivitaiFile, CivitaiModel, CivitaiVersionExamples, ComponentStore, DataError,
+    DownloadCancellation, DownloadJob, DownloadJobKind, DownloadJobStatus, DownloadPhase,
+    DownloadProgress, DownloadSpec, FileRemovalReview, HuggingFaceClient, HuggingFaceModel,
+    LocalImportRecord, ModelBookmark, ModelBookmarks, PartialDownload, RegisteredComponent,
+    Registry, StoredComponent, UserSettings, CIVITAI_SOURCE_TYPE,
 };
 use dmstudio_resolver::{
     detect_gguf_header_with, detect_safetensors_header_with, estimate_fit, file_usability,
@@ -129,6 +130,7 @@ fn core_capabilities() -> CoreCapabilities {
             "diagnostics.local",
             "data.recovery",
             "model.catalog.list",
+            "model.bookmarks",
             "model.catalog.huggingface.search",
             "model.catalog.huggingface.details",
             "model.catalog.huggingface.description",
@@ -616,6 +618,8 @@ fn execute_download_job(
                         .to_owned(),
                 );
             }
+            let mut bookmark = hugging_face_bookmark(&model);
+            bookmark.file_hashes = vec![expected_sha256.clone()];
             let spec = DownloadSpec {
                 source_uri: hugging_face_resolve_url(&repo_id, &revision, &file_path),
                 source_type: "huggingface".to_owned(),
@@ -634,7 +638,12 @@ fn execute_download_job(
                 token.as_deref(),
                 &file_path,
                 cancellation,
-            )
+            )?;
+            registry
+                .bookmark_downloaded_model(&bookmark, &format!("job:{}", job.id))
+                .map_err(|error| {
+                    format!("File downloaded, but its model bookmark could not be saved: {error}")
+                })
         }
         (
             DownloadJobKind::CivitaiFile,
@@ -671,7 +680,14 @@ fn execute_download_job(
                 &file_name,
                 cancellation,
             )
-            .map_err(|error| civitai_download_error(error, api_key.is_some()))
+            .map_err(|error| civitai_download_error(error, api_key.is_some()))?;
+            let mut bookmark = civitai_bookmark(&model);
+            bookmark.file_hashes = vec![sha256];
+            registry
+                .bookmark_downloaded_model(&bookmark, &format!("job:{}", job.id))
+                .map_err(|error| {
+                    format!("File downloaded, but its model bookmark could not be saved: {error}")
+                })
         }
         (
             DownloadJobKind::Recipe,
@@ -705,6 +721,7 @@ fn execute_download_job(
                 &current_plan,
                 registry,
                 &session,
+                &job.id,
                 cancellation.clone(),
                 |progress| {
                     update_job_from_recipe_progress(app, registry, job, progress, &cancellation)
@@ -1148,20 +1165,169 @@ fn list_catalog_recipes() -> Result<CatalogRecipesResponse, String> {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct HuggingFaceModelsResponse {
+struct ModelBookmarksResponse {
     api_version: &'static str,
-    models: Vec<HuggingFaceModel>,
+    #[serde(flatten)]
+    state: ModelBookmarks,
 }
 
 #[tauri::command]
-async fn search_hugging_face_models(query: String) -> Result<HuggingFaceModelsResponse, String> {
+fn list_model_bookmarks(
+    storage: State<'_, StorageState>,
+) -> Result<ModelBookmarksResponse, String> {
+    Ok(ModelBookmarksResponse {
+        api_version: API_VERSION,
+        state: storage
+            .registry
+            .list_model_bookmarks()
+            .map_err(|error| error.to_string())?,
+    })
+}
+
+#[tauri::command]
+fn set_model_bookmark(
+    bookmark: ModelBookmark,
+    bookmarked: bool,
+    storage: State<'_, StorageState>,
+) -> Result<ModelBookmarksResponse, String> {
+    if bookmark.kind == BookmarkKind::Local {
+        return Err("Bookmark the source model page, not an individual file.".to_owned());
+    }
+    if bookmarked && bookmark.kind == BookmarkKind::Recipe {
+        bundled_recipe(&bookmark.model_id)?;
+    }
+    Ok(ModelBookmarksResponse {
+        api_version: API_VERSION,
+        state: storage
+            .registry
+            .set_model_bookmark(&bookmark, bookmarked)
+            .map_err(|error| error.to_string())?,
+    })
+}
+
+fn hugging_face_bookmark(model: &HuggingFaceModel) -> ModelBookmark {
+    ModelBookmark {
+        kind: BookmarkKind::HuggingFace,
+        model_id: model.id.clone(),
+        display_name: model.id.clone(),
+        creator: model.id.split('/').next().map(str::to_owned),
+        architecture: model.base_model.clone(),
+        source_path: None,
+        mature: None,
+        file_hashes: model
+            .files
+            .iter()
+            .filter(|file| validate_hugging_face_file_path(&file.path).is_ok())
+            .filter_map(|file| file.sha256.clone())
+            .collect(),
+    }
+}
+
+fn civitai_bookmark(model: &CivitaiModel) -> ModelBookmark {
+    ModelBookmark {
+        kind: BookmarkKind::Civitai,
+        model_id: model.id.to_string(),
+        display_name: model.name.clone(),
+        creator: model.creator.clone(),
+        architecture: model
+            .versions
+            .first()
+            .and_then(|version| version.base_model.clone()),
+        source_path: None,
+        mature: Some(model.nsfw),
+        file_hashes: model
+            .versions
+            .iter()
+            .flat_map(|version| &version.files)
+            .filter(|file| {
+                file.name.rsplit_once('.').is_some_and(|(_, extension)| {
+                    matches!(
+                        extension.to_ascii_lowercase().as_str(),
+                        "safetensors" | "gguf"
+                    )
+                })
+            })
+            .filter_map(|file| file.sha256.clone())
+            .collect(),
+    }
+}
+
+fn civitai_visibility_error(ids: &[u64], message: &str, warning: Option<&str>) -> String {
+    let warning = warning
+        .map(|warning| format!(" {warning}."))
+        .unwrap_or_default();
+    format!(
+        "CIVITAI_VISIBILITY_UNKNOWN: {}",
+        serde_json::json!({
+            "modelIds": ids,
+            "message": format!("{message}.{warning} Check local storage, then retry."),
+        })
+    )
+}
+
+fn observe_civitai_models(
+    registry: &Registry,
+    sequence: Result<i64, DataError>,
+    models: &mut [CivitaiModel],
+) -> Result<Option<String>, String> {
+    let warning = sequence
+        .and_then(|sequence| {
+            registry.observe_catalog_models(
+                sequence,
+                &models.iter().map(civitai_bookmark).collect::<Vec<_>>(),
+            )
+        })
+        .err()
+        .map(|error| format!("Cannot refresh model bookmarks: {error}"));
+    let ids: Vec<_> = models.iter().map(|model| model.id).collect();
+    for model in models {
+        if !model.nsfw {
+            model.nsfw = registry
+                .is_known_mature_civitai_model(model.id)
+                .map_err(|error| {
+                    civitai_visibility_error(
+                        &ids,
+                        &format!("Cannot check model visibility: {error}"),
+                        warning.as_deref(),
+                    )
+                })?;
+        }
+    }
+    Ok(warning)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HuggingFaceModelsResponse {
+    api_version: &'static str,
+    models: Vec<HuggingFaceModel>,
+    bookmark_warning: Option<String>,
+}
+
+#[tauri::command]
+async fn search_hugging_face_models(
+    query: String,
+    storage: State<'_, StorageState>,
+) -> Result<HuggingFaceModelsResponse, String> {
+    let registry = storage.registry.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let sequence = registry.begin_catalog_observation();
         let models = HuggingFaceClient::new()
             .and_then(|client| client.search_models(&query))
             .map_err(|error| error.to_string())?;
+        let bookmark_warning = sequence
+            .and_then(|sequence| {
+                registry.observe_catalog_models(
+                    sequence,
+                    &models.iter().map(hugging_face_bookmark).collect::<Vec<_>>(),
+                )
+            })
+            .err()
+            .map(|error| format!("Cannot refresh model bookmarks: {error}"));
         Ok(HuggingFaceModelsResponse {
             api_version: API_VERSION,
             models,
+            bookmark_warning,
         })
     })
     .await
@@ -1178,14 +1344,23 @@ async fn get_hugging_face_model(
         .get_optional(CatalogProvider::HuggingFace)
         .map_err(|error| error.to_string())?;
     let credential_available = token.is_some();
+    let registry = storage.registry.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let sequence = registry.begin_catalog_observation();
         let model = HuggingFaceClient::new()
             .and_then(|client| client.get_model(&repo_id, token.as_deref()))
             .map_err(|error| error.to_string())?;
+        let bookmark_warning = sequence
+            .and_then(|sequence| {
+                registry.observe_catalog_models(sequence, &[hugging_face_bookmark(&model)])
+            })
+            .err()
+            .map(|error| format!("Cannot refresh model bookmarks: {error}"));
         Ok(HuggingFaceModelResponse {
             api_version: API_VERSION,
             model,
             credential_available,
+            bookmark_warning,
         })
     })
     .await
@@ -1198,6 +1373,7 @@ struct HuggingFaceModelResponse {
     api_version: &'static str,
     model: HuggingFaceModel,
     credential_available: bool,
+    bookmark_warning: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -1274,6 +1450,8 @@ struct CivitaiModelsResponse {
     models: Vec<CivitaiModel>,
     /// Whether models CivitAI marks as mature were excluded from this search.
     mature_hidden: bool,
+    hidden_model_ids: Vec<u64>,
+    bookmark_warning: Option<String>,
 }
 
 fn show_mature_catalog_results(storage: &StorageState) -> Result<bool, String> {
@@ -1284,21 +1462,57 @@ fn show_mature_catalog_results(storage: &StorageState) -> Result<bool, String> {
         .map_err(|error| error.to_string())
 }
 
+fn finish_civitai_search(
+    registry: &Registry,
+    sequence: Result<i64, DataError>,
+    mut models: Vec<CivitaiModel>,
+) -> Result<CivitaiModelsResponse, String> {
+    let bookmark_warning = observe_civitai_models(registry, sequence, &mut models)?;
+    let ids: Vec<_> = models.iter().map(|model| model.id).collect();
+    let include_mature = registry
+        .get_settings()
+        .map_err(|error| {
+            civitai_visibility_error(
+                &ids,
+                &format!("Cannot check model visibility: {error}"),
+                bookmark_warning.as_deref(),
+            )
+        })?
+        .show_mature_catalog_results;
+    let hidden_model_ids = if include_mature {
+        Vec::new()
+    } else {
+        models
+            .iter()
+            .filter(|model| model.nsfw)
+            .map(|model| model.id)
+            .collect()
+    };
+    if !include_mature {
+        models.retain(|model| !model.nsfw);
+    }
+    Ok(CivitaiModelsResponse {
+        api_version: API_VERSION,
+        models,
+        mature_hidden: !include_mature,
+        hidden_model_ids,
+        bookmark_warning,
+    })
+}
+
 #[tauri::command]
 async fn search_civitai_models(
     query: String,
     storage: State<'_, StorageState>,
 ) -> Result<CivitaiModelsResponse, String> {
     let include_mature = show_mature_catalog_results(&storage)?;
+    let registry = storage.registry.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let sequence = registry.begin_catalog_observation();
         let models = CivitaiClient::new()
             .and_then(|client| client.search_models(&query, include_mature))
             .map_err(|error| error.to_string())?;
-        Ok(CivitaiModelsResponse {
-            api_version: API_VERSION,
-            models,
-            mature_hidden: !include_mature,
-        })
+        finish_civitai_search(&registry, sequence, models)
     })
     .await
     .map_err(|error| format!("CivitAI search task failed: {error}"))?
@@ -1310,6 +1524,55 @@ struct CivitaiModelResponse {
     api_version: &'static str,
     model: CivitaiModel,
     credential_available: bool,
+    bookmark_warning: Option<String>,
+}
+
+fn finish_civitai_detail(
+    registry: &Registry,
+    sequence: Result<i64, DataError>,
+    mut model: CivitaiModel,
+    credential_available: bool,
+) -> Result<CivitaiModelResponse, String> {
+    let bookmark_warning =
+        observe_civitai_models(registry, sequence, std::slice::from_mut(&mut model))?;
+    if model.nsfw
+        && !registry
+            .get_settings()
+            .map_err(|error| {
+                civitai_visibility_error(
+                    &[model.id],
+                    &format!("Cannot check model visibility: {error}"),
+                    bookmark_warning.as_deref(),
+                )
+            })?
+            .show_mature_catalog_results
+    {
+        let warning = bookmark_warning
+            .map(|warning| format!(" {warning}. Check local storage, then retry."))
+            .unwrap_or_default();
+        return Err(format!(
+            "CIVITAI_MATURE_HIDDEN: CivitAI marks this model as mature. Turn on mature CivitAI models in Settings to view it.{warning}"
+        ));
+    }
+    registry
+        .record_civitai_model_ratings(&model)
+        .map_err(|error| {
+            if model.nsfw {
+                civitai_visibility_error(
+                    &[model.id],
+                    &format!("Cannot save model ratings: {error}"),
+                    bookmark_warning.as_deref(),
+                )
+            } else {
+                error.to_string()
+            }
+        })?;
+    Ok(CivitaiModelResponse {
+        api_version: API_VERSION,
+        model,
+        credential_available,
+        bookmark_warning,
+    })
 }
 
 #[tauri::command]
@@ -1321,21 +1584,14 @@ async fn get_civitai_model(
         .credentials
         .get_optional(CatalogProvider::Civitai)
         .map_err(|error| error.to_string())?;
-    let include_mature = show_mature_catalog_results(&storage)?;
     let credential_available = api_key.is_some();
     let registry = storage.registry.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let sequence = registry.begin_catalog_observation();
         let model = CivitaiClient::new()
-            .and_then(|client| client.get_model(model_id, api_key.as_deref(), include_mature))
+            .and_then(|client| client.get_model(model_id, api_key.as_deref(), true))
             .map_err(|error| error.to_string())?;
-        registry
-            .record_civitai_model_ratings(&model)
-            .map_err(|error| error.to_string())?;
-        Ok(CivitaiModelResponse {
-            api_version: API_VERSION,
-            model,
-            credential_available,
-        })
+        finish_civitai_detail(&registry, sequence, model, credential_available)
     })
     .await
     .map_err(|error| format!("CivitAI model detail task failed: {error}"))?
@@ -2667,12 +2923,14 @@ fn source_from_registered_component(record: &RegisteredComponent) -> Option<Sour
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn download_planned_components(
     recipe_yaml: &str,
     recipe: &Recipe,
     plan: &DependencyPlan,
     registry: &Registry,
     session: &DownloadSession<'_>,
+    download_event: &str,
     cancellation: Arc<DownloadCancellation>,
     mut report: impl FnMut(DependencyDownloadProgress),
 ) -> Result<Vec<StoredComponent>, String> {
@@ -2737,6 +2995,23 @@ fn download_planned_components(
             .download(&spec, cancellation.clone(), &mut report_progress)
             .map_err(|error| format!("{}: {error}", requirement.id))?;
         record_setup_component(session.store, &recipe_revision, requirement, &stored)?;
+        registry
+            .bookmark_downloaded_model(
+                &ModelBookmark {
+                    kind: BookmarkKind::HuggingFace,
+                    model_id: repo_id.clone(),
+                    display_name: repo_id.clone(),
+                    creator: repo_id.split('/').next().map(str::to_owned),
+                    architecture: None,
+                    source_path: None,
+                    mature: None,
+                    file_hashes: vec![stored.sha256.clone()],
+                },
+                &format!("recipe:{download_event}:{}", requirement.id),
+            )
+            .map_err(|error| {
+                format!("File downloaded, but its model bookmark could not be saved: {error}")
+            })?;
         downloaded.push(stored);
     }
     Ok(downloaded)
@@ -3040,6 +3315,8 @@ pub fn run() {
             remove_catalog_credential,
             get_data_recovery_status,
             list_catalog_recipes,
+            list_model_bookmarks,
+            set_model_bookmark,
             search_hugging_face_models,
             get_hugging_face_model,
             get_hugging_face_description,
@@ -3427,6 +3704,7 @@ mod tests {
                 "diagnostics.local",
                 "data.recovery",
                 "model.catalog.list",
+                "model.bookmarks",
                 "model.catalog.huggingface.search",
                 "model.catalog.huggingface.details",
                 "model.catalog.huggingface.description",
@@ -4242,6 +4520,178 @@ mod tests {
                 }],
             }],
         }
+    }
+
+    #[test]
+    fn bookmark_catalog_observations_keep_newer_mature_flags_on_stale_results() {
+        let directory = temp_dir();
+        let registry = Registry::open(directory.join("registry.sqlite3")).unwrap();
+        let safe = civitai_model("model.safetensors", None);
+        registry
+            .set_model_bookmark(&super::civitai_bookmark(&safe), true)
+            .unwrap();
+        let older = registry.begin_catalog_observation().unwrap();
+        let newer = registry.begin_catalog_observation().unwrap();
+        let mut mature = safe.clone();
+        mature.nsfw = true;
+        super::observe_civitai_models(&registry, Ok(newer), std::slice::from_mut(&mut mature))
+            .unwrap();
+        let mut stale = safe;
+        super::observe_civitai_models(&registry, Ok(older), std::slice::from_mut(&mut stale))
+            .unwrap();
+        assert!(
+            stale.nsfw,
+            "stale safe results must not expose a known mature model"
+        );
+        let state = registry.list_model_bookmarks().unwrap();
+        assert!(state.bookmarks.is_empty());
+        assert_eq!(state.hidden_count, 1);
+        let response = serde_json::to_value(super::ModelBookmarksResponse {
+            api_version: API_VERSION,
+            state,
+        })
+        .unwrap();
+        assert_eq!(response["apiVersion"], API_VERSION);
+        assert_eq!(response["hiddenCount"], 1);
+        assert_eq!(response["bookmarks"], serde_json::json!([]));
+        drop(registry);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn catalog_results_remain_available_when_bookmark_refresh_fails() {
+        let directory = temp_dir();
+        let registry = Registry::open(directory.join("registry.sqlite3")).unwrap();
+        let mut model = civitai_model("model.safetensors", None);
+        let warning =
+            super::observe_civitai_models(&registry, Ok(0), std::slice::from_mut(&mut model))
+                .unwrap();
+        assert!(warning
+            .unwrap()
+            .contains("catalog observation token is invalid"));
+        assert_eq!(model.name, "DreamShaper");
+        drop(registry);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_mature_catalog_result_stays_identified_when_registry_reads_fail() {
+        let directory = temp_dir();
+        let path = directory.join("registry.sqlite3");
+        let registry = Registry::open(&path).unwrap();
+        let sequence = registry.begin_catalog_observation().unwrap();
+        fs::remove_file(&path).unwrap();
+        let mut model = civitai_model("model.safetensors", None);
+        model.nsfw = true;
+        let warning = super::observe_civitai_models(
+            &registry,
+            Ok(sequence),
+            std::slice::from_mut(&mut model),
+        )
+        .unwrap();
+        assert!(warning.is_some());
+        assert!(model.nsfw);
+        drop(registry);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn civitai_search_reports_filtered_ids_when_bookmark_refresh_fails() {
+        let directory = temp_dir();
+        let registry = Registry::open(directory.join("registry.sqlite3")).unwrap();
+        let mut model = civitai_model("model.safetensors", None);
+        model.nsfw = true;
+        let response = super::finish_civitai_search(&registry, Ok(0), vec![model]).unwrap();
+        assert!(response.models.is_empty());
+        assert_eq!(response.hidden_model_ids, vec![4384]);
+        assert!(response.bookmark_warning.is_some());
+        drop(registry);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn civitai_search_visibility_errors_identify_affected_models_without_metadata() {
+        let directory = temp_dir();
+        let path = directory.join("registry.sqlite3");
+        let registry = Registry::open(&path).unwrap();
+        let sequence = registry.begin_catalog_observation().unwrap();
+        fs::remove_file(&path).unwrap();
+        let mut mature = civitai_model("model.safetensors", None);
+        mature.nsfw = true;
+        let mut safe = mature.clone();
+        safe.id = 4385;
+        safe.nsfw = false;
+        let error =
+            super::finish_civitai_search(&registry, Ok(sequence), vec![mature, safe]).unwrap_err();
+        let payload = error.strip_prefix("CIVITAI_VISIBILITY_UNKNOWN: ").unwrap();
+        let payload: serde_json::Value = serde_json::from_str(payload).unwrap();
+        assert_eq!(payload["modelIds"], serde_json::json!([4384, 4385]));
+        assert!(payload["message"]
+            .as_str()
+            .unwrap()
+            .contains("Cannot check model visibility"));
+        assert!(!error.contains("DreamShaper"));
+        drop(registry);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn civitai_detail_tags_settings_errors_after_a_mature_result() {
+        let directory = temp_dir();
+        let path = directory.join("registry.sqlite3");
+        let registry = Registry::open(&path).unwrap();
+        let sequence = registry.begin_catalog_observation().unwrap();
+        fs::remove_file(&path).unwrap();
+        let mut model = civitai_model("model.safetensors", None);
+        model.nsfw = true;
+        let error =
+            super::finish_civitai_detail(&registry, Ok(sequence), model, false).unwrap_err();
+        let payload = error.strip_prefix("CIVITAI_VISIBILITY_UNKNOWN: ").unwrap();
+        let payload: serde_json::Value = serde_json::from_str(payload).unwrap();
+        assert_eq!(payload["modelIds"], serde_json::json!([4384]));
+        assert!(payload["message"]
+            .as_str()
+            .unwrap()
+            .contains("Cannot check model visibility"));
+        assert!(payload["message"]
+            .as_str()
+            .unwrap()
+            .contains("Cannot refresh model bookmarks"));
+        drop(registry);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn bookmark_evidence_excludes_non_model_files() {
+        let model = dmstudio_data::HuggingFaceModel {
+            id: "owner/model".to_owned(),
+            revision: None,
+            downloads: None,
+            likes: None,
+            pipeline_tag: None,
+            gated: false,
+            license: None,
+            base_model: None,
+            files: vec![
+                dmstudio_data::HuggingFaceFile {
+                    path: "model.safetensors".to_owned(),
+                    size_bytes: None,
+                    sha256: Some("a".repeat(64)),
+                },
+                dmstudio_data::HuggingFaceFile {
+                    path: "README.md".to_owned(),
+                    size_bytes: None,
+                    sha256: Some("b".repeat(64)),
+                },
+            ],
+        };
+        assert_eq!(
+            super::hugging_face_bookmark(&model).file_hashes,
+            ["a".repeat(64)]
+        );
+        assert!(super::civitai_bookmark(&civitai_model("notes.txt", None))
+            .file_hashes
+            .is_empty());
     }
 
     #[test]

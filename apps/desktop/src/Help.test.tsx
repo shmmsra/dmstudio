@@ -80,6 +80,30 @@ it("discloses local catalog-key storage and the one-time re-entry after upgrade"
   expect(explanation).toHaveTextContent(/must be entered again/i);
 });
 
+it("explains local bookmarks, identity, offline access, and visibility limits", () => {
+  render(<Help />);
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "bookmark" },
+  });
+  expect(
+    screen.getByRole("heading", { name: "Model bookmarks" }),
+  ).toBeVisible();
+  const explanation = screen.getByRole("region", {
+    name: "Concept explanation",
+  });
+  expect(explanation).toHaveTextContent(/star/i);
+  expect(explanation).toHaveTextContent(/local.*app data/i);
+  expect(explanation).toHaveTextContent(/newest first/i);
+  expect(explanation).toHaveTextContent(/all.*versions/i);
+  expect(explanation).toHaveTextContent(/verified download provenance/i);
+  expect(explanation).toHaveTextContent(/automatically bookmarks.*model page/i);
+  expect(explanation).toHaveTextContent(/Downloaded means/i);
+  expect(explanation).toHaveTextContent(/offline/i);
+  expect(explanation).toHaveTextContent(/never deletes.*files/i);
+  expect(explanation).toHaveTextContent(/mature.*hidden/i);
+  expect(explanation).toHaveTextContent(/compatibility/i);
+});
+
 it("explains bounded Create panes, custom dimensions, and collapsed preparation notes", () => {
   render(<Help />);
   fireEvent.click(screen.getByRole("button", { name: /Inference controls/ }));
@@ -127,6 +151,8 @@ it("explains CivitAI example ratings and the explicit Create handoff", () => {
   const explanation = screen.getByRole("region", {
     name: "Concept explanation",
   });
+  expect(explanation).toHaveTextContent(/rating greater than 2/i);
+  expect(explanation).toHaveTextContent(/0 through 2 are not flagged/i);
   expect(explanation).toHaveTextContent(/missing rating remains Unknown/i);
   expect(explanation).toHaveTextContent(/continuous image strip/i);
   expect(explanation).toHaveTextContent(/background cannot scroll/i);

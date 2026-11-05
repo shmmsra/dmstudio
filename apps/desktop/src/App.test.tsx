@@ -19,6 +19,7 @@ import {
   getHardwareFit,
   type LocalImportsResponse,
   type CivitaiVersionExamplesResponse,
+  type ModelBookmark,
 } from "./core";
 import { usesOverlayTitleBar } from "./desktopWindow";
 
@@ -468,6 +469,15 @@ describe("application shell", () => {
       if (command === "list_local_imports") {
         return localImports;
       }
+      if (command === "list_model_bookmarks") {
+        return {
+          apiVersion: "1.0",
+          bookmarks: [],
+          links: [],
+          localStates: [],
+          hiddenCount: 0,
+        };
+      }
       if (command === "get_generation_options") {
         return {
           apiVersion: "1.0",
@@ -583,6 +593,961 @@ describe("application shell", () => {
 
       throw new Error(`Unexpected command: ${command}`);
     });
+  });
+
+  it("keeps a setup bookmark synchronized across the list, details, and a reopened app", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    let bookmarks: Record<string, unknown>[] = [];
+    const snapshot = () => ({
+      apiVersion: "1.0",
+      bookmarks,
+      links: [],
+      localStates: [],
+      hiddenCount: 0,
+    });
+    invokeMock.mockImplementation(async (command, rawArgs) => {
+      if (command === "list_model_bookmarks") return snapshot();
+      if (command === "set_model_bookmark") {
+        const { bookmark, bookmarked } = rawArgs as {
+          bookmark: Record<string, unknown>;
+          bookmarked: boolean;
+        };
+        bookmarks = bookmarked ? [bookmark] : [];
+        return snapshot();
+      }
+      return defaultInvoke(command, rawArgs);
+    });
+
+    render(<App />);
+    const star = await screen.findByRole("button", {
+      name: "Bookmark Stable Diffusion 1.5",
+    });
+    expect(star).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(star);
+    await screen.findByRole("button", {
+      name: "Remove bookmark for Stable Diffusion 1.5",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: setupRowName }));
+    const detail = screen.getByRole("region", { name: "Model details" });
+    expect(
+      within(detail).getByRole("button", {
+        name: "Remove bookmark for Stable Diffusion 1.5",
+      }),
+    ).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Bookmarks" }));
+    expect(
+      within(screen.getByRole("region", { name: "Bookmarks" })).getByText(
+        "Stable Diffusion 1.5",
+      ),
+    ).toBeVisible();
+
+    cleanup();
+    render(<App />);
+    expect(
+      await screen.findByRole("button", {
+        name: "Remove bookmark for Stable Diffusion 1.5",
+      }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "confirm_dependency_download",
+      expect.anything(),
+    );
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "remove_local_file",
+      expect.anything(),
+    );
+  });
+
+  it("keeps bookmarks on model pages without individual-file stars", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const hash = localImports.imports[0].sha256!;
+    const model = {
+      ...huggingFaceModel,
+      files: [{ ...huggingFaceModel.files[0], sha256: hash }],
+    };
+    const remote: ModelBookmark = {
+      kind: "huggingface",
+      modelId: model.id,
+      displayName: model.id,
+      creator: "owner",
+      architecture: null,
+      sourcePath: null,
+      mature: null,
+      fileHashes: [],
+    };
+    let saved = false;
+    const snapshot = () => ({
+      apiVersion: "1.0",
+      bookmarks: saved ? [remote] : [],
+      links: [{ kind: "huggingface", modelId: model.id, sha256: hash }],
+      localStates: [
+        { sourcePath: localImports.imports[0].sourcePath, bookmarked: saved },
+      ],
+      hiddenCount: 0,
+    });
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_model_bookmarks") return snapshot();
+      if (command === "set_model_bookmark") {
+        saved = (args as { bookmarked: boolean }).bookmarked;
+        return snapshot();
+      }
+      if (command === "search_hugging_face_models")
+        return { apiVersion: "1.0", models: [model] };
+      if (command === "get_hugging_face_model")
+        return { apiVersion: "1.0", model, credentialAvailable: false };
+      return defaultInvoke(command, args);
+    });
+
+    render(<App />);
+    await openSearch();
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Bookmark owner/sdxl-model" }),
+    );
+    await screen.findByRole("button", {
+      name: "Remove bookmark for owner/sdxl-model",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "My models" }));
+    const files = screen.getByRole("region", { name: "Files" });
+    expect(
+      within(files).queryByRole("button", {
+        name: /bookmark/i,
+      }),
+    ).toBeNull();
+    fireEvent.click(
+      within(files).getByRole("button", {
+        name: /^local-checkpoint\.safetensors, Imported/,
+      }),
+    );
+    const detail = screen.getByRole("region", { name: "Model details" });
+    expect(
+      within(detail).queryByRole("button", { name: /bookmark/i }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Bookmarks" }));
+    fireEvent.click(
+      within(screen.getByRole("region", { name: "Bookmarks" })).getByRole(
+        "button",
+        { name: "Remove bookmark for owner/sdxl-model" },
+      ),
+    );
+    await waitFor(() => expect(saved).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Find a model" }));
+    expect(
+      screen.getByRole("button", { name: "Bookmark owner/sdxl-model" }),
+    ).toHaveAttribute("aria-pressed", "false");
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "remove_local_file",
+      expect.anything(),
+    );
+  });
+
+  it("keeps load and save failures visible without optimistic state, and retries", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    let loadFails = true;
+    let saveFails = true;
+    let saved: ModelBookmark[] = [];
+    const snapshot = () => ({
+      apiVersion: "1.0",
+      bookmarks: saved,
+      links: [],
+      localStates: [],
+      hiddenCount: 0,
+    });
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_model_bookmarks") {
+        if (loadFails) throw "Registry cannot be read";
+        return snapshot();
+      }
+      if (command === "set_model_bookmark") {
+        if (saveFails) throw "Registry is read-only";
+        const { bookmark, bookmarked } = args as {
+          bookmark: ModelBookmark;
+          bookmarked: boolean;
+        };
+        saved = bookmarked ? [bookmark] : [];
+        return snapshot();
+      }
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Registry cannot be read",
+    );
+    const star = await screen.findByRole("button", {
+      name: "Bookmark Stable Diffusion 1.5",
+    });
+    expect(star).toBeDisabled();
+    loadFails = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry bookmarks" }));
+    await waitFor(() => expect(star).toBeEnabled());
+    fireEvent.click(star);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Registry is read-only",
+    );
+    expect(star).toHaveAttribute("aria-pressed", "false");
+    fireEvent(window, new Event("focus"));
+    await waitFor(() =>
+      expect(
+        invokeMock.mock.calls.filter(
+          ([command]) => command === "list_model_bookmarks",
+        ).length,
+      ).toBeGreaterThanOrEqual(3),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Registry is read-only",
+    );
+    saveFails = false;
+    fireEvent.click(
+      screen.getByRole("button", { name: "Retry saving bookmark" }),
+    );
+    expect(
+      await screen.findByRole("button", {
+        name: "Remove bookmark for Stable Diffusion 1.5",
+      }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps catalog results available while showing a bookmark refresh warning", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "search_hugging_face_models")
+        return {
+          apiVersion: "1.0",
+          models: [huggingFaceModel],
+          bookmarkWarning: "Registry is read-only",
+        };
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    await openSearch();
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByText("owner/sdxl-model")).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Registry is read-only",
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(/bookmark matching/i);
+  });
+
+  it.each([
+    {
+      label: "Hugging Face",
+      command: "get_hugging_face_model",
+      model: huggingFaceModel,
+      row: /^owner\/sdxl-model/,
+    },
+    {
+      label: "CivitAI",
+      command: "get_civitai_model",
+      model: civitaiModel,
+      row: /^DreamShaper/,
+    },
+  ])(
+    "keeps $label details usable when bookmark observation fails",
+    async ({ command, model, row }) => {
+      const defaultInvoke = invokeMock.getMockImplementation()!;
+      invokeMock.mockImplementation(async (requested, args) => {
+        if (requested === command)
+          return {
+            apiVersion: "1.0",
+            model,
+            credentialAvailable: false,
+            bookmarkWarning: "Registry is read-only",
+          };
+        if (
+          requested === "search_civitai_models" ||
+          requested === "get_civitai_version_examples"
+        )
+          return civitaiCommands(requested, args);
+        return defaultInvoke(requested, args);
+      });
+      render(<App />);
+      await openSearch();
+      fireEvent.click(screen.getByRole("button", { name: "Search" }));
+      fireEvent.click(await screen.findByRole("button", { name: row }));
+      expect(
+        await screen.findByText(/Bookmark matching could not be refreshed/i),
+      ).toHaveTextContent("Registry is read-only");
+      const count = invokeMock.mock.calls.filter(
+        ([name]) => name === "list_model_bookmarks",
+      ).length;
+      fireEvent.focus(window);
+      await waitFor(() =>
+        expect(
+          invokeMock.mock.calls.filter(
+            ([name]) => name === "list_model_bookmarks",
+          ).length,
+        ).toBeGreaterThan(count),
+      );
+      expect(
+        screen.getByText(/Bookmark matching could not be refreshed/i),
+      ).toBeVisible();
+      expect(
+        screen.getByRole("region", { name: "Model details" }),
+      ).toHaveTextContent(
+        model.id === 4384 ? "DreamShaper" : "owner/sdxl-model",
+      );
+    },
+  );
+
+  it("does not let an older bookmark load overwrite a later successful save", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    let resolveStale: (value: unknown) => void = () => {
+      throw new Error("The stale read did not start");
+    };
+    const stale = new Promise((resolve) => {
+      resolveStale = resolve;
+    });
+    let loads = 0;
+    let saved: ModelBookmark[] = [];
+    const snapshot = () => ({
+      apiVersion: "1.0",
+      bookmarks: saved,
+      links: [],
+      localStates: [],
+      hiddenCount: 0,
+    });
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_model_bookmarks") {
+        loads += 1;
+        return loads === 2 ? stale : snapshot();
+      }
+      if (command === "set_model_bookmark") {
+        saved = [(args as { bookmark: ModelBookmark }).bookmark];
+        return snapshot();
+      }
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    const star = await screen.findByRole("button", {
+      name: "Bookmark Stable Diffusion 1.5",
+    });
+    await waitFor(() => expect(star).toBeEnabled());
+    fireEvent(window, new Event("focus"));
+    await waitFor(() => expect(loads).toBe(2));
+    fireEvent.click(star);
+    await screen.findByRole("button", {
+      name: "Remove bookmark for Stable Diffusion 1.5",
+    });
+    await act(async () => {
+      resolveStale({ ...snapshot(), bookmarks: [] });
+      await stale;
+    });
+    expect(
+      screen.getByRole("button", {
+        name: "Remove bookmark for Stable Diffusion 1.5",
+      }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("waits for an in-flight bookmark save before refreshing the snapshot", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    let resolveSave: (value: unknown) => void = () => {
+      throw new Error("Bookmark save did not start");
+    };
+    const saving = new Promise((resolve) => {
+      resolveSave = resolve;
+    });
+    let saved: ModelBookmark[] = [];
+    let loads = 0;
+    const snapshot = () => ({
+      apiVersion: "1.0",
+      bookmarks: saved,
+      links: [],
+      localStates: [],
+      hiddenCount: 0,
+    });
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_model_bookmarks") {
+        loads += 1;
+        return snapshot();
+      }
+      if (command === "set_model_bookmark") {
+        saved = [(args as { bookmark: ModelBookmark }).bookmark];
+        return saving;
+      }
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    const star = await screen.findByRole("button", {
+      name: "Bookmark Stable Diffusion 1.5",
+    });
+    await waitFor(() => expect(star).toBeEnabled());
+    fireEvent.click(star);
+    expect(star).toBeDisabled();
+    fireEvent(window, new Event("focus"));
+    expect(loads).toBe(1);
+    await act(async () => {
+      resolveSave(snapshot());
+      await saving;
+    });
+    await waitFor(() => expect(loads).toBe(2));
+    expect(
+      await screen.findByRole("button", {
+        name: "Remove bookmark for Stable Diffusion 1.5",
+      }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("browses cached model pages offline without listing legacy file bookmarks", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const saved: ModelBookmark[] = [
+      {
+        kind: "civitai",
+        modelId: "4384",
+        displayName: "DreamShaper",
+        creator: "Lykon",
+        architecture: "SD 1.5",
+        sourcePath: null,
+        mature: false,
+        fileHashes: [],
+      },
+      {
+        kind: "local",
+        modelId: `sha256:${"f".repeat(64)}`,
+        displayName: "missing.safetensors",
+        creator: null,
+        architecture: "SD 1.5",
+        sourcePath: "/models/missing.safetensors",
+        mature: null,
+        fileHashes: [],
+      },
+    ];
+    const snapshot = {
+      apiVersion: "1.0",
+      bookmarks: saved,
+      links: [],
+      localStates: [],
+      hiddenCount: 0,
+    };
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_model_bookmarks") return snapshot;
+      if (command === "get_civitai_model") throw "CivitAI is offline";
+      return defaultInvoke(command, args);
+    });
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Bookmarks" }));
+    const list = screen.getByRole("region", { name: "Bookmarks" });
+    expect(await within(list).findByText("DreamShaper")).toBeVisible();
+    expect(within(list).getByText("by Lykon")).toBeVisible();
+    expect(within(list).queryByText("missing.safetensors")).toBeNull();
+    fireEvent.click(
+      within(list).getByRole("button", { name: "Open DreamShaper" }),
+    );
+    const detail = screen.getByRole("region", { name: "Model details" });
+    expect(await within(detail).findByRole("alert")).toHaveTextContent(
+      "CivitAI is offline",
+    );
+    expect(
+      await within(detail).findByRole("heading", { name: "DreamShaper" }),
+    ).toBeVisible();
+    expect(
+      within(detail).getByText(/availability may have changed/i),
+    ).toBeVisible();
+    expect(
+      within(detail).getByRole("button", { name: "Retry model details" }),
+    ).toBeVisible();
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "remove_local_file",
+      expect.anything(),
+    );
+  });
+
+  it("immediately hides mature results and rejects a pending detail after the setting is disabled", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const model = { ...civitaiModel, id: 77, name: "Mature model", nsfw: true };
+    const saved: ModelBookmark = {
+      kind: "civitai",
+      modelId: "77",
+      displayName: model.name,
+      creator: model.creator,
+      architecture: "SD 1.5",
+      sourcePath: null,
+      mature: true,
+      fileHashes: [],
+    };
+    let settings = { ...savedSettings, showMatureCatalogResults: true };
+    let resolveDetail: (value: unknown) => void = () => {
+      throw new Error("Model details did not start");
+    };
+    const detailResponse = new Promise((resolve) => {
+      resolveDetail = resolve;
+    });
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "get_user_settings") return settings;
+      if (command === "set_user_settings") {
+        settings = (args as { settings: typeof settings }).settings;
+        return undefined;
+      }
+      if (command === "list_model_bookmarks")
+        return {
+          apiVersion: "1.0",
+          bookmarks: settings.showMatureCatalogResults ? [saved] : [],
+          links: [],
+          localStates: [],
+          hiddenCount: settings.showMatureCatalogResults ? 0 : 1,
+        };
+      if (command === "search_civitai_models")
+        return { apiVersion: "1.0", models: [model], matureHidden: false };
+      if (command === "get_civitai_model") return detailResponse;
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    await openSearch();
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("get_user_settings"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Mature model/ }),
+    );
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("get_civitai_model", {
+        modelId: 77,
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const mature = await screen.findByRole("checkbox", {
+      name: "Show models CivitAI marks as mature (NSFW)",
+    });
+    await waitFor(() => expect(mature).toBeChecked());
+    fireEvent.click(mature);
+    await waitFor(() => expect(settings.showMatureCatalogResults).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Models" }));
+    await act(async () => {
+      resolveDetail({ apiVersion: "1.0", model, credentialAvailable: false });
+      await detailResponse;
+    });
+    expect(screen.queryByText("Mature model")).toBeNull();
+    expect(
+      screen.getByText(/hidden by your mature-content setting/i),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Bookmarks" }));
+    expect(screen.queryByText("Mature model")).toBeNull();
+    expect(screen.getByText(/1 bookmark.*hidden/i)).toBeVisible();
+  });
+
+  it("does not reveal cached CivitAI details when an online refresh finds they are mature", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const saved: ModelBookmark = {
+      kind: "civitai",
+      modelId: "4384",
+      displayName: "DreamShaper",
+      creator: "Lykon",
+      architecture: "SD 1.5",
+      sourcePath: null,
+      mature: false,
+      fileHashes: [],
+    };
+    let discoveredMature = false;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_model_bookmarks")
+        return {
+          apiVersion: "1.0",
+          bookmarks: discoveredMature ? [] : [saved],
+          links: [],
+          localStates: [],
+          hiddenCount: discoveredMature ? 1 : 0,
+        };
+      if (command === "get_civitai_model") {
+        discoveredMature = true;
+        throw "CIVITAI_MATURE_HIDDEN: CivitAI marks this model as mature. Turn on mature CivitAI models in Settings to view it.";
+      }
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Bookmarks" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open DreamShaper" }),
+    );
+    const detail = screen.getByRole("region", { name: "Model details" });
+    expect(await within(detail).findByRole("alert")).toHaveTextContent(
+      /marks this model as mature/i,
+    );
+    await screen.findByText(/1 bookmark.*hidden/i);
+    expect(within(detail).queryByText("DreamShaper")).toBeNull();
+    expect(within(detail).queryByText(/Lykon/)).toBeNull();
+    expect(
+      within(detail).queryByRole("button", {
+        name: /bookmark for DreamShaper/i,
+      }),
+    ).toBeNull();
+  });
+
+  it("fails closed for a newly mature model even if its cached bookmark cannot be updated", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const saved: ModelBookmark = {
+      kind: "civitai",
+      modelId: "4384",
+      displayName: "DreamShaper",
+      creator: "Lykon",
+      architecture: "SD 1.5",
+      sourcePath: null,
+      mature: false,
+      fileHashes: [],
+    };
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_model_bookmarks")
+        return {
+          apiVersion: "1.0",
+          bookmarks: [saved],
+          links: [],
+          localStates: [],
+          hiddenCount: 0,
+        };
+      if (command === "search_civitai_models")
+        return {
+          apiVersion: "1.0",
+          models: [civitaiModel],
+          matureHidden: true,
+        };
+      if (command === "get_civitai_model")
+        throw "CIVITAI_MATURE_HIDDEN: CivitAI marks this model as mature. Cannot refresh model bookmarks: Registry is read-only.";
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Bookmarks" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open DreamShaper" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /marks this model as mature/i,
+    );
+    expect(screen.queryByText("DreamShaper")).toBeNull();
+    expect(screen.queryByText(/Lykon/)).toBeNull();
+    expect(screen.getByText(/1 bookmark.*hidden/i)).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Registry is read-only",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Find a model" }));
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await screen.findByText("owner/sdxl-model");
+    expect(screen.queryByText("DreamShaper")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Bookmarks" }));
+    expect(screen.getByText(/1 bookmark.*hidden/i)).toBeVisible();
+  });
+
+  it("fails closed when the visibility of cached CivitAI details cannot be checked", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const saved: ModelBookmark = {
+      kind: "civitai",
+      modelId: "4384",
+      displayName: "DreamShaper",
+      creator: "Lykon",
+      architecture: "SD 1.5",
+      sourcePath: null,
+      mature: false,
+      fileHashes: [],
+    };
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_model_bookmarks")
+        return {
+          apiVersion: "1.0",
+          bookmarks: [saved],
+          links: [],
+          localStates: [],
+          hiddenCount: 0,
+        };
+      if (command === "get_civitai_model")
+        throw 'CIVITAI_VISIBILITY_UNKNOWN: {"modelIds":[4384],"message":"Cannot check model visibility: Registry unavailable."}';
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Bookmarks" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open DreamShaper" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Cannot check model visibility: Registry unavailable",
+    );
+    expect(screen.queryByText("DreamShaper")).toBeNull();
+    expect(screen.queryByText(/Lykon/)).toBeNull();
+    expect(screen.getByText(/1 bookmark.*hidden/i)).toBeVisible();
+  });
+
+  it.each([
+    {
+      name: "filtered mature results cannot be saved",
+      search: {
+        apiVersion: "1.0",
+        models: [],
+        matureHidden: true,
+        hiddenModelIds: [4384],
+        bookmarkWarning: "Registry is read-only",
+      },
+      error: false,
+    },
+    {
+      name: "search cannot check model visibility",
+      search:
+        'CIVITAI_VISIBILITY_UNKNOWN: {"modelIds":[4384],"message":"Cannot check model visibility: Registry unavailable."}',
+      error: true,
+    },
+    {
+      name: "the visibility error cannot identify affected models",
+      search: "CIVITAI_VISIBILITY_UNKNOWN: invalid",
+      error: true,
+    },
+  ])(
+    "hides stale cached CivitAI details when $name",
+    async ({ search, error }) => {
+      const defaultInvoke = invokeMock.getMockImplementation()!;
+      const saved: ModelBookmark = {
+        kind: "civitai",
+        modelId: "4384",
+        displayName: "DreamShaper",
+        creator: "Lykon",
+        architecture: "SD 1.5",
+        sourcePath: null,
+        mature: false,
+        fileHashes: [],
+      };
+      invokeMock.mockImplementation(async (command, args) => {
+        if (command === "list_model_bookmarks")
+          return {
+            apiVersion: "1.0",
+            bookmarks: [saved],
+            links: [],
+            localStates: [],
+            hiddenCount: 0,
+          };
+        if (command === "search_civitai_models") {
+          if (error) throw search;
+          return search;
+        }
+        return defaultInvoke(command, args);
+      });
+      render(<App />);
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Find a model" }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Search" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        error ? "Cannot check model visibility" : "Registry is read-only",
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Bookmarks" }));
+      expect(screen.queryByText("DreamShaper")).toBeNull();
+      expect(screen.queryByText(/Lykon/)).toBeNull();
+      expect(screen.getByText(/1 bookmark.*hidden/i)).toBeVisible();
+    },
+  );
+
+  it("keeps a visibility failure after the user closes the pending detail", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const saved: ModelBookmark = {
+      kind: "civitai",
+      modelId: "4384",
+      displayName: "DreamShaper",
+      creator: "Lykon",
+      architecture: "SD 1.5",
+      sourcePath: null,
+      mature: false,
+      fileHashes: [],
+    };
+    let rejectDetail: (failure: string) => void = () => {
+      throw new Error("The detail request did not start");
+    };
+    const detail = new Promise((_resolve, reject) => {
+      rejectDetail = reject;
+    });
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_model_bookmarks")
+        return {
+          apiVersion: "1.0",
+          bookmarks: [saved],
+          links: [],
+          localStates: [],
+          hiddenCount: 0,
+        };
+      if (command === "get_civitai_model") return detail;
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Bookmarks" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open DreamShaper" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Close details" }));
+    await act(async () => {
+      rejectDetail(
+        'CIVITAI_VISIBILITY_UNKNOWN: {"modelIds":[4384],"message":"Cannot check model visibility: Registry unavailable."}',
+      );
+      await detail.catch(() => undefined);
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Registry unavailable",
+    );
+    expect(screen.queryByText("DreamShaper")).toBeNull();
+    expect(screen.getByText(/1 bookmark.*hidden/i)).toBeVisible();
+  });
+
+  it("does not let an older safe detail clear a newer unsaved mature observation", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const saved: ModelBookmark = {
+      kind: "civitai",
+      modelId: "4384",
+      displayName: "DreamShaper",
+      creator: "Lykon",
+      architecture: "SD 1.5",
+      sourcePath: null,
+      mature: false,
+      fileHashes: [],
+    };
+    let settings = { ...savedSettings, showMatureCatalogResults: true };
+    let resolveDetail: (response: unknown) => void = () => {
+      throw new Error("The earlier detail did not start");
+    };
+    const earlierDetail = new Promise((resolve) => {
+      resolveDetail = resolve;
+    });
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "get_user_settings") return settings;
+      if (command === "set_user_settings") {
+        settings = (args as { settings: typeof settings }).settings;
+        return undefined;
+      }
+      if (command === "list_model_bookmarks")
+        return {
+          apiVersion: "1.0",
+          bookmarks: [saved],
+          links: [],
+          localStates: [],
+          hiddenCount: 0,
+        };
+      if (command === "get_civitai_model") return earlierDetail;
+      if (command === "search_civitai_models")
+        return {
+          apiVersion: "1.0",
+          models: [{ ...civitaiModel, nsfw: true }],
+          matureHidden: false,
+          bookmarkWarning: "Registry is read-only",
+        };
+      if (command === "get_civitai_version_examples")
+        return civitaiCommands(command, args);
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Bookmarks" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open DreamShaper" }),
+    );
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("get_civitai_model", {
+        modelId: 4384,
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Find a model" }));
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await screen.findByText(/Bookmark matching could not be refreshed/i);
+    await act(async () => {
+      resolveDetail({
+        apiVersion: "1.0",
+        model: civitaiModel,
+        credentialAvailable: false,
+      });
+      await earlierDetail;
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const mature = await screen.findByRole("checkbox", {
+      name: "Show models CivitAI marks as mature (NSFW)",
+    });
+    await waitFor(() => expect(mature).toBeChecked());
+    fireEvent.click(mature);
+    await waitFor(() => expect(settings.showMatureCatalogResults).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Models" }));
+    fireEvent.click(screen.getByRole("button", { name: "Bookmarks" }));
+    const list = screen.getByRole("region", { name: "Bookmarks" });
+    expect(within(list).queryByText("DreamShaper")).toBeNull();
+    expect(within(list).getByText(/1 bookmark.*hidden/i)).toBeVisible();
+  });
+
+  it.each([
+    {
+      label: "allows a later successfully observed safe model to reappear",
+      warning: null,
+      visible: true,
+    },
+    {
+      label: "keeps a model hidden if its safe observation could not be saved",
+      warning: "Registry is read-only",
+      visible: false,
+    },
+  ])("$label", async ({ warning, visible }) => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const saved: ModelBookmark = {
+      kind: "civitai",
+      modelId: "4384",
+      displayName: "DreamShaper",
+      creator: "Lykon",
+      architecture: "SD 1.5",
+      sourcePath: null,
+      mature: false,
+      fileHashes: [],
+    };
+    let settings = { ...savedSettings, showMatureCatalogResults: false };
+    let detailCalls = 0;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "get_user_settings") return settings;
+      if (command === "set_user_settings") {
+        settings = (args as { settings: typeof settings }).settings;
+        return undefined;
+      }
+      if (command === "list_model_bookmarks")
+        return {
+          apiVersion: "1.0",
+          bookmarks: [saved],
+          links: [],
+          localStates: [],
+          hiddenCount: 0,
+        };
+      if (command === "get_civitai_model") {
+        detailCalls += 1;
+        if (detailCalls === 1)
+          throw "CIVITAI_MATURE_HIDDEN: CivitAI marks this model as mature.";
+        return {
+          apiVersion: "1.0",
+          model: civitaiModel,
+          credentialAvailable: false,
+          bookmarkWarning: warning,
+        };
+      }
+      if (command === "get_civitai_version_examples")
+        return civitaiCommands(command, args);
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Bookmarks" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open DreamShaper" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /marks this model as mature/i,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const mature = await screen.findByRole("checkbox", {
+      name: "Show models CivitAI marks as mature (NSFW)",
+    });
+    fireEvent.click(mature);
+    await waitFor(() => expect(detailCalls).toBeGreaterThanOrEqual(2));
+    await waitFor(() => expect(settings.showMatureCatalogResults).toBe(true));
+    fireEvent.click(mature);
+    await waitFor(() => expect(settings.showMatureCatalogResults).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Models" }));
+    if (visible) {
+      expect(
+        await screen.findByRole("button", { name: "Open DreamShaper" }),
+      ).toBeVisible();
+    } else {
+      expect(
+        screen.queryByRole("button", { name: "Open DreamShaper" }),
+      ).toBeNull();
+      expect(screen.getByText(/1 bookmark.*hidden/i)).toBeVisible();
+      expect(
+        screen.getByText(/Bookmark matching could not be refreshed/i),
+      ).toHaveTextContent("Registry is read-only");
+    }
   });
 
   it("keeps saved secrets locked until replacement and clears cancelled drafts", async () => {
@@ -716,7 +1681,7 @@ describe("application shell", () => {
     await openSearch();
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(
-      await screen.findByRole("button", { name: /owner\/sdxl-model/ }),
+      await screen.findByRole("button", { name: /^owner\/sdxl-model/ }),
     );
     const first = await screen.findByRole("checkbox", {
       name: "Select model.safetensors for download",
@@ -792,7 +1757,9 @@ describe("application shell", () => {
     render(<App />);
     await openSearch();
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    fireEvent.click(await screen.findByRole("button", { name: /DreamShaper/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^DreamShaper/ }),
+    );
     fireEvent.click(
       await screen.findByRole("checkbox", {
         name: "Select dreamshaper_8.safetensors for download",
@@ -850,7 +1817,9 @@ describe("application shell", () => {
     render(<App />);
     await openSearch();
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    fireEvent.click(await screen.findByRole("button", { name: /DreamShaper/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^DreamShaper/ }),
+    );
     expect(
       await screen.findByText("Creator's recommended settings"),
     ).toBeVisible();
@@ -881,7 +1850,7 @@ describe("application shell", () => {
     await openSearch();
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(
-      await screen.findByRole("button", { name: /owner\/sdxl-model/ }),
+      await screen.findByRole("button", { name: /^owner\/sdxl-model/ }),
     );
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith(
@@ -913,7 +1882,7 @@ describe("application shell", () => {
     await openSearch();
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(
-      await screen.findByRole("button", { name: /owner\/sdxl-model/ }),
+      await screen.findByRole("button", { name: /^owner\/sdxl-model/ }),
     );
     expect(await screen.findByRole("heading", { name: "Files" })).toBeVisible();
     expect(
@@ -1071,7 +2040,7 @@ describe("application shell", () => {
     expect(
       screen.queryByText("Non-commercial license terms"),
     ).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /owner\/sdxl-model/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^owner\/sdxl-model/ }));
     expect(
       await screen.findByText(
         "Access is gated. Sign in with an account approved for this model.",
@@ -1200,20 +2169,20 @@ describe("application shell", () => {
       query: "dreamshaper",
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /DreamShaper/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^DreamShaper/ }));
     expect(await screen.findByText("View on CivitAI")).toBeVisible();
     expect(screen.getByText("Not permitted by the creator")).toBeVisible();
     const example = await screen.findByRole("button", {
       name: "Open example 1 of 1",
     });
-    expect(example).toHaveAttribute("data-blurred", "true");
+    expect(example).toHaveAttribute("data-blurred", "false");
     fireEvent.click(example);
     const exampleDialog = await screen.findByRole("dialog", {
       name: "Example 1 · 8",
     });
     expect(
       within(exampleDialog).getByText(
-        /Potentially NSFW — CivitAI image rating 2/,
+        /Not flagged as NSFW — CivitAI image rating 2/,
       ),
     ).toBeVisible();
     await waitFor(() =>
@@ -1305,6 +2274,7 @@ describe("application shell", () => {
                 url: "https://image.civitai.com/images/portrait.jpeg",
                 width: 768,
                 height: 1304,
+                nsfwLevel: 3,
                 metadata: {
                   ...first.metadata,
                   seed: "18446744073709551615",
@@ -1322,7 +2292,9 @@ describe("application shell", () => {
     render(<App />);
     await openSearch();
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    fireEvent.click(await screen.findByRole("button", { name: /DreamShaper/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^DreamShaper/ }),
+    );
     const examples = await screen.findByRole("region", {
       name: "CivitAI example images",
     });
@@ -1334,6 +2306,10 @@ describe("application shell", () => {
     const second = within(examples).getByRole("button", {
       name: "Open example 2 of 2",
     });
+    expect(second).toHaveAttribute("data-blurred", "true");
+    expect(
+      within(second).getByText("Potentially NSFW · CivitAI rating 3"),
+    ).toBeVisible();
     expect(
       within(examples).queryByRole("button", { name: "Next example" }),
     ).toBeNull();
@@ -1351,6 +2327,9 @@ describe("application shell", () => {
       "src",
       "https://image.civitai.com/images/portrait.jpeg",
     );
+    expect(
+      within(dialog).getByText(/Potentially NSFW — CivitAI image rating 3/),
+    ).toBeVisible();
     expect(within(dialog).getByText("18446744073709551615")).toBeVisible();
     expect(
       within(dialog).getByText(/outside the supported local range/),
@@ -1402,7 +2381,9 @@ describe("application shell", () => {
     render(<App />);
     await openSearch();
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    fireEvent.click(await screen.findByRole("button", { name: /DreamShaper/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^DreamShaper/ }),
+    );
     expect(await screen.findByText("Loading examples for 8…")).toBeVisible();
 
     fireEvent.change(screen.getByRole("combobox", { name: "Version" }), {
@@ -1518,7 +2499,7 @@ describe("application shell", () => {
     await openSearch();
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(
-      await screen.findByRole("button", { name: /owner\/sdxl-model/ }),
+      await screen.findByRole("button", { name: /^owner\/sdxl-model/ }),
     );
     fireEvent.click(
       await screen.findByRole("checkbox", {
@@ -1550,7 +2531,7 @@ describe("application shell", () => {
     await openSearch();
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(
-      await screen.findByRole("button", { name: /owner\/sdxl-model/ }),
+      await screen.findByRole("button", { name: /^owner\/sdxl-model/ }),
     );
     const link = await screen.findByRole("link", {
       name: "View on Hugging Face",
@@ -1682,7 +2663,7 @@ describe("application shell", () => {
     await openSearch();
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(
-      await screen.findByRole("button", { name: /owner\/sdxl-model/ }),
+      await screen.findByRole("button", { name: /^owner\/sdxl-model/ }),
     );
     expect(
       await screen.findByRole("checkbox", {
@@ -1861,7 +2842,7 @@ describe("application shell", () => {
     await openSearch();
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(
-      await screen.findByRole("button", { name: /owner\/sdxl-model/ }),
+      await screen.findByRole("button", { name: /^owner\/sdxl-model/ }),
     );
     const file = await screen.findByRole("checkbox", {
       name: "Select model.safetensors for download",
@@ -2110,7 +3091,7 @@ describe("application shell", () => {
     await openSearch();
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(
-      await screen.findByRole("button", { name: /owner\/sdxl-model/ }),
+      await screen.findByRole("button", { name: /^owner\/sdxl-model/ }),
     );
     for (const file of files) {
       fireEvent.click(
@@ -2218,7 +3199,7 @@ describe("application shell", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     const result = await screen.findByRole("button", {
-      name: /owner\/sdxl-model/,
+      name: /^owner\/sdxl-model/,
     });
     fireEvent.click(result);
     const details = screen.getByRole("region", { name: "Model details" });
@@ -2254,7 +3235,7 @@ describe("application shell", () => {
     await openSearch();
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(
-      await screen.findByRole("button", { name: /owner\/sdxl-model/ }),
+      await screen.findByRole("button", { name: /^owner\/sdxl-model/ }),
     );
     expect(
       screen.getByText("Loading model details and description…"),
@@ -2272,7 +3253,7 @@ describe("application shell", () => {
     ).toBeVisible();
     expect(screen.queryByText("model.safetensors")).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /owner\/sdxl-model/ }),
+      screen.getByRole("button", { name: /^owner\/sdxl-model/ }),
     ).toHaveAttribute("aria-pressed", "false");
   });
 
@@ -2777,7 +3758,7 @@ describe("application shell", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     const result = await screen.findByRole("button", {
-      name: /owner\/sdxl-model/,
+      name: /^owner\/sdxl-model/,
     });
     expect(within(result).queryByText("Likely fits")).not.toBeInTheDocument();
     fireEvent.click(result);
@@ -3639,6 +4620,14 @@ describe("application shell", () => {
           return catalog;
         case "list_local_imports":
           return localImports;
+        case "list_model_bookmarks":
+          return {
+            apiVersion: "1.0",
+            bookmarks: [],
+            links: [],
+            localStates: [],
+            hiddenCount: 0,
+          };
         case "get_dependency_plan":
           return { apiVersion: "1.0", plan: checkpointPlan("downloadable") };
         case "confirm_dependency_download":

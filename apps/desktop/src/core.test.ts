@@ -2,12 +2,21 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "./diagnostics";
 import {
   getCivitaiVersionExamples,
+  getCivitaiModel,
+  CivitaiVisibilityError,
+  getHuggingFaceModel,
+  listModelBookmarks,
   prepareCivitaiExampleRerun,
   resolveCivitaiExampleRerun,
+  searchCivitaiModels,
+  searchHuggingFaceModels,
+  setModelBookmark,
+  MatureCatalogHiddenError,
   type CivitaiExampleImage,
   type CivitaiModel,
   type CivitaiVersion,
   type GenerationModel,
+  type ModelBookmark,
 } from "./core";
 
 vi.mock("./diagnostics", () => ({ invoke: vi.fn() }));
@@ -110,7 +119,172 @@ function example(
   };
 }
 
-beforeEach(() => invokeMock.mockReset());
+beforeEach(() => {
+  invokeMock.mockReset();
+});
+
+describe("model bookmark contract", () => {
+  const bookmark: ModelBookmark = {
+    kind: "huggingface",
+    modelId: "owner/model",
+    displayName: "owner/model",
+    creator: "owner",
+    architecture: null,
+    sourcePath: null,
+    mature: null,
+    fileHashes: [checkpointSha],
+  };
+  const snapshot = {
+    apiVersion: "1.0",
+    bookmarks: [bookmark],
+    links: [
+      { kind: "huggingface", modelId: "owner/model", sha256: checkpointSha },
+    ],
+    localStates: [
+      { sourcePath: "/models/model.safetensors", bookmarked: true },
+    ],
+    hiddenCount: 0,
+  };
+
+  it("reads and writes versioned bookmark snapshots", async () => {
+    invokeMock.mockResolvedValue(snapshot);
+    await expect(listModelBookmarks()).resolves.toEqual(snapshot);
+    expect(invokeMock).toHaveBeenCalledWith("list_model_bookmarks", {});
+    await expect(setModelBookmark(bookmark, true)).resolves.toEqual(snapshot);
+    expect(invokeMock).toHaveBeenCalledWith("set_model_bookmark", {
+      bookmark,
+      bookmarked: true,
+    });
+  });
+
+  it.each([
+    { ...snapshot, apiVersion: "2.0" },
+    { ...snapshot, hiddenCount: -1 },
+    {
+      ...snapshot,
+      bookmarks: [
+        {
+          ...bookmark,
+          kind: "civitai",
+          modelId: "9007199254740992",
+          mature: false,
+        },
+      ],
+    },
+    { ...snapshot, bookmarks: [{ ...bookmark, fileHashes: ["not-a-hash"] }] },
+    { ...snapshot, downloadedModels: [{ kind: "civitai", modelId: "0" }] },
+    {
+      ...snapshot,
+      links: [{ kind: "recipe", modelId: "setup", sha256: checkpointSha }],
+    },
+    {
+      ...snapshot,
+      localStates: [{ sourcePath: "/models/model", bookmarked: "yes" }],
+    },
+  ])("rejects malformed or unsupported snapshots", async (response) => {
+    invokeMock.mockResolvedValue(response);
+    await expect(listModelBookmarks()).rejects.toThrow(
+      "invalid dependency response",
+    );
+  });
+
+  it("reports storage errors without pretending a bookmark was saved", async () => {
+    invokeMock.mockRejectedValue("Registry is read-only");
+    await expect(setModelBookmark(bookmark, true)).rejects.toThrow(
+      "Registry is read-only",
+    );
+  });
+
+  it("distinguishes hidden mature models from offline catalog failures", async () => {
+    invokeMock.mockRejectedValue(
+      "CIVITAI_MATURE_HIDDEN: CivitAI marks this model as mature.",
+    );
+    const failure = await getCivitaiModel(12).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(MatureCatalogHiddenError);
+    expect(failure).toMatchObject({
+      message: "CivitAI marks this model as mature.",
+    });
+  });
+
+  it("distinguishes unknown CivitAI visibility from an offline catalog", async () => {
+    invokeMock.mockRejectedValue(
+      'CIVITAI_VISIBILITY_UNKNOWN: {"modelIds":[12],"message":"Cannot check model visibility: Registry unavailable."}',
+    );
+    const failure = await getCivitaiModel(12).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(CivitaiVisibilityError);
+    expect(failure).toMatchObject({
+      message: "Cannot check model visibility: Registry unavailable.",
+      modelIds: [12],
+    });
+  });
+
+  it("rejects invalid hidden CivitAI search identities", async () => {
+    invokeMock.mockResolvedValue({
+      apiVersion: "1.0",
+      models: [],
+      matureHidden: true,
+      hiddenModelIds: [0],
+    });
+    await expect(searchCivitaiModels("model")).rejects.toThrow(
+      "invalid dependency response",
+    );
+  });
+
+  const huggingFace = {
+    id: "owner/model",
+    revision: null,
+    downloads: null,
+    likes: null,
+    pipelineTag: null,
+    gated: false,
+    license: null,
+    files: [],
+  };
+  const catalogResponses = [
+    {
+      name: "Hugging Face search",
+      request: () => searchHuggingFaceModels("model"),
+      response: { apiVersion: "1.0", models: [huggingFace] },
+    },
+    {
+      name: "Hugging Face details",
+      request: () => getHuggingFaceModel("owner/model"),
+      response: {
+        apiVersion: "1.0",
+        model: huggingFace,
+        credentialAvailable: false,
+      },
+    },
+    {
+      name: "CivitAI search",
+      request: () => searchCivitaiModels("model"),
+      response: { apiVersion: "1.0", models: [model], matureHidden: true },
+    },
+    {
+      name: "CivitAI details",
+      request: () => getCivitaiModel(12),
+      response: { apiVersion: "1.0", model, credentialAvailable: false },
+    },
+  ];
+  it.each(catalogResponses)(
+    "validates optional bookmark warnings in $name responses",
+    async ({ request, response }) => {
+      invokeMock.mockResolvedValue({
+        ...response,
+        bookmarkWarning: "read-only",
+      });
+      await expect(request()).resolves.toMatchObject({
+        bookmarkWarning: "read-only",
+      });
+      invokeMock.mockResolvedValue({ ...response, bookmarkWarning: null });
+      await expect(request()).resolves.toMatchObject({ bookmarkWarning: null });
+      invokeMock.mockResolvedValue(response);
+      await expect(request()).resolves.toMatchObject(response);
+      invokeMock.mockResolvedValue({ ...response, bookmarkWarning: 42 });
+      await expect(request()).rejects.toThrow("invalid dependency response");
+    },
+  );
+});
 
 describe("CivitAI example contract", () => {
   it("accepts bounded image metadata from the version endpoint", async () => {

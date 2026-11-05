@@ -515,7 +515,11 @@ function CatalogCredential({
   );
 }
 
-function MatureCatalogResults() {
+function MatureCatalogResults({
+  onVisibilityChange,
+}: {
+  onVisibilityChange: (enabled: boolean) => void;
+}) {
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -524,29 +528,38 @@ function MatureCatalogResults() {
     let active = true;
     void getUserSettings()
       .then((settings) => {
-        if (active) setEnabled(settings.showMatureCatalogResults ?? false);
+        if (active) {
+          const next = settings.showMatureCatalogResults ?? false;
+          setEnabled(next);
+          onVisibilityChange(next);
+        }
       })
       .catch(() => {
-        if (active)
+        if (active) {
+          onVisibilityChange(false);
           setError(
             "The mature content setting could not be read. Mature models stay hidden.",
           );
+        }
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [onVisibilityChange]);
 
   const change = async (next: boolean) => {
     const previous = enabled;
     setEnabled(next);
     setSaving(true);
     setError(null);
+    if (!next) onVisibilityChange(false);
     try {
       const settings = await getUserSettings();
       await setUserSettings({ ...settings, showMatureCatalogResults: next });
+      onVisibilityChange(next);
     } catch {
       setEnabled(previous);
+      onVisibilityChange(previous ?? false);
       setError("The mature content setting could not be saved. Try again.");
     } finally {
       setSaving(false);
@@ -568,7 +581,8 @@ function MatureCatalogResults() {
       <p className="muted-copy">
         Off by default. While off, DM Studio asks CivitAI to exclude mature
         models and hides any it still returns. Preview images are never shown.
-        Changes apply to your next search.
+        Turning this off immediately hides mature models and bookmarks. Search
+        again after turning it on to include mature results.
       </p>
       {error && (
         <p className="dependency-error" role="alert">
@@ -581,8 +595,10 @@ function MatureCatalogResults() {
 
 function CatalogAccess({
   onCredentialChange,
+  onMatureVisibilityChange,
 }: {
   onCredentialChange: (available: boolean) => void;
+  onMatureVisibilityChange: (enabled: boolean) => void;
 }) {
   return (
     <section className="settings-card" aria-labelledby="catalog-access-title">
@@ -592,7 +608,7 @@ function CatalogAccess({
         provider="huggingface"
       />
       <CatalogCredential provider="civitai" />
-      <MatureCatalogResults />
+      <MatureCatalogResults onVisibilityChange={onMatureVisibilityChange} />
     </section>
   );
 }
@@ -623,12 +639,20 @@ export default function App() {
   const [savingColorScheme, setSavingColorScheme] = useState(false);
   const [appearanceError, setAppearanceError] = useState<string | null>(null);
   const [blurMatureImages, setBlurMatureImages] = useState(true);
+  const [showMatureCatalogResults, setShowMatureCatalogResults] =
+    useState(false);
   const [savingGallery, setSavingGallery] = useState(false);
   const [gallerySettingsError, setGallerySettingsError] = useState<
     string | null
   >(null);
   const colorSchemeChosen = useRef(false);
+  const matureVisibilityChosen = useRef(false);
   const [overlayTitleBar] = useState(usesOverlayTitleBar);
+
+  const changeMatureVisibility = useCallback((enabled: boolean) => {
+    matureVisibilityChosen.current = true;
+    setShowMatureCatalogResults(enabled);
+  }, []);
 
   useEffect(() => {
     applyColorScheme(colorScheme);
@@ -715,6 +739,10 @@ export default function App() {
       .then((settings) => {
         if (active)
           setBlurMatureImages(settings.blurMatureGalleryImages ?? true);
+        if (active && !matureVisibilityChosen.current)
+          setShowMatureCatalogResults(
+            settings.showMatureCatalogResults ?? false,
+          );
         if (active && !colorSchemeChosen.current) {
           setColorScheme(settings.colorScheme);
         }
@@ -852,6 +880,7 @@ export default function App() {
               hardwareFit={hardwareFit}
               catalogCredentialAvailable={catalogCredentialAvailable}
               blurMatureImages={blurMatureImages}
+              showMatureCatalogResults={showMatureCatalogResults}
               onOpenSettings={() => {
                 setActiveSection("settings");
                 mainRef.current?.focus();
@@ -961,6 +990,7 @@ export default function App() {
             {coreStatus && !requestError && (
               <CatalogAccess
                 onCredentialChange={setCatalogCredentialAvailable}
+                onMatureVisibilityChange={changeMatureVisibility}
               />
             )}
             {hardwareFit && !requestError && (

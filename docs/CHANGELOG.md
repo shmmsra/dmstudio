@@ -51,6 +51,32 @@ and must be built from a VS x64 developer prompt. The owner confirmed model
 previews and SD 1.5 generation from the updated zip without console pop-ups.
 The first GitHub release and real install/update checks remain pending.
 
+## 2026-11-05 — DMS-069 local model bookmarks
+
+**What changed**: Added accessible stars across catalog and My models
+list/detail views, plus offline-capable Bookmarks. The existing per-user SQLite
+registry stores model-page and setup identities with cached metadata.
+Downloads automatically bookmark their source pages, with Downloaded badges
+while known files remain available. Manual unstar choices survive restart
+until a new download completes. Individual-file stars and Last saved row
+labels were removed at owner request; header star/close controls now share
+40-pixel hit targets and 20-pixel SVGs. Bookmarks are ordered newest first by
+when they were starred. CivitAI example images are flagged as potentially NSFW
+only when their rating is greater than 2. Schema v13 preserves existing model
+bookmarks and converts only unambiguously linked legacy file bookmarks.
+Mature CivitAI entries respect the existing visibility setting. Storage and
+observation errors are surfaced without claiming a failed save succeeded.
+Added offline Help, regression coverage, and [ADR-031](decisions/0031-local-model-bookmarks.md).
+
+**Why**: Preserve useful model selections without downloading or requiring a
+provider account, and avoid conflating similarly named or cross-provider models.
+The owner preferred a star and the existing SQLite registry over a heart or a
+separate store.
+
+**Not changed / next**: A star does not certify availability or compatibility,
+and removing it never deletes files. The applicable owner native macOS
+walkthrough steps passed. Windows/Linux verification remains pending.
+
 ## 2026-11-05 — DMS-068 local catalog credentials
 
 **What changed**: Hugging Face and CivitAI keys now live in separate rows in

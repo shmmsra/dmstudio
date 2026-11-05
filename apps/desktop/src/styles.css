@@ -1220,7 +1220,10 @@ details > div > p {
   );
 }
 .mode-switch {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
+  width: fit-content;
+  max-width: 100%;
   gap: 2px;
   margin-bottom: 16px;
   padding: 3px;
@@ -1243,9 +1246,52 @@ details > div > p {
   font-weight: 600;
 }
 .library,
-.search-panel {
+.search-panel,
+.bookmarks-panel {
   display: grid;
   gap: 14px;
+}
+.bookmark-error {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin-bottom: 14px;
+  color: var(--error);
+  font-size: 0.84rem;
+  overflow-wrap: anywhere;
+}
+.bookmark-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.bookmark-row > .library-row-button,
+.bookmark-row > .model-search-result {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.bookmarks-panel .library-row-button {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.bookmark-button {
+  display: inline-flex;
+  flex: 0 0 40px;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  background: transparent;
+  padding: 0;
+  line-height: 1;
+}
+.bookmark-button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.bookmark-button[aria-pressed="true"] {
+  color: var(--warning);
 }
 .library-toolbar {
   display: flex;
@@ -1447,6 +1493,12 @@ details > div > p {
   gap: 6px;
   min-width: 0;
 }
+.detail-heading > .detail-heading-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: flex-start;
+  gap: 4px;
+}
 .detail-heading h2 {
   font-size: 1.2rem;
 }
@@ -1455,13 +1507,14 @@ details > div > p {
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  min-width: 32px;
-  min-height: 32px;
+  min-width: 40px;
+  height: 40px;
+  padding: 8px;
   border: 1px solid transparent;
   border-radius: var(--radius-control);
   color: var(--text-secondary);
   background: transparent;
-  font-size: 1.2rem;
+  line-height: 1;
 }
 .detail-close:hover {
   color: var(--text);

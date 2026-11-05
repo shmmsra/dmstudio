@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   checkCivitaiFiles,
   checkHuggingFaceFiles,
@@ -10,6 +10,8 @@ import {
   getGenerationOptions,
   getHuggingFaceModel,
   getHuggingFaceDescription,
+  CivitaiVisibilityError,
+  MatureCatalogHiddenError,
   openCivitaiModelPage,
   openHuggingFaceModelPage,
   prepareCivitaiExampleRerun,
@@ -32,8 +34,18 @@ import {
   type HardwareFitResponse,
   type HuggingFaceModel,
   type LocalImport,
+  type ModelBookmark,
+  type ModelBookmarksResponse,
   type RemoteFileCompatibility,
 } from "./core";
+import {
+  BookmarkButton,
+  civitaiBookmark,
+  huggingFaceBookmark,
+  isBookmarked,
+  recipeBookmark,
+  type BookmarkControls,
+} from "./ModelBookmarks";
 import {
   describeModelKind,
   errorMessage,
@@ -115,9 +127,19 @@ export function CloseDetails({ onClose }: { onClose: () => void }) {
       onClick={onClose}
       type="button"
     >
-      <span aria-hidden="true" className="detail-close-icon">
-        ×
-      </span>
+      <svg
+        aria-hidden="true"
+        className="detail-close-icon"
+        width="20"
+        height="20"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      >
+        <path d="m3 3 18 18M21 3 3 21" />
+      </svg>
       <span aria-hidden="true" className="detail-back-label">
         ← Back
       </span>
@@ -129,11 +151,13 @@ function DetailHeading({
   id,
   title,
   badge,
+  bookmark,
   onClose,
 }: {
   id: string;
   title: string;
   badge: string;
+  bookmark?: ReactNode;
   onClose: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -146,13 +170,17 @@ function DetailHeading({
           {title}
         </h2>
       </div>
-      <CloseDetails onClose={onClose} />
+      <div className="detail-heading-actions">
+        {bookmark}
+        <CloseDetails onClose={onClose} />
+      </div>
     </div>
   );
 }
 
 export function RecipeSetup({
   recipe,
+  bookmarkControls,
   plan,
   planError,
   hardwareFit,
@@ -164,6 +192,7 @@ export function RecipeSetup({
   onOpenFile,
 }: {
   recipe: CatalogRecipe;
+  bookmarkControls: BookmarkControls;
   plan: DependencyPlan | null | undefined;
   planError: string | null;
   hardwareFit: HardwareFitResponse | null;
@@ -214,6 +243,12 @@ export function RecipeSetup({
     <article aria-labelledby={titleId} className="detail-card">
       <DetailHeading
         badge="Setup"
+        bookmark={
+          <BookmarkButton
+            bookmark={recipeBookmark(recipe)}
+            controls={bookmarkControls}
+          />
+        }
         id={titleId}
         onClose={onClose}
         title={recipe.displayName}
@@ -465,22 +500,31 @@ export function RecipeSetup({
 
 export function HuggingFaceDetail({
   modelId,
+  bookmark,
+  bookmarkControls,
   imports,
   catalogCredentialAvailable,
   onOpenSettings,
+  onCatalogObserved,
   onQueued,
   onClose,
 }: {
   modelId: string;
+  bookmark: ModelBookmark;
+  bookmarkControls: BookmarkControls;
   imports: LocalImport[] | null;
   catalogCredentialAvailable: boolean | null;
   onOpenSettings: () => void;
+  onCatalogObserved: (
+    warning?: string | null,
+  ) => Promise<ModelBookmarksResponse | null>;
   onQueued: (jobs: DownloadJob[]) => void;
   onClose: () => void;
 }) {
   const [model, setModel] = useState<HuggingFaceModel | null>(null);
   const [credentialAvailable, setCredentialAvailable] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [checks, setChecks] = useState<Record<string, RemoteFileCompatibility>>(
     {},
   );
@@ -508,11 +552,14 @@ export function HuggingFaceDetail({
 
   useEffect(() => {
     let active = true;
+    setLoadError(null);
+    setLoadingDescription(true);
     void getHuggingFaceModel(modelId)
       .then((response) => {
         if (!active) return;
         setModel(response.model);
         setCredentialAvailable(response.credentialAvailable);
+        void onCatalogObserved(response.bookmarkWarning);
         void getHuggingFaceDescription(response.model)
           .then((card) => {
             if (active) setDescription(card.text);
@@ -530,7 +577,7 @@ export function HuggingFaceDetail({
     return () => {
       active = false;
     };
-  }, [modelId]);
+  }, [modelId, loadAttempt, onCatalogObserved]);
 
   const eligiblePaths = model?.revision
     ? model.files
@@ -659,6 +706,12 @@ export function HuggingFaceDetail({
     <article aria-labelledby="hugging-face-title" className="detail-card">
       <DetailHeading
         badge="Hugging Face"
+        bookmark={
+          <BookmarkButton
+            bookmark={model ? huggingFaceBookmark(model) : bookmark}
+            controls={bookmarkControls}
+          />
+        }
         id="hugging-face-title"
         onClose={onClose}
         title={modelId}
@@ -667,9 +720,24 @@ export function HuggingFaceDetail({
         <p role="status">Loading model details and description…</p>
       )}
       {loadError && (
-        <p className="dependency-error" role="alert">
-          {loadError}
-        </p>
+        <div>
+          <p className="dependency-error" role="alert">
+            {loadError}
+          </p>
+          {isBookmarked(bookmarkControls.snapshot, bookmark) && (
+            <p className="muted-copy">
+              Showing the saved model identity. Its catalog metadata may have
+              changed or become unavailable.
+            </p>
+          )}
+          <button
+            className="button-secondary button-small"
+            onClick={() => setLoadAttempt((attempt) => attempt + 1)}
+            type="button"
+          >
+            Retry model details
+          </button>
+        </div>
       )}
       {model && !loadingDescription && (
         <div className="hugging-face-detail">
@@ -996,9 +1064,9 @@ function CivitaiExampleFacts({
           <dd>
             {image.nsfwLevel === null
               ? "Unknown — CivitAI did not provide an image rating."
-              : image.nsfwLevel > 0
+              : image.nsfwLevel > 2
                 ? `Potentially NSFW — CivitAI image rating ${image.nsfwLevel}.`
-                : "CivitAI image rating 0; this is not an independent safety assessment."}
+                : `Not flagged as NSFW — CivitAI image rating ${image.nsfwLevel}; this is not an independent safety assessment.`}
           </dd>
         </div>
         <div className="image-detail-fact-wide">
@@ -1049,17 +1117,37 @@ function CivitaiExampleFacts({
 
 export function CivitaiDetail({
   modelId,
+  bookmark,
+  bookmarkControls,
   imports,
   blurMatureImages,
+  showMature,
   onOpenSettings,
+  onCatalogObserved,
+  onMatureHidden,
+  onMaturityObservationStart,
+  onMaturityObserved,
   onRerunExample,
   onQueued,
   onClose,
 }: {
   modelId: number;
+  bookmark: ModelBookmark | null;
+  bookmarkControls: BookmarkControls;
   imports: LocalImport[] | null;
   blurMatureImages: boolean;
+  showMature: boolean;
   onOpenSettings: () => void;
+  onCatalogObserved: (
+    warning?: string | null,
+  ) => Promise<ModelBookmarksResponse | null>;
+  onMatureHidden: (modelId: number, reason: string) => void;
+  onMaturityObservationStart: () => number;
+  onMaturityObserved: (
+    model: CivitaiModel,
+    warning: string | null | undefined,
+    startedAt: number,
+  ) => void;
   onRerunExample: (prefill: CivitaiExampleRerunPrefill) => void;
   onQueued: (jobs: DownloadJob[]) => void;
   onClose: () => void;
@@ -1067,6 +1155,8 @@ export function CivitaiDetail({
   const [model, setModel] = useState<CivitaiModel | null>(null);
   const [credentialAvailable, setCredentialAvailable] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [cachedVisible, setCachedVisible] = useState(false);
   const [versionId, setVersionId] = useState<number | null>(null);
   const version =
     model?.versions.find((candidate) => candidate.id === versionId) ?? null;
@@ -1111,20 +1201,60 @@ export function CivitaiDetail({
 
   useEffect(() => {
     let active = true;
+    setLoadError(null);
+    setCachedVisible(false);
+    const startedAt = onMaturityObservationStart();
     void getCivitaiModel(modelId)
       .then((response) => {
+        onMaturityObserved(response.model, response.bookmarkWarning, startedAt);
+        void onCatalogObserved(response.bookmarkWarning);
         if (!active) return;
         setModel(response.model);
         setCredentialAvailable(response.credentialAvailable);
         setVersionId(response.model.versions[0]?.id ?? null);
       })
       .catch((failure: unknown) => {
-        if (active) setLoadError(errorMessage(failure));
+        if (failure instanceof CivitaiVisibilityError) {
+          onMatureHidden(modelId, failure.message);
+          const warning =
+            !active &&
+            (!(failure instanceof MatureCatalogHiddenError) ||
+              failure.message.includes("Cannot refresh model bookmarks:"))
+              ? failure.message
+              : undefined;
+          void onCatalogObserved(warning);
+          if (active) {
+            setLoadError(errorMessage(failure));
+            setModel(null);
+          }
+          return;
+        }
+        if (!active) return;
+        setLoadError(errorMessage(failure));
+        void onCatalogObserved().then((snapshot) => {
+          if (active) {
+            setCachedVisible(
+              Boolean(
+                snapshot?.bookmarks.some(
+                  (item) =>
+                    item.kind === "civitai" && item.modelId === String(modelId),
+                ),
+              ),
+            );
+          }
+        });
       });
     return () => {
       active = false;
     };
-  }, [modelId]);
+  }, [
+    modelId,
+    loadAttempt,
+    onCatalogObserved,
+    onMatureHidden,
+    onMaturityObservationStart,
+    onMaturityObserved,
+  ]);
 
   useEffect(() => {
     if (!model || versionId === null) {
@@ -1328,19 +1458,65 @@ export function CivitaiDetail({
   const exampleImages =
     currentExamples?.status === "ready" ? currentExamples.value.images : [];
 
+  if (model?.nsfw && !showMature) {
+    return (
+      <article aria-labelledby="civitai-title" className="detail-card">
+        <DetailHeading
+          badge="CivitAI"
+          id="civitai-title"
+          onClose={onClose}
+          title="CivitAI model"
+        />
+        <p>This model is hidden by your mature-content setting.</p>
+      </article>
+    );
+  }
+
+  const detailBookmark = model
+    ? civitaiBookmark(model)
+    : !loadError || cachedVisible
+      ? bookmark
+      : null;
   return (
     <article aria-labelledby="civitai-title" className="detail-card">
       <DetailHeading
         badge="CivitAI"
+        bookmark={
+          detailBookmark && (
+            <BookmarkButton
+              bookmark={detailBookmark}
+              controls={bookmarkControls}
+            />
+          )
+        }
         id="civitai-title"
         onClose={onClose}
-        title={model?.name ?? "CivitAI model"}
+        title={
+          model?.name ??
+          (cachedVisible ? bookmark?.displayName : null) ??
+          "CivitAI model"
+        }
       />
       {!model && !loadError && <p role="status">Loading model details…</p>}
       {loadError && (
-        <p className="dependency-error" role="alert">
-          {loadError}
-        </p>
+        <div>
+          <p className="dependency-error" role="alert">
+            {loadError}
+          </p>
+          {cachedVisible && bookmark && (
+            <p className="muted-copy">
+              Last saved{bookmark.creator ? ` by ${bookmark.creator}` : ""}.
+              Catalog metadata and availability may have changed.
+            </p>
+          )}
+          <button
+            className="button-secondary button-small"
+            onClick={() => setLoadAttempt((attempt) => attempt + 1)}
+            type="button"
+          >
+            Retry model details
+          </button>
+        </div>
       )}
       {model && (
         <div className="hugging-face-detail">
@@ -1526,7 +1702,7 @@ export function CivitaiDetail({
                     data-blurred={
                       blurMatureImages &&
                       image.nsfwLevel !== null &&
-                      image.nsfwLevel > 0
+                      image.nsfwLevel > 2
                     }
                     disabled={failedExampleUrls.has(image.url)}
                     onClick={() => {
@@ -1552,7 +1728,7 @@ export function CivitaiDetail({
                         src={image.url}
                       />
                     )}
-                    {image.nsfwLevel !== null && image.nsfwLevel > 0 && (
+                    {image.nsfwLevel !== null && image.nsfwLevel > 2 && (
                       <span className="gallery-content-label">
                         Potentially NSFW · CivitAI rating {image.nsfwLevel}
                       </span>
@@ -1943,6 +2119,43 @@ export function LocalFileDetail({
           {error}
         </p>
       )}
+    </article>
+  );
+}
+
+export function UnavailableBookmarkDetail({
+  bookmark,
+  bookmarkControls,
+  onClose,
+}: {
+  bookmark: ModelBookmark;
+  bookmarkControls: BookmarkControls;
+  onClose: () => void;
+}) {
+  const local = bookmark.kind === "local";
+  return (
+    <article aria-labelledby="saved-unavailable-title" className="detail-card">
+      <DetailHeading
+        badge={local ? "Local file" : "Setup"}
+        bookmark={
+          <BookmarkButton bookmark={bookmark} controls={bookmarkControls} />
+        }
+        id="saved-unavailable-title"
+        onClose={onClose}
+        title={bookmark.displayName}
+      />
+      <p className="detail-lead">
+        {local
+          ? "This file is no longer registered in My models. Its original location may still exist."
+          : "This setup is not available in the current bundled catalog."}
+      </p>
+      {bookmark.sourcePath && (
+        <p className="local-model-path">{bookmark.sourcePath}</p>
+      )}
+      <p className="muted-copy">
+        This is last-saved information; it does not confirm availability or
+        compatibility. Removing the bookmark does not delete model files.
+      </p>
     </article>
   );
 }

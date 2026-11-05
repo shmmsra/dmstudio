@@ -27,6 +27,11 @@ const concepts = [
     "A checkpoint holds trained model weights. Some checkpoints package everything together; other setups need several files. The diffusion model makes the picture, text encoders interpret your words, and a VAE converts the model's compact image representation into visible pixels. A single downloaded file may not be a complete setup. In My models, select an available required file in a setup to see that file's details.",
   ],
   [
+    "Model bookmarks",
+    "Model files",
+    "Use the star beside a model page or setup to save it in Bookmarks. Stars are stored locally in DM Studio's app data across restarts; they do not require a provider account or download. Bookmarks are listed newest first, based on when they were starred. A Hugging Face bookmark covers the whole repository, and a CivitAI bookmark covers all model versions. Downloading a file automatically bookmarks its source model page, not the individual file. Existing verified download provenance also restores model-page bookmarks; names and matching filenames are not used to guess a source. Downloaded means at least one known downloaded file from that page is currently available locally, not that the whole model is ready or compatible. You can remove its star without deleting files; it stays removed across restarts until another file from that page is downloaded. Removing files clears Downloaded but keeps the bookmark. Bookmarks show cached details offline, which may be outdated, and a star does not confirm availability or compatibility. Removing a star never deletes model files. CivitAI mature bookmarks remain saved but hidden while mature catalog results are off in Settings; existing downloads with unknown model maturity also stay hidden until it is verified. Storage and refresh errors are shown so you can retry.",
+  ],
+  [
     "LoRA",
     "Model files",
     "A small add-on that changes a compatible base model's style or subject. It is not a standalone checkpoint and must match its model family. Applying LoRAs is not currently supported in DM Studio.",
@@ -104,7 +109,7 @@ const concepts = [
   [
     "CivitAI example images",
     "Gallery",
-    "The selected CivitAI model version may have example images above Files. Scroll horizontally through the continuous image strip, or focus an image and use Left/Right arrows or Home/End. Select any image to open its details; the X or Escape closes the dialog. The background cannot scroll while it is open; long image information scrolls independently. Ratings belong to each image: a positive CivitAI rating blurs its thumbnail when mature-image blurring is enabled, and a missing rating remains Unknown. Opening an example intentionally reveals it and shows the metadata CivitAI provided. Unusable optional metadata does not hide the image: the dialog shows warnings. Seeds outside the local supported range are shown unchanged, not rounded. Prepare re-run fills Create for review even if the original model is not installed. It prefers the exact ready local model, otherwise the first ready model, and explains any substitution. Compatible parameters are copied individually; missing or unsupported settings use the selected model's defaults, missing text stays blank, and a missing or unsupported seed becomes random with a notice. Unsupported resources, including LoRAs, are not applied. With no ready model, source parameters are retained and Generate stays disabled; add a model in Models and return to Create to match its settings. Choosing another local model preserves your current parameters; adjust unsupported values before generating. It never downloads a model or starts generation. Results may differ: review everything and select Generate yourself.",
+    "The selected CivitAI model version may have example images above Files. Scroll horizontally through the continuous image strip, or focus an image and use Left/Right arrows or Home/End. Select any image to open its details; the X or Escape closes the dialog. The background cannot scroll while it is open; long image information scrolls independently. Ratings belong to each image: a CivitAI rating greater than 2 is flagged as potentially NSFW and blurs its thumbnail when mature-image blurring is enabled. Ratings from 0 through 2 are not flagged, and a missing rating remains Unknown. Opening an example intentionally reveals it and shows the metadata CivitAI provided. Unusable optional metadata does not hide the image: the dialog shows warnings. Seeds outside the local supported range are shown unchanged, not rounded. Prepare re-run fills Create for review even if the original model is not installed. It prefers the exact ready local model, otherwise the first ready model, and explains any substitution. Compatible parameters are copied individually; missing or unsupported settings use the selected model's defaults, missing text stays blank, and a missing or unsupported seed becomes random with a notice. Unsupported resources, including LoRAs, are not applied. With no ready model, source parameters are retained and Generate stays disabled; add a model in Models and return to Create to match its settings. Choosing another local model preserves your current parameters; adjust unsupported values before generating. It never downloads a model or starts generation. Results may differ: review everything and select Generate yourself.",
   ],
 ] as const;
 
@@ -122,7 +127,7 @@ const chapters = [
   {
     title: "Model files",
     category: "Model files",
-    summary: "Checkpoints, LoRA, formats, and access",
+    summary: "Checkpoints, bookmarks, LoRA, formats, and access",
   },
   {
     title: "Inference controls",
