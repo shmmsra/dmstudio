@@ -135,6 +135,6 @@
 
 - [ ] Publish and govern the independent resolver/recipe ecosystem, with an external adoption proof point (DMS-019)
 - [ ] Prioritize editing modalities, deferred LoRA application, and additional hardware platforms based on evidence and maintainer capacity (DMS-020)
-- [ ] Investigate upstream Vulkan GPU inference on native Windows, compare against CUDA, and scope vendor-neutral backend integration only if feasibility and support evidence justify it (DMS-074; research only, not a first-release blocker).
+- [x] Investigate upstream Vulkan GPU inference on native Windows and compare against CUDA (DMS-074; [research report](research/dms-074-windows-vulkan.md), [manual runbook](manual-testing.md#dms-074-windows-vulkan-feasibility-spike)). NVIDIA RTX A1000 and Intel Iris Xe SD 1.5 runs succeeded; AMD was unavailable. Disk-cold model loading and per-operator CPU fallback remain unverified. No product backend/support change; a separate integration evaluation requires owner approval.
 - [ ] Add image-to-image generation with a source image and adjustable denoising strength, subject to the DMS-020 scope and validation decision (DMS-063)
 - [ ] Add mask-based inpainting on the shared image-to-image foundation, subject to the DMS-020 scope and validation decision (DMS-064)

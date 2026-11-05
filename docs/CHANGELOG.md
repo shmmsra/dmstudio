@@ -6,6 +6,26 @@
 
 ---
 
+## 2026-11-05 — DMS-074 Windows Vulkan feasibility
+
+**What changed**: Recorded native Windows SD 1.5 Vulkan generation on an
+NVIDIA RTX A1000 and Intel Iris Xe, matched NVIDIA CUDA CLI/FFI comparisons,
+output-quality metrics, sampled memory and timings, progress, cancellation,
+and worker-crash evidence. Added the evidence and rerun steps to the research
+report and manual runbook. No product backend, build, packaging, ADR, or Help
+behavior changed.
+
+**Why**: Determine whether the pinned upstream Vulkan backend merits a
+separate, bounded product evaluation without inferring support from API
+availability or one device.
+
+**Not changed / next**: AMD was unavailable; disk-cold model loading and
+per-operator CPU fallback were not conclusively measured. Only SD 1.5 on the
+tested NVIDIA and Intel devices is evidenced. Keep Windows CUDA and macOS
+Metal unchanged. A DMS-075 integration/packaging evaluation and any support
+claims require separate owner approval; proposed gates are recorded but are
+not approved commitments.
+
 ## 2026-11-05 — DMS-030 Windows release as a zip
 
 **What changed**: Windows `make bundle` now builds `dmstudio.exe` without an

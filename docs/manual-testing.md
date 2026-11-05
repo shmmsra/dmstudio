@@ -3604,6 +3604,96 @@ activity is observed. No fully GPU-resident or general 4 GB support claim follow
 unreported CPU computation, or cancellation reported as success. GPU sampling is
 device-wide and may miss short peaks; do not treat it as exact process VRAM usage.
 
+### DMS-074 Windows Vulkan feasibility spike
+
+**Setup**: Native Windows 11 only. Use the retained DMS-021 supervisor,
+hash-verified SD 1.5 checkpoint, and Vulkan/CUDA spike binaries in this
+worktree's ignored `tmp\` directory. Install NVIDIA / Intel device drivers.
+The Vulkan build used LunarG SDK 1.4.363.0; the SDK is needed only to rebuild,
+while generation requires the Windows Vulkan loader and a working vendor
+driver/ICD.
+Review the [research report](research/dms-074-windows-vulkan.md) for exact
+runtime pins, model license, hardware, and evidence limitations. Backend
+indices below match the tested machine (`vulkan0` Intel, `vulkan1` NVIDIA);
+re-enumerate and confirm device identity before using them on another system.
+
+**Test command(s)** (PowerShell at the repository root):
+
+```powershell
+$root = (Get-Location).Path
+$exe = "$root\tmp\dms021-cargo-target\release\dms-021.exe"
+$model = "$root\tmp\dms021-sd15.safetensors"
+
+# Native NVIDIA Vulkan CLI and FFI; Vulkan build has CUDA disabled.
+$env:DMS_SD_CLI = "$root\tmp\dms074\bin\sd-cli.exe"
+$env:DMS_SD_BRIDGE = "$root\tmp\dms074\bin\dms-sdcpp-bridge.dll"
+& $exe --mode cli --backend vulkan1 --model $model `
+  --output "$root\tmp\dms074-vulkan\rerun-nvidia-cli.png" `
+  --prompt "a red paper kite in a blue sky" --width 512 --height 512 `
+  --steps 20 --seed 42 --repeats 2 --exercise-crash
+& $exe --mode ffi --backend vulkan1 --model $model `
+  --output "$root\tmp\dms074-vulkan\rerun-nvidia-ffi.ppm" `
+  --prompt "a red paper kite in a blue sky" --width 512 --height 512 `
+  --steps 20 --seed 42 --repeats 2 --exercise-crash
+
+# Native Intel Vulkan FFI.
+& $exe --mode ffi --backend vulkan0 --model $model `
+  --output "$root\tmp\dms074-vulkan\rerun-intel-ffi.ppm" `
+  --prompt "a red paper kite in a blue sky" --width 512 --height 512 `
+  --steps 20 --seed 42 --exercise-crash
+
+# Matched NVIDIA CUDA comparison.
+$env:DMS_SD_CLI = "$root\tmp\dms074-cuda\bin\sd-cli.exe"
+$env:DMS_SD_BRIDGE = "$root\tmp\dms074-cuda\bin\dms-sdcpp-bridge.dll"
+$env:PATH = "$env:CUDA_PATH\bin;$env:PATH"
+& $exe --mode cli --backend cuda0 --model $model `
+  --output "$root\tmp\dms074-vulkan\rerun-cuda-cli.png" `
+  --prompt "a red paper kite in a blue sky" --width 512 --height 512 `
+  --steps 20 --seed 42 --repeats 2 --exercise-crash
+& $exe --mode ffi --backend cuda0 --model $model `
+  --output "$root\tmp\dms074-vulkan\rerun-cuda-ffi.ppm" `
+  --prompt "a red paper kite in a blue sky" --width 512 --height 512 `
+  --steps 20 --seed 42 --repeats 2 --exercise-crash
+
+# Inspect retained previews from the recorded feasibility runs.
+Invoke-Item "$root\tmp\dms074-vulkan\nvidia-cli.png"
+Invoke-Item "$root\tmp\dms074-vulkan\intel-ffi-preview.png"
+Invoke-Item "$root\tmp\dms074-vulkan\cuda-cli.png"
+```
+
+For cancellation, restore the Vulkan paths above and run each command
+separately; nonzero exit is expected:
+
+```powershell
+& $exe --mode cli --backend vulkan1 --model $model `
+  --output "$root\tmp\dms074-vulkan\rerun-cancel-cli.png" `
+  --prompt "a red paper kite in a blue sky" --width 512 --height 512 `
+  --steps 20 --seed 42 --cancel-after-ms 7000
+& $exe --mode ffi --backend vulkan1 --model $model `
+  --output "$root\tmp\dms074-vulkan\rerun-cancel-ffi.ppm" `
+  --prompt "a red paper kite in a blue sky" --width 512 --height 512 `
+  --steps 20 --seed 42 --cancel-after-ms 3000
+```
+
+**What to observe**: Each completed run reports `image-content validation
+passed`; crash probes report `crash probe: parent survived`. FFI logs report
+progress and context-load time. Confirm Vulkan compute is assigned to the
+selected device and note where parameters are placed. Cancellation reports a
+failed/cancelled worker and a nonzero exit. The report's image comparison and
+timings are single-machine feasibility evidence, not a benchmark.
+
+**Pass criteria**: Selected Vulkan CLI/FFI runs on NVIDIA and FFI on Intel
+produce nonblank 512x512 outputs; matched CUDA runs complete; the supervisor
+survives controlled worker kills; cancellation is not reported as success; and
+backend/device and parameter-placement evidence is recorded. Keep the report's
+qualification that per-operator CPU fallback was not conclusively traced.
+AMD, other models, and product support remain unverified.
+
+**Fail indicators**: Blank output, backend/device mismatch, loader or driver
+errors, OOM, supervisor exit during a worker crash, or cancellation reported as
+success. Do not treat successful Vulkan generation as broad vendor/model
+support or as proof of zero CPU operator fallback.
+
 ### Rust MLX SDXL local trial
 
 **Setup**: Current native M3 Max Mac only. This is an unintegrated, disposable

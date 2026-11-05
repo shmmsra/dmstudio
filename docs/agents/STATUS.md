@@ -198,12 +198,17 @@ passed 2026-11-05. Windows/Linux verification is pending. See
 **New owner-requested backlog (2026-11-05)**: DMS-069 adds SQLite-backed model
 bookmarks; DMS-070 adds cross-session generation history; DMS-071 covers safe
 storage relocation; DMS-072 groups model filtering, sorting, and semantic
-search; DMS-073 adds Featured/Recents/Recommended sub-tabs; DMS-074 investigates
-Windows Vulkan feasibility. Existing Gallery persistence and DMS-045 storage
-visibility are related, not substitutes. Vulkan was mentioned as future work
-but had no dedicated ticket; current CUDA/Metal support and the release scope
-remain unchanged. All six tickets are OPEN, P2; implementation designs and
-behavioral choices still require approval. See [`docs/issues.md`](../issues.md).
+search; DMS-073 adds Featured/Recents/Recommended sub-tabs. DMS-074's native
+Windows Vulkan feasibility research is complete: the NVIDIA RTX A1000 and
+Intel Iris Xe generated SD 1.5 images, and a matched CUDA comparison,
+cancellation, and crash evidence are recorded in the
+[research report](../research/dms-074-windows-vulkan.md). AMD was unavailable;
+disk-cold load and per-operator CPU fallback remain unverified. Existing
+Gallery persistence and DMS-045 storage visibility are related, not
+substitutes. Current CUDA/Metal support and release scope remain unchanged.
+Any DMS-075 integration/packaging evaluation requires separate owner approval;
+no such ticket or support commitment is created here. See
+[`docs/issues.md`](../issues.md).
 
 **DMS-030 in progress (2026-11-04) — distribution.**
 Implemented per [ADR-029](../decisions/0029-bundled-runtime-and-unsigned-github-releases.md):

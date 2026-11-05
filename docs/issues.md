@@ -739,8 +739,9 @@ notarization, an in-app updater, Vulkan, Linux, and Intel Macs are out of scope.
 **Dependencies**: DMS-005, DMS-023, and DMS-024.
 
 **Related follow-ups**: DMS-071 covers changing local storage after installation;
-DMS-074 investigates a vendor-neutral Windows Vulkan backend. Neither changes
-the approved DMS-030 release scope.
+DMS-074's completed Windows Vulkan feasibility study is recorded in its
+[research report](research/dms-074-windows-vulkan.md). Neither changes the
+approved DMS-030 release scope.
 
 #### DMS-014 · P1 · DONE (2026-11-01; c8cd0a4) · First image workflow
 
@@ -1582,7 +1583,7 @@ it does not itself approve additional platform support.
 
 **Dependencies**: DMS-063 and the DMS-020 prioritization and matrix decision for inpainting; completion of unrelated DMS-020 expansions is not required.
 
-#### DMS-074 · P2 · OPEN · Windows Vulkan feasibility
+#### DMS-074 · P2 · DONE · Windows Vulkan feasibility
 
 **Explore vendor-neutral Windows GPU inference through Vulkan**
 
@@ -1594,12 +1595,12 @@ current release; the tested Windows product backend remains CUDA.
 
 **Acceptance criteria**:
 
-- [ ] Inspect the pinned stable-diffusion.cpp/ggml Vulkan backend and existing worker/build abstractions first. Establish available operators/shaders, model coverage, attention/precision limitations, device selection, and Windows build/runtime requirements before considering custom shaders.
-- [ ] Assess using existing upstream Vulkan support versus shader/backend work, including compiler/SDK build dependencies, redistributables, installer size/licensing, driver requirements, and supported Vulkan extensions. Vendor-neutral API support does not mean driver-free or universal GPU compatibility.
-- [ ] Define a bounded native Windows spike for at least one currently supported image model on the available NVIDIA baseline. Compare matched Vulkan and CUDA output quality, cold-load and warm-generation timings, and memory use; exercise progress, cancellation, crash recovery, and explicit backend reporting without silent CPU/CUDA fallback.
-- [ ] Record NVIDIA, AMD, and Intel evidence separately. Leave unavailable native devices pending and identify test owners before making cross-vendor claims; do not use containers, VMs, emulators, or remote environments for validation.
-- [ ] Produce a documented go/no-go recommendation with measurable exit criteria and gaps. If feasible, scope a separate approval-gated integration/packaging ticket covering backend selection, artifact distribution, diagnostics, and capability-specific fit evidence; do not reuse CUDA measurements as Vulkan guarantees.
-- [ ] Keep macOS Metal and the current Windows CUDA release unchanged during exploration. Record findings in a research report and the manual runbook; update the backend/distribution ADR and offline Help only if product support is subsequently approved.
+- [x] Inspected the pinned stable-diffusion.cpp/ggml Vulkan backend and existing worker/build abstractions. The report records upstream operators/shaders, tested SD 1.5 coverage, attention/precision and device-selection limitations, and Windows build/runtime requirements; no custom shaders were added.
+- [x] Assessed upstream Vulkan support, SDK/compiler dependencies, loader/ICD and driver requirements, artifact sizes, licensing implications, and relevant device extensions. Vendor-neutral API support is not presented as driver-free or universally compatible.
+- [x] Ran a bounded native Windows SD 1.5 spike on the NVIDIA baseline with matched Vulkan/CUDA CLI and FFI runs. Output quality, available context-load/warm-generation timings, sampled memory, progress, cancellation, crash recovery, and backend reporting are documented. Disk-cold model loading was not measured, and per-operator CPU fallback was not conclusively traced; neither is claimed absent.
+- [x] Recorded NVIDIA and Intel evidence separately. AMD was unavailable and remains untested. All validation used native devices; no container, VM, emulator, or remote environment was used.
+- [x] Published a go recommendation for a separate, owner-approval-gated integration and packaging evaluation, with measurable proposed exit criteria and remaining gaps. No DMS-075 ticket is created or approved by this research; CUDA measurements are not presented as Vulkan guarantees.
+- [x] Kept macOS Metal and the current Windows CUDA release unchanged. Findings are in the [research report](research/dms-074-windows-vulkan.md) and [manual runbook](manual-testing.md#dms-074-windows-vulkan-feasibility-spike); ADR-029 and offline Help remain unchanged pending product-support approval.
 
 **Dependencies**: DMS-005 and DMS-024.
 **Related**: DMS-020 (support-matrix approval), DMS-030/ADR-029 (distribution),
@@ -1617,6 +1618,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| 2026-11-05 | DMS-074 · DONE | Native Windows Vulkan feasibility: NVIDIA RTX A1000 and Intel Iris Xe SD 1.5 runs, matched CUDA comparison, progress/cancellation/crash evidence, and packaging/licensing review. AMD unavailable; disk-cold load and per-operator CPU fallback remain unverified. Product support unchanged; any integration evaluation requires owner approval. | pending |
 | 2026-11-05 | DMS-068 · DONE | Local SQLite credentials for Hugging Face and CivitAI in the existing app-data registry; per-user directory permissions, explicit disk-storage disclosure, and owner-approved key re-entry after upgrade. `make check` and native macOS walkthrough passed; Windows/Linux pending. | 40b7c35 |
 | 2026-11-05 | DMS-065 · DONE | CivitAI model examples, shared image viewer, best-effort re-run preparation, and the Create workspace follow-ups; owner native walkthrough passed. | This commit |
 | 2026-11-04 | DMS-023 · DONE | Retained DM Studio and MIT; recorded preliminary name checks, best-effort support with no backups or SLA, current test boundary, private GitHub vulnerability reporting when enabled, issue triage, and the pinned-runtime support boundary.                                                                                                                                                                                                                                                                 | f6e0bf6 |
