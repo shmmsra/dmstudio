@@ -186,10 +186,14 @@ subsequently confirmed the native walkthrough passed. See
 
 **Remaining owner-requested enhancements**: DMS-066's Create model selector
 now preserves edits and flags incompatibilities; explicit Models-tab launch
-defaults still need work. DMS-067
-groups NSFW-marked outputs in a section collapsed on launch. DMS-068 replaces
-keychain-backed catalog keys with local app-data storage. Their file-level
-plans and significant behavior decisions still require approval.
+defaults still need work. DMS-067 groups NSFW-marked outputs in a section
+collapsed on launch. DMS-068 now stores catalog keys in the existing SQLite
+registry under app data; the owner approved re-entering keys after upgrade
+without reading or deleting old Keychain entries. Automated checks and the
+implementation are complete; `make check` and the owner native macOS walkthrough
+passed 2026-11-05. Windows/Linux verification is pending. See
+[ADR-030](../decisions/0030-local-catalog-credentials.md) and the
+[DMS-068 runbook](../manual-testing.md#dms-068-local-catalog-credentials).
 
 **New owner-requested backlog (2026-11-05)**: DMS-069 adds SQLite-backed model
 bookmarks; DMS-070 adds cross-session generation history; DMS-071 covers safe
@@ -328,8 +332,9 @@ Models CivitAI flags as mature are hidden until Settings → Connected catalogs
 → **Mature content** is turned on, and preview images are never shown.
 Downloads accept only scanned, checksummed `.safetensors`/`.gguf` files. They
 are pinned by version, file ID, and SHA-256 and re-checked when the job runs.
-A CivitAI API key is stored in the OS credential store and sent only to
-`civitai.com`. Registry schema v7 adds the `civitai_file` job kind. Measured
+A CivitAI API key was stored in the OS credential store at DMS-016 closure;
+DMS-068 later moved it to the local SQLite registry (ADR-030). The key is sent
+only to `civitai.com`. Registry schema v7 adds the `civitai_file` job kind. Measured
 coverage on 30 models and 45 files without a key: 13 ready, 3 correctly
 unsupported, 18 need sign-in, 11 not downloadable. See the
 [manual test](../manual-testing.md#dms-016-civitai-search-and-downloads).
@@ -864,6 +869,7 @@ The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.
 
 | Date       | Ticket  | Summary                                                                                                                                                                                                                                    | Commit  |
 | ---------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| 2026-11-05 | DMS-068 | Local SQLite catalog credentials in the existing app-data registry, explicit storage disclosure, Unix per-user directory permissions, and owner-approved re-entry after upgrade. `make check` and owner native macOS walkthrough passed; Windows/Linux pending. | pending |
 | 2026-11-02 | DMS-052 | Deterministic flash attention `on`, developer-only `DMS_FLASH_ATTN=off`, attention-aware execution policy; Metal checks passed; owner approved on macOS; Windows CUDA pending                                                              | 8652ad7 |
 | 2026-11-01 | DMS-029 | Bundled-recipe trust: recipe lock pins every released recipe/family-card revision by SHA-256; `make check` rejects tampered, stale, rolled-back, incompatible, and unbundled data; remote updates and import gated until DMS-019 (ADR-023) | b61c6aa |
 | 2026-10-31 | DMS-028 | Fixed-seed SD 1.5 parity against ComfyUI (SSIM ≥ 0.90; 0.958–0.999); torch-CPU-compatible noise; stable gate; SD 1.5 recipe revision 3 stable (ADR-022)                                                                                    | 418303f |

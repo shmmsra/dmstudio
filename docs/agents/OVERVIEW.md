@@ -47,7 +47,7 @@ Full ADRs in [`docs/decisions/`](../decisions/). Read the ADR before changing an
 | Layer | Tech | Key files |
 |-------|------|-----------|
 | Core / resolver / worker | Rust 1.93.1; standalone resolver and worker-supervisor crates; C++17 stable-diffusion.cpp through a C ABI inside the isolated worker | `crates/dmstudio-resolver/`, `crates/dmstudio-worker/`, `apps/inference-worker/`, `rust-toolchain.toml`; compiler baselines in ADR-007 |
-| Local data | SQLite registry and typed preferences; OS credential store for catalog secrets | `crates/dmstudio-data/`; [ADR-011](../decisions/0011-local-data-storage.md) |
+| Local data | SQLite registry, typed preferences, and local disk-backed catalog credentials | `crates/dmstudio-data/`; [ADR-011](../decisions/0011-local-data-storage.md), [ADR-030](../decisions/0030-local-catalog-credentials.md) |
 | Desktop UI | Tauri v2 with React 19, TypeScript, and Vite | `apps/desktop/src-tauri/`, `apps/desktop/src/`; [ADR-005](../decisions/0005-rust-tauri-inference-worker.md) |
 | Worker protocol | Versioned, length-prefixed UTF-8 JSON over stdio | DMS-024 specification and tests |
 | Local diagnostics | `log` + `tauri-plugin-log` v2, rotating local-only allowlisted events and timings | `apps/desktop/src-tauri/src/logging.rs`, `apps/desktop/src/diagnostics.ts`; [ADR-027](../decisions/0027-local-diagnostics-and-content-provenance.md) |
@@ -105,7 +105,7 @@ If the project later requires credentials, document the variables in `docs/dev-s
 │       └── *.config.* / tsconfig.json # Desktop lint/test/build configuration
 │   └── inference-worker/    # Isolated Rust worker and native C ABI bridge
 ├── crates/
-│   ├── dmstudio-data/       # Local registry, settings, and OS credential storage
+│   ├── dmstudio-data/       # Local registry, settings, and disk-backed catalog credentials
 │   ├── dmstudio-resolver/   # Independent resolver contract/detection and tests
 │   └── dmstudio-worker/     # Versioned protocol and process supervisor
 ├── recipes/                # Bundled setup recipes (embedded in the app)

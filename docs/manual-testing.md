@@ -1393,37 +1393,79 @@ evidence from DMS-012 does not constitute acceptance of this redesign.
 
 ```bash
 cargo test -p dmstudio-data --lib
-cargo test -p dmstudio-data --lib -- --ignored
 npm run tauri dev
 sqlite3 "$HOME/Library/Application Support/com.dmstudio.desktop/registry.sqlite3" \
   'PRAGMA user_version; PRAGMA integrity_check;'
 ```
 
-**Setup**: Run on the native macOS baseline. The ignored credential-store test
-uses a disposable dummy secret and a dedicated test service/account; it does not
-read or overwrite DM Studio catalog credentials. Close DM Studio before
-inspecting the SQLite file.
+**Setup**: Run on the native macOS baseline. Close DM Studio before inspecting
+the SQLite file. Catalog credential storage is now covered by DMS-068; this
+section records the original DMS-025 app-data/registry setup.
 
-**What to observe**: All current regular `dmstudio-data` tests pass (16 after
-DMS-012). The ignored native credential-store test stores, reads, and removes
-its dummy secret. The desktop starts and creates the registry under the
-app-data directory. SQLite prints schema version `3` and integrity result
-`ok`. The cache directory is separate at
+**What to observe**: `dmstudio-data` tests pass. The desktop starts and creates
+the registry under the app-data directory. SQLite prints schema version `10`
+and integrity result `ok`. The cache directory is separate at
 `~/Library/Caches/com.dmstudio.desktop`.
 
-**Pass criteria**: Both Rust test commands pass, the app opens normally, the
-registry reports version `3` and `ok`, and the test credential is removed after
-the native test. No catalog token is entered or printed during the check.
+**Pass criteria**: The Rust test command passes, the app opens normally, and
+the registry reports version `10` and `ok`. No catalog token is entered or
+printed during the check.
 
 **Fail indicators**: The app cannot initialize its data directories, the
-registry is missing or fails integrity checking, the native credential store
-cannot round-trip the dummy value, a test secret remains after the test, or a
-credential value is written to app settings/logs.
+registry is missing or fails integrity checking, or a credential value is
+written to app settings/logs.
 
 **Recorded result (2026-10-29, native macOS)**: The owner supplied passing
 credential-store output and SQLite schema `1`/integrity `ok`, and confirmed
 that the desktop window opened and closed normally. Regular registry tests
 passed in the agent's full project gate.
+
+## DMS-068 local catalog credentials
+
+**Test command(s)**:
+
+```bash
+cargo test -p dmstudio-data --lib
+npm test -- --run src/App.test.tsx src/Help.test.tsx
+npm run tauri dev
+stat -f '%Lp %N' "$HOME/Library/Application Support/com.dmstudio.desktop"
+sqlite3 "$HOME/Library/Application Support/com.dmstudio.desktop/registry.sqlite3" \
+  'PRAGMA user_version; PRAGMA integrity_check; SELECT provider FROM catalog_credentials ORDER BY provider;'
+```
+
+**Setup**: Run on the native macOS baseline. Use disposable dummy strings for
+the Hugging Face token and CivitAI key; do not make catalog requests with them.
+Close DM Studio before inspecting the registry. Existing Keychain entries are
+not imported, read, or deleted by this test.
+
+**What to observe**:
+
+1. Open Settings → Connected catalogs. Both provider descriptions state that
+   credentials are stored locally in app data, are not protected by Keychain,
+   and need to be re-entered if saved before this update.
+2. Save distinct dummy values for Hugging Face and CivitAI. The inputs clear,
+   status shows that access is saved locally, and neither value appears in the
+   interface or a notification.
+3. Close and relaunch the app. Both statuses remain saved without a keychain
+   prompt. Replace one value, cancel another replacement, and confirm the
+   cancelled draft does not change the stored status. Remove each saved key
+   and confirm its status returns to missing.
+4. The `stat` command reports app-data directory mode `700`. SQLite reports
+   schema version `10`, integrity `ok`, and only provider identifiers from
+   `catalog_credentials`; do not query or print the secret column.
+
+**Pass criteria**: Both Rust and UI test commands pass; the native app persists
+each provider independently across restart; replacement, cancellation, and
+removal work; no keychain prompt occurs; and the app-data directory and
+registry meet the observations above.
+
+**Fail indicators**: Startup or credential operations require the OS
+credential service, existing keys are silently imported or deleted, provider
+values overwrite one another, a failed write loses a saved value, credentials
+appear in the UI/logs, or database/permission errors are hidden.
+
+**Recorded result (2026-11-05, native macOS)**: Owner confirmed the walkthrough
+passed. Windows/Linux verification is pending.
 
 ## DMS-011 verified downloads and component storage
 

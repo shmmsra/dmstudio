@@ -594,7 +594,15 @@ describe("application shell", () => {
     );
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    await screen.findByText("API key saved on this device");
+    await screen.findByText("API key saved locally on this device");
+    expect(
+      screen.getAllByText(
+        /not protected by Keychain or another OS credential manager/i,
+      ),
+    ).toHaveLength(2);
+    expect(
+      screen.getAllByText(/not migrated; enter them again here/i),
+    ).toHaveLength(2);
     const key = screen.getByLabelText(
       "CivitAI API key for sign-in-required downloads",
     );
@@ -617,11 +625,9 @@ describe("application shell", () => {
     ).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Replace token" }));
     fireEvent.change(token, { target: { value: "replacement-secret" } });
-    fireEvent.click(
-      screen.getByRole("button", { name: "Save token securely" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Save token" }));
     await screen.findByText(
-      "Hugging Face access was saved to the device credential store.",
+      "Hugging Face access was saved locally in DM Studio app data.",
     );
     expect(token).toBeDisabled();
     expect(token).toHaveValue("");
@@ -1100,12 +1106,10 @@ describe("application shell", () => {
       ),
       { target: { value: "test-secret" } },
     );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Save token securely" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Save token" }));
     expect(
       await screen.findByText(
-        "Hugging Face access was saved to the device credential store.",
+        "Hugging Face access was saved locally in DM Studio app data.",
       ),
     ).toBeInTheDocument();
     expect(invokeMock).toHaveBeenCalledWith("store_catalog_credential", {
@@ -1459,12 +1463,10 @@ describe("application shell", () => {
       screen.getByLabelText("CivitAI API key for sign-in-required downloads"),
       { target: { value: "civitai-secret" } },
     );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Save API key securely" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Save API key" }));
     expect(
       await screen.findByText(
-        "CivitAI access was saved to the device credential store.",
+        "CivitAI access was saved locally in DM Studio app data.",
       ),
     ).toBeVisible();
     expect(invokeMock).toHaveBeenCalledWith("store_catalog_credential", {
@@ -2177,10 +2179,10 @@ describe("application shell", () => {
       ),
       { target: { value: "test-secret" } },
     );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Save token securely" }),
-    );
-    expect(await screen.findByText("Token saved on this device")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Save token" }));
+    expect(
+      await screen.findByText("Token saved locally on this device"),
+    ).toBeVisible();
     const defaultInvoke = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (command, args) => {
       if (command === "remove_catalog_credential") {
@@ -2192,7 +2194,9 @@ describe("application shell", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Credential store unavailable.",
     );
-    expect(screen.getByText("Token saved on this device")).toBeVisible();
+    expect(
+      screen.getByText("Token saved locally on this device"),
+    ).toBeVisible();
     invokeMock.mockImplementation(defaultInvoke);
     fireEvent.click(screen.getByRole("button", { name: "Remove token" }));
     expect(

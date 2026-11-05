@@ -65,6 +65,21 @@ it("explains that runtime updates can change a fixed-seed re-run", () => {
   ).toBeVisible();
 });
 
+it("discloses local catalog-key storage and the one-time re-entry after upgrade", () => {
+  render(<Help />);
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "catalog key" },
+  });
+  const explanation = screen.getByRole("region", {
+    name: "Concept explanation",
+  });
+  expect(explanation).toHaveTextContent(
+    /stored locally in DM Studio's app data/i,
+  );
+  expect(explanation).toHaveTextContent(/not protected by Keychain/i);
+  expect(explanation).toHaveTextContent(/must be entered again/i);
+});
+
 it("explains bounded Create panes, custom dimensions, and collapsed preparation notes", () => {
   render(<Help />);
   fireEvent.click(screen.getByRole("button", { name: /Inference controls/ }));

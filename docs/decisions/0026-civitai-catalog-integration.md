@@ -59,9 +59,10 @@ public REST API on 2026-11-01 found:
   and with both scans reported `Success`. Pickle files, `.sft`, training data,
   VAEs, and unscanned files are listed with the reason they can't be
   downloaded.
-- **Credentials**: `CatalogProvider::Civitai` stores the API key in the OS
-  credential store as a separate entry (`civitai`). The downloader now binds
-  each credential to its source type: a `huggingface` source may only send
+- **Credentials**: `CatalogProvider::Civitai` stores the API key in its own
+  row in the local SQLite registry, as specified by
+  [ADR-030](0030-local-catalog-credentials.md). The downloader binds each
+  credential to its source type: a `huggingface` source may only send
   its token to `https://huggingface.co`, a `civitai` source only to
   `https://civitai.com`, and other sources receive none. The key travels only
   in the `Authorization` header. reqwest drops that header on the cross-host

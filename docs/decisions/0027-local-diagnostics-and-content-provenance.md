@@ -47,6 +47,8 @@ source-based warnings for that image's display only. Mark/unmark checkboxes appe
 below completed Create results and in Gallery; changes synchronize between the
 two. Manual marks do not propagate to other images using the same model. An
 explicit unmark is not a content-safety assessment. Deleting an output removes
+the corresponding override. DMS-068 later advances the registry to schema v10
+for local catalog credentials (ADR-030).
 its annotation. Sidecars do not travel with exported/renamed PNGs; embedded
 generation provenance remains unchanged.
 

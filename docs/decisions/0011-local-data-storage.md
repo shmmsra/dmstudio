@@ -1,7 +1,7 @@
 # ADR-011: Local Registry, Settings, and Credential Storage
 
 **Date**: 2026-10-29
-**Status**: Accepted
+**Status**: Superseded by ADR-030
 **Decider**: Shivam Mishra + Copilot (session date)
 
 ## Context

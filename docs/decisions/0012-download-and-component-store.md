@@ -53,8 +53,9 @@ parameters; catalog-specific credential handling and UI are separate work.
   storage semantics to the desktop adapter and prevents DMS-012 from reusing
   the service independently.
 - **Persist raw catalog credentials in download URLs**: rejected because
-  URLs are stored as source provenance; credentials belong in the OS
-  credential store and authenticated catalog flows.
+  URLs are stored as source provenance; credentials are kept separately from
+  download records. Their persistence was later changed by
+  [ADR-030](0030-local-catalog-credentials.md).
 
 ## Consequences
 

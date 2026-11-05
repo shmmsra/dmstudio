@@ -455,31 +455,31 @@ desktop checks also passed on the RTX A1000; see the
 
 **Dependencies**: DMS-024. Related: DMS-030.
 
-#### DMS-068 · P2 · OPEN · Disk-backed catalog keys
+#### DMS-068 · P2 · DONE (2026-11-05; pending) · Disk-backed catalog keys
 
 **Replace OS keychain storage with local app-data storage**
 
 **Owner request (2026-11-04)**: Repeated keychain credential prompts disrupt
-catalog usage. Store API keys in a file or database under the existing
-`com.dmstudio.desktop` app-data directory instead.
+catalog usage. Store API keys in SQLite under the existing
+`com.dmstudio.desktop` app-data directory instead. The owner approved storing
+them in the existing registry and asking users to re-enter saved keys after
+upgrade; existing Keychain entries are not read or deleted.
 
 **Acceptance criteria**:
 
-- [ ] Store Hugging Face and CivitAI keys durably in the per-user app-data directory, without requiring the OS credential service for normal startup, catalog access, downloads, replacement, or removal. Use platform-resolved paths rather than hard-coded macOS paths.
-- [ ] Preserve independent provider entries and existing Saved / Replace / Cancel / Remove behavior. Never return saved key values to the frontend, log them, or send them to unrelated hosts.
-- [ ] Explain honestly in Settings that keys are stored locally on disk, not protected by Keychain. Use restrictive per-user access and transactional or atomic writes; surface storage and permission errors without silently discarding saved keys.
-- [ ] Approve the existing-key transition before implementation: decide between explicit one-time keychain import and asking users to re-enter keys. Do not silently read Keychain at every launch or delete old entries before durable replacement succeeds.
-- [ ] Record a new ADR explicitly superseding ADR-011's OS-store/no-plaintext requirement and reconcile affected credential guidance, including repository conventions. API keys still grant account access even though the owner accepts disk storage.
-- [ ] Cover both providers, persistence across restart, replacement/removal, failed writes, and the approved transition with automated tests and native manual steps. Update offline Help where relevant.
+- [x] Store Hugging Face and CivitAI keys durably in the existing SQLite registry under the platform-resolved per-user app-data directory, without requiring the OS credential service. Schema v10 adds the credential table transactionally.
+- [x] Preserve independent provider entries and existing Saved / Replace / Cancel / Remove behavior. Never return saved key values to the frontend, log them, or send them to unrelated hosts.
+- [x] Explain honestly in Settings that keys are stored locally on disk, not protected by Keychain. Restrict the app-data directory to the current user on Unix; Windows uses the per-user ACLs of Tauri's app-data location. Surface storage errors without silently discarding saved keys.
+- [x] Use the owner-approved re-entry transition: do not read, import, or delete existing Keychain entries; users must enter their keys again after upgrade.
+- [x] Record ADR-030 superseding ADR-011 and reconcile affected credential guidance, including repository conventions. API keys still grant account access even though the owner accepts disk storage.
+- [x] Cover both providers, persistence across registry reopen, replacement/removal, failed writes, and the approved transition with automated tests and native manual steps. Update offline Help.
 
-**Implementation planning surfaces**: `crates/dmstudio-data/src/lib.rs`,
-`crates/dmstudio-data/Cargo.toml`, `Cargo.lock`,
-`apps/desktop/src-tauri/src/lib.rs`, `apps/desktop/src/App.tsx`,
-`apps/desktop/src/App.test.tsx`, and credential-related documentation.
-Choose the exact file/database layout in the approval-gated implementation plan.
+**Implementation**: Plan approved 2026-11-05. See
+[ADR-030](decisions/0030-local-catalog-credentials.md) and the
+[DMS-068 manual test](manual-testing.md#dms-068-local-catalog-credentials).
+Owner native macOS verification passed 2026-11-05.
 
-**Dependencies**: DMS-025 and DMS-055 (complete). Implementation requires
-approval of the replacement storage and existing-key transition plan.
+**Dependencies**: DMS-025 and DMS-055 (complete).
 
 ### Phase 3 — Curated image workflow
 
@@ -1306,7 +1306,7 @@ filed as DMS-052. The requested generation-time metadata is DMS-053.
 
 **Acceptance criteria**:
 
-- [x] Integrate the public API with source-specific errors and explicit handling for gated/authenticated content; store API keys via DMS-025.
+- [x] Integrate the public API with source-specific errors and explicit handling for gated/authenticated content; keys originally used DMS-025's OS store and now use local SQLite per DMS-068/ADR-030.
 - [x] Enable the NSFW filter by default and provide clear user-visible controls consistent with the vision.
 - [x] Measure detection and coverage separately for CivitAI results and supported file types (unauthenticated corpus in the [DMS-016 manual test](manual-testing.md#dms-016-civitai-search-and-downloads); signed-in coverage pending a key).
 - [x] Document API terms, credentials handling, limitations, and supported content behavior (ADR-026).
@@ -1617,6 +1617,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| 2026-11-05 | DMS-068 · DONE | Local SQLite credentials for Hugging Face and CivitAI in the existing app-data registry; per-user directory permissions, explicit disk-storage disclosure, and owner-approved key re-entry after upgrade. `make check` and native macOS walkthrough passed; Windows/Linux pending. | pending |
 | 2026-11-05 | DMS-065 · DONE | CivitAI model examples, shared image viewer, best-effort re-run preparation, and the Create workspace follow-ups; owner native walkthrough passed. | This commit |
 | 2026-11-04 | DMS-023 · DONE | Retained DM Studio and MIT; recorded preliminary name checks, best-effort support with no backups or SLA, current test boundary, private GitHub vulnerability reporting when enabled, issue triage, and the pinned-runtime support boundary.                                                                                                                                                                                                                                                                 | f6e0bf6 |
 | 2026-11-04 | DMS-062 · DONE | Recorded the SD 1.5 speed comparison and Metal profiling; implemented and owner-verified the Metal batched-CFG fix. The remaining cross-engine gap is documented but not attributed to an individual kernel; further profiling is paused.                                                                                                                                                                                                                                                                    | pending |

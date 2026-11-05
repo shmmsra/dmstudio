@@ -1,8 +1,8 @@
 use dmstudio_data::{
-    AppDataPaths, CatalogProvider, CivitaiClient, CivitaiFile, CivitaiModel,
-    CivitaiVersionExamples, ComponentStore, DownloadCancellation, DownloadJob, DownloadJobKind,
-    DownloadJobStatus, DownloadPhase, DownloadProgress, DownloadSpec, FileRemovalReview,
-    HuggingFaceClient, HuggingFaceModel, LocalImportRecord, OsCredentialStore, PartialDownload,
+    AppDataPaths, CatalogCredentialStore, CatalogProvider, CivitaiClient, CivitaiFile,
+    CivitaiModel, CivitaiVersionExamples, ComponentStore, DownloadCancellation, DownloadJob,
+    DownloadJobKind, DownloadJobStatus, DownloadPhase, DownloadProgress, DownloadSpec,
+    FileRemovalReview, HuggingFaceClient, HuggingFaceModel, LocalImportRecord, PartialDownload,
     RegisteredComponent, Registry, StoredComponent, UserSettings, CIVITAI_SOURCE_TYPE,
 };
 use dmstudio_resolver::{
@@ -150,7 +150,7 @@ fn core_capabilities() -> CoreCapabilities {
 struct StorageState {
     registry: Registry,
     component_store: ComponentStore,
-    credentials: OsCredentialStore,
+    credentials: CatalogCredentialStore,
     recovery_backup: Option<String>,
 }
 
@@ -566,7 +566,7 @@ fn execute_download_job(
     app: &AppHandle,
     registry: &Registry,
     component_store: &ComponentStore,
-    credentials: &OsCredentialStore,
+    credentials: &CatalogCredentialStore,
     gate: &DownloadGate,
     job: &DownloadJob,
     cancellation: Arc<DownloadCancellation>,
@@ -2952,6 +2952,7 @@ pub fn run() {
                 AppDataPaths::create(app.path().app_data_dir()?, app.path().app_cache_dir()?)?;
             let registry = Registry::open(paths.registry_path())?;
             registry.mark_running_download_jobs_interrupted()?;
+            let credentials = CatalogCredentialStore::new(registry.clone());
             let recovery_backup = registry
                 .recovery_backup()
                 .map(|path| path.to_string_lossy().into_owned());
@@ -2960,7 +2961,7 @@ pub fn run() {
             app.manage(StorageState {
                 component_store: ComponentStore::open(&paths, registry.clone())?,
                 registry,
-                credentials: OsCredentialStore::default(),
+                credentials,
                 recovery_backup,
             });
 

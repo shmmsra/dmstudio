@@ -94,7 +94,7 @@ const concepts = [
   [
     "Compatibility, licenses, and access",
     "Model files",
-    "Compatibility means DM Studio recognizes the file and can use it in a supported setup; it does not grant legal permission or promise hardware fit. Read the creator's license. Gated or sign-in-required files may need an approved account and a saved catalog key. A checksum identifies exact bytes and helps detect transfer corruption, not whether a model is good or safe.",
+    "Compatibility means DM Studio recognizes the file and can use it in a supported setup; it does not grant legal permission or promise hardware fit. Read the creator's license. Gated or sign-in-required files may need an approved account and a saved catalog key. Catalog keys are stored locally in DM Studio's app data and are not protected by Keychain or another OS credential manager. Keys saved before this storage change must be entered again. A checksum identifies exact bytes and helps detect transfer corruption, not whether a model is good or safe.",
   ],
   [
     "Gallery and potentially NSFW labels",

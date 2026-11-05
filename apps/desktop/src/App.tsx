@@ -314,28 +314,27 @@ const credentialCopy: Record<
   huggingface: {
     name: "Hugging Face",
     description:
-      "Public search does not need a token. For gated downloads, use a token from an account approved for the model. Tokens stay in this device's credential store and are never displayed.",
+      "Public search does not need a token. For gated downloads, use a token from an account approved for the model. Tokens are stored locally in DM Studio's app data, not protected by Keychain or another OS credential manager, and are never displayed. Tokens saved before this update are not migrated; enter them again here.",
     inputId: "hugging-face-token",
     label: "Hugging Face access token for approved gated downloads",
-    save: "Save token securely",
+    save: "Save token",
     remove: "Remove token",
-    saved: "Token saved on this device",
+    saved: "Token saved locally on this device",
     missing: "No token saved",
-    savedNotice:
-      "Hugging Face access was saved to the device credential store.",
+    savedNotice: "Hugging Face access was saved locally in DM Studio app data.",
     removedNotice: "Hugging Face access was removed from this device.",
   },
   civitai: {
     name: "CivitAI",
     description:
-      "Search does not need a key. Some creators require sign-in to download; create an API key in your CivitAI account settings. DM Studio sends it only to civitai.com over HTTPS. Keys stay in this device's credential store and are never displayed.",
+      "Search does not need a key. Some creators require sign-in to download; create an API key in your CivitAI account settings. DM Studio sends it only to civitai.com over HTTPS. Keys are stored locally in DM Studio's app data, not protected by Keychain or another OS credential manager, and are never displayed. Keys saved before this update are not migrated; enter them again here.",
     inputId: "civitai-api-key",
     label: "CivitAI API key for sign-in-required downloads",
-    save: "Save API key securely",
+    save: "Save API key",
     remove: "Remove API key",
-    saved: "API key saved on this device",
+    saved: "API key saved locally on this device",
     missing: "No API key saved",
-    savedNotice: "CivitAI access was saved to the device credential store.",
+    savedNotice: "CivitAI access was saved locally in DM Studio app data.",
     removedNotice: "CivitAI access was removed from this device.",
   },
 };
@@ -447,7 +446,7 @@ function CatalogCredential({
           spellCheck={false}
           value={token}
           disabled={busy || available === null || (available && !replacing)}
-          placeholder={available ? "Saved securely on this device" : undefined}
+          placeholder={available ? "Saved locally in app data" : undefined}
           onChange={(event) => setToken(event.target.value)}
         />
         <button

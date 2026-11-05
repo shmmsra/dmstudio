@@ -6,6 +6,24 @@
 
 ---
 
+## 2026-11-05 — DMS-068 local catalog credentials
+
+**What changed**: Hugging Face and CivitAI keys now live in separate rows in
+the existing SQLite registry under the platform-resolved app-data directory.
+The app-data directory is restricted to the current user on Unix. Settings and
+offline Help disclose that disk storage is not Keychain-protected and that
+existing keys must be entered again; the app neither reads nor deletes old
+Keychain entries. Removed the keyring dependency and documented the decision
+in ADR-030, superseding ADR-011's credential-storage requirement.
+
+**Why**: Repeated OS credential prompts disrupted catalog use. The owner
+approved local SQLite storage and re-entry instead of a Keychain import flow.
+
+**Not changed / next**: Credentials are not encrypted; provider-specific
+network restrictions remain unchanged. Automated Rust and UI tests pass.
+`make check` and owner native macOS walkthrough passed 2026-11-05; Windows/Linux
+verification remains pending.
+
 ## 2026-11-05 — DMS-069–074 feature-request backlog
 
 **What changed**: Added six OPEN P2 tickets for local model bookmarks,

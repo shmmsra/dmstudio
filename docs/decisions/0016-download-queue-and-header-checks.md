@@ -50,8 +50,9 @@ surface to one narrow command, consistent with how the opener plugin is used.
   owner-approved scope required explicit Retry.
 - **Parallel transfers**: conflicts with the single-writer store lock and adds
   little for multi-GiB files on one link.
-- **Persisting tokens in job payloads**: duplicates secrets outside the OS
-  credential store.
+- **Persisting tokens in job payloads**: duplicates secrets in download
+  records; credentials remain separately stored as specified by
+  [ADR-030](0030-local-catalog-credentials.md).
 - **Trusting Hugging Face tags/pipeline metadata for compatibility**: tags are
   author-supplied and do not identify tensor layouts.
 - **Checking automatically when details open**: the owner preferred an explicit

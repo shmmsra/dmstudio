@@ -39,7 +39,7 @@
 
 ### Phase 2 — Resolver, hardware, and UI foundation
 
-- [ ] Replace OS keychain catalog-key storage with durable per-user app-data storage, explicit local-storage disclosure, and an approved existing-key transition (DMS-068; owner requested 2026-11-04; implementation plan and ADR pending).
+- [x] Replace OS keychain catalog-key storage with SQLite in the existing per-user app-data registry, explicit local-storage disclosure, restrictive access, and owner-approved key re-entry after upgrade (DMS-068; [ADR-030](decisions/0030-local-catalog-credentials.md); `make check` and owner native macOS walkthrough passed 2026-11-05; Windows/Linux pending).
 
 - [x] Searchable offline plain-language Help with six chapter entries and concept subsections in a reading pane for model families, files, inference parameters, and hardware tradeoffs (DMS-054; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
 - [x] Privacy-filtered, rotating local runtime/UI and performance diagnostics with visible log location (DMS-060; `19582bc`; owner manual verification passed on native macOS 2026-11-02; Windows/Linux pending).
@@ -118,7 +118,7 @@
 - [x] Show bounded CivitAI version examples above Files in a continuous horizontal strip and share an accessible image/info/re-run dialog with top-left zoom actions in Create and Gallery (DMS-065; portrait/landscape containment, X close control, background scroll lock, explicit optional-metadata warnings, lossless source seeds, exact-model-first/first-ready fallback with individual parameter mapping and notices, retained no-model prefills, and image-level rating behavior). Create uses independently scrollable left history, center bounded preview, right controls with a fixed Generate footer, three shape presets plus custom dimensions, and collapsed preparation Notes. View larger is available only after completion; pinned + New Session resets the form and selected result while preserving history and running jobs. Owner confirmed the native walkthrough passed on 2026-11-05.
 - [x] Restore Create parameters when selecting session history, reuse Gallery re-run checks for completed outputs, disclose fallback models/settings, and show the actual Gallery/CivitAI re-run source as a visual reference until replaced or reset (DMS-065 follow-up; owner native verification passed 2026-11-05).
 
-- [x] Add CivitAI only with default-safe content behavior, access handling, and separately measured coverage (DMS-016; implemented 2026-11-01 per [ADR-026](decisions/0026-civitai-catalog-integration.md): checkpoint search merged with Hugging Face, mature models hidden by default, API key in the OS credential store, pinned and checksum-verified downloads, and measured coverage in the [DMS-016 manual test](manual-testing.md#dms-016-civitai-search-and-downloads); `make check` passes; owner native check 2026-11-02 "mostly seems fine")
+- [x] Add CivitAI only with default-safe content behavior, access handling, and separately measured coverage (DMS-016; implemented 2026-11-01 per [ADR-026](decisions/0026-civitai-catalog-integration.md): checkpoint search merged with Hugging Face, mature models hidden by default, API key storage later changed to local SQLite by DMS-068/ADR-030, pinned and checksum-verified downloads, and measured coverage in the [DMS-016 manual test](manual-testing.md#dms-016-civitai-search-and-downloads); `make check` passes; owner native check 2026-11-02 "mostly seems fine")
 
 ### Phase 5 — Video
 

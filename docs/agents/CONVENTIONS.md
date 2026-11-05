@@ -45,7 +45,10 @@
 
 **Universal rules**:
 
-- **No credentials in code**: API keys go in `.env` only (git-ignored). Secrets in code are a hard failure.
+- **No credentials in code**: Never hard-code or check secrets into source
+  control. DM Studio catalog API keys are stored in the user's local SQLite
+  app-data registry as documented in [ADR-030](../decisions/0030-local-catalog-credentials.md);
+  `.env` is only for explicitly documented development or service configuration.
 - **All decisions get an ADR**: If you're about to change something another agent might wonder about, write an ADR. Template in `docs/decisions/README.md`.
 - **Linear history**: No `git merge --no-ff`. Use rebase or `git merge --ff-only`. Agents never run `git push`.
 

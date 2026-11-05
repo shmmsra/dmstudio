@@ -1,4 +1,3 @@
-use keyring::Entry;
 use rusqlite::{params, Connection, ErrorCode, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -26,8 +25,7 @@ pub use download::{
 };
 pub use hugging_face::{HuggingFaceClient, HuggingFaceFile, HuggingFaceModel};
 
-pub const SCHEMA_VERSION: i64 = 9;
-const CREDENTIAL_SERVICE: &str = "com.dmstudio.catalog";
+pub const SCHEMA_VERSION: i64 = 10;
 const SETTINGS_KEY: &str = "user_preferences";
 
 #[derive(Debug)]
@@ -94,6 +92,11 @@ impl AppDataPaths {
         let data_dir = data_dir.into();
         let cache_dir = cache_dir.into();
         fs::create_dir_all(&data_dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&data_dir, fs::Permissions::from_mode(0o700))?;
+        }
         fs::create_dir_all(&cache_dir)?;
         Ok(Self {
             data_dir,
@@ -346,6 +349,44 @@ impl Registry {
              ON CONFLICT(key) DO UPDATE SET \
              value_json = excluded.value_json, updated_at = excluded.updated_at",
             (SETTINGS_KEY, &json),
+        )?;
+        Ok(())
+    }
+
+    fn set_catalog_credential(
+        &self,
+        provider: CatalogProvider,
+        secret: &str,
+    ) -> Result<(), DataError> {
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute(
+            "INSERT INTO catalog_credentials (provider, secret) VALUES (?1, ?2)
+             ON CONFLICT(provider) DO UPDATE SET secret = excluded.secret",
+            params![provider.account(), secret],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    fn get_catalog_credential(
+        &self,
+        provider: CatalogProvider,
+    ) -> Result<Option<String>, DataError> {
+        Ok(self
+            .connection()?
+            .query_row(
+                "SELECT secret FROM catalog_credentials WHERE provider = ?1",
+                [provider.account()],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    fn remove_catalog_credential(&self, provider: CatalogProvider) -> Result<(), DataError> {
+        self.connection()?.execute(
+            "DELETE FROM catalog_credentials WHERE provider = ?1",
+            [provider.account()],
         )?;
         Ok(())
     }
@@ -1208,6 +1249,18 @@ fn open_and_migrate(path: &Path) -> Result<(), DataError> {
         )?;
         transaction.commit()?;
     }
+    if version < 10 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute_batch(
+            "CREATE TABLE catalog_credentials (
+                 provider TEXT PRIMARY KEY NOT NULL
+                     CHECK (provider IN ('huggingface', 'civitai')),
+                 secret TEXT NOT NULL CHECK (length(secret) > 0)
+             );
+             PRAGMA user_version = 10;",
+        )?;
+        transaction.commit()?;
+    }
     connection.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
     Ok(())
 }
@@ -1320,63 +1373,36 @@ impl CatalogProvider {
 }
 
 #[derive(Debug, Clone)]
-pub struct OsCredentialStore {
-    service: &'static str,
+pub struct CatalogCredentialStore {
+    registry: Registry,
 }
 
-impl Default for OsCredentialStore {
-    fn default() -> Self {
-        Self {
-            service: CREDENTIAL_SERVICE,
-        }
-    }
-}
-
-impl OsCredentialStore {
-    fn entry(&self, provider: CatalogProvider) -> Result<Entry, DataError> {
-        Entry::new(self.service, provider.account())
-            .map_err(|error| DataError::new(format!("Cannot access OS credential store: {error}")))
+impl CatalogCredentialStore {
+    pub fn new(registry: Registry) -> Self {
+        Self { registry }
     }
 
     pub fn set(&self, provider: CatalogProvider, secret: &str) -> Result<(), DataError> {
-        self.entry(provider)?
-            .set_password(secret)
-            .map_err(|error| DataError::new(format!("Cannot store catalog credential: {error}")))
-    }
-
-    pub fn get(&self, provider: CatalogProvider) -> Result<String, DataError> {
-        self.entry(provider)?
-            .get_password()
-            .map_err(|error| DataError::new(format!("Cannot retrieve catalog credential: {error}")))
+        if secret.is_empty() {
+            return Err(DataError::new("Catalog credential must not be empty."));
+        }
+        self.registry.set_catalog_credential(provider, secret)
     }
 
     pub fn get_optional(&self, provider: CatalogProvider) -> Result<Option<String>, DataError> {
-        match self.entry(provider)?.get_password() {
-            Ok(secret) => Ok(Some(secret)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(error) => Err(DataError::new(format!(
-                "Cannot retrieve catalog credential: {error}"
-            ))),
-        }
+        self.registry.get_catalog_credential(provider)
     }
 
     pub fn remove(&self, provider: CatalogProvider) -> Result<(), DataError> {
-        self.entry(provider)?
-            .delete_credential()
-            .map_err(|error| DataError::new(format!("Cannot remove catalog credential: {error}")))
-    }
-
-    #[cfg(test)]
-    fn for_service(service: &'static str) -> Self {
-        Self { service }
+        self.registry.remove_catalog_credential(provider)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        AppDataPaths, CatalogProvider, ColorScheme, DownloadJobKind, DownloadJobStatus,
-        LocalImportRecord, OsCredentialStore, Registry, UserSettings, SCHEMA_VERSION,
+        AppDataPaths, CatalogCredentialStore, CatalogProvider, ColorScheme, DownloadJobKind,
+        DownloadJobStatus, LocalImportRecord, Registry, UserSettings, SCHEMA_VERSION,
     };
     use rusqlite::Connection;
     use std::fs;
@@ -1445,7 +1471,7 @@ mod tests {
         registry
             .connection()
             .unwrap()
-            .execute_batch("DROP TABLE gallery_content_overrides; PRAGMA user_version = 8;")
+            .execute_batch("DROP TABLE catalog_credentials; DROP TABLE gallery_content_overrides; PRAGMA user_version = 8;")
             .unwrap();
         let reopened = Registry::open(&database).unwrap();
         assert_eq!(reopened.schema_version().unwrap(), SCHEMA_VERSION);
@@ -1549,7 +1575,7 @@ mod tests {
         drop(registry);
         Connection::open(&path)
             .unwrap()
-            .execute_batch("DROP TABLE gallery_content_overrides; DROP TABLE model_content_ratings; PRAGMA user_version = 7;")
+            .execute_batch("DROP TABLE catalog_credentials; DROP TABLE gallery_content_overrides; DROP TABLE model_content_ratings; PRAGMA user_version = 7;")
             .unwrap();
         let reopened = Registry::open(&path).unwrap();
         assert_eq!(reopened.schema_version().unwrap(), SCHEMA_VERSION);
@@ -1779,7 +1805,7 @@ mod tests {
         drop(registry);
         let connection = Connection::open(&database_path).unwrap();
         connection
-            .execute_batch("DROP TABLE recipe_components; DROP TABLE gallery_content_overrides; DROP TABLE model_content_ratings; PRAGMA user_version = 2;")
+            .execute_batch("DROP TABLE catalog_credentials; DROP TABLE recipe_components; DROP TABLE gallery_content_overrides; DROP TABLE model_content_ratings; PRAGMA user_version = 2;")
             .unwrap();
         drop(connection);
 
@@ -1809,7 +1835,8 @@ mod tests {
         let connection = Connection::open(&database_path).unwrap();
         connection
             .execute_batch(
-                "DROP TABLE gallery_content_overrides;
+                "DROP TABLE catalog_credentials;
+                 DROP TABLE gallery_content_overrides;
                 DROP TABLE model_content_ratings;
                 DROP TABLE recipe_components;
                 CREATE TABLE recipe_components (
@@ -1952,10 +1979,136 @@ mod tests {
 
         assert!(paths.data_dir().is_dir());
         assert!(paths.cache_dir().is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(paths.data_dir()).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
         assert_eq!(
             paths.registry_path(),
             directory.join("data").join("registry.sqlite3")
         );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn migrates_schema_v9_for_disk_backed_catalog_credentials() {
+        let directory = temp_dir();
+        let database_path = directory.join("registry.sqlite3");
+        let registry = Registry::open(&database_path).unwrap();
+        registry
+            .connection()
+            .unwrap()
+            .execute_batch("DROP TABLE catalog_credentials; PRAGMA user_version = 9;")
+            .unwrap();
+        drop(registry);
+
+        let registry = Registry::open(&database_path).unwrap();
+        let exists: bool = registry
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'catalog_credentials')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(exists);
+        assert_eq!(registry.schema_version().unwrap(), 10);
+        drop(registry);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn catalog_credentials_are_separate_and_persist_across_registry_reopen() {
+        let directory = temp_dir();
+        let paths = AppDataPaths::create(directory.join("data"), directory.join("cache")).unwrap();
+        let registry = Registry::open(paths.registry_path()).unwrap();
+        let store = CatalogCredentialStore::new(registry.clone());
+
+        store
+            .set(CatalogProvider::HuggingFace, "hf-test-secret")
+            .unwrap();
+        store
+            .set(CatalogProvider::Civitai, "civitai-test-secret")
+            .unwrap();
+        assert_eq!(
+            store
+                .get_optional(CatalogProvider::HuggingFace)
+                .unwrap()
+                .as_deref(),
+            Some("hf-test-secret")
+        );
+        assert_eq!(
+            store
+                .get_optional(CatalogProvider::Civitai)
+                .unwrap()
+                .as_deref(),
+            Some("civitai-test-secret")
+        );
+        drop(store);
+        drop(registry);
+
+        let registry = Registry::open(paths.registry_path()).unwrap();
+        let store = CatalogCredentialStore::new(registry.clone());
+        assert_eq!(
+            store
+                .get_optional(CatalogProvider::HuggingFace)
+                .unwrap()
+                .as_deref(),
+            Some("hf-test-secret")
+        );
+        store
+            .set(CatalogProvider::HuggingFace, "replacement")
+            .unwrap();
+        store.remove(CatalogProvider::Civitai).unwrap();
+        assert_eq!(
+            store
+                .get_optional(CatalogProvider::HuggingFace)
+                .unwrap()
+                .as_deref(),
+            Some("replacement")
+        );
+        assert_eq!(store.get_optional(CatalogProvider::Civitai).unwrap(), None);
+        drop(store);
+        drop(registry);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn failed_catalog_credential_replacement_preserves_the_saved_value() {
+        let directory = temp_dir();
+        let database_path = directory.join("registry.sqlite3");
+        let registry = Registry::open(&database_path).unwrap();
+        let store = CatalogCredentialStore::new(registry.clone());
+        store
+            .set(CatalogProvider::HuggingFace, "saved-secret")
+            .unwrap();
+        registry
+            .connection()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER reject_credential_replacement
+                 BEFORE UPDATE ON catalog_credentials
+                 BEGIN SELECT RAISE(FAIL, 'test write failure'); END;",
+            )
+            .unwrap();
+
+        assert!(store
+            .set(CatalogProvider::HuggingFace, "replacement")
+            .is_err());
+        assert_eq!(
+            store
+                .get_optional(CatalogProvider::HuggingFace)
+                .unwrap()
+                .as_deref(),
+            Some("saved-secret")
+        );
+        drop(store);
+        drop(registry);
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -1993,7 +2146,8 @@ mod tests {
         let connection = Connection::open(&database_path).unwrap();
         connection
             .execute_batch(
-                "DROP TABLE gallery_content_overrides;
+                "DROP TABLE catalog_credentials;
+                DROP TABLE gallery_content_overrides;
                 DROP TABLE model_content_ratings;
                 DROP TABLE download_jobs;
                 CREATE TABLE download_jobs (
@@ -2040,30 +2194,5 @@ mod tests {
         assert_eq!(civitai.kind, DownloadJobKind::CivitaiFile);
         drop(registry);
         fs::remove_dir_all(directory).unwrap();
-    }
-
-    struct NativeCredentialCleanup(OsCredentialStore);
-
-    impl Drop for NativeCredentialCleanup {
-        fn drop(&mut self) {
-            let _ = self.0.remove(CatalogProvider::HuggingFace);
-        }
-    }
-
-    #[test]
-    #[ignore = "requires access to the native OS credential store"]
-    fn native_credential_store_round_trips_and_removes_a_dummy_secret() {
-        let store = NativeCredentialCleanup(OsCredentialStore::for_service("com.dmstudio.test"));
-        let dummy_secret = "dmstudio-native-store-test-only";
-        store
-            .0
-            .set(CatalogProvider::HuggingFace, dummy_secret)
-            .unwrap();
-        assert_eq!(
-            store.0.get(CatalogProvider::HuggingFace).unwrap(),
-            dummy_secret
-        );
-        store.0.remove(CatalogProvider::HuggingFace).unwrap();
-        assert!(store.0.get(CatalogProvider::HuggingFace).is_err());
     }
 }
