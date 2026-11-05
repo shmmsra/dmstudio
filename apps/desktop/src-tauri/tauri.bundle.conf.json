@@ -8,11 +8,6 @@
     "macOS": {
       "signingIdentity": "-",
       "minimumSystemVersion": "13.3"
-    },
-    "windows": {
-      "nsis": {
-        "installMode": "currentUser"
-      }
     }
   }
 }

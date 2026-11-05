@@ -240,14 +240,16 @@ The root `VERSION` file is the release version. To release, edit it, run
 and merge to `main`. `.github/workflows/tag-on-version-bump.yml` then tags
 `vX.Y.Z` and starts `.github/workflows/release.yml`, which runs `make bundle`
 on macOS and Windows and publishes `DMStudio-macos-arm64.zip` and
-`DMStudio-windows-x64-setup.exe` to a GitHub Release. To rerun a failed
+`DMStudio-windows-x64.zip` to a GitHub Release. To rerun a failed
 release, start **Release** manually on the existing tag. `make check` fails if
 any manifest differs from `VERSION`.
 
 `make bundle` builds a portable bridge in `target/native-release/`
-(`GGML_NATIVE=OFF`, macOS 13.3 deployment target), the release worker, stages
+(`GGML_NATIVE=OFF`; macOS 13.3 deployment target on macOS), the release worker, stages
 them with licenses in `target/bundle-runtime/`, and runs `tauri build` with
-`apps/desktop/src-tauri/tauri.bundle.conf.json`. Output is in `target/dist/`.
+`apps/desktop/src-tauri/tauri.bundle.conf.json` on macOS. On Windows it builds
+only `dmstudio.exe` and zips it in a `DMStudio` folder with the staged runtime
+beside it. Output is in `target/dist/`.
 On Windows it needs the `make native` prompt plus `CUDA_PATH`; the CUDA
 runtime, cuBLAS, and cuBLASLt DLLs and NVIDIA's EULA are copied from the
 toolkit. CI uses CUDA 12.6.3. Builds are unsigned (macOS is ad-hoc signed);

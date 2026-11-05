@@ -137,26 +137,36 @@ builds). Quit DM Studio and any `npm run tauri dev` before installing. To test
 the release pipeline, bump `VERSION`, run `make version-sync`, and merge to
 `main` on the hosted, public repository.
 
+For a local Windows ZIP check, extract `target\dist\DMStudio-windows-x64.zip`,
+start `DMStudio\dmstudio.exe`, open model details with fit estimates, and
+generate an SD 1.5 image while observing the previews. Keep the worker and DLLs
+beside the executable and watch for transient command windows.
+
 **What to observe**:
 
 1. `make bundle` ends by listing `target/dist/DMStudio-macos-arm64.zip`
-   (macOS) or `target/dist/DMStudio-windows-x64-setup.exe` (Windows).
+   (macOS) or `target/dist/DMStudio-windows-x64.zip` (Windows; a `DMStudio`
+   folder with `dmstudio.exe`, the worker, bridge, CUDA DLLs, and licenses).
    On macOS, `otool -L "target/release/bundle/macos/DM Studio.app/Contents/Resources/libdmstudio-sdcpp-bridge.dylib"`
    lists only `/usr/lib` and `/System` libraries.
 2. After the merge, GitHub Actions shows **Tag on version bump** creating the
    tag, then **Release** building both OSes and publishing a release with both
    assets and install instructions.
-3. The install script prints `DM Studio <version> installed`. macOS: the app
-   opens from `/Applications` (or `~/Applications`) without a Gatekeeper
-   prompt. Windows: **DM Studio** is in the Start menu; no administrator prompt.
+3. macOS: the install script prints `DM Studio <version> installed`, and the
+   app opens from `/Applications` (or `~/Applications`) without a Gatekeeper
+   prompt. Windows: the script prints `DM Studio installed in ...`, the app is
+   in `%LOCALAPPDATA%\Programs\DM Studio`, and **DM Studio** is in the Start
+   menu; no administrator prompt.
 4. In the installed app, generate one SD 1.5 image. It completes and appears
-   in Gallery. Existing models, settings, and images are still present.
+   in Gallery. Existing models, settings, and images are still present. On
+   Windows, model fit estimates and generation do not open command windows.
 5. Run the script again: it replaces the app with the latest release, and
    data remains. Set `DMSTUDIO_VERSION` to an older tag (when one exists): that
    version installs.
 6. With DM Studio open, run the script: it refuses with "DM Studio is running".
-7. Uninstall (delete the app on macOS; **Settings → Apps → DM Studio →
-   Uninstall** on Windows); app data remains in the OS app-data folder.
+7. Uninstall (delete the app on macOS; on Windows delete
+   `%LOCALAPPDATA%\Programs\DM Studio` and the Start menu shortcut); app data
+   remains in the OS app-data folder.
 
 **Pass criteria**: Both bundles build; the workflows tag and publish once per
 `VERSION` bump; install, update, version pinning, and uninstall behave as
@@ -168,8 +178,10 @@ worker/bridge/CUDA DLL error in the app or worker log
 (`~/Library/Logs/com.dmstudio.desktop/` or
 `%LOCALAPPDATA%\com.dmstudio.desktop\logs`); macOS reports the app as
 damaged; Windows generation fails with `cudart64_12.dll`/`cublas64_12.dll`
-not found; a second release is created for an unchanged `VERSION`; app data is
-removed by install or update.
+not found; a command window appears during Windows model-fit checks or
+generation; a second release is created for an unchanged `VERSION`; app data
+is removed by install or update; an existing Windows app is lost after a failed
+update.
 
 **Recorded result (2026-11-04)**: Agent ran `make bundle` on macOS arm64: the
 25 MB zip contains the worker, bridge (minimum macOS 13.3, system libraries
@@ -178,6 +190,13 @@ only), and licenses; the app is ad-hoc signed and `codesign --verify --deep
 `tmp/install-test` (fresh install and replacement), and the installed app
 launched. Generation from the installed app, Windows, the GitHub workflows, and
 owner verification are pending.
+
+**Windows follow-up (2026-11-05)**: A native ZIP was built and launched. The
+owner reported command windows during generation and model previews; regression
+tests now cover windowless worker and NVIDIA GPU-probe launches. The owner
+confirmed that model previews and SD 1.5 generation from the updated ZIP
+completed without command windows. The real GitHub release and install/update
+flow remain untested.
 
 ---
 

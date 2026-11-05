@@ -213,8 +213,14 @@ the root `VERSION` file drives all manifests (`make version-sync`; checked by
 (CUDA, with bundled CUDA runtime/cuBLAS DLLs) builds to GitHub Releases.
 `scripts/install.sh` and `scripts/install.ps1` install or update in one line.
 The macOS bundle was built and installed natively (25 MB zip). The first
-GitHub release run, the Windows bundle, and owner install/generation tests are
-pending; the hosted repository must be public for the scripts to work.
+Windows ZIP was built natively after correcting Git/MSVC linker precedence.
+After the owner reported console pop-ups, the Windows inference worker and
+NVIDIA GPU probe were changed to start without console windows; regression
+tests cover both launches. The owner confirmed model previews and SD 1.5
+generation from the updated ZIP without console pop-ups on 2026-11-05.
+Windows ZIP installation and rollback are tested with a mocked download; the
+first real GitHub release run and install/update tests are pending. The hosted
+repository must be public for the scripts to work.
 
 **Later candidates (P3)**: DMS-063 covers image-to-image generation and
 DMS-064 covers mask-based inpainting on the DMS-063 foundation. Both remain

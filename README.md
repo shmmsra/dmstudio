@@ -31,8 +31,8 @@ for example to roll back. Builds are unsigned: if you download a release asset
 in a browser instead, macOS Gatekeeper and Windows SmartScreen will warn. The
 Windows download is large because it includes NVIDIA's CUDA runtime
 libraries; Windows PCs without an NVIDIA GPU cannot generate images yet.
-Uninstall by deleting `DM Studio.app` on macOS or from **Settings → Apps** on
-Windows. See [ADR-029](docs/decisions/0029-bundled-runtime-and-unsigned-github-releases.md).
+Uninstall by deleting `DM Studio.app` on macOS, or on Windows the
+`%LOCALAPPDATA%\Programs\DM Studio` folder and its Start menu shortcut. See [ADR-029](docs/decisions/0029-bundled-runtime-and-unsigned-github-releases.md).
 
 ## Getting started
 

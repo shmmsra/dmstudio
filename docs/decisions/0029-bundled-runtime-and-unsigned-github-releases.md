@@ -38,7 +38,9 @@ Toolkit, which most users do not have.
   the installed app. Re-running is the update path; installing an older tag
   is the rollback. App data is never touched.
 - **Signing**: none. The macOS app is ad-hoc signed; the installer clears
-  quarantine. Windows uses a per-user NSIS installer run silently.
+  quarantine. Windows ships a zip of `dmstudio.exe` with the runtime beside
+  it (amended 2026-11-05, replacing a per-user NSIS installer); the script
+  extracts it per user and adds a Start menu shortcut.
 
 ## Rationale
 

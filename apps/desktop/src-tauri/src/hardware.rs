@@ -90,8 +90,18 @@ fn detect_gpu(warnings: &mut Vec<String>) -> Option<GpuMemory> {
 }
 
 #[cfg(target_os = "windows")]
+fn nvidia_smi_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut command = std::process::Command::new(program);
+    command.creation_flags(CREATE_NO_WINDOW);
+    command
+}
+
+#[cfg(target_os = "windows")]
 fn detect_gpu(warnings: &mut Vec<String>) -> Option<GpuMemory> {
-    let output = match std::process::Command::new("nvidia-smi")
+    let output = match nvidia_smi_command("nvidia-smi")
         .args([
             "--query-gpu=name,memory.total,memory.free",
             "--format=csv,noheader,nounits",
@@ -152,6 +162,71 @@ fn detect_gpu(warnings: &mut Vec<String>) -> Option<GpuMemory> {
 mod tests {
     use super::parse_nvidia_smi;
     use dmstudio_resolver::GpuMemoryKind;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn gpu_probe_does_not_create_a_console_window() {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn FreeConsole() -> i32;
+            fn GetConsoleCP() -> u32;
+            fn GetConsoleWindow() -> *mut std::ffi::c_void;
+        }
+
+        const STAGE_ENV: &str = "DMS_GPU_CONSOLE_PROBE_STAGE";
+        const PARENT_MARKER: &str = "gpu-console-probe-parent";
+        const CHILD_MARKER: &str = "gpu-console-probe-child";
+        let stage = std::env::var(STAGE_ENV).ok();
+
+        if stage.as_deref() == Some("child") {
+            println!("{CHILD_MARKER}");
+            // SAFETY: GetConsoleWindow takes no arguments and returns a borrowed handle.
+            let console = unsafe { GetConsoleWindow() };
+            assert!(console.is_null(), "GPU probe has a console window");
+            return;
+        }
+
+        let is_parent = stage.as_deref() == Some("parent");
+        assert!(
+            stage.is_none() || is_parent,
+            "unexpected console probe stage"
+        );
+        if is_parent {
+            // SAFETY: This dedicated subprocess has piped standard I/O.
+            let code_page = unsafe {
+                FreeConsole();
+                GetConsoleCP()
+            };
+            assert_eq!(code_page, 0, "detach the probe's console");
+            println!("{PARENT_MARKER}");
+        }
+
+        let executable = std::env::current_exe().unwrap();
+        let mut command = if is_parent {
+            super::nvidia_smi_command(executable)
+        } else {
+            std::process::Command::new(executable)
+        };
+        let output = command
+            .args([
+                "--exact",
+                "hardware::tests::gpu_probe_does_not_create_a_console_window",
+                "--nocapture",
+            ])
+            .env(STAGE_ENV, if is_parent { "child" } else { "parent" })
+            .output()
+            .expect("run GPU console probe");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains(if is_parent {
+                CHILD_MARKER
+            } else {
+                PARENT_MARKER
+            }) && output.status.success(),
+            "GPU console probe failed:\n{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 
     #[test]
     fn parses_complete_nvidia_device_memory_data() {

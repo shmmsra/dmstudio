@@ -6,6 +6,31 @@
 
 ---
 
+## 2026-11-05 — DMS-030 Windows release as a zip
+
+**What changed**: Windows `make bundle` now builds `dmstudio.exe` without an
+installer and publishes `DMStudio-windows-x64.zip`: a `DMStudio` folder with
+the exe and the staged worker, bridge, CUDA DLLs, and licenses beside it.
+`install.ps1` extracts it to `%LOCALAPPDATA%\Programs\DM Studio` and adds a
+Start menu shortcut. It checks for the executable and runtime files before
+replacing an existing install, restoring the previous version if replacement
+fails. The macOS deployment-target flag is no longer passed to the Windows
+bridge build. Removed the unused NSIS configuration. Windows shell selection
+preserves the developer prompt's MSVC linker precedence over Git's `link.exe`.
+The inference worker and NVIDIA GPU probe now start without console windows
+while retaining their captured output and diagnostics.
+
+**Why**: The owner wants a zip, like macOS, instead of an NSIS installer.
+Tauri resolves resources from the exe's folder on Windows, so resource lookup
+needs no app change. Embedding the worker and DLLs inside the exe would need
+runtime extraction code. The owner also reported console windows during
+generation and model previews.
+
+**Not changed / next**: Windows still needs WebView2 (bundled with Windows 11)
+and must be built from a VS x64 developer prompt. The owner confirmed model
+previews and SD 1.5 generation from the updated zip without console pop-ups.
+The first GitHub release and real install/update checks remain pending.
+
 ## 2026-11-05 — DMS-068 local catalog credentials
 
 **What changed**: Hugging Face and CivitAI keys now live in separate rows in

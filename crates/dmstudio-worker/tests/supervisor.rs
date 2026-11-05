@@ -98,6 +98,49 @@ fn component_request() -> GenerationRequest {
     request
 }
 
+#[cfg(target_os = "windows")]
+#[test]
+fn starts_worker_without_a_console_window() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn FreeConsole() -> i32;
+        fn GetConsoleCP() -> u32;
+    }
+
+    const STAGE_ENV: &str = "DMS_WORKER_CONSOLE_PROBE_PARENT";
+    const MARKER: &str = "worker-console-probe-parent";
+    if std::env::var_os(STAGE_ENV).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "starts_worker_without_a_console_window",
+                "--nocapture",
+            ])
+            .env(STAGE_ENV, "1")
+            .output()
+            .expect("run worker console probe");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains(MARKER) && output.status.success(),
+            "worker console probe failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    // SAFETY: This dedicated subprocess has piped standard I/O.
+    let code_page = unsafe {
+        FreeConsole();
+        GetConsoleCP()
+    };
+    assert_eq!(code_page, 0, "detach the probe's console");
+    println!("{MARKER}");
+    let supervisor = WorkerSupervisor::new(config("require-no-console", None));
+    supervisor
+        .generate(&request(), &AtomicBool::new(false), |_, _| {})
+        .expect("windowless worker should complete generation");
+}
+
 #[test]
 fn forwards_role_specific_components_to_the_worker_without_a_model_path() {
     let log = test_marker();

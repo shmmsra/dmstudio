@@ -8,8 +8,10 @@ ifneq ($(shell echo $$OS),Windows_NT)
 GIT_SH := $(shell for /f "delims=" %%G in ('git --exec-path') do @for %%S in ("%%G\..\..\..\usr\bin\sh.exe") do @if exist %%~sS echo %%~sS)
 ifneq ($(GIT_SH),)
 SHELL := $(subst \,/,$(GIT_SH))
-export PATH := $(patsubst %/sh.exe,%,$(SHELL));$(PATH)
+export PATH := $(PATH);$(patsubst %/sh.exe,%,$(SHELL))
 endif
+else ifneq ($(shell test -x "$(subst /bin/sh.exe,/usr/bin/sh.exe,$(SHELL))" && echo yes),)
+SHELL := $(subst /bin/sh.exe,/usr/bin/sh.exe,$(SHELL))
 endif
 endif
 
@@ -36,7 +38,7 @@ version-sync:
 	node scripts/version.mjs sync
 
 scripts-test:
-	node --test scripts/version.test.mjs scripts/stage-runtime.test.mjs
+	node --test scripts/version.test.mjs scripts/stage-runtime.test.mjs scripts/install.test.mjs
 
 rust-check:
 	cargo fmt --all -- --check
@@ -64,10 +66,9 @@ NATIVE_FLAGS ?=
 
 ifeq ($(OS),Windows_NT)
 NATIVE_BACKEND := -G Ninja -DSD_CUDA=ON
-BUNDLE_TARGET := nsis
 else ifeq ($(shell uname -s),Darwin)
 NATIVE_BACKEND := -DSD_METAL=ON
-BUNDLE_TARGET := app
+BUNDLE_NATIVE_FLAGS := -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3
 endif
 
 GGML_PATCHES := $(sort $(wildcard patches/ggml/*.patch))
@@ -107,8 +108,10 @@ native: native-bridge
 
 # ── Release bundle (DMS-030) ──────────────────────────────────────────────────
 # Builds a portable bridge (no host-CPU tuning; AVX2 baseline on x64) in its
-# own directory, the release worker, and the unsigned Tauri bundle with the
-# runtime staged as resources. Output: target/dist/DMStudio-<os>-<arch>.*
+# own directory, the release worker, and the unsigned app with the runtime
+# staged as resources. Output: target/dist/DMStudio-<os>-<arch>.zip
+# On macOS the zip holds DM Studio.app; on Windows it holds a DMStudio folder
+# with dmstudio.exe and the runtime beside it (the exe's resource directory).
 # Windows needs the same developer prompt as `make native`, plus CUDA_PATH.
 
 RELEASE_NATIVE_DIR := target/native-release
@@ -117,18 +120,22 @@ DIST_DIR := target/dist
 
 bundle: version-check
 	$(MAKE) native-bridge NATIVE_BUILD_DIR=$(RELEASE_NATIVE_DIR) \
-		NATIVE_FLAGS="-DGGML_NATIVE=OFF -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3"
+		NATIVE_FLAGS="-DGGML_NATIVE=OFF $(BUNDLE_NATIVE_FLAGS)"
 	cargo build -p dmstudio-inference-worker --release --locked
 	node scripts/stage-runtime.mjs $(RELEASE_NATIVE_DIR)/bin target/release $(RUNTIME_STAGE_DIR)
-	npm run tauri -- build --bundles $(BUNDLE_TARGET) \
-		--config $(CURDIR)/apps/desktop/src-tauri/tauri.bundle.conf.json
 	rm -rf $(DIST_DIR) && mkdir -p $(DIST_DIR)
-ifeq ($(BUNDLE_TARGET),app)
-	ditto -c -k --keepParent "target/release/bundle/macos/DM Studio.app" $(DIST_DIR)/DMStudio-macos-arm64.zip
+ifeq ($(OS),Windows_NT)
+	npm run tauri -- build --no-bundle
+	mkdir -p $(DIST_DIR)/DMStudio && \
+		cp -R $(RUNTIME_STAGE_DIR)/. target/release/dmstudio.exe $(DIST_DIR)/DMStudio/ && \
+		powershell -NoProfile -Command "Compress-Archive -Path '$(DIST_DIR)/DMStudio' -DestinationPath '$(DIST_DIR)/DMStudio-windows-x64.zip'" && \
+		rm -rf $(DIST_DIR)/DMStudio
 else
-	cp target/release/bundle/nsis/*-setup.exe $(DIST_DIR)/DMStudio-windows-x64-setup.exe
+	npm run tauri -- build --bundles app \
+		--config $(CURDIR)/apps/desktop/src-tauri/tauri.bundle.conf.json
+	ditto -c -k --keepParent "target/release/bundle/macos/DM Studio.app" $(DIST_DIR)/DMStudio-macos-arm64.zip
 endif
-	@ls -l $(DIST_DIR)
+	@ls -l $(DIST_DIR)/*.zip
 
 # ── Hook installation ─────────────────────────────────────────────────────────
 

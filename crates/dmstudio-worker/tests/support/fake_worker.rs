@@ -8,6 +8,19 @@ use std::time::Duration;
 
 fn main() {
     let mode = std::env::var("DMS_FAKE_WORKER_MODE").unwrap_or_else(|_| "normal".to_owned());
+    #[cfg(target_os = "windows")]
+    if mode == "require-no-console" {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetConsoleWindow() -> *mut std::ffi::c_void;
+        }
+
+        // SAFETY: GetConsoleWindow takes no arguments and returns a borrowed handle.
+        if !unsafe { GetConsoleWindow() }.is_null() {
+            eprintln!("fake worker has a console window");
+            std::process::exit(1);
+        }
+    }
     let marker = std::env::var_os("DMS_FAKE_WORKER_MARKER");
     let had_marker = marker
         .as_ref()
