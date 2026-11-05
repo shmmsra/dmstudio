@@ -455,7 +455,7 @@ desktop checks also passed on the RTX A1000; see the
 
 **Dependencies**: DMS-024. Related: DMS-030.
 
-#### DMS-068 · P2 · DONE (2026-11-05; pending) · Disk-backed catalog keys
+#### DMS-068 · P2 · DONE (2026-11-05; 40b7c35) · Disk-backed catalog keys
 
 **Replace OS keychain storage with local app-data storage**
 
