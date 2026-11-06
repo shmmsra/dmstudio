@@ -958,6 +958,12 @@ export default function Create({
     (unknownCompatibility &&
       (!compatibilityKey || compatibilityApproval !== compatibilityKey)) ||
     (loraChanges && !loraSnapshot);
+  const advancedAvailable = !!model && !!settings;
+  useEffect(() => {
+    if (selectedLoras?.length && modelId && advancedAvailable) {
+      advancedRef.current?.setAttribute("open", "");
+    }
+  }, [selectedLoras, modelId, advancedAvailable]);
   // At guidance 1 the runtime skips the unconditional pass, so a negative
   // prompt has no effect.
   const guidanceFixed =
@@ -1629,219 +1635,24 @@ export default function Create({
             </p>
           )}
 
-          <fieldset className="create-loras">
-            <legend>
-              LoRA adapters (up to 8){" "}
-              <span
-                className="create-lora-info"
-                onMouseEnter={() => setLoraInfoOpen(true)}
-                onMouseLeave={(event) => {
-                  if (!event.currentTarget.contains(document.activeElement))
-                    setLoraInfoOpen(false);
-                }}
-                onFocus={() => setLoraInfoOpen(true)}
-                onBlur={(event) => {
-                  if (!event.currentTarget.contains(event.relatedTarget))
-                    setLoraInfoOpen(false);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    setLoraInfoOpen(false);
-                    event.stopPropagation();
+          {loraBlocked && advancedAvailable && (
+            <p className="dependency-error" role="status">
+              <button
+                className="link-button"
+                type="button"
+                onClick={() => {
+                  const advanced = advancedRef.current;
+                  if (advanced) {
+                    advanced.open = true;
+                    advanced.querySelector("summary")?.focus();
                   }
                 }}
               >
-                <button
-                  className="create-lora-info-button"
-                  type="button"
-                  aria-label="About LoRA adapters"
-                  aria-expanded={loraInfoOpen}
-                  aria-controls="create-lora-info"
-                  onClick={() => setLoraInfoOpen(true)}
-                >
-                  <svg aria-hidden="true" viewBox="0 0 24 24">
-                    <circle cx="12" cy="12" r="9" />
-                    <path d="M12 11v6M12 7h.01" />
-                  </svg>
-                </button>
-                {loraInfoOpen && (
-                  <span
-                    id="create-lora-info"
-                    className="create-lora-info-overlay"
-                    role="region"
-                    aria-label="LoRA adapter guidance"
-                  >
-                    <span>
-                      Add up to eight adapters. The number beside each name is
-                      its strength: -2 to 2, default 1; 0 has no effect. Family
-                      matches are suggestions, not a guarantee of compatibility.
-                      Disabled adapters belong to a different model family or
-                      have missing or changed files. Unknown compatibility
-                      requires confirmation.
-                    </span>
-                    {onOpenLoraHelp && (
-                      <button
-                        className="link-button"
-                        type="button"
-                        onClick={() => {
-                          setLoraInfoOpen(false);
-                          onOpenLoraHelp();
-                        }}
-                      >
-                        More about LoRAs in Help
-                      </button>
-                    )}
-                  </span>
-                )}
-              </span>
-            </legend>
-            {loraInventory.length === 0 && loras.length === 0 && (
-              <p className="muted-copy">
-                Import or download a SafeTensors LoRA in Models to select it.
-              </p>
-            )}
-            {loraInventory.length > 0 && (
-              <div className="create-lora-picker">
-                <select
-                  aria-label="LoRA adapter to add"
-                  value=""
-                  disabled={loras.length >= 8}
-                  onChange={(event) => {
-                    const choice = loraPickerOptions.find(
-                      ({ adapter }) => adapter.sha256 === event.target.value,
-                    );
-                    if (
-                      loras.length < 8 &&
-                      choice &&
-                      (choice.reason === null || choice.reason === "unknown")
-                    ) {
-                      setSelectedLoras([
-                        ...loras,
-                        { sha256: choice.adapter.sha256, weight: 1 },
-                      ]);
-                    }
-                  }}
-                >
-                  <option value="">Choose a LoRA…</option>
-                  {loraPickerOptions.map(({ adapter, reason }) => (
-                    <option
-                      key={adapter.sha256}
-                      value={adapter.sha256}
-                      disabled={reason !== null && reason !== "unknown"}
-                    >
-                      {adapter.displayName}
-                    </option>
-                  ))}
-                </select>
-                <span className="muted-copy" aria-live="polite">
-                  {loras.length} / 8
-                </span>
-              </div>
-            )}
-            {selectedAdapters.length > 0 && (
-              <ul className="create-lora-list" aria-label="Added LoRA adapters">
-                {selectedAdapters.map(({ selection, adapter }) => {
-                  const displayName =
-                    adapter?.displayName ??
-                    `Missing adapter ${selection.sha256.slice(0, 12)}`;
-                  const reason = loraReason(adapter, model);
-                  const disabled =
-                    reason === "missing" || reason === "mismatch";
-                  return (
-                    <li key={selection.sha256} className="create-lora">
-                      <span
-                        className={`create-lora-name${disabled ? " create-lora-disabled" : ""}`}
-                        title={displayName}
-                      >
-                        {displayName}
-                      </span>
-                      <input
-                        aria-label={`Weight for ${displayName}`}
-                        title={`Weight for ${displayName}: -2 to 2`}
-                        disabled={disabled}
-                        type="number"
-                        min={-2}
-                        max={2}
-                        step="any"
-                        value={
-                          Number.isFinite(selection.weight)
-                            ? selection.weight
-                            : ""
-                        }
-                        onChange={(event) => {
-                          const weight = event.target.valueAsNumber;
-                          setSelectedLoras(
-                            loras.map((entry) =>
-                              entry === selection
-                                ? { ...entry, weight }
-                                : entry,
-                            ),
-                          );
-                        }}
-                      />
-                      <button
-                        className="button-secondary create-lora-icon-button"
-                        type="button"
-                        aria-label={`Remove ${displayName}`}
-                        title={`Remove ${displayName}`}
-                        onClick={() => {
-                          const next = loras.filter(
-                            (entry) => entry !== selection,
-                          );
-                          setSelectedLoras(
-                            next.length > 0 || loraRerun ? next : null,
-                          );
-                        }}
-                      >
-                        <svg aria-hidden="true" viewBox="0 0 24 24">
-                          <path d="m6 6 12 12M6 18 18 6" />
-                        </svg>
-                      </button>
-                      {reason && (
-                        <span
-                          className={`create-lora-status ${disabled ? "create-lora-warning" : "muted-copy"}`}
-                        >
-                          ({loraReasonLabel[reason]})
-                        </span>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            {missingAdapters.length > 0 && (
-              <p role="status">
-                Re-import missing or changed adapters, or remove or replace them
-                and confirm the changes.
-              </p>
-            )}
-            {incompatibleAdapters.length > 0 && (
-              <p role="status">
-                Remove adapters from a different model family before generating.
-              </p>
-            )}
-            {invalidLoraWeight && (
-              <p role="status">Enter a finite LoRA weight from -2 to 2.</p>
-            )}
-            {unknownCompatibility && (
-              <label>
-                <input
-                  type="checkbox"
-                  checked={
-                    !!compatibilityKey &&
-                    compatibilityApproval === compatibilityKey
-                  }
-                  onChange={(event) =>
-                    setCompatibilityApproval(
-                      event.target.checked ? compatibilityKey : "",
-                    )
-                  }
-                />{" "}
-                Confirm unknown LoRA compatibility for this model and selection.
-                The result may fail or differ.
-              </label>
-            )}
-          </fieldset>
+                Review LoRA settings in Advanced
+              </button>{" "}
+              before generating.
+            </p>
+          )}
 
           <label htmlFor="create-prompt">Prompt</label>
           <textarea
@@ -1953,6 +1764,226 @@ export default function Create({
           {settings && model && (
             <details className="create-advanced" ref={advancedRef}>
               <summary>Advanced</summary>
+              <fieldset className="create-loras">
+                <legend>
+                  LoRA adapters (up to 8){" "}
+                  <span
+                    className="create-lora-info"
+                    onMouseEnter={() => setLoraInfoOpen(true)}
+                    onMouseLeave={(event) => {
+                      if (!event.currentTarget.contains(document.activeElement))
+                        setLoraInfoOpen(false);
+                    }}
+                    onFocus={() => setLoraInfoOpen(true)}
+                    onBlur={(event) => {
+                      if (!event.currentTarget.contains(event.relatedTarget))
+                        setLoraInfoOpen(false);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") {
+                        setLoraInfoOpen(false);
+                        event.stopPropagation();
+                      }
+                    }}
+                  >
+                    <button
+                      className="create-lora-info-button"
+                      type="button"
+                      aria-label="About LoRA adapters"
+                      aria-expanded={loraInfoOpen}
+                      aria-controls="create-lora-info"
+                      onClick={() => setLoraInfoOpen(true)}
+                    >
+                      <svg aria-hidden="true" viewBox="0 0 24 24">
+                        <circle cx="12" cy="12" r="9" />
+                        <path d="M12 11v6M12 7h.01" />
+                      </svg>
+                    </button>
+                    {loraInfoOpen && (
+                      <span
+                        id="create-lora-info"
+                        className="create-lora-info-overlay"
+                        role="region"
+                        aria-label="LoRA adapter guidance"
+                      >
+                        <span>
+                          Add up to eight adapters. The number beside each name
+                          is its strength: -2 to 2, default 1; 0 has no effect.
+                          Family matches are suggestions, not a guarantee of
+                          compatibility. Disabled adapters belong to a different
+                          model family or have missing or changed files. Unknown
+                          compatibility requires confirmation.
+                        </span>
+                        {onOpenLoraHelp && (
+                          <button
+                            className="link-button"
+                            type="button"
+                            onClick={() => {
+                              setLoraInfoOpen(false);
+                              onOpenLoraHelp();
+                            }}
+                          >
+                            More about LoRAs in Help
+                          </button>
+                        )}
+                      </span>
+                    )}
+                  </span>
+                </legend>
+                {loraInventory.length === 0 && loras.length === 0 && (
+                  <p className="muted-copy">
+                    Import or download a SafeTensors LoRA in Models to select
+                    it.
+                  </p>
+                )}
+                {loraInventory.length > 0 && (
+                  <div className="create-lora-picker">
+                    <select
+                      aria-label="LoRA adapter to add"
+                      value=""
+                      disabled={loras.length >= 8}
+                      onChange={(event) => {
+                        const choice = loraPickerOptions.find(
+                          ({ adapter }) =>
+                            adapter.sha256 === event.target.value,
+                        );
+                        if (
+                          loras.length < 8 &&
+                          choice &&
+                          (choice.reason === null ||
+                            choice.reason === "unknown")
+                        ) {
+                          setSelectedLoras([
+                            ...loras,
+                            { sha256: choice.adapter.sha256, weight: 1 },
+                          ]);
+                        }
+                      }}
+                    >
+                      <option value="">Choose a LoRA…</option>
+                      {loraPickerOptions.map(({ adapter, reason }) => (
+                        <option
+                          key={adapter.sha256}
+                          value={adapter.sha256}
+                          disabled={reason !== null && reason !== "unknown"}
+                        >
+                          {adapter.displayName}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="muted-copy" aria-live="polite">
+                      {loras.length} / 8
+                    </span>
+                  </div>
+                )}
+                {selectedAdapters.length > 0 && (
+                  <ul
+                    className="create-lora-list"
+                    aria-label="Added LoRA adapters"
+                  >
+                    {selectedAdapters.map(({ selection, adapter }) => {
+                      const displayName =
+                        adapter?.displayName ??
+                        `Missing adapter ${selection.sha256.slice(0, 12)}`;
+                      const reason = loraReason(adapter, model);
+                      const disabled =
+                        reason === "missing" || reason === "mismatch";
+                      return (
+                        <li key={selection.sha256} className="create-lora">
+                          <span
+                            className={`create-lora-name${disabled ? " create-lora-disabled" : ""}`}
+                            title={displayName}
+                          >
+                            {displayName}
+                          </span>
+                          <input
+                            aria-label={`Weight for ${displayName}`}
+                            title={`Weight for ${displayName}: -2 to 2`}
+                            disabled={disabled}
+                            type="number"
+                            min={-2}
+                            max={2}
+                            step="any"
+                            value={
+                              Number.isFinite(selection.weight)
+                                ? selection.weight
+                                : ""
+                            }
+                            onChange={(event) => {
+                              const weight = event.target.valueAsNumber;
+                              setSelectedLoras(
+                                loras.map((entry) =>
+                                  entry === selection
+                                    ? { ...entry, weight }
+                                    : entry,
+                                ),
+                              );
+                            }}
+                          />
+                          <button
+                            className="button-secondary create-lora-icon-button"
+                            type="button"
+                            aria-label={`Remove ${displayName}`}
+                            title={`Remove ${displayName}`}
+                            onClick={() => {
+                              const next = loras.filter(
+                                (entry) => entry !== selection,
+                              );
+                              setSelectedLoras(
+                                next.length > 0 || loraRerun ? next : null,
+                              );
+                            }}
+                          >
+                            <svg aria-hidden="true" viewBox="0 0 24 24">
+                              <path d="m6 6 12 12M6 18 18 6" />
+                            </svg>
+                          </button>
+                          {reason && (
+                            <span
+                              className={`create-lora-status ${disabled ? "create-lora-warning" : "muted-copy"}`}
+                            >
+                              ({loraReasonLabel[reason]})
+                            </span>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                {missingAdapters.length > 0 && (
+                  <p role="status">
+                    Re-import missing or changed adapters, or remove or replace
+                    them before generating.
+                  </p>
+                )}
+                {incompatibleAdapters.length > 0 && (
+                  <p role="status">
+                    Remove adapters from a different model family before
+                    generating.
+                  </p>
+                )}
+                {invalidLoraWeight && (
+                  <p role="status">Enter a finite LoRA weight from -2 to 2.</p>
+                )}
+                {unknownCompatibility && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={
+                        !!compatibilityKey &&
+                        compatibilityApproval === compatibilityKey
+                      }
+                      onChange={(event) =>
+                        setCompatibilityApproval(
+                          event.target.checked ? compatibilityKey : "",
+                        )
+                      }
+                    />{" "}
+                    Confirm unknown LoRA compatibility for this model and
+                    selection. The result may fail or differ.
+                  </label>
+                )}
+              </fieldset>
               <label htmlFor="create-negative">Negative prompt</label>
               <textarea
                 id="create-negative"

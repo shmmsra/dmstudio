@@ -23,10 +23,11 @@
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
 **Latest full-suite baseline**: The in-progress DMS-020 macOS `make check`
-passed on 2026-11-06 with **387 Rust tests and 273 UI tests**, with 28 ignored
-Rust tests. The owner approved the native LoRA UX; expected-style verification
-remains open after weak SD 1.5 and SDXL results. The earlier DMS-067
-gate passed with 360 Rust and 246 UI tests, with 19 ignored Rust tests. The
+passed on 2026-11-06 with **387 Rust tests and 277 UI tests**, with 28 ignored
+Rust tests. The owner approved the native LoRA UX and follow-up layout fixes
+and accepted the bounded style investigation; final native desktop verification
+remains pending. The
+earlier DMS-067 gate passed with 360 Rust and 246 UI tests, with 19 ignored Rust tests. The
 owner approved DMS-067 native macOS behavior and the final toolbar
 correction on 2026-11-06. The earlier DMS-069 gate
 passed 352 Rust and 234 UI tests with 19 ignored; its applicable owner native
@@ -38,8 +39,9 @@ investigation passed owner verification on 2026-11-03; Windows/Linux
 verification remains pending.
 
 **DMS-020 compact LoRA picker follow-up**: Info-overlay guidance and an offline
-Help link, immediate dropdown selection with X removal, unlabeled weight inputs with accessible names, and
-truncated adapter names are implemented. Unsupported re-run entries keep
+Help link, immediate dropdown selection with X removal, unlabeled weight
+inputs with accessible names, and truncated adapter names are implemented.
+Unsupported re-run entries keep
 enabled removal but disabled weights and full-row warnings. Full-suite testing
 was initially not repeated at the owner's request; the pre-commit gate
 subsequently passed. The owner approved the UX on 2026-11-06. Changed re-runs
@@ -49,16 +51,29 @@ unknown-compatibility confirmation remains.
 **DMS-020 selection-only follow-up (2026-11-06)**: Choosing a dropdown entry
 now adds the adapter immediately; the separate + button is removed. The picker
 resets after selection and disables at eight adapters until one is removed.
-Owner manual verification is pending; no full-suite rerun was requested.
+The owner confirmed this behavior, and the pre-commit gate passed before
+`a8b1675`.
 **DMS-076** records custom SD 1.5/SDXL VAE overrides as low-priority P3 backlog
 work only, with no implementation started.
+
+**DMS-020 Advanced follow-up (2026-11-06)**: LoRA controls moved under
+Advanced. The section opens for preselected adapters, including setup defaults
+and re-runs, and blocked selections retain a visible path back to the
+controls. Follow-up fixes constrain Models to the window with scrolling panes,
+add spacing below the LoRA box, and fit its legend to the label/info icon.
+The owner approved these visual fixes on 2026-11-06; the final desktop
+walkthrough, including Advanced preselection and re-runs, remains pending. The
+owner narrowed DMS-020 to LoRA work and confirmed test-owner capacity for
+the tested macOS M3 Max/Metal scope.
 
 **DMS-020 style follow-up (2026-11-06)**: The UX/integration is committed in
 `82bb611`. New fixed-seed native-worker comparisons show visible line-art
 effects with the exact Anime Lineart adapter on SD 1.5 and Counterfeit V2.5,
 and a clear pixel-art effect with Pixel Art XL v1.1 on SDXL base. The owner
-prompts and checkpoint choices differ from creator guidance; this is not yet
-an isolated cause or a broad quality claim. Evidence is in the
+prompts and checkpoint choices differ from creator guidance; this is not an
+isolated cause or a broad quality claim. The owner accepted the existing
+bounded evidence; the recommended Anything V4.5 plus OrangeMix VAE combination
+remains unverified. Evidence is in the
 [research report](../research/dms-020-lora-feasibility.md#expected-style-investigation-after-owner-ux-approval).
 LoRA-aware setup recipes are implemented: pinned LoRA
 dependencies with default weights, optional sample prompts that prefill
@@ -191,11 +206,11 @@ These tests bypass Tauri IPC and React.
 Default automatic application aborted for the tested SD 1.5 and SDXL pairs,
 so the product forces runtime application. See the
 [feasibility report](../research/dms-020-lora-feasibility.md) for provenance,
-measurements, and remaining gates. The owner selected default visibility and a
-first-release boundary update after validation, but the boundary remains
-unchanged. The full project gate passed; native human confirmation and
-LoRA-specific test-owner capacity are pending, and no broad support claim is
-made.
+measurements, and remaining gates. The owner selected a first-release boundary update after validation, but the
+boundary remains unchanged. The full project gate passed with the Advanced
+follow-up; the final native desktop walkthrough is not yet recorded as passed.
+Shivam confirmed test ownership for the tested macOS M3 Max/Metal scope, and no
+broad support claim is made.
 
 **DMS-067 complete (`0192779`; owner approved native macOS behavior and final toolbar correction 2026-11-06)**:
 The owner replaced collapsed NSFW groups with Include NSFW, multi-model
@@ -339,8 +354,8 @@ a private repository.
 
 **Later candidates (P3)**: DMS-063 covers image-to-image generation and
 DMS-064 covers mask-based inpainting on the DMS-063 foundation. Both remain
-post-launch work, subject to DMS-020 prioritization and a validated
-model/runtime/hardware scope; neither workflow is implemented yet.
+post-launch work, subject to their own validated model/runtime/hardware scope;
+neither workflow is implemented yet. Their prioritization is outside DMS-020.
 
 **DMS-023 complete (2026-11-04; `f6e0bf6`) — project governance.**
 The owner retained the DM Studio name and MIT license, with no custom domain or

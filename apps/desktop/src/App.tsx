@@ -821,7 +821,9 @@ export default function App() {
         className={
           activeSection === "generation"
             ? "main-content main-content-create"
-            : "main-content"
+            : activeSection === "models"
+              ? "main-content main-content-models"
+              : "main-content"
         }
         id="main-content"
         ref={mainRef}
@@ -874,6 +876,7 @@ export default function App() {
         )}
 
         <section
+          className="models-workspace-panel"
           hidden={activeSection !== "models"}
           aria-label="Model workspace"
         >

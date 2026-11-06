@@ -1646,6 +1646,7 @@ describe("application shell", () => {
     });
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Create" }));
+    fireEvent.click(await screen.findByText("Advanced"));
     const info = await screen.findByRole("button", {
       name: "About LoRA adapters",
     });
@@ -2024,6 +2025,20 @@ describe("application shell", () => {
     expect(
       screen.getByRole("link", { name: "Skip to content" }),
     ).toHaveAttribute("href", "#main-content");
+  });
+
+  it("scopes the fixed-height Models layout to the active Models tab", async () => {
+    render(<App />);
+    const main = screen.getByRole("main");
+    expect(main).toHaveClass("main-content-models");
+    expect(screen.getByRole("region", { name: "Model workspace" })).toHaveClass(
+      "models-workspace-panel",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(main).not.toHaveClass("main-content-models");
+    fireEvent.click(screen.getByRole("button", { name: "Models" }));
+    expect(main).toHaveClass("main-content-models");
+    await screen.findByRole("button", { name: "My models" });
   });
 
   it("shows persisted queue jobs in My models without blocking catalog search", async () => {
@@ -4043,7 +4058,13 @@ describe("application shell", () => {
       expect(screen.getByLabelText("Negative prompt")).toHaveValue("blurry");
       expect(
         screen.getByLabelText("Weight for Stickers.safetensors"),
+      ).toBeVisible();
+      expect(
+        screen.getByLabelText("Weight for Stickers.safetensors"),
       ).toHaveValue(1);
+      expect(screen.getByText("Advanced").closest("details")).toHaveAttribute(
+        "open",
+      );
     });
     expect(invokeMock).not.toHaveBeenCalledWith(
       "enqueue_generation",

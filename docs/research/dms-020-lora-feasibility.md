@@ -2,8 +2,8 @@
 
 **Status**: Native runtime investigation completed 2026-11-06, and the owner
 approved the LoRA integration plan ahead of deferred DMS-015. The development
-implementation is in progress, with default-visible controls. The owner
-selected a first-release boundary update after validation, but that boundary
+implementation is in progress, with controls in Create's Advanced section.
+The owner selected a first-release boundary update after validation, but that boundary
 has not changed. Support claims require validation, human confirmation, and
 test-owner capacity.
 
@@ -35,9 +35,9 @@ must choose and verify a safe application strategy; it cannot assume the
 default is safe.
 
 The project owner, Shivam Mishra, is the current project test owner under
-DMS-023. Capacity and ownership for the expanded LoRA matrix still need to be
-confirmed before a support claim. The first-release LoRA deferral has not been
-changed; the owner approved doing this integration ahead of DMS-015.
+DMS-023 and confirmed capacity for the tested macOS M3 Max/Metal LoRA scope.
+The first-release LoRA deferral has not been changed; the owner approved doing
+this integration ahead of DMS-015. No expanded matrix is approved.
 
 ## Native application-path evidence
 
@@ -239,8 +239,9 @@ hardware-fit guarantee.
 ## Gates before a LoRA support claim
 
 These are the implementation exit criteria; the CLI spike alone does not
-satisfy them. Full native human verification and test-owner capacity remain
-outstanding even when an automated check succeeds.
+satisfy them. Full native human verification remains outstanding even when
+an automated check succeeds. The owner confirmed test capacity for the
+tested macOS M3 Max/Metal scope on 2026-11-06.
 
 1. On the exact three pairs above, run through the native app generation path
    on the stated Metal device. Repeat the fixed-seed baseline/effect test and
@@ -344,6 +345,12 @@ native logs are retained under
 `tmp/dms020-style-investigation-20261106/`. Visual inspection establishes a
 useful style response for these exact examples, not advertised-image parity,
 multi-seed quality, or universal adapter compatibility.
+
+**Owner decision (2026-11-06)**: Accept these bounded comparisons for DMS-020
+without reproducing the creator's full recommended Anything V4.5 plus
+OrangeMix VAE setup. DM Studio cannot select that separate VAE today; custom
+VAE overrides remain DMS-076. The exact recommended combination and the
+cause of the owner's earlier weak results remain unverified.
 
 ### Requested next step: LoRA-aware setup recipes
 

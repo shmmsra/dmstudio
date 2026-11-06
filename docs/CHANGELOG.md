@@ -6,6 +6,24 @@
 
 ---
 
+## 2026-11-06 — DMS-020 Advanced placement and narrowed scope
+
+LoRA controls are now in Create's Advanced section to keep the default view
+simple. Advanced opens when adapters are preselected by a setup or re-run;
+blocked selections retain a visible action to reopen their controls. The owner
+confirmed the earlier immediate-selection and eight-adapter picker behavior.
+Follow-up UI fixes keep Models within the window with independently scrolling
+panes, add spacing before Negative prompt, and restore the LoRA box's top border
+after its info icon. The owner approved the visual fixes on 2026-11-06; the
+final native desktop walkthrough remains pending.
+
+The owner narrowed DMS-020 to LoRA work and accepted the existing bounded
+style comparisons, with the creator-recommended Anything V4.5 and OrangeMix VAE
+combination still unverified. Shivam confirmed test ownership for the tested
+macOS M3 Max/Metal scope. Future editing and platform prioritization are
+outside this ticket; the first-release boundary remains unchanged until
+validation is complete.
+
 ## 2026-11-06 — DMS-020 immediate LoRA selection; DMS-076 VAE backlog
 
 Selecting a LoRA in Create now adds its weight row immediately and resets the

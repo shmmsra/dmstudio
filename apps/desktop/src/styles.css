@@ -1630,10 +1630,37 @@ details > div > p {
   text-underline-offset: 3px;
 }
 
-.app-shell:has(.main-content-create) {
+html:has(.main-content-models) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+.app-shell:has(.main-content-create),
+.app-shell:has(.main-content-models) {
   height: 100dvh;
   min-height: 0;
   overflow: hidden;
+}
+.main-content.main-content-models {
+  display: flex;
+  min-height: 0;
+  height: calc(100dvh - var(--title-bar-height));
+  flex-direction: column;
+  overflow: hidden;
+}
+.models-workspace-panel:not([hidden]) {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.models-workspace-panel .model-browser {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+  grid-template-rows: minmax(0, 1fr);
+}
+.models-workspace-panel .model-browser-results,
+.models-workspace-panel .model-browser-detail {
+  min-height: 0;
 }
 .main-content.main-content-create {
   display: flex;
@@ -1725,6 +1752,7 @@ details > div > p {
   display: grid;
   min-width: 0;
   gap: 8px;
+  margin: 0 0 12px;
   padding: 12px;
   overflow-wrap: anywhere;
   border: 1px solid var(--border);
@@ -1738,7 +1766,8 @@ details > div > p {
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 100%;
+  width: fit-content;
+  max-width: 100%;
 }
 .create-lora-info {
   display: inline-flex;
@@ -2724,6 +2753,10 @@ span.gallery-detail-image {
 }
 
 @media (max-width: 480px) {
+  .main-content.main-content-models {
+    flex: 1;
+    height: auto;
+  }
   .main-content.main-content-create {
     flex: 1;
     height: auto;

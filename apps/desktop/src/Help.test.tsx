@@ -143,6 +143,8 @@ it("explains LoRA selection, compatibility, and the current validation limits", 
     name: "Concept explanation",
   });
   expect(explanation).toHaveTextContent(/SafeTensors/i);
+  expect(explanation).toHaveTextContent(/Create.*Advanced.*dropdown/i);
+  expect(explanation).toHaveTextContent(/Advanced.*automatically.*preselect/i);
   expect(explanation).toHaveTextContent(/up to eight/i);
   expect(explanation).toHaveTextContent(/-2.*2/i);
   expect(explanation).toHaveTextContent(/unknown compatibility.*confirm/i);

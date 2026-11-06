@@ -164,10 +164,18 @@ npm run tauri dev
 
 **Desktop observations**:
 
+Check the Models tab at normal and short window heights: the app frame and
+navigation must stay fixed while the model list and details scroll independently.
+In Create → Advanced, verify a visible gap between the LoRA box and Negative
+prompt, and that the box's top border resumes immediately after the info icon.
+
 1. In Models → My models, use **Import files…** for
    `owner-test.safetensors`, select **Keep files where they are**, and import.
    The file is identified as a LoRA rather than a standalone checkpoint.
    Ensure the pinned SD 1.5 setup or an appropriate ready SD 1.5 model exists.
+   In a fresh session with a plain model and no preselected adapters,
+   **Advanced** starts collapsed and the LoRA controls are hidden. Open
+   **Advanced** to find **LoRA adapters (up to 8)**.
 2. To exercise compatibility controls, also import
    `tmp/dms020-lora-feasibility-20261106/models/flux.safetensors` and
    `tmp/dms020-lora-feasibility-20261106/models/sdxl.safetensors` in place.
@@ -179,8 +187,9 @@ npm run tauri dev
    prompt: Generate must stay disabled until the compatibility checkbox is
    checked. Changing the model, adapter, or weight invalidates that
    confirmation. Remove it without generating; it must return to the dropdown.
-   Select `owner-test.safetensors` under **LoRA adapters (up to 8)**. It must
-   be added immediately without a separate **+ (Add)** button, and the
+   Under **Advanced**, select `owner-test.safetensors` in the **LoRA adapters
+   (up to 8)** dropdown. It must be added immediately without a separate
+   **+ (Add)** button, and the
    dropdown must reset to **Choose a LoRA…**. It must
    leave the dropdown and appear as a row with an unlabeled weight input and
    **X (Remove)**;
@@ -210,8 +219,11 @@ npm run tauri dev
 4. Temporarily move only `owner-test.safetensors` out of its printed owner
    evidence folder, then refresh Models and prepare the saved Gallery image
    again. Its missing adapter must remain visible and block Generate. Removing
-   it with X must enable Generate without an extra confirmation checkbox; a
-   successful result must show **LoRA adapters: None**, not the old adapter.
+   it with X must enable Generate without an extra confirmation checkbox.
+   Before removing it, collapse **Advanced**: **Review LoRA settings in
+   Advanced** must remain visible. Selecting that action must reopen Advanced
+   and focus its heading so the missing adapter can be resolved. A successful
+   result after removal must show **LoRA adapters: None**, not the old adapter.
    Move the same file back afterward and refresh Models. In **My models →
    Files**, the most recently added file must be listed first. If the saved-image
    verification fails entirely, editing the prompt or choosing a model must not
@@ -233,8 +245,8 @@ npm run tauri dev
    `models/sd15.safetensors`, keeping both in place. Together with
    `owner-test.safetensors`, these are nine distinct SD 1.5 adapters. In
    Create, add `owner-test.safetensors` and the seven copies; at `8 / 8`
-   confirm **Add** is disabled even with `sd15.safetensors` chosen. Change
-   individual weights,
+   confirm the LoRA dropdown is disabled while `sd15.safetensors` remains
+   unselected. Change individual weights,
    confirm unknown compatibility if requested, and generate an image. Gallery
    must show those eight names, shortened checksums, and weights. Remove one
    and verify `sd15.safetensors` can be added. Record this step as
@@ -276,8 +288,8 @@ Keep the evidence and report the exact step and visible error.
    checkpoint is reused if already stored).
 2. Once **All required files are stored on this device**, select a sample
    prompt. Expected: Create opens with the setup selected, prompt and negative
-   prompt filled, and the Stickers adapter added at weight 1. Nothing starts
-   until you select **Generate**.
+   prompt filled, and Advanced automatically expanded with the Stickers
+   adapter added at weight 1. Nothing starts until you select **Generate**.
 3. Generate with seed 42, then remove the adapter with X and generate again.
    Expected: the LoRA image has a clear die-cut sticker look; the base-only
    image does not.

@@ -1591,17 +1591,28 @@ for basic LoRA discovery; semantic search remains outside this ticket.
 
 **Dependencies**: DMS-006, DMS-007, DMS-029, and DMS-015. The contract and resolver implementation are Phase 1/2 work; this ticket covers public release and ecosystem governance. **Epic**: split before starting.
 
-#### DMS-020 · P3 · IN PROGRESS (2026-11-06) · Editing and platform expansion
+#### DMS-020 · P3 · IN PROGRESS (2026-11-06) · SafeTensors LoRA integration
 
-**Evaluate post-launch modalities and additional hardware platforms**
+**Apply optional, individually weighted LoRA adapters to image generation**
 
 **Acceptance criteria**:
 
-- [ ] Use user evidence and maintainer/test-owner capacity to prioritize image-to-image (DMS-063), inpainting (DMS-064), other editing, LoRA, image-to-video, or additional OS/GPU combinations (e.g., Windows/Linux with NVIDIA, AMD, or Intel) not covered by the first release.
-- [ ] For each selected capability, define a tested model/runtime/hardware matrix and measurable exit criteria before implementation.
-- [ ] Do not advertise platform parity or general model compatibility without corresponding test evidence and an identified test owner.
+- [x] Support local and CivitAI SafeTensors LoRAs with up to eight distinct, individually weighted selections. Preserve format validation, known-mismatch blocking, explicit unknown-compatibility confirmation, queue snapshots, and safe Gallery re-runs.
+- [x] Record bounded native runtime and app-path evidence for the exact SD 1.5, SDXL, and FLUX.1 Schnell pairs on macOS M3 Max/Metal, including adapter effects, eight distinct adapters, and failure recovery. Do not extrapolate to untested adapters, devices, or platforms.
+- [x] Investigate the reported style differences and record the evidence and limits. The owner accepted the observed line-art and pixel-art comparisons without an exact Anything V4.5 plus OrangeMix VAE reproduction; that combination remains unverified.
+- [x] Identify a test owner for the tested macOS M3 Max/Metal LoRA scope. Shivam confirmed capacity for the remaining manual verification on 2026-11-06.
+- [ ] Move LoRA controls into Create's Advanced section, automatically open it for preselected adapters, and obtain owner verification of the updated UX. The owner approved the layout fixes on 2026-11-06; end-to-end Advanced preselection and re-run checks remain part of the final desktop walkthrough.
+- [ ] Record the owner's applicable native desktop walkthrough results, including import/discovery, compatibility, selected weights, and Gallery re-runs; distinguish completed and blocked steps.
+- [ ] After validation, update the first-release boundary for the bounded LoRA scope without claiming general family or platform compatibility.
 
-**Dependencies**: DMS-015 and a scope decision based on observed use and maintenance capacity.
+**Dependencies**: DMS-016 and DMS-024. The owner approved this work ahead of
+the deferred DMS-015 release-readiness ticket.
+
+**Scope adjustment (2026-11-06)**: The owner removed prioritization of future
+editing modalities and platform expansion from DMS-020. Image-to-image and
+inpainting remain independently tracked by DMS-063 and DMS-064, with their
+own feasibility and validation requirements. No additional platform support
+is implied.
 
 **DMS-001 scope decision (2026-10-25)**: LoRA application is explicitly deferred here, not part of the first release.
 
@@ -1613,9 +1624,9 @@ and confirmation for unknown compatibility. Allow a missing or changed LoRA
 to be replaced or removed on Gallery re-run by editing the selection; the
 owner removed the separate change-confirmation checkbox in the UX follow-up.
 The owner approved the implementation plan ahead of deferred DMS-015 and
-selected default-visible LoRA functionality and a first-release boundary update
-after validation. The boundary has not changed; full validation, human
-confirmation, and expanded test-owner capacity remain pending.
+selected LoRA functionality and a first-release boundary update after
+validation. The boundary has not changed; the remaining native desktop
+walkthrough and owner verification of the Advanced-panel change are pending.
 
 The [native feasibility report](research/dms-020-lora-feasibility.md) records
 one exact SD 1.5, SDXL, and FLUX.1 Schnell pair on macOS M3 Max/Metal, numeric
@@ -1627,8 +1638,8 @@ The in-progress product integration adds a separate CivitAI LoRA path without
 replacing DMS-016 checkpoint discovery. Live CivitAI downloads and an
 eight-distinct-adapter stack passed the native app-path checks on that device;
 these bypass Tauri IPC and React. See
-[ADR-033](decisions/0033-lora-integration.md). The project test owner is
-identified in DMS-023, but capacity for the expanded matrix needs confirmation.
+[ADR-033](decisions/0033-lora-integration.md). Shivam confirmed ownership of
+the tested macOS M3 Max/Metal scope; no expanded matrix is approved here.
 
 **Related**: DMS-074 is the dedicated Windows Vulkan feasibility investigation;
 it does not itself approve additional platform support.
@@ -1636,23 +1647,23 @@ it does not itself approve additional platform support.
 **Owner feedback (2026-11-06; implemented and UX approved)**:
 
 - Limit newest-added-first sorting to **My models**; leave other lists unchanged. Use registration time rather than detection-refresh time, with deterministic ordering for ties.
-- Replace the Create inventory checkboxes with a LoRA dropdown and a separate Add button. Adding creates a selected row with weight input (default `1.0`, range `-2.0` to `2.0`) and removal control. Exclude already-selected adapters from the dropdown; disable Add at eight selections.
+- Replace the Create inventory checkboxes with a LoRA dropdown and selected rows with weight input (default `1.0`, range `-2.0` to `2.0`) and removal control. Exclude already-selected adapters from the dropdown; disable the dropdown at eight selections.
 - Known unsupported/unavailable choices are disabled without reason suffixes; the info overlay and Help explain compatibility. Unknown compatibility stays selectable with explicit confirmation. Selected missing, changed, or mismatched adapters stay visible and removable, with disabled weights and full-row warnings; generation stays blocked until resolved.
-- No adapter-reordering controls are needed. The compact picker uses +/X controls, truncated names, accessible weight inputs, and an info overlay linked to Help. Re-run edits no longer require a separate confirmation checkbox.
+- No adapter-reordering controls are needed. The compact picker uses immediate selection and X removal, truncated names, accessible weight inputs, and an info overlay linked to Help. Re-run edits no longer require a separate confirmation checkbox.
 - Hugging Face LoRA discovery remains DMS-075; vendor-neutral search labels are implemented.
 
-**Selection-only follow-up (2026-11-06; implemented, owner verification pending)**:
+**Selection-only follow-up (2026-11-06; owner verified)**:
 The owner requested removing + because choosing an adapter looked like it had
 already been added. Selection now adds the adapter immediately at weight `1`
 and resets the dropdown. Already-added entries remain excluded; the picker
 disables at eight selections and re-enables after removal. Compatibility
-checks and X removal are unchanged. The owner will manually verify; no
-full-suite rerun is requested.
+checks and X removal are unchanged. The owner confirmed immediate selection,
+the eight-adapter limit, and re-enabling after removal.
 
 The owner approved committing the UX and integration on 2026-11-06. DMS-020
-remains in progress: advertised-style results need investigation, including
-`animeoutlineV4_16` with SD 1.5. Numeric image differences alone do not prove
-the expected style. The owner requested two reproducible LoRA example setups.
+remains in progress pending the final native desktop walkthrough. Numeric image
+differences alone do not prove an advertised style. The owner requested two
+reproducible LoRA example setups.
 The integration is committed in `82bb611`. Subsequent native-worker
 comparisons show visible line-art and pixel-art effects with the exact
 downloaded adapters; see the research report. The owner selected extending
@@ -1660,7 +1671,8 @@ setup recipes to include LoRA dependencies/default weights and optional sample
 prompts clickable from setup cards into Create. The approved plan is
 implemented with two experimental setups, SD 1.5 Stickers and SDXL Pixel Art.
 The owner confirmed both setups passed manual testing; individual steps were
-not reported.
+not reported. The owner accepted the bounded style comparisons and the
+unverified creator-recommended VAE limitation for this ticket.
 
 #### DMS-063 · P3 · OPEN · Image-to-image generation
 
@@ -1668,14 +1680,15 @@ not reported.
 
 **Acceptance criteria**:
 
-- [ ] Before implementation, record feasibility evidence for at least one model, pinned runtime/backend, and hardware combination; identify a test owner and define measurable exit criteria under DMS-020. Do not claim support for unverified combinations.
+- [ ] Before implementation, record feasibility evidence for at least one model, pinned runtime/backend, and hardware combination; identify a test owner and define measurable exit criteria for this ticket. Do not claim support for unverified combinations.
 - [ ] Let the user select, preview, replace, and remove a local source image and adjust a validated denoising strength. Explain supported formats and size handling, and surface missing, corrupt, unsupported, or oversized inputs.
 - [ ] Carry the bounded, validated source image and strength through Create, the versioned worker protocol, and the native bridge to the runtime. Ensure queued jobs use the selected input and settings or fail explicitly if the input changed. Preserve existing text-to-image behavior and queue progress, cancellation, retry, and error reporting.
 - [ ] Report model and setup compatibility for image-to-image separately from text-to-image; explain unsupported or uncertain combinations instead of treating all recognized models as compatible.
 - [ ] Record privacy-conscious source-image identity and generation settings for Gallery re-runs without logging raw image data. Re-run the same workflow when its input is available, and explicitly handle missing or changed inputs instead of silently falling back to text-to-image.
 - [ ] Add automated coverage and a native end-to-end test for the selected matrix, including checks that the output responds to the source image and strength, invalid inputs, re-runs, and text-to-image regressions. Update offline Help and the manual runbook.
 
-**Dependencies**: DMS-015 and the DMS-020 prioritization and matrix decision for image-to-image; completion of unrelated DMS-020 expansions is not required.
+**Dependencies**: DMS-015 and an image-to-image scope and validation decision
+recorded in this ticket.
 
 #### DMS-064 · P3 · OPEN · Inpainting
 
@@ -1683,14 +1696,15 @@ not reported.
 
 **Acceptance criteria**:
 
-- [ ] Before implementation, record feasibility evidence for at least one inpainting-capable model, pinned runtime/backend, and hardware combination; identify a test owner and define measurable exit criteria under DMS-020, including expected behavior inside and outside the mask. Do not claim support for unverified combinations.
+- [ ] Before implementation, record feasibility evidence for at least one inpainting-capable model, pinned runtime/backend, and hardware combination; identify a test owner and define measurable exit criteria for this ticket, including expected behavior inside and outside the mask. Do not claim support for unverified combinations.
 - [ ] Let the user paint, erase, preview, and clear a mask over the source image, with the area to be edited clearly indicated. Keep the mask aligned with the image and explain how image and mask dimensions are handled.
 - [ ] Carry the source image and mask through the shared DMS-063 generation path to the native runtime. Validate the inputs, explicitly handle missing, empty, corrupt, or mismatched masks, and ensure queued jobs use the selected mask or fail explicitly if it changed. Do not log raw image or mask data.
 - [ ] Report compatibility for inpainting separately from other workflows. Support only validated models and variants; update detection and readiness for selected inpainting checkpoints without removing the existing exclusions for unverified variants.
 - [ ] Record privacy-conscious source and mask identities and generation settings for Gallery re-runs. Re-run the same workflow when its inputs are available, and explicitly handle missing or changed inputs instead of silently dropping the mask.
 - [ ] Add automated coverage and a native end-to-end test for the selected matrix, including mask alignment and region behavior, invalid inputs, re-runs, and regressions in image-to-image and text-to-image. Update offline Help and the manual runbook.
 
-**Dependencies**: DMS-063 and the DMS-020 prioritization and matrix decision for inpainting; completion of unrelated DMS-020 expansions is not required.
+**Dependencies**: DMS-063 and an inpainting scope and validation decision
+recorded in this ticket.
 
 #### DMS-074 · P2 · DONE · Windows Vulkan feasibility
 
@@ -1698,9 +1712,10 @@ not reported.
 
 Owner request (2026-11-05): investigate Vulkan GPU shaders to avoid separate
 NVIDIA/AMD/Intel inference dependencies. Vulkan appears in the product vision,
-DMS-021's original alternatives, and DMS-020 platform expansion, but has no
-dedicated implementation ticket. ADR-029 explicitly excludes Vulkan from the
-current release; the tested Windows product backend remains CUDA.
+DMS-021's original alternatives and DMS-020's former platform-expansion
+scope, but has no dedicated implementation ticket. ADR-029 explicitly
+excludes Vulkan from the current release; the tested Windows product backend
+remains CUDA.
 
 **Acceptance criteria**:
 
@@ -1712,10 +1727,10 @@ current release; the tested Windows product backend remains CUDA.
 - [x] Kept macOS Metal and the current Windows CUDA release unchanged. Findings are in the [research report](research/dms-074-windows-vulkan.md) and [manual runbook](manual-testing.md#dms-074-windows-vulkan-feasibility-spike); ADR-029 and offline Help remain unchanged pending product-support approval.
 
 **Dependencies**: DMS-005 and DMS-024.
-**Related**: DMS-020 (support-matrix approval), DMS-030/ADR-029 (distribution),
+**Related**: DMS-020 (separate macOS LoRA validation), DMS-030/ADR-029 (distribution),
 DMS-035 (CUDA-only measured fit), and DMS-052 (attention policy).
 Exploration is not a first-release blocker and does not require completion of
-unrelated DMS-020 capabilities.
+the unrelated DMS-020 LoRA work.
 
 ---
 

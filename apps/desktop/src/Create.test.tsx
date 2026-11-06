@@ -294,7 +294,13 @@ function civitaiPrefill(): CivitaiExampleRerunPrefill & { nonce: number } {
   };
 }
 
+function openAdvanced() {
+  const summary = screen.getByText("Advanced");
+  if (!summary.closest("details")!.open) fireEvent.click(summary);
+}
+
 function addLora(sha256: string) {
+  openAdvanced();
   fireEvent.change(
     screen.getByRole("combobox", { name: "LoRA adapter to add" }),
     { target: { value: sha256 } },
@@ -307,6 +313,21 @@ async function openNotes() {
 }
 
 describe("Create", () => {
+  it("keeps optional LoRA controls inside the collapsed Advanced section", async () => {
+    mockCore();
+    renderCreate();
+    await screen.findByText(/Settings profile:/);
+    const advanced = screen.getByText("Advanced").closest("details")!;
+    const adapters = screen
+      .getByText(/LoRA adapters \(up to 8\)/)
+      .closest("fieldset")!;
+    expect(advanced).toContainElement(adapters);
+    expect(advanced).not.toHaveAttribute("open");
+    expect(adapters).not.toBeVisible();
+    openAdvanced();
+    expect(adapters).toBeVisible();
+  });
+
   it("shows compact LoRA guidance on hover and keyboard focus with a Help action", async () => {
     mockCore();
     const onOpenLoraHelp = vi.fn();
@@ -318,6 +339,8 @@ describe("Create", () => {
         onOpenLoraHelp={onOpenLoraHelp}
       />,
     );
+    await screen.findByText("Advanced");
+    openAdvanced();
     const info = await screen.findByRole("button", {
       name: "About LoRA adapters",
     });
@@ -346,18 +369,22 @@ describe("Create", () => {
   it("uses the adapter layout independently of the system color scheme", () => {
     const style = document.createElement("style");
     const adapters = document.createElement("fieldset");
+    const legend = document.createElement("legend");
     const adapter = document.createElement("div");
     style.textContent = readFileSync("src/styles.css", "utf8");
     adapters.className = "create-loras";
     adapter.className = "create-lora";
-    adapters.append(adapter);
+    adapters.append(legend, adapter);
     document.head.append(style);
     document.body.append(adapters);
     try {
       expect(getComputedStyle(adapters).display).toBe("grid");
       expect(getComputedStyle(adapters).padding).toBe("12px");
+      expect(getComputedStyle(adapters).marginBottom).toBe("12px");
       expect(getComputedStyle(adapters).minWidth).toBe("0px");
       expect(getComputedStyle(adapters).overflowWrap).toBe("anywhere");
+      expect(getComputedStyle(legend).width).toBe("fit-content");
+      expect(getComputedStyle(legend).maxWidth).toBe("100%");
       expect(getComputedStyle(adapter).minWidth).toBe("0px");
     } finally {
       adapters.remove();
@@ -425,12 +452,97 @@ describe("Create", () => {
       expect(screen.getByLabelText("Negative prompt")).toHaveValue("blurry");
       expect(
         screen.getByLabelText("Weight for Stickers.safetensors"),
+      ).toBeVisible();
+      expect(
+        screen.getByLabelText("Weight for Stickers.safetensors"),
       ).toHaveValue(1);
+      expect(screen.getByText("Advanced").closest("details")).toHaveAttribute(
+        "open",
+      );
     });
     expect(invokeMock).not.toHaveBeenCalledWith(
       "enqueue_generation",
       expect.anything(),
     );
+  });
+
+  it("opens Advanced for setup defaults and again when starting a new session", async () => {
+    const adapter = {
+      sha256: "e".repeat(64),
+      displayName: "Stickers.safetensors",
+      family: "stable-diffusion-1.5",
+      sizeBytes: 123,
+      available: true,
+    };
+    mockCore(
+      {},
+      {
+        ...optionsResponse(),
+        models: [
+          {
+            ...setupModel("ready"),
+            components: [],
+            defaultLoras: [
+              { sha256: adapter.sha256, displayName: "Stickers", weight: 1 },
+            ],
+          },
+        ],
+        loras: [adapter],
+      },
+    );
+    renderCreate();
+    const summary = await screen.findByText("Advanced");
+    const advanced = summary.closest("details")!;
+    await waitFor(() => expect(advanced).toHaveAttribute("open"));
+    expect(
+      screen.getByLabelText("Weight for Stickers.safetensors"),
+    ).toBeVisible();
+    fireEvent.click(summary);
+    fireEvent.change(screen.getByLabelText("Prompt"), {
+      target: { value: "a fox" },
+    });
+    expect(advanced).not.toHaveAttribute("open");
+    fireEvent.click(screen.getByRole("button", { name: "+ New Session" }));
+    await waitFor(() => expect(advanced).toHaveAttribute("open"));
+    expect(
+      screen.getByLabelText("Weight for Stickers.safetensors"),
+    ).toBeVisible();
+  });
+
+  it("opens Advanced when switching to a setup with a default LoRA", async () => {
+    const adapter = {
+      sha256: "e".repeat(64),
+      displayName: "Stickers.safetensors",
+      family: "stable-diffusion-1.5",
+      sizeBytes: 123,
+      available: true,
+    };
+    const stickers = {
+      ...setupModel("ready"),
+      id: "setup:stickers",
+      displayName: "Stickers",
+      components: [],
+      defaultLoras: [
+        { sha256: adapter.sha256, displayName: "Stickers", weight: 1 },
+      ],
+    };
+    mockCore(
+      {},
+      {
+        ...optionsResponse(),
+        models: [{ ...setupModel("ready"), components: [] }, stickers],
+        loras: [adapter],
+      },
+    );
+    renderCreate();
+    const model = await screen.findByLabelText("Model");
+    const advanced = (await screen.findByText("Advanced")).closest("details")!;
+    expect(advanced).not.toHaveAttribute("open");
+    fireEvent.change(model, { target: { value: stickers.id } });
+    await waitFor(() => expect(advanced).toHaveAttribute("open"));
+    expect(
+      screen.getByLabelText("Weight for Stickers.safetensors"),
+    ).toBeVisible();
   });
 
   it("requires renewed confirmation when an unknown LoRA's weight changes", async () => {
@@ -451,12 +563,22 @@ describe("Create", () => {
     fireEvent.change(await screen.findByLabelText("Prompt"), {
       target: { value: "a kite" },
     });
+    await screen.findByText("Advanced");
     addLora(adapter.sha256);
     const confirm = screen.getByRole("checkbox", {
       name: /confirm unknown LoRA compatibility/i,
     });
     const generate = screen.getByRole("button", { name: "Generate" });
     expect(generate).toBeDisabled();
+    fireEvent.click(screen.getByText("Advanced"));
+    expect(screen.getByText("Advanced").closest("details")).not.toHaveAttribute(
+      "open",
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Review LoRA settings in Advanced" }),
+    );
+    expect(screen.getByText("Advanced")).toHaveFocus();
+    expect(confirm).toBeVisible();
     fireEvent.click(confirm);
     expect(generate).toBeEnabled();
     fireEvent.change(screen.getByLabelText("Weight for Uncertain style"), {
@@ -506,6 +628,8 @@ describe("Create", () => {
       },
     );
     renderCreate();
+    await screen.findByText("Advanced");
+    openAdvanced();
     const picker = await screen.findByRole("combobox", {
       name: "LoRA adapter to add",
     });
@@ -571,6 +695,8 @@ describe("Create", () => {
       },
     );
     renderCreate();
+    await screen.findByText("Advanced");
+    openAdvanced();
     await screen.findByRole("combobox", { name: "LoRA adapter to add" });
     addLora(adapter.sha256);
     fireEvent.click(screen.getByRole("button", { name: "Remove Style" }));
@@ -653,6 +779,9 @@ describe("Create", () => {
       const missing = await screen.findByRole("button", {
         name: `Remove ${displayName}`,
       });
+      expect(screen.getByText("Advanced").closest("details")).toHaveAttribute(
+        "open",
+      );
       expect(missing).toBeEnabled();
       const warning = await screen.findByText(
         state === "missing"
