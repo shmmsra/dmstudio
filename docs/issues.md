@@ -591,6 +591,37 @@ only for now; include a revised library/download UI in this ticket.
 
 **Dependencies**: DMS-013.
 
+#### DMS-077 · P1 · IN PROGRESS (2026-11-06) · Download progress, cancellation, and speed
+
+**Keep Downloads rows stable, remove cancelled transfers, and investigate slow downloads**
+
+The owner reported two download rows repeatedly swapping places and a cancelled
+job remaining visible. Progress events prepended the updated row, while polling
+restored registry order; delayed snapshots and command responses could also
+overwrite newer events.
+
+**Acceptance criteria**:
+
+- [x] Update jobs in place across progress events, polling, and enqueue responses without moving existing rows.
+- [x] Preserve intervening per-job updates when a stale listing or cancel/retry response arrives, without dropping other jobs from the listing.
+- [x] Hide cancelled jobs, including persisted cancelled records, only after cancellation finishes. Keep Cancelling visible during cleanup and retain Retry for failed or interrupted jobs.
+- [x] Cover ordering, stale snapshots, cancel/retry/enqueue races, and the offline cancellation guidance with focused UI regressions; update Help and the manual runbook.
+- [x] Obtain owner re-verification of stable progress, cancellation/removal, and retry in the native desktop app after the additional polling-race fix. The owner confirmed the recheck passed on 2026-11-06.
+- [ ] Investigate the reported low download throughput separately using representative sustained measurements; distinguish source, network, and app overhead before claiming a speed fix.
+
+**Throughput observation**: A six-second sample of the active partial file grew
+at about 0.09 MiB/s. An unauthenticated direct CivitAI range request downloaded
+256 KiB at about 0.10 MiB/s overall, including connection/first-byte latency.
+These small samples do not isolate source throttling, network conditions, or
+client overhead. No transfer-speed fix or backend change is claimed.
+
+**Scope of this change**: Owner-approved UI reconciliation and cancellation
+visibility only. Preserve the single-active-transfer policy, persisted job
+records, partial-data cleanup, and existing retry behavior. Any throughput
+changes require a separate investigation and approval.
+
+**Related**: DMS-038 (download manager) and DMS-016 (CivitAI discovery).
+
 #### DMS-026 · P1 · DONE (2026-10-30) · Generation UI
 
 **Build the text-to-image screen and job queue**
@@ -1756,7 +1787,7 @@ No VAE implementation or expanded support claim is approved by this ticket.
 
 ---
 
-_Add new tickets to their phase section using the next sequential ID (next: DMS-077). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
+_Add new tickets to their phase section using the next sequential ID (next: DMS-078). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
 
 ---
 

@@ -115,6 +115,17 @@ function formatProgress(received: number, total: number): string {
   return `${(received / divisor).toFixed(digits)} / ${(total / divisor).toFixed(digits)} ${unit}`;
 }
 
+function sameDownloadJob(left: DownloadJob, right: DownloadJob): boolean {
+  return (
+    left.displayName === right.displayName &&
+    left.kind === right.kind &&
+    left.status === right.status &&
+    left.receivedBytes === right.receivedBytes &&
+    left.totalBytes === right.totalBytes &&
+    left.error === right.error
+  );
+}
+
 /** My models lists files newest-added first; files without a time sort last. */
 function newestFirst(imports: LocalImport[]): LocalImport[] {
   return [...imports].sort((left, right) =>
@@ -254,6 +265,8 @@ export default function ModelSetup({
 
   const importsRequest = useRef(0);
   const queueRequest = useRef(0);
+  const queueJobs = useRef(new Map<string, DownloadJob>());
+  const queueUpdates = useRef(new Map<string, number>());
   const bookmarkRequest = useRef(0);
   const bookmarkSave = useRef<Promise<void> | null>(null);
   const maturityRevision = useRef(0);
@@ -447,15 +460,46 @@ export default function ModelSetup({
     }
   }, []);
 
+  const applyQueueJobs = useCallback(
+    (
+      updates: DownloadJob[],
+      preserveExisting = false,
+      fromSnapshot = false,
+    ) => {
+      let changed = false;
+      for (const job of updates) {
+        const previous = queueJobs.current.get(job.id);
+        const differs = !previous || !sameDownloadJob(previous, job);
+        if (!fromSnapshot || differs) {
+          queueUpdates.current.set(
+            job.id,
+            (queueUpdates.current.get(job.id) ?? 0) + 1,
+          );
+        }
+        if (differs && (!preserveExisting || !previous)) {
+          queueJobs.current.set(job.id, job);
+          changed = true;
+        }
+      }
+      if (changed) setJobs([...queueJobs.current.values()]);
+    },
+    [],
+  );
+
   const refreshQueue = useCallback(async () => {
     const request = ++queueRequest.current;
+    const observedUpdates = new Map(queueUpdates.current);
     const [jobResult, partialResult] = await Promise.allSettled([
       listDownloadJobs(),
       listPartialDownloads(),
     ]);
     if (request !== queueRequest.current) return;
     if (jobResult.status === "fulfilled") {
-      setJobs(jobResult.value.jobs);
+      const updates = jobResult.value.jobs.filter(
+        (job) =>
+          queueUpdates.current.get(job.id) === observedUpdates.get(job.id),
+      );
+      applyQueueJobs(updates, false, true);
       setQueueError(null);
     } else {
       setQueueError(errorMessage(jobResult.reason));
@@ -466,7 +510,7 @@ export default function ModelSetup({
     } else {
       setPartialError(errorMessage(partialResult.reason));
     }
-  }, []);
+  }, [applyQueueJobs]);
 
   useEffect(() => {
     const load = () => void refreshImports();
@@ -486,10 +530,8 @@ export default function ModelSetup({
     const timer = window.setInterval(load, 1000);
     window.addEventListener("focus", load);
     void onDownloadQueueChanged((job) => {
-      setJobs((current) => [
-        job,
-        ...(current ?? []).filter((item) => item.id !== job.id),
-      ]);
+      if (!active) return;
+      applyQueueJobs([job]);
       if (job.status === "completed") {
         void refreshImports();
         onFilesChanged();
@@ -509,7 +551,7 @@ export default function ModelSetup({
       unlisten?.();
       queueRequest.current += 1;
     };
-  }, [onFilesChanged, refreshImports, refreshQueue]);
+  }, [applyQueueJobs, onFilesChanged, refreshImports, refreshQueue]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -656,29 +698,22 @@ export default function ModelSetup({
   };
 
   const onQueued = (queued: DownloadJob[]) => {
-    setJobs((current) => [
-      ...queued,
-      ...(current ?? []).filter(
-        (job) => !queued.some((item) => item.id === job.id),
-      ),
-    ]);
+    // A worker event may arrive before the initial enqueue response.
+    applyQueueJobs(queued, true);
     void refreshQueue();
   };
 
   const runJobAction = (job: DownloadJob, action: "cancel" | "retry") => {
+    const observedUpdate = queueUpdates.current.get(job.id);
     setJobActionId(job.id);
     setQueueError(null);
     void (
       action === "cancel" ? cancelDownloadJob(job.id) : retryDownloadJob(job.id)
     )
-      .then((response) =>
-        setJobs(
-          (current) =>
-            current?.map((item) =>
-              item.id === job.id ? response.job : item,
-            ) ?? [response.job],
-        ),
-      )
+      .then((response) => {
+        if (queueUpdates.current.get(job.id) === observedUpdate)
+          applyQueueJobs([response.job]);
+      })
       .catch((failure: unknown) => setQueueError(errorMessage(failure)))
       .finally(() => setJobActionId(null));
   };
@@ -694,7 +729,10 @@ export default function ModelSetup({
       .catch((failure: unknown) => setPartialError(errorMessage(failure)));
   };
 
-  const visibleJobs = jobs?.filter((job) => job.status !== "completed") ?? [];
+  const visibleJobs =
+    jobs?.filter(
+      (job) => job.status !== "completed" && job.status !== "cancelled",
+    ) ?? [];
   const retainedPartials =
     partials?.filter((item) => item.state === "partial") ?? [];
   const transferActive =

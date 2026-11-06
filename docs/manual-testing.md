@@ -1502,8 +1502,8 @@ valuable files in the new app data; the steps delete files.
    hint; the memory estimate (for example **Likely fits**), labeled as an
    estimate; and status `stable`.
 4. **Download, with cancellation and retry.** Confirm the license and **Add to
-   download queue**. While it transfers, **Cancel** it: it becomes
-   **Cancelled** and its partial data is deleted. Queue it again; the transfer
+   download queue**. While it transfers, **Cancel** it: after cleanup its row
+   disappears and its partial data is deleted. Queue it again; the transfer
    shows downloading and **Verifying checksum** stages. While it runs, **Find a
    model** stays usable. Search `stable-diffusion-v1-5`, open
    `stable-diffusion-v1-5/stable-diffusion-v1-5`, and choose **Check
@@ -2664,7 +2664,7 @@ cancellation or deletion.
    On wide windows the detail pane has a × close button; below 800 px the list
    hides while details are open and the button reads **← Back**.
 2. **My models structure.** Rows are grouped as Downloads (only active, queued,
-   failed, interrupted, or cancelled jobs and retained partials), Setups, and
+   failed, or interrupted jobs and retained partials), Setups, and
    Files. Each row shows the name, a type badge (Download, Partial, Setup,
    Downloaded, or Imported), a one-line plain-language status, and an aligned
    size. A completed download appears once, as a Files row, not also as a job.
@@ -2693,10 +2693,10 @@ cancellation or deletion.
    copied recognized files show DM Studio storage, and the original is never
    modified. Drag-and-drop onto the window opens the same prompt.
 7. **Queue controls.** Queue a second file while another transfer runs. Use
-   **Remove** on the waiting job and verify **Cancelled** without starting.
-   **Cancel** an active job; wait until it shows **Cancelled** and its partial
-   data is deleted. Cause a disposable failure (for example, a gated source
-   without a token), fix the cause, and **Retry**.
+   **Remove** on the waiting job and verify its row disappears without starting.
+   **Cancel** an active job; it may show **Cancelling** while the writer stops,
+   then disappears after its partial data is deleted. Cause a disposable failure
+   (for example, a gated source without a token), fix the cause, and **Retry**.
 8. **Restart.** Quit the native app during a transfer and relaunch. The former
    active job shows **Interrupted** with **Retry** and does not resume on its
    own; still-queued jobs may start. Retry and confirm it completes.
@@ -2745,6 +2745,38 @@ unsupported; using user-imported checkpoints for generation remains a known
 DMS-043 gap. A separate live backend test downloaded and deduplicated a small
 public fixture. Native file pickers and desktop download-queue controls were
 not exercised in this Windows run.
+
+### DMS-077 download ordering and cancellation follow-up
+
+**Test command(s)**: `npm run tauri dev` from the repository root.
+
+**Setup**: Use two disposable downloads whose licenses permit testing. Prefer
+small files; do not cancel valuable transfers just to exercise this check.
+
+**What to observe**:
+
+1. Queue both files. Watch Downloads while received bytes increase, switch to
+   Find a model and back, and switch focus away from the app and back. Existing
+   rows must not repeatedly exchange positions or revert to earlier progress.
+2. Remove a queued job or cancel an active transfer. A running cancellation
+   may remain visible as Cancelling until cleanup finishes. Its row then
+   disappears, stays gone after focus changes, and is still hidden after an
+   app restart. To request that file again, return to its model page.
+3. If a disposable transfer fails or is interrupted, verify Retry remains
+   available. Retrying must not change a newer Downloading state back to Queued.
+   Open Help and search for Downloads to check the cancellation explanation.
+
+**Pass criteria**: Stable rows and progress, one active transfer, cancelled rows
+removed only after cleanup, and retry retained for failed/interrupted jobs.
+
+**Fail indicators**: Repeated row swapping, decreasing progress caused by a
+refresh, a cancelled job reappearing, or a late reply restoring Queued/Cancelling
+over a newer state. A low transfer rate alone does not establish a UI regression;
+compare received bytes over time rather than a rounded percentage.
+
+**Recorded result (2026-11-06)**: The owner confirmed the native recheck passed
+after the polling-race fix; individual steps were not reported separately. The
+full pre-commit gate passed. No transfer-speed improvement is claimed.
 
 ## DMS-013 local import and Hugging Face discovery
 

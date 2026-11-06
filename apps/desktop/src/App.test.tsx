@@ -17,6 +17,9 @@ import {
   getCoreStatus,
   getDependencyPlan,
   getHardwareFit,
+  type DownloadJob,
+  type DownloadJobResponse,
+  type DownloadJobsResponse,
   type LocalImportsResponse,
   type CivitaiVersionExamplesResponse,
   type ModelBookmark,
@@ -46,6 +49,39 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 const invokeMock = vi.mocked(invoke);
+
+function downloadJob(
+  id: string,
+  overrides: Partial<DownloadJob> = {},
+): DownloadJob {
+  return {
+    id: id.repeat(64),
+    displayName: `model-${id}.safetensors`,
+    kind: "hugging_face_file",
+    status: "queued",
+    receivedBytes: 0,
+    totalBytes: 1024,
+    error: null,
+    ...overrides,
+  };
+}
+
+function emitDownloadJob(job: DownloadJob) {
+  const listener = vi
+    .mocked(listen)
+    .mock.calls.filter(([event]) => event === "download-queue-changed")
+    .at(-1)?.[1];
+  if (!listener) throw new Error("Download listener is not registered.");
+  act(() => listener({ event: "download-queue-changed", id: 0, payload: job }));
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
 
 const coreStatus = {
   apiVersion: "1.0",
@@ -2135,7 +2171,11 @@ describe("application shell", () => {
     fireEvent.click(
       within(queuedRow).getByRole("button", { name: "Remove from queue" }),
     );
-    expect(await within(queuedRow).findByText("Cancelled")).toBeVisible();
+    await waitFor(() =>
+      expect(
+        within(library).queryByText("queued-model.safetensors"),
+      ).toBeNull(),
+    );
 
     const failed = within(library).getByText("failed-model.safetensors");
     const failedRow = failed.closest("li")!;
@@ -2144,6 +2184,307 @@ describe("application shell", () => {
     expect(
       within(failedRow).queryByRole("button", { name: "Retry" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("keeps download rows in place across progress events and queue refreshes", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const first = downloadJob("1", { status: "failed" });
+    const second = downloadJob("2");
+    let jobs = [first, second];
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_download_jobs") {
+        return { apiVersion: "1.0", jobs };
+      }
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    const downloads = await screen.findByRole("region", { name: "Downloads" });
+    const rows = () => within(downloads).getAllByRole("listitem");
+    expect(rows()[0]).toHaveTextContent(first.displayName);
+    const progress = {
+      ...second,
+      status: "downloading" as const,
+      receivedBytes: 256,
+    };
+    jobs = [first, progress];
+    emitDownloadJob(progress);
+    expect(rows()[0]).toHaveTextContent(first.displayName);
+    expect(rows()[1]).toHaveTextContent("Downloading 25%");
+    jobs = [first, { ...progress, receivedBytes: 512 }];
+    fireEvent(window, new Event("focus"));
+    expect(await within(downloads).findByText("Downloading 50%")).toBeVisible();
+    expect(rows()[0]).toHaveTextContent(first.displayName);
+    expect(rows()[1]).toHaveTextContent(second.displayName);
+  });
+
+  it("preserves newer download events when an older queue snapshot finishes", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const first = downloadJob("1", {
+      status: "downloading",
+      receivedBytes: 256,
+    });
+    const second = downloadJob("2");
+    const third = downloadJob("3");
+    const recovered = downloadJob("4", { status: "interrupted" });
+    const stale = deferred<DownloadJobsResponse>();
+    let jobs = [first, second];
+    let listings = 0;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_download_jobs") {
+        listings += 1;
+        if (listings === 2) return stale.promise;
+        return { apiVersion: "1.0", jobs };
+      }
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    const downloads = await screen.findByRole("region", { name: "Downloads" });
+    fireEvent(window, new Event("focus"));
+    await waitFor(() => expect(listings).toBe(2));
+    const progress = { ...first, receivedBytes: 768 };
+    const cancelled = { ...second, status: "cancelled" as const };
+    jobs = [progress, cancelled, third, recovered];
+    emitDownloadJob(progress);
+    emitDownloadJob(cancelled);
+    emitDownloadJob(third);
+    await act(async () => {
+      stale.resolve({ apiVersion: "1.0", jobs: [first, second, recovered] });
+    });
+    expect(within(downloads).getByText("Downloading 75%")).toBeVisible();
+    expect(within(downloads).queryByText(second.displayName)).toBeNull();
+    expect(within(downloads).getByText(third.displayName)).toBeVisible();
+    expect(within(downloads).getByText(recovered.displayName)).toBeVisible();
+  });
+
+  it("hides cancelled downloads but keeps cancellation visible until cleanup finishes", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const active = downloadJob("1", { status: "downloading" });
+    const cancelled = downloadJob("2", { status: "cancelled" });
+    let jobs = [active, cancelled];
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_download_jobs") return { apiVersion: "1.0", jobs };
+      if (command === "cancel_download_job") {
+        const cancelling = { ...active, status: "cancelling" as const };
+        jobs = [cancelling, cancelled];
+        return { apiVersion: "1.0", job: cancelling };
+      }
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    const downloads = await screen.findByRole("region", { name: "Downloads" });
+    expect(within(downloads).queryByText(cancelled.displayName)).toBeNull();
+    fireEvent.click(within(downloads).getByRole("button", { name: "Cancel" }));
+    expect(await within(downloads).findByText("Cancelling")).toBeVisible();
+    jobs = [{ ...active, status: "cancelled" }, cancelled];
+    emitDownloadJob(jobs[0]);
+    expect(screen.queryByRole("region", { name: "Downloads" })).toBeNull();
+  });
+
+  it.each(["cancel", "retry"] as const)(
+    "ignores a late %s response after a newer download event",
+    async (action) => {
+      const defaultInvoke = invokeMock.getMockImplementation()!;
+      const initial = downloadJob("1", {
+        status: action === "cancel" ? "downloading" : "failed",
+        receivedBytes: 256,
+      });
+      let job = initial;
+      const response = deferred<DownloadJobResponse>();
+      invokeMock.mockImplementation(async (command, args) => {
+        if (command === "list_download_jobs")
+          return { apiVersion: "1.0", jobs: [job] };
+        if (command === `${action}_download_job`) return response.promise;
+        return defaultInvoke(command, args);
+      });
+      render(<App />);
+      const downloads = await screen.findByRole("region", {
+        name: "Downloads",
+      });
+      fireEvent.click(
+        within(downloads).getByRole("button", {
+          name: action === "cancel" ? "Cancel" : "Retry",
+        }),
+      );
+      await waitFor(() =>
+        expect(invokeMock).toHaveBeenCalledWith(`${action}_download_job`, {
+          id: initial.id,
+        }),
+      );
+      job = {
+        ...initial,
+        status: action === "cancel" ? "cancelled" : "downloading",
+        receivedBytes: 768,
+      };
+      emitDownloadJob(job);
+      await act(async () => {
+        response.resolve({
+          apiVersion: "1.0",
+          job: {
+            ...initial,
+            status: action === "cancel" ? "cancelling" : "queued",
+          },
+        });
+      });
+      if (action === "cancel") {
+        expect(screen.queryByText(initial.displayName)).toBeNull();
+      } else {
+        expect(within(downloads).getByText("Downloading 75%")).toBeVisible();
+        expect(within(downloads).queryByText("Queued")).toBeNull();
+      }
+    },
+  );
+
+  it.each(["cancel", "retry"] as const)(
+    "ignores a late %s response after a newer download snapshot",
+    async (action) => {
+      const defaultInvoke = invokeMock.getMockImplementation()!;
+      const initial = downloadJob("1", {
+        status: action === "cancel" ? "downloading" : "failed",
+        receivedBytes: 256,
+      });
+      let job = initial;
+      const response = deferred<DownloadJobResponse>();
+      invokeMock.mockImplementation(async (command, args) => {
+        if (command === "list_download_jobs")
+          return { apiVersion: "1.0", jobs: [job] };
+        if (command === `${action}_download_job`) return response.promise;
+        return defaultInvoke(command, args);
+      });
+      render(<App />);
+      const downloads = await screen.findByRole("region", {
+        name: "Downloads",
+      });
+      fireEvent.click(
+        within(downloads).getByRole("button", {
+          name: action === "cancel" ? "Cancel" : "Retry",
+        }),
+      );
+      await waitFor(() =>
+        expect(invokeMock).toHaveBeenCalledWith(`${action}_download_job`, {
+          id: initial.id,
+        }),
+      );
+      job = {
+        ...initial,
+        status: action === "cancel" ? "cancelled" : "downloading",
+        receivedBytes: 768,
+      };
+      fireEvent(window, new Event("focus"));
+      if (action === "cancel") {
+        await waitFor(() =>
+          expect(screen.queryByText(initial.displayName)).toBeNull(),
+        );
+      } else {
+        expect(
+          await within(downloads).findByText("Downloading 75%"),
+        ).toBeVisible();
+      }
+      await act(async () => {
+        response.resolve({
+          apiVersion: "1.0",
+          job: {
+            ...initial,
+            status: action === "cancel" ? "cancelling" : "queued",
+          },
+        });
+      });
+      if (action === "cancel") {
+        expect(screen.queryByText(initial.displayName)).toBeNull();
+      } else {
+        expect(within(downloads).getByText("Downloading 75%")).toBeVisible();
+        expect(within(downloads).queryByText("Queued")).toBeNull();
+      }
+    },
+  );
+
+  it("applies a cancellation response after an unchanged queue snapshot", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const initial = downloadJob("1", { status: "queued" });
+    const response = deferred<DownloadJobResponse>();
+    let listings = 0;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_download_jobs") {
+        listings += 1;
+        return { apiVersion: "1.0", jobs: [initial] };
+      }
+      if (command === "cancel_download_job") return response.promise;
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    const downloads = await screen.findByRole("region", { name: "Downloads" });
+    fireEvent.click(
+      within(downloads).getByRole("button", { name: "Remove from queue" }),
+    );
+    fireEvent(window, new Event("focus"));
+    await waitFor(() => expect(listings).toBeGreaterThanOrEqual(2));
+    await act(async () => {
+      response.resolve({
+        apiVersion: "1.0",
+        job: { ...initial, status: "cancelled" },
+      });
+    });
+    expect(screen.queryByText(initial.displayName)).toBeNull();
+  });
+
+  it("preserves download progress that arrives before its enqueue response", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const queued = downloadJob("1", { displayName: "model.safetensors" });
+    const response = deferred<DownloadJobResponse>();
+    const refreshed = deferred<DownloadJobsResponse>();
+    let jobs: DownloadJob[] = [];
+    let listings = 0;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_download_jobs") {
+        listings += 1;
+        if (listings > 1) return refreshed.promise;
+        return { apiVersion: "1.0", jobs };
+      }
+      if (command === "get_hugging_face_model")
+        return {
+          apiVersion: "1.0",
+          model: { ...huggingFaceModel, gated: false },
+          credentialAvailable: false,
+        };
+      if (command === "enqueue_hugging_face_download") return response.promise;
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    await openSearch();
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^owner\/sdxl-model/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("checkbox", {
+        name: "Select model.safetensors for download",
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: /I reviewed the license and want to download the selected files/,
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add 1 file to queue" }),
+    );
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "enqueue_hugging_face_download",
+        expect.anything(),
+      ),
+    );
+    jobs = [{ ...queued, status: "downloading", receivedBytes: 768 }];
+    emitDownloadJob(jobs[0]);
+    await act(async () => {
+      response.resolve({ apiVersion: "1.0", job: queued });
+    });
+    fireEvent.click(screen.getByRole("button", { name: "My models" }));
+    const downloads = await screen.findByRole("region", { name: "Downloads" });
+    expect(within(downloads).getByText("Downloading 75%")).toBeVisible();
+    expect(within(downloads).queryByText("Queued")).toBeNull();
+    await act(async () => {
+      refreshed.resolve({ apiVersion: "1.0", jobs });
+    });
   });
 
   it("shows imported file status and searches Hugging Face without claiming support", async () => {

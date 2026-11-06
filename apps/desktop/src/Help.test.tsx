@@ -13,6 +13,20 @@ it("opens and focuses the requested LoRA reference topic", () => {
   );
 });
 
+it("explains download cancellation cleanup and retry behavior offline", () => {
+  render(<Help initialTopic="Downloads" />);
+  expect(screen.getByRole("heading", { name: "Downloads" })).toHaveFocus();
+  const explanation = screen.getByRole("region", {
+    name: "Concept explanation",
+  });
+  expect(explanation).toHaveTextContent(/one transfer at a time/i);
+  expect(explanation).toHaveTextContent(/cancelled jobs disappear/i);
+  expect(explanation).toHaveTextContent(/cleanup finishes/i);
+  expect(explanation).toHaveTextContent(/failed or interrupted.*Retry/i);
+  expect(explanation).toHaveTextContent(/model page.*queue/i);
+  expect(explanation).toHaveTextContent(/source and.*connection/i);
+});
+
 it("explains gallery filters, sort direction, explicit sync, and portable metadata offline", () => {
   render(<Help />);
   fireEvent.change(screen.getByRole("searchbox"), {

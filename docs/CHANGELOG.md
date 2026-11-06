@@ -6,6 +6,27 @@
 
 ---
 
+## 2026-11-06 — DMS-077 stable download rows and cancelled-job removal
+
+Progress events previously moved the updated job to the top while polling
+restored registry order, producing visible row swapping. Jobs now merge in
+place, and delayed listings or cancel/retry/enqueue replies cannot overwrite
+intervening updates. Cancelled jobs disappear after cleanup rather than
+remaining as Retry rows; failed and interrupted jobs remain retryable.
+Persisted records and the transfer backend are unchanged.
+
+Offline Help and the native runbook describe the revised behavior. The owner
+approved the earlier UI, then an additional polling-race fix was added to
+prevent a late action response overriding a newer snapshot when an event is
+missed. The full pre-commit gate passed, and the owner confirmed the native
+recheck passed on 2026-11-06.
+
+The active transfer measured about 0.09 MiB/s over six seconds. A direct,
+unauthenticated 256 KiB CivitAI range probe also measured about 0.10 MiB/s
+overall, including request latency. This is not a controlled throughput
+comparison and does not identify a source/network/client cause or claim a
+download-speed improvement.
+
 ## 2026-11-06 — DMS-020 Advanced placement and narrowed scope
 
 LoRA controls are now in Create's Advanced section to keep the default view

@@ -22,12 +22,13 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
-**Latest full-suite baseline**: The in-progress DMS-020 macOS `make check`
-passed on 2026-11-06 with **387 Rust tests and 277 UI tests**, with 28 ignored
-Rust tests. The owner approved the native LoRA UX and follow-up layout fixes
-and accepted the bounded style investigation; final native desktop verification
-remains pending. The
-earlier DMS-067 gate passed with 360 Rust and 246 UI tests, with 19 ignored Rust tests. The
+**Latest full-suite baseline**: The in-progress DMS-077 macOS `make check`
+passed on 2026-11-06 with **387 Rust tests and 287 UI tests**, with 28 ignored
+Rust tests. The earlier DMS-020 gate passed with 387 Rust and 277 UI tests;
+the owner approved the native LoRA UX and follow-up layout fixes and accepted
+the bounded style investigation, while final native desktop verification
+remains pending. The earlier DMS-067 gate passed with 360 Rust and 246 UI tests,
+with 19 ignored Rust tests. The
 owner approved DMS-067 native macOS behavior and the final toolbar
 correction on 2026-11-06. The earlier DMS-069 gate
 passed 352 Rust and 234 UI tests with 19 ignored; its applicable owner native
@@ -37,6 +38,17 @@ owner-requested usability follow-ups are implemented; the owner confirmed
 their native macOS walkthrough passed on 2026-11-02. The original DMS-062
 investigation passed owner verification on 2026-11-03; Windows/Linux
 verification remains pending.
+
+**DMS-077 download follow-up (2026-11-06; owner verified)**:
+Download events, listings, and command responses now merge without moving
+existing rows or overwriting intervening per-job updates. Cancelled jobs are
+hidden after cleanup, including on restart; Cancelling stays visible and failed
+or interrupted jobs retain Retry. An additional fix prevents late action
+responses from overriding newer polling results when events are missed. The
+owner rechecked and approved the UI; the pre-commit gate passed.
+The observed transfer rate was about 0.09 MiB/s, and a small direct CivitAI
+probe was also slow. This does not isolate a cause or establish a speed fix.
+The single-active-transfer backend is unchanged.
 
 **DMS-020 compact LoRA picker follow-up**: Info-overlay guidance and an offline
 Help link, immediate dropdown selection with X removal, unlabeled weight
