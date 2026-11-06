@@ -1,13 +1,12 @@
 # DMS-020 — LoRA feasibility on macOS Metal
 
-**Status**: Native runtime investigation completed 2026-11-06, and the owner
-approved the LoRA integration plan ahead of deferred DMS-015. The development
-implementation is in progress, with controls in Create's Advanced section.
-The owner selected a first-release boundary update after validation, but that boundary
-has not changed. Support claims require validation, human confirmation, and
-test-owner capacity.
+**Status**: Native runtime investigation and the LoRA implementation are
+complete. On 2026-11-06 the owner closed DMS-020 on the recorded evidence and
+included the implemented feature in the first-release boundary. Controls are
+in Create's Advanced section. A complete native desktop walkthrough was not
+separately reported, and no broad compatibility or platform claim follows.
 
-The selected eventual scope is local and CivitAI SafeTensors LoRAs, up to
+The implemented scope is local and CivitAI SafeTensors LoRAs, up to
 eight per image with individual weights from `-2.0` to `2.0`, defaulting to
 `1.0`. The owner selected SafeTensors-only adapters initially; this does not
 exclude GGUF base models. Known family mismatches should be blocked; unknown
@@ -36,8 +35,9 @@ default is safe.
 
 The project owner, Shivam Mishra, is the current project test owner under
 DMS-023 and confirmed capacity for the tested macOS M3 Max/Metal LoRA scope.
-The first-release LoRA deferral has not been changed; the owner approved doing
-this integration ahead of DMS-015. No expanded matrix is approved.
+The original first-release LoRA deferral was amended at DMS-020 closeout;
+the owner approved this integration ahead of DMS-015. No expanded matrix is
+approved.
 
 ## Native application-path evidence
 
@@ -116,7 +116,8 @@ directly to stdout, corrupting the worker protocol. The build-time patch now
 routes those diagnostics through the bridge's stderr logger; the complete
 recovery test then passed. Its log and isolated fixtures are under
 `tmp/dms020-recovery-03.log` and `tmp/dms020-recovery-20261106-03/`.
-These checks do not replace the owner's native desktop walkthrough.
+These checks do not exercise Tauri IPC or React. The owner closed DMS-020
+without a separately reported complete native desktop walkthrough.
 
 ## Environment and inputs
 
@@ -236,12 +237,14 @@ hardware-fit guarantee.
   compatibility; conflicts and missing declarations must not be silently
   promoted to verified matches.
 
-## Gates before a LoRA support claim
+## Original gates and remaining evidence limits
 
-These are the implementation exit criteria; the CLI spike alone does not
-satisfy them. Full native human verification remains outstanding even when
-an automated check succeeds. The owner confirmed test capacity for the
-tested macOS M3 Max/Metal scope on 2026-11-06.
+These criteria guided the implementation; the CLI spike alone does not
+satisfy them. The owner confirmed test capacity and accepted closure on the
+recorded macOS M3 Max/Metal evidence on 2026-11-06. A complete, step-by-step
+native desktop walkthrough was not separately reported. Including the
+feature in the first-release scope does not turn unreported checks into passes
+or establish support for other combinations.
 
 1. On the exact three pairs above, run through the native app generation path
    on the stated Metal device. Repeat the fixed-seed baseline/effect test and
@@ -275,8 +278,9 @@ tested macOS M3 Max/Metal scope on 2026-11-06.
    pinning, scan, format, mature-content, permission, and credential rules.
    Preserve existing checkpoint discovery and downloads.
 7. Preserve no-LoRA behavior, document the supported matrix and limitations in
-   offline Help and the manual runbook, and obtain the required native human
-   verification and an identified test owner before advertising support.
+   offline Help and the manual runbook, and identify a test owner. The owner
+   reviewed the UX and example setups and closed the ticket, but did not
+   separately report the complete native desktop walkthrough.
 
 ## Expected-style investigation after owner UX approval
 

@@ -22,12 +22,12 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
-**Latest full-suite baseline**: The in-progress DMS-077 macOS `make check`
+**Latest full-suite baseline**: The DMS-077 macOS `make check`
 passed on 2026-11-06 with **387 Rust tests and 287 UI tests**, with 28 ignored
 Rust tests. The earlier DMS-020 gate passed with 387 Rust and 277 UI tests;
 the owner approved the native LoRA UX and follow-up layout fixes and accepted
-the bounded style investigation, while final native desktop verification
-remains pending. The earlier DMS-067 gate passed with 360 Rust and 246 UI tests,
+the bounded style investigation. The owner closed DMS-020 without a separately
+reported complete native desktop walkthrough. The earlier DMS-067 gate passed with 360 Rust and 246 UI tests,
 with 19 ignored Rust tests. The
 owner approved DMS-067 native macOS behavior and the final toolbar
 correction on 2026-11-06. The earlier DMS-069 gate
@@ -39,7 +39,7 @@ their native macOS walkthrough passed on 2026-11-02. The original DMS-062
 investigation passed owner verification on 2026-11-03; Windows/Linux
 verification remains pending.
 
-**DMS-077 download follow-up (2026-11-06; owner verified)**:
+**DMS-077 download follow-up (2026-11-06; closed, owner verified UI)**:
 Download events, listings, and command responses now merge without moving
 existing rows or overwriting intervening per-job updates. Cancelled jobs are
 hidden after cleanup, including on restart; Cancelling stays visible and failed
@@ -48,6 +48,8 @@ responses from overriding newer polling results when events are missed. The
 owner rechecked and approved the UI; the pre-commit gate passed.
 The observed transfer rate was about 0.09 MiB/s, and a small direct CivitAI
 probe was also slow. This does not isolate a cause or establish a speed fix.
+The owner suspects CivitAI and declined further throughput investigation;
+whether the slowdown is API-key-specific or affects others remains unknown.
 The single-active-transfer backend is unchanged.
 
 **DMS-020 compact LoRA picker follow-up**: Info-overlay guidance and an offline
@@ -73,10 +75,10 @@ Advanced. The section opens for preselected adapters, including setup defaults
 and re-runs, and blocked selections retain a visible path back to the
 controls. Follow-up fixes constrain Models to the window with scrolling panes,
 add spacing below the LoRA box, and fit its legend to the label/info icon.
-The owner approved these visual fixes on 2026-11-06; the final desktop
-walkthrough, including Advanced preselection and re-runs, remains pending. The
-owner narrowed DMS-020 to LoRA work and confirmed test-owner capacity for
-the tested macOS M3 Max/Metal scope.
+The owner approved these visual fixes on 2026-11-06 and closed DMS-020 without
+a separately reported full desktop walkthrough, including individual Advanced
+preselection and re-run checks. The owner narrowed DMS-020 to LoRA work and
+confirmed test-owner capacity for the tested macOS M3 Max/Metal scope.
 
 **DMS-020 style follow-up (2026-11-06)**: The UX/integration is committed in
 `82bb611`. New fixed-seed native-worker comparisons show visible line-art
@@ -191,18 +193,16 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 
 ---
 
-## What's next
+## Recently completed
 
-Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
-
-**DMS-020 LoRA integration (2026-11-06; in progress)**:
+**DMS-020 LoRA integration (2026-11-06; closed)**:
 The owner approved implementation ahead of deferred DMS-015 for local and
 CivitAI SafeTensors LoRAs, up to eight with
 individual weights from `-2.0` to `2.0` (default `1.0`), with known mismatches
 blocked and unknown compatibility confirmed. GGUF adapters are deferred, not
 GGUF base models. Gallery re-runs preserve recorded adapters until the user
 edits them; Generate submits the current source-bound selection without a
-separate change-confirmation checkbox. The in-progress development build adds
+separate change-confirmation checkbox. The implementation adds
 local import, separate CivitAI LoRA discovery, Create selection, a
 capability-negotiated worker command and required-adapter runtime patch, plus
 v2 Gallery metadata and source-bound re-run checks
@@ -218,11 +218,15 @@ These tests bypass Tauri IPC and React.
 Default automatic application aborted for the tested SD 1.5 and SDXL pairs,
 so the product forces runtime application. See the
 [feasibility report](../research/dms-020-lora-feasibility.md) for provenance,
-measurements, and remaining gates. The owner selected a first-release boundary update after validation, but the
-boundary remains unchanged. The full project gate passed with the Advanced
-follow-up; the final native desktop walkthrough is not yet recorded as passed.
-Shivam confirmed test ownership for the tested macOS M3 Max/Metal scope, and no
-broad support claim is made.
+measurements, and evidence limits. The owner closed the ticket and included
+the implemented LoRA functionality in the first-release boundary on existing
+evidence. The full desktop walkthrough was not separately reported as passed.
+Shivam confirmed test ownership for the tested macOS M3 Max/Metal scope; no
+broad family or platform support claim is made.
+
+## What's next
+
+Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
 **DMS-067 complete (`0192779`; owner approved native macOS behavior and final toolbar correction 2026-11-06)**:
 The owner replaced collapsed NSFW groups with Include NSFW, multi-model
@@ -988,7 +992,7 @@ passed on native macOS. The owner supplied passing command output and confirmed
 the desktop welcome panel, resizing, and clean close on 2026-10-27. The owner
 approved the commit; other-platform verification is not claimed.
 
-**DMS-001 complete (4c6bdc1).** Owner approved the first user/workflow/exclusions, selected SD 1.5, SDXL, and FLUX.1 as candidate families subject to validation, and deferred LoRA application to DMS-020. Full approved boundary: vision §5.5. Do not reopen these product choices without new owner direction.
+**DMS-001 complete (4c6bdc1).** Owner approved the first user/workflow/exclusions, selected SD 1.5, SDXL, and FLUX.1 as candidate families subject to validation, and originally deferred LoRA application to DMS-020. The owner amended the LoRA boundary at DMS-020 closeout. Full approved boundary: vision §5.5. Do not reopen these product choices without new owner direction.
 
 **DMS-002 complete (bec949d).** Owner chose independent implementation with zig-ai as inspiration/reference where useful ([ADR-003](../decisions/0003-independent-implementation-zig-ai-reference.md)). DMS-005 later selected the implementation stack; DMS-022 selected React/Vite and its test runner ([ADR-006](../decisions/0006-react-vite-frontend-foundation.md)).
 
@@ -1019,6 +1023,8 @@ The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.
 
 | Date       | Ticket  | Summary                                                                                                                                                                                                                                    | Commit  |
 | ---------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| 2026-11-06 | DMS-077 | Stable download rows and cancelled-job removal; owner verified the UI and declined further throughput investigation. | c79ed0d (implementation) |
+| 2026-11-06 | DMS-020 | Weighted SafeTensors LoRAs and example setups; bounded macOS evidence accepted, complete desktop walkthrough not separately reported. | 82bb611, 8571ebd (implementation) |
 | 2026-11-05 | DMS-069 | Local model-page and setup bookmarks, automatic download bookmarks, and offline browsing; applicable native macOS walkthrough steps passed, Windows/Linux pending. | e375171 |
 | 2026-11-05 | DMS-068 | Local SQLite catalog credentials in the existing app-data registry, explicit storage disclosure, Unix per-user directory permissions, and owner-approved re-entry after upgrade. `make check` and owner native macOS walkthrough passed; Windows/Linux pending. | 40b7c35 |
 | 2026-11-02 | DMS-052 | Deterministic flash attention `on`, developer-only `DMS_FLASH_ATTN=off`, attention-aware execution policy; Metal checks passed; owner approved on macOS; Windows CUDA pending                                                              | 8652ad7 |

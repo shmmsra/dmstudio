@@ -1,7 +1,7 @@
 # ADR-033: SafeTensors LoRA Integration with Explicit Re-run Safety
 
 **Date**: 2026-11-06
-**Status**: Accepted for implementation; native owner verification and support claim pending
+**Status**: Accepted; implemented and included in the bounded first-release scope
 **Decider**: Shivam Mishra + Copilot (owner-approved DMS-020 implementation plan)
 
 ## Context
@@ -87,6 +87,8 @@ loses registry changes made afterward. PNG images remain portable, but old
 readers treat v2 metadata as unsupported and cannot faithfully re-run it.
 LoRA support is not a broad family or platform claim: current evidence is
 limited to the specifically recorded native macOS device and artifacts in
-the [feasibility report](../research/dms-020-lora-feasibility.md). Owner
-manual verification, test-owner capacity, and the first-release boundary
-change remain pending.
+the [feasibility report](../research/dms-020-lora-feasibility.md). The owner
+confirmed test capacity, accepted the recorded evidence, and closed DMS-020
+with the first-release boundary amended. A complete native desktop walkthrough
+was not separately reported; this decision does not assert that its
+individual steps passed.

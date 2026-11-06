@@ -61,6 +61,14 @@ temporarily renames an isolated VAE copy, not the original model file.
 
 ## DMS-020 SafeTensors LoRAs (native macOS)
 
+**Closeout result (2026-11-06)**: The owner approved the LoRA picker and
+Advanced layout, and confirmed both example setups worked. Individual steps
+of the full desktop walkthrough below, including import/discovery,
+compatibility, preselection, and Gallery re-runs, were not separately
+reported. The owner closed DMS-020 on the existing evidence; do not record
+those unreported steps as passed. The app-path tests in the research report
+do not exercise Tauri IPC or React.
+
 **Scope and setup**: Run on the native M3 Max/macOS device, not a VM,
 container, emulator, or remote host. The steps exercise development behavior,
 not a blanket compatibility or platform claim. Keep at least 5 GiB free disk
@@ -273,10 +281,11 @@ baseline variation. Record which steps, files, and device were actually
 checked; do not treat skipped tests as passed.
 
 **Fail indicators**: A selected LoRA silently disappears, a known mismatch
-generates, an unconfirmed unknown or changed re-run generates, a missing or
-changed file produces an image, wrong weights/metadata are saved, a failed
-job poisons the next job, an example auto-selects an adapter, an invalid file
-downloads, the app crashes, or the measurements fail the stated thresholds.
+generates, generation proceeds with unconfirmed unknown compatibility or a
+failed/blocked saved-image check, a selected missing or changed file produces
+an image, wrong weights/metadata are saved, a failed job poisons the next job,
+an example auto-selects an adapter, an invalid file downloads, the app crashes,
+or the measurements fail the stated thresholds.
 Keep the evidence and report the exact step and visible error.
 
 ### LoRA setups (SD 1.5 Stickers, SDXL Pixel Art)
@@ -2776,7 +2785,9 @@ compare received bytes over time rather than a rounded percentage.
 
 **Recorded result (2026-11-06)**: The owner confirmed the native recheck passed
 after the polling-race fix; individual steps were not reported separately. The
-full pre-commit gate passed. No transfer-speed improvement is claimed.
+full pre-commit gate passed. The owner closed DMS-077 without further
+throughput investigation; its cause remains unknown and no transfer-speed
+improvement is claimed.
 
 ## DMS-013 local import and Hugging Face discovery
 

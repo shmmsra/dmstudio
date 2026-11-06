@@ -6,6 +6,22 @@
 
 ---
 
+## 2026-11-06 — Close DMS-020 and DMS-077
+
+The owner closed DMS-077 after confirming the download ordering and
+cancellation UI. Further throughput investigation was declined; the cause
+of the slow transfer, including whether it is API-key-specific, remains
+unknown and no speed fix is claimed.
+
+The owner closed DMS-020 on the existing bounded native evidence and approved
+including optional SafeTensors LoRAs in the first-release boundary. The owner
+approved the LoRA UX and confirmed both example setups worked, but a complete
+desktop walkthrough and its individual steps were not separately reported.
+The tested macOS M3 Max/Metal pairs do not establish general adapter or
+platform compatibility. GGUF adapters, Hugging Face LoRA discovery, custom
+VAE overrides, and additional platform validation remain outside this
+closeout.
+
 ## 2026-11-06 — DMS-077 stable download rows and cancelled-job removal
 
 Progress events previously moved the updated job to the top while polling

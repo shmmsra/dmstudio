@@ -591,9 +591,9 @@ only for now; include a revised library/download UI in this ticket.
 
 **Dependencies**: DMS-013.
 
-#### DMS-077 · P1 · IN PROGRESS (2026-11-06) · Download progress, cancellation, and speed
+#### DMS-077 · P1 · DONE (2026-11-06) · Download progress, cancellation, and speed
 
-**Keep Downloads rows stable, remove cancelled transfers, and investigate slow downloads**
+**Keep Downloads rows stable and remove cancelled transfers**
 
 The owner reported two download rows repeatedly swapping places and a cancelled
 job remaining visible. Progress events prepended the updated row, while polling
@@ -607,18 +607,22 @@ overwrite newer events.
 - [x] Hide cancelled jobs, including persisted cancelled records, only after cancellation finishes. Keep Cancelling visible during cleanup and retain Retry for failed or interrupted jobs.
 - [x] Cover ordering, stale snapshots, cancel/retry/enqueue races, and the offline cancellation guidance with focused UI regressions; update Help and the manual runbook.
 - [x] Obtain owner re-verification of stable progress, cancellation/removal, and retry in the native desktop app after the additional polling-race fix. The owner confirmed the recheck passed on 2026-11-06.
-- [ ] Investigate the reported low download throughput separately using representative sustained measurements; distinguish source, network, and app overhead before claiming a speed fix.
+- [ ] **Not pursued at the owner's direction**: Investigate low download throughput using representative sustained measurements. This is not a closure blocker and no speed fix is claimed.
 
 **Throughput observation**: A six-second sample of the active partial file grew
 at about 0.09 MiB/s. An unauthenticated direct CivitAI range request downloaded
 256 KiB at about 0.10 MiB/s overall, including connection/first-byte latency.
 These small samples do not isolate source throttling, network conditions, or
-client overhead. No transfer-speed fix or backend change is claimed.
+client overhead. The owner suspects CivitAI may be slow and chose to close the
+ticket without further investigation. Whether the slowdown affects a particular
+API key or other users is unknown. No transfer-speed fix or backend change is
+claimed.
 
 **Scope of this change**: Owner-approved UI reconciliation and cancellation
 visibility only. Preserve the single-active-transfer policy, persisted job
 records, partial-data cleanup, and existing retry behavior. Any throughput
-changes require a separate investigation and approval.
+changes require a separate investigation and approval. The UI fix was
+committed in `c79ed0d`.
 
 **Related**: DMS-038 (download manager) and DMS-016 (CivitAI discovery).
 
@@ -639,7 +643,7 @@ and embedded metadata remain DMS-027.
 **Acceptance criteria**:
 
 - [x] Generate text-to-image with recipe defaults and resolution presets (FR-11).
-- [x] Expose advanced overrides: seed, steps, CFG, sampler, negative prompt; LoRA only if DMS-001 put it in scope (FR-13). Scheduler is also exposed; LoRA is out of scope (DMS-020).
+- [x] Expose advanced overrides: seed, steps, CFG, sampler, negative prompt; LoRA only if DMS-001 put it in scope (FR-13). Scheduler is also exposed; LoRA was outside DMS-026 and was later implemented by DMS-020.
 - [x] Provide a job queue with live step progress, cancellation, and previews where the runtime supports them (FR-14).
 - [x] Surface worker errors from DMS-024 as actionable, recoverable messages.
 - [x] Add automated tests for job state transitions and a manual test for cancellation and worker crash mid-generation ([DMS-026 manual test](manual-testing.md#dms-026-text-to-image-generation-and-job-queue)).
@@ -1622,7 +1626,7 @@ for basic LoRA discovery; semantic search remains outside this ticket.
 
 **Dependencies**: DMS-006, DMS-007, DMS-029, and DMS-015. The contract and resolver implementation are Phase 1/2 work; this ticket covers public release and ecosystem governance. **Epic**: split before starting.
 
-#### DMS-020 · P3 · IN PROGRESS (2026-11-06) · SafeTensors LoRA integration
+#### DMS-020 · P3 · DONE (2026-11-06) · SafeTensors LoRA integration
 
 **Apply optional, individually weighted LoRA adapters to image generation**
 
@@ -1632,9 +1636,9 @@ for basic LoRA discovery; semantic search remains outside this ticket.
 - [x] Record bounded native runtime and app-path evidence for the exact SD 1.5, SDXL, and FLUX.1 Schnell pairs on macOS M3 Max/Metal, including adapter effects, eight distinct adapters, and failure recovery. Do not extrapolate to untested adapters, devices, or platforms.
 - [x] Investigate the reported style differences and record the evidence and limits. The owner accepted the observed line-art and pixel-art comparisons without an exact Anything V4.5 plus OrangeMix VAE reproduction; that combination remains unverified.
 - [x] Identify a test owner for the tested macOS M3 Max/Metal LoRA scope. Shivam confirmed capacity for the remaining manual verification on 2026-11-06.
-- [ ] Move LoRA controls into Create's Advanced section, automatically open it for preselected adapters, and obtain owner verification of the updated UX. The owner approved the layout fixes on 2026-11-06; end-to-end Advanced preselection and re-run checks remain part of the final desktop walkthrough.
-- [ ] Record the owner's applicable native desktop walkthrough results, including import/discovery, compatibility, selected weights, and Gallery re-runs; distinguish completed and blocked steps.
-- [ ] After validation, update the first-release boundary for the bounded LoRA scope without claiming general family or platform compatibility.
+- [x] Move LoRA controls into Create's Advanced section and automatically open it for preselected adapters. The owner approved the layout fixes on 2026-11-06; the full preselection and re-run walkthrough was not separately reported.
+- [ ] **Not reported; not a closure blocker at the owner's direction**: Record a complete native desktop walkthrough covering import/discovery, compatibility, weights, Advanced preselection, and Gallery re-runs. Do not treat these individual checks as passed.
+- [x] Update the first-release boundary to include the implemented LoRA scope while retaining the limits of the recorded evidence.
 
 **Dependencies**: DMS-016 and DMS-024. The owner approved this work ahead of
 the deferred DMS-015 release-readiness ticket.
@@ -1645,7 +1649,8 @@ inpainting remain independently tracked by DMS-063 and DMS-064, with their
 own feasibility and validation requirements. No additional platform support
 is implied.
 
-**DMS-001 scope decision (2026-10-25)**: LoRA application is explicitly deferred here, not part of the first release.
+**DMS-001 scope decision (2026-10-25)**: LoRA application was originally
+deferred. The owner's DMS-020 closeout amends that first-release boundary.
 
 **Owner-selected LoRA integration (2026-11-06)**: Implement local and
 CivitAI SafeTensors LoRAs, up to eight per image with individual weights from
@@ -1655,9 +1660,11 @@ and confirmation for unknown compatibility. Allow a missing or changed LoRA
 to be replaced or removed on Gallery re-run by editing the selection; the
 owner removed the separate change-confirmation checkbox in the UX follow-up.
 The owner approved the implementation plan ahead of deferred DMS-015 and
-selected LoRA functionality and a first-release boundary update after
-validation. The boundary has not changed; the remaining native desktop
-walkthrough and owner verification of the Advanced-panel change are pending.
+selected LoRA functionality and a first-release boundary update. On
+2026-11-06 the owner closed the ticket on the existing evidence without a
+separately reported complete desktop walkthrough. The boundary now includes
+the feature, but that decision does not establish that the unreported
+walkthrough steps passed.
 
 The [native feasibility report](research/dms-020-lora-feasibility.md) records
 one exact SD 1.5, SDXL, and FLUX.1 Schnell pair on macOS M3 Max/Metal, numeric
@@ -1665,7 +1672,7 @@ effect gates, and product exit criteria. All three pairs passed the CLI gates
 at weight `1.0` and both selected endpoints, as well as native app-path
 weight-`1.0` effect checks. Default automatic application aborted for the
 tested SD 1.5 and SDXL pairs, so the implementation forces runtime application.
-The in-progress product integration adds a separate CivitAI LoRA path without
+The product integration adds a separate CivitAI LoRA path without
 replacing DMS-016 checkpoint discovery. Live CivitAI downloads and an
 eight-distinct-adapter stack passed the native app-path checks on that device;
 these bypass Tauri IPC and React. See
@@ -1691,11 +1698,11 @@ disables at eight selections and re-enables after removal. Compatibility
 checks and X removal are unchanged. The owner confirmed immediate selection,
 the eight-adapter limit, and re-enabling after removal.
 
-The owner approved committing the UX and integration on 2026-11-06. DMS-020
-remains in progress pending the final native desktop walkthrough. Numeric image
-differences alone do not prove an advertised style. The owner requested two
+The owner approved committing the UX and integration on 2026-11-06. Numeric
+image differences alone do not prove an advertised style. The owner requested two
 reproducible LoRA example setups.
-The integration is committed in `82bb611`. Subsequent native-worker
+The integration is committed in `82bb611`, the example setups in `1a16f82`,
+and the Advanced follow-up in `8571ebd`. Subsequent native-worker
 comparisons show visible line-art and pixel-art effects with the exact
 downloaded adapters; see the research report. The owner selected extending
 setup recipes to include LoRA dependencies/default weights and optional sample
@@ -1795,6 +1802,8 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| 2026-11-06 | DMS-077 · DONE | Stable download rows and cancelled-job removal; owner verified the UI and declined further throughput investigation. The cause of slow downloads remains unknown. | c79ed0d (implementation) |
+| 2026-11-06 | DMS-020 · DONE | Weighted SafeTensors LoRAs, Advanced controls, and example setups; bounded macOS evidence accepted. A complete desktop walkthrough was not separately reported. | 82bb611, 8571ebd (implementation) |
 | 2026-11-06 | DMS-067 · DONE | Gallery NSFW/model filters, sorting, and SQLite filename/metadata index with portable PNG metadata and explicit folder sync; owner approved native macOS behavior and final toolbar correction. Windows/Linux pending. | 0192779 |
 | 2026-11-05 | DMS-074 · DONE | Native Windows Vulkan feasibility: NVIDIA RTX A1000 and Intel Iris Xe SD 1.5 runs, matched CUDA comparison, progress/cancellation/crash evidence, and packaging/licensing review. AMD unavailable; disk-cold load and per-operator CPU fallback remain unverified. Product support unchanged; any integration evaluation requires owner approval. | 4d69461 |
 | 2026-11-05 | DMS-069 · DONE | Persistent model-page and setup bookmarks, automatic download bookmarks, Downloaded badges, and offline browsing; applicable native macOS walkthrough steps passed, Windows/Linux pending. | e375171 |
