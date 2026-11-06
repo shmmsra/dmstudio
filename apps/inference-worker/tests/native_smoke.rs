@@ -440,6 +440,45 @@ fn native_source_has_the_metal_group_norm_batch_patch() {
 }
 
 #[test]
+#[ignore = "requires `make native-source`"]
+fn native_source_has_required_lora_verification_patch() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let patch = root.join("patches/stable-diffusion.cpp/0001-required-loras.patch");
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&root)
+        .args([
+            "apply",
+            "--reverse",
+            "--check",
+            "--directory=target/native/sdcpp-src",
+        ])
+        .arg(&patch)
+        .output()
+        .expect("git runs");
+    assert!(
+        output.status.success(),
+        "LoRA generation requires the fail-closed runtime patch; run `make native`: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+#[ignore = "requires a locally built native bridge"]
+fn native_bridge_exposes_distinct_lora_entry_points() {
+    let path = std::env::var_os("DMS_SD_BRIDGE").expect("set DMS_SD_BRIDGE");
+    let library = unsafe { libloading::Library::new(path) }.expect("load native bridge");
+    unsafe {
+        library
+            .get::<*const ()>(b"dms_sd_create_with_loras\0")
+            .expect("LoRA-aware create export");
+        library
+            .get::<*const ()>(b"dms_sd_generate_with_loras\0")
+            .expect("LoRA-aware generation export");
+    }
+}
+
+#[test]
 #[ignore = "requires a locally built native bridge"]
 fn native_bridge_preserves_legacy_exports_and_rejects_invalid_attention_modes() {
     use std::ffi::{c_char, c_void, CStr};
@@ -605,7 +644,7 @@ impl MeasuredWorker {
         let ready = worker.receive(Instant::now() + Duration::from_secs(10))?;
         if ready.request_id != 0
             || ready.protocol_version != PROTOCOL_VERSION
-            || !matches!(ready.event, WorkerEventKind::Ready { backend } if backend == "metal")
+            || !matches!(ready.event, WorkerEventKind::Ready { backend, .. } if backend == "metal")
         {
             return Err("invalid measurement worker handshake".to_owned());
         }

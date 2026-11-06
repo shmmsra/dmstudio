@@ -1,6 +1,6 @@
 use dmstudio_worker::protocol::{
     read_frame, write_frame, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerRequest,
-    PROTOCOL_VERSION,
+    LORA_CAPABILITY, PROTOCOL_VERSION,
 };
 use std::io::{self, Write};
 use std::thread;
@@ -52,7 +52,14 @@ fn main() {
     let ready = WorkerEvent {
         protocol_version: version.to_owned(),
         request_id: 0,
-        event: WorkerEventKind::Ready { backend },
+        event: WorkerEventKind::Ready {
+            backend,
+            capabilities: if mode == "legacy-no-lora" {
+                Vec::new()
+            } else {
+                vec![LORA_CAPABILITY.to_owned()]
+            },
+        },
     };
     if write_frame(&mut stdout, &ready).is_err() {
         std::process::exit(1);
@@ -84,7 +91,11 @@ fn main() {
                 );
             }
         }
-        match request.command {
+        let command = match request.command {
+            WorkerCommand::GenerateWithLoras { generation, .. } => *generation,
+            command => command,
+        };
+        match command {
             WorkerCommand::Generate {
                 job_id,
                 output_path,
@@ -211,6 +222,7 @@ fn main() {
                 let _ = write_frame(&mut stdout, &complete);
             }
             WorkerCommand::Shutdown => std::process::exit(0),
+            WorkerCommand::GenerateWithLoras { .. } => std::process::exit(89),
         }
     }
 }

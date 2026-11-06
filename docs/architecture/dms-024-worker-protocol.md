@@ -70,6 +70,43 @@ without changing the protocol version
 ]
 ```
 
+DMS-020 uses a separate command for adapter-aware work
+([ADR-033](../decisions/0033-lora-integration.md)). A `ready` event may
+advertise `capabilities: ["lora_v1"]`; an absent capability is treated as
+unsupported, while ordinary `generate` remains compatible with older workers.
+The capability indicates protocol support, not that the configured native
+bridge already has the required LoRA ABI; an incompatible bridge fails the
+job explicitly.
+
+```json
+{
+  "type": "generate_with_loras",
+  "generation": {
+    "type": "generate",
+    "job_id": "job-1",
+    "model_path": "/models/model.safetensors",
+    "output_path": "/outputs/image.ppm",
+    "prompt": "a red paper kite in a blue sky",
+    "width": 512,
+    "height": 512,
+    "steps": 20,
+    "seed": 42,
+    "offload_to_cpu": false
+  },
+  "loras": [
+    { "path": "/models/adapter.safetensors", "sha256": "<64 hex characters>", "weight": 1.0 }
+  ]
+}
+```
+
+`loras` contains one to eight entries with unique paths and SHA-256 identities
+and finite weights in `[-2.0, 2.0]`. The worker validates the command, hashes
+the files, and checks their bounded headers before calling the bridge. The
+desktop also snapshots and rechecks the base and component identities for
+adapter-aware jobs. A no-adapter job uses the original command, including a
+confirmed re-run whose recorded v2 list is empty. Adapter jobs cannot use
+base-only measured fit or offload profiles.
+
 Events for a generation use that request ID and include:
 
 - `progress`: `job_id`, completed `step`, and `total_steps`.
@@ -93,8 +130,8 @@ fits. If standard mode is measured not to fit but offload mode does, it starts
 with offload rather than attempting the known-insufficient mode. Both paths use
 a fresh worker and model context with `params_backend: "*=cpu"`; arbitrary
 failures are not retried. Jobs are serialized per worker. The worker keeps one model resident and
-reuses it for subsequent jobs using the same model files; a different model
-or component set replaces it.
+reuses it for subsequent jobs using the same model files and adapter settings;
+a different model, component set, adapter identity, or weight replaces it.
 After the configured idle TTL, the supervisor terminates the worker process to
 release model memory.
 

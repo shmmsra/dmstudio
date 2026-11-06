@@ -43,6 +43,11 @@ typedef struct dms_sd_model_file {
     const char* path;
 } dms_sd_model_file;
 
+typedef struct dms_sd_lora {
+    const char* path;
+    float weight;
+} dms_sd_lora;
+
 DMS_SD_EXPORT dms_sd_context* dms_sd_create(
     const char* model_path,
     const char* backend,
@@ -67,6 +72,15 @@ DMS_SD_EXPORT dms_sd_context* dms_sd_create_with_flash_attention(
     const char* flash_attention,
     char* error,
     size_t error_capacity);
+DMS_SD_EXPORT dms_sd_context* dms_sd_create_with_loras(
+    const dms_sd_model_file* files,
+    size_t file_count,
+    const char* backend,
+    int offload_to_cpu,
+    int threads,
+    const char* flash_attention,
+    char* error,
+    size_t error_capacity);
 DMS_SD_EXPORT int dms_sd_generate(
     dms_sd_context* context,
     const char* prompt,
@@ -82,6 +96,16 @@ DMS_SD_EXPORT int dms_sd_generate(
 DMS_SD_EXPORT int dms_sd_generate_ex(
     dms_sd_context* context,
     const dms_sd_generation_params* params,
+    dms_sd_progress_callback progress,
+    dms_sd_preview_callback preview,
+    void* user_data,
+    char* error,
+    size_t error_capacity);
+DMS_SD_EXPORT int dms_sd_generate_with_loras(
+    dms_sd_context* context,
+    const dms_sd_generation_params* params,
+    const dms_sd_lora* loras,
+    size_t lora_count,
     dms_sd_progress_callback progress,
     dms_sd_preview_callback preview,
     void* user_data,

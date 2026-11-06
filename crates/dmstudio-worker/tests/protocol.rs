@@ -1,9 +1,80 @@
 use dmstudio_worker::protocol::{
-    read_frame, validate_model_files, write_frame, ComponentSlot, ModelComponent, Sampler,
-    SamplingOptions, Scheduler, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerRequest,
-    MAX_FRAME_BYTES, PROTOCOL_VERSION,
+    read_frame, validate_loras, validate_model_files, write_frame, ComponentSlot, ModelComponent,
+    Sampler, SamplingOptions, Scheduler, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerLora,
+    WorkerRequest, MAX_FRAME_BYTES, PROTOCOL_VERSION,
 };
 use std::io::Cursor;
+
+fn adapter() -> WorkerLora {
+    WorkerLora {
+        path: "/models/adapter.safetensors".to_owned(),
+        sha256: "a".repeat(64),
+        weight: 1.0,
+    }
+}
+
+#[test]
+fn lora_requests_use_a_distinct_command_and_validate_identities_and_weights() {
+    let generation = WorkerCommand::Generate {
+        job_id: "job-lora".to_owned(),
+        model_path: "/m".to_owned(),
+        output_path: "/o".to_owned(),
+        prompt: "test".to_owned(),
+        width: 64,
+        height: 64,
+        steps: 1,
+        seed: 1,
+        offload_to_cpu: false,
+        sampling: SamplingOptions::default(),
+        preview_path: None,
+        components: Vec::new(),
+    };
+    let command = WorkerCommand::GenerateWithLoras {
+        generation: Box::new(generation),
+        loras: vec![adapter()],
+    };
+    let value = serde_json::to_value(&command).unwrap();
+    assert_eq!(value["type"], "generate_with_loras");
+    assert_eq!(value["generation"]["type"], "generate");
+    assert_eq!(
+        serde_json::from_value::<WorkerCommand>(value).unwrap(),
+        command
+    );
+
+    assert!(validate_loras(&[adapter()]).is_ok());
+    assert!(validate_loras(&[WorkerLora {
+        path: format!("/managed/sha256/aa/{}", "a".repeat(64)),
+        ..adapter()
+    }])
+    .is_ok());
+    for weight in [-2.0, 0.0, 2.0] {
+        assert!(validate_loras(&[WorkerLora {
+            weight,
+            ..adapter()
+        }])
+        .is_ok());
+    }
+    for weight in [f32::NAN, f32::INFINITY, -2.01, 2.01] {
+        assert!(validate_loras(&[WorkerLora {
+            weight,
+            ..adapter()
+        }])
+        .is_err());
+    }
+    assert!(validate_loras(&[adapter(), adapter()]).is_err());
+    assert!(validate_loras(&[WorkerLora {
+        path: "/models/adapter.gguf".to_owned(),
+        ..adapter()
+    }])
+    .is_err());
+    assert!(validate_loras(&[WorkerLora {
+        sha256: "not-a-hash".to_owned(),
+        ..adapter()
+    }])
+    .is_err());
+    assert!(validate_loras(&[]).is_err());
+    assert!(validate_loras(&vec![adapter(); 9]).is_err());
+}
 
 #[test]
 fn round_trips_versioned_worker_messages() {

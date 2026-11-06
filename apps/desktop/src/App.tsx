@@ -630,6 +630,7 @@ export default function App() {
     boolean | null
   >(null);
   const [createModelId, setCreateModelId] = useState<string | null>(null);
+  const [helpTopic, setHelpTopic] = useState<string | undefined>();
   const [createRerun, setCreateRerun] = useState<CreateRerun | null>(null);
   const [createExamplePrefill, setCreateExamplePrefill] =
     useState<CreateExamplePrefill | null>(null);
@@ -919,6 +920,10 @@ export default function App() {
                 setActiveSection("models");
                 mainRef.current?.focus();
               }}
+              onOpenLoraHelp={() => {
+                setHelpTopic("LoRA");
+                setActiveSection("help");
+              }}
             />
           )}
         </section>
@@ -949,7 +954,7 @@ export default function App() {
           )}
         </section>
 
-        {activeSection === "help" && <Help />}
+        {activeSection === "help" && <Help initialTopic={helpTopic} />}
         {activeSection === "settings" && (
           <section className="settings-workspace" aria-label="Settings">
             <Appearance

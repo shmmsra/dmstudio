@@ -245,6 +245,21 @@ function MetadataFacts({
             )}
           </dd>
         </div>
+        {metadata.loras && (
+          <div className="gallery-fact-wide">
+            <dt>LoRA adapters</dt>
+            <dd>
+              {metadata.loras.length === 0
+                ? "None"
+                : metadata.loras
+                    .map(
+                      (lora) =>
+                        `${lora.displayName} · weight ${lora.weight} · ${short(lora.sha256)}`,
+                    )
+                    .join(", ")}
+            </dd>
+          </div>
+        )}
         <div>
           <dt>Size</dt>
           <dd>
@@ -286,7 +301,7 @@ function MetadataFacts({
             {rating.state === "potential_nsfw"
               ? rating.source === "user"
                 ? "Potentially NSFW — marked by you"
-                : "Potentially NSFW — model flagged by CivitAI"
+                : "Potentially NSFW — model or adapter flagged by CivitAI"
               : "Unknown — image content has not been assessed"}
             {image.contentRatingOverride == null &&
               metadata.contentRating?.state !== "potential_nsfw" &&

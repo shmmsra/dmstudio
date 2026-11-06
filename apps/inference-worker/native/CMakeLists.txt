@@ -2,10 +2,11 @@ cmake_minimum_required(VERSION 3.20)
 project(dmstudio_inference_worker LANGUAGES C CXX)
 
 get_filename_component(DMS_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
-set(SDCPP_SOURCE_DIR "${DMS_REPO_ROOT}/third_party/stable-diffusion.cpp"
-    CACHE PATH "Pinned stable-diffusion.cpp checkout")
+set(SDCPP_CHECKOUT_DIR "${DMS_REPO_ROOT}/third_party/stable-diffusion.cpp")
+set(SDCPP_SOURCE_DIR "${DMS_REPO_ROOT}/target/native/sdcpp-src"
+    CACHE PATH "Patched copy of the pinned stable-diffusion.cpp checkout")
 if(NOT EXISTS "${SDCPP_SOURCE_DIR}/CMakeLists.txt")
-    message(FATAL_ERROR "stable-diffusion.cpp source not found at ${SDCPP_SOURCE_DIR}; run `make native-source`")
+    message(FATAL_ERROR "Patched stable-diffusion.cpp source not found at ${SDCPP_SOURCE_DIR}; run `make native-source`")
 endif()
 
 # The pin is the submodule commit recorded in this repository's index (DMS-041).
@@ -21,18 +22,45 @@ function(dms_git_output out)
 endfunction()
 
 dms_git_output(SDCPP_PIN -C "${DMS_REPO_ROOT}" rev-parse :third_party/stable-diffusion.cpp)
-dms_git_output(SDCPP_COMMIT -C "${SDCPP_SOURCE_DIR}" rev-parse HEAD)
+dms_git_output(SDCPP_COMMIT -C "${SDCPP_CHECKOUT_DIR}" rev-parse HEAD)
 if(NOT SDCPP_PIN MATCHES "^[0-9a-f]+$")
     message(FATAL_ERROR "Cannot read the stable-diffusion.cpp pin from ${DMS_REPO_ROOT}")
 endif()
 if(NOT SDCPP_COMMIT STREQUAL SDCPP_PIN)
-    message(FATAL_ERROR "${SDCPP_SOURCE_DIR} is at '${SDCPP_COMMIT}', but the pinned commit is ${SDCPP_PIN}; run `make native-source`")
+    message(FATAL_ERROR "${SDCPP_CHECKOUT_DIR} is at '${SDCPP_COMMIT}', but the pinned commit is ${SDCPP_PIN}; run `make native-source`")
 endif()
 
-dms_git_output(GGML_PIN -C "${SDCPP_SOURCE_DIR}" rev-parse :ggml)
-dms_git_output(GGML_COMMIT -C "${SDCPP_SOURCE_DIR}/ggml" rev-parse HEAD)
+dms_git_output(GGML_PIN -C "${SDCPP_CHECKOUT_DIR}" rev-parse :ggml)
+dms_git_output(GGML_COMMIT -C "${SDCPP_CHECKOUT_DIR}/ggml" rev-parse HEAD)
 if(NOT GGML_PIN MATCHES "^[0-9a-f]+$" OR NOT GGML_COMMIT STREQUAL GGML_PIN)
-    message(FATAL_ERROR "${SDCPP_SOURCE_DIR}/ggml is at '${GGML_COMMIT}', but stable-diffusion.cpp pins '${GGML_PIN}'; run `make native-source`")
+    message(FATAL_ERROR "${SDCPP_CHECKOUT_DIR}/ggml is at '${GGML_COMMIT}', but stable-diffusion.cpp pins '${GGML_PIN}'; run `make native-source`")
+endif()
+
+if(NOT EXISTS "${SDCPP_SOURCE_DIR}/.dms-patches")
+    message(FATAL_ERROR "The stable-diffusion.cpp build copy has no patch stamp; run `make native-source`")
+endif()
+file(READ "${SDCPP_SOURCE_DIR}/.dms-patches" SDCPP_STAMP)
+string(FIND "${SDCPP_STAMP}" "${SDCPP_PIN} " SDCPP_STAMP_PIN)
+if(NOT SDCPP_STAMP_PIN EQUAL 0)
+    message(FATAL_ERROR "The stable-diffusion.cpp build copy does not match the pin; run `make native-source`")
+endif()
+file(RELATIVE_PATH SDCPP_SOURCE_RELATIVE "${DMS_REPO_ROOT}" "${SDCPP_SOURCE_DIR}")
+file(GLOB SDCPP_PATCHES "${DMS_REPO_ROOT}/patches/stable-diffusion.cpp/*.patch")
+if(NOT SDCPP_PATCHES)
+    message(FATAL_ERROR "The required stable-diffusion.cpp patch is missing")
+endif()
+foreach(PATCH IN LISTS SDCPP_PATCHES)
+    execute_process(
+        COMMAND git -C "${DMS_REPO_ROOT}" apply --reverse --check
+            "--directory=${SDCPP_SOURCE_RELATIVE}" "${PATCH}"
+        RESULT_VARIABLE PATCH_RESULT ERROR_VARIABLE PATCH_ERROR)
+    if(NOT PATCH_RESULT EQUAL 0)
+        message(FATAL_ERROR "The stable-diffusion.cpp patch is missing or stale; run `make native-source`: ${PATCH_ERROR}")
+    endif()
+endforeach()
+
+if(NOT DMS_RUNTIME_OUTPUT_DIR)
+    set(DMS_RUNTIME_OUTPUT_DIR "${CMAKE_BINARY_DIR}/bin")
 endif()
 
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
@@ -45,8 +73,8 @@ target_include_directories(dmstudio-sdcpp-bridge PRIVATE "${SDCPP_SOURCE_DIR}/in
 target_link_libraries(dmstudio-sdcpp-bridge PRIVATE stable-diffusion)
 target_compile_features(dmstudio-sdcpp-bridge PRIVATE cxx_std_17)
 set_target_properties(dmstudio-sdcpp-bridge PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
-    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+    RUNTIME_OUTPUT_DIRECTORY "${DMS_RUNTIME_OUTPUT_DIR}"
+    LIBRARY_OUTPUT_DIRECTORY "${DMS_RUNTIME_OUTPUT_DIR}"
 )
 
 option(DMS_BUILD_CUDA_MEMORY_TRACE "Build native Windows test-only CUPTI allocation tracing" OFF)
@@ -68,7 +96,7 @@ if(DMS_BUILD_CUDA_MEMORY_TRACE)
     target_compile_features(dmstudio-cuda-memory-trace PRIVATE cxx_std_17)
     target_include_directories(dmstudio-cuda-memory-trace PRIVATE "${DMS_CUPTI_INCLUDE}")
     target_link_libraries(dmstudio-cuda-memory-trace PRIVATE CUDA::cuda_driver "${DMS_CUPTI_LIBRARY}")
-    set_target_properties(dmstudio-cuda-memory-trace PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    set_target_properties(dmstudio-cuda-memory-trace PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${DMS_RUNTIME_OUTPUT_DIR}")
     add_custom_command(TARGET dmstudio-cuda-memory-trace POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${DMS_CUPTI_RUNTIME}" "$<TARGET_FILE_DIR:dmstudio-cuda-memory-trace>")
 
@@ -76,5 +104,5 @@ if(DMS_BUILD_CUDA_MEMORY_TRACE)
     target_compile_definitions(dmstudio-cuda-memory-self-check PRIVATE DMS_CUDA_TRACE_SELF_CHECK)
     target_compile_features(dmstudio-cuda-memory-self-check PRIVATE cxx_std_17)
     target_link_libraries(dmstudio-cuda-memory-self-check PRIVATE CUDA::cudart CUDA::cuda_driver)
-    set_target_properties(dmstudio-cuda-memory-self-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    set_target_properties(dmstudio-cuda-memory-self-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${DMS_RUNTIME_OUTPUT_DIR}")
 endif()

@@ -1598,6 +1598,64 @@ describe("application shell", () => {
     expect(token).toHaveValue("");
   });
 
+  it("opens the LoRA Help topic from the Create info overlay", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "get_generation_options")
+        return {
+          apiVersion: "1.0",
+          runtime: { available: true, message: null, recovery: null },
+          models: [
+            {
+              id: "setup:stable-diffusion-1-5",
+              kind: "setup",
+              displayName: "Stable Diffusion 1.5",
+              architecture: "stable-diffusion-1.5",
+              settings: {
+                kind: "setup",
+                id: "stable-diffusion-1-5",
+                revision: 2,
+              },
+              settingsName: "Stable Diffusion 1.5",
+              modelSha256: "a".repeat(64),
+              weightBytes: 4265146304,
+              readiness: "ready",
+              message: null,
+              options: {
+                defaults: {
+                  width: 512,
+                  height: 512,
+                  steps: 20,
+                  cfgScale: 7,
+                  sampler: "euler_a",
+                  scheduler: "normal",
+                },
+                presets: [{ label: "Square", width: 512, height: 512 }],
+                steps: { minimum: 1, maximum: 100 },
+                cfgScale: { minimum: 1, maximum: 20 },
+                width: { minimum: 256, maximum: 1024 },
+                height: { minimum: 256, maximum: 1024 },
+                dimensionMultiple: 64,
+                samplers: ["euler_a"],
+                schedulers: ["normal"],
+              },
+            },
+          ],
+        };
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Create" }));
+    const info = await screen.findByRole("button", {
+      name: "About LoRA adapters",
+    });
+    fireEvent.click(info);
+    fireEvent.click(
+      screen.getByRole("button", { name: "More about LoRAs in Help" }),
+    );
+    expect(screen.getByRole("heading", { name: "LoRA" })).toHaveFocus();
+  });
+
   it("offers offline Help even if the desktop core is unavailable", async () => {
     invokeMock.mockRejectedValue(new Error("offline"));
     render(<App />);
@@ -2202,6 +2260,196 @@ describe("application shell", () => {
     });
   });
 
+  it("searches CivitAI LoRAs separately without querying Hugging Face", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "search_civitai_loras")
+        return {
+          apiVersion: "1.0",
+          models: [{ ...civitaiModel, name: "Example style", kind: "lora" }],
+          matureHidden: true,
+        };
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    await openSearch();
+    fireEvent.click(screen.getByRole("radio", { name: /^LoRAs$/i }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Search models" }), {
+      target: { value: "style" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByText("Example style")).toBeVisible();
+    expect(invokeMock).toHaveBeenCalledWith("search_civitai_loras", {
+      query: "style",
+    });
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "search_hugging_face_models",
+      expect.anything(),
+    );
+  });
+
+  it("reviews and queues a SafeTensors LoRA while blocking GGUF and unscanned files", async () => {
+    const adapter = {
+      ...civitaiModel,
+      name: "Example style",
+      kind: "lora",
+      versions: [
+        {
+          ...civitaiModel.versions[0],
+          files: [
+            civitaiFile(93211, "style.safetensors"),
+            civitaiFile(93212, "style.gguf", {
+              format: "GGUF",
+              blockedReason:
+                "Only SafeTensors LoRA adapters can be downloaded.",
+            }),
+            civitaiFile(93213, "unscanned.safetensors", {
+              blockedReason: "CivitAI has not reported clean security scans.",
+            }),
+          ],
+        },
+      ],
+    };
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "search_civitai_loras")
+        return { apiVersion: "1.0", models: [adapter], matureHidden: true };
+      if (command === "get_civitai_model")
+        return {
+          apiVersion: "1.0",
+          model: adapter,
+          credentialAvailable: false,
+        };
+      if (command === "check_civitai_files")
+        return {
+          apiVersion: "1.0",
+          checks: [
+            {
+              filePath: "93211",
+              status: "detected",
+              architecture: "stable-diffusion-1.5",
+              role: "lora",
+              code: null,
+              reason: null,
+              usability: null,
+            },
+          ],
+        };
+      const handled = civitaiCommands(command, args);
+      return handled === null ? defaultInvoke(command, args) : handled;
+    });
+    render(<App />);
+    await openSearch();
+    fireEvent.click(screen.getByRole("radio", { name: /^LoRAs$/i }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Search models" }), {
+      target: { value: "style" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Example style/ }),
+    );
+    expect(await screen.findByText("LoRA adapter")).toBeVisible();
+    expect(
+      screen.getByText(/detected family is a hint, not a guarantee/),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("checkbox", { name: "Select style.gguf for download" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("checkbox", {
+        name: "Select unscanned.safetensors for download",
+      }),
+    ).toBeDisabled();
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: "Select style.safetensors for download",
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Check compatibility" }),
+    );
+    expect(
+      await screen.findByText(/LoRA.*family.*not guaranteed/i),
+    ).toBeVisible();
+    const add = screen.getByRole("button", { name: "Add 1 file to queue" });
+    expect(add).toBeDisabled();
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: /I reviewed the creator's permissions/,
+      }),
+    );
+    fireEvent.click(add);
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("enqueue_civitai_download", {
+        modelId: 4384,
+        versionId: 128713,
+        fileId: 93211,
+        fileName: "style.safetensors",
+        sha256: "e".repeat(64),
+        confirmed: true,
+      }),
+    );
+  });
+
+  it("discloses a LoRA example is not applied in both its details and Create", async () => {
+    const adapter = { ...civitaiModel, name: "Example style", kind: "lora" };
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "search_civitai_loras")
+        return { apiVersion: "1.0", models: [adapter], matureHidden: true };
+      if (command === "get_civitai_model")
+        return {
+          apiVersion: "1.0",
+          model: adapter,
+          credentialAvailable: false,
+        };
+      const handled = civitaiCommands(command, args);
+      if (command === "get_civitai_version_examples") {
+        const response = handled as CivitaiVersionExamplesResponse;
+        const image = response.examples.images[0];
+        return {
+          ...response,
+          examples: {
+            ...response.examples,
+            images: [
+              { ...image, metadata: { ...image.metadata, resources: [] } },
+            ],
+          },
+        };
+      }
+      return handled === null ? defaultInvoke(command, args) : handled;
+    });
+    render(<App />);
+    await openSearch();
+    fireEvent.click(screen.getByRole("radio", { name: /^LoRAs$/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Example style/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open example 1 of 1" }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Example 1 · 8" });
+    const prepare = within(dialog).getByRole("button", {
+      name: "Prepare re-run in Create",
+    });
+    await waitFor(() => expect(prepare).toBeEnabled());
+    expect(
+      within(dialog).getByText(/Example style is not applied automatically/),
+    ).toBeVisible();
+    fireEvent.click(prepare);
+    await screen.findByText(/Remote CivitAI example prepared/);
+    const notes = screen.getByText(/^Notes \(/);
+    if (!notes.closest("details")!.open) fireEvent.click(notes);
+    expect(
+      screen.getByText(/Example style is not applied automatically/),
+    ).toBeVisible();
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "enqueue_generation",
+      expect.anything(),
+    );
+  });
+
   it("searches CivitAI alongside Hugging Face and queues a pinned, reviewed file", async () => {
     const defaultInvoke = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (command, args) => {
@@ -2679,6 +2927,40 @@ describe("application shell", () => {
     expect(invokeMock).toHaveBeenCalledWith("pick_local_model_paths", {
       folder: true,
     });
+  });
+
+  it("lists My models files newest-added first", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const file = (name: string, addedAt: string) => ({
+      ...localImports.imports[0],
+      displayName: name,
+      sourcePath: `/models/${name}`,
+      filePath: `/models/${name}`,
+      addedAt,
+    });
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_local_imports")
+        return {
+          apiVersion: "1.0",
+          imports: [
+            file("a-old.safetensors", "2026-01-01T00:00:00.000Z"),
+            file("m-newest.safetensors", "2026-03-01T00:00:00.000Z"),
+            file("z-middle.safetensors", "2026-02-01T00:00:00.000Z"),
+          ],
+        };
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    await screen.findByRole("button", { name: /^a-old\.safetensors,/ });
+    const names = screen
+      .getAllByRole("button", { name: /^[amz]-\w+\.safetensors,/ })
+      .map((button) => button.getAttribute("aria-label") ?? button.textContent)
+      .map((label) => label!.split(",")[0].trim());
+    expect(names).toEqual([
+      "m-newest.safetensors",
+      "z-middle.safetensors",
+      "a-old.safetensors",
+    ]);
   });
 
   it("shows downloaded file details with their location and prevents selecting downloaded bytes", async () => {
@@ -4147,9 +4429,12 @@ describe("application shell", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: /Create with this model/ }),
     );
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
-    );
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    expect(
+      screen.getByText(/start a New Session before generating/),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "+ New Session" }));
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
     expect(
       screen.queryByText("The image could not be rechecked."),
     ).not.toBeInTheDocument();

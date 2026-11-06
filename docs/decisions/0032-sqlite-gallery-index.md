@@ -4,6 +4,12 @@
 **Status**: Accepted; amends ADR-021's listing/storage decision
 **Decider**: Shivam Mishra + Copilot (owner-approved expanded DMS-067 plan)
 
+**DMS-020 amendment**: Registry schema v15 stores full v2 adapter metadata in
+a transactional companion table. The legacy column contains an unsupported-v2
+sentinel so an older already-running reader cannot silently drop adapter
+fields. Missing or stale companions fail explicitly and Sync folder can repair
+them from the PNG. See [ADR-033](0033-lora-integration.md).
+
 ## Context
 
 The owner replaced DMS-067's collapsed NSFW section with Gallery filters and

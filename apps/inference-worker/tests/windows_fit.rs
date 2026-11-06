@@ -93,7 +93,7 @@ impl NativeWorker {
         let ready = worker.receive(Instant::now() + Duration::from_secs(10))?;
         if ready.request_id != 0
             || ready.protocol_version != PROTOCOL_VERSION
-            || !matches!(ready.event, WorkerEventKind::Ready { backend } if backend == "cuda")
+            || !matches!(ready.event, WorkerEventKind::Ready { backend, .. } if backend == "cuda")
         {
             return Err("invalid CUDA measurement worker handshake".to_owned());
         }

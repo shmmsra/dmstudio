@@ -1488,6 +1488,25 @@ Owner request (2026-11-05): provide focused model discovery views.
 **Related**: DMS-069 for bookmark-based signals and DMS-070 for usage-history
 signals if selected; neither is required for non-personalized recommendations.
 
+#### DMS-075 · P2 · OPEN · Hugging Face LoRA discovery
+
+**Discover and download SafeTensors LoRAs from Hugging Face alongside CivitAI**
+
+Owner request (2026-11-06): extend LoRA discovery to Hugging Face and make
+the "Search for" choices vendor-neutral. Result source tags already identify
+Hugging Face or CivitAI.
+
+**Acceptance criteria**:
+
+- [x] Use "Models" and "LoRAs" as the "Search for" choices; retain source tags on results and details rather than putting vendor names in the type filter (DMS-020 UX follow-up).
+- [ ] Search Hugging Face and CivitAI for LoRAs through the shared discovery UI. Distinguish catalog tags from verified file detection, handle mixed-content repositories, and report provider errors and coverage limits without implying unsupported files are usable.
+- [ ] Inspect and download SafeTensors adapters through the existing bounded header-validation, pinned-revision, checksum, credential, license, and mature-content flows. Do not deserialize pickle files or add GGUF adapter support.
+- [ ] Register downloaded adapters in My models and make them available to the DMS-020 Create selector without duplicate registrations. Preserve source provenance, family mismatch blocking, unknown-compatibility confirmation, and Gallery re-run checks.
+- [ ] Add provider, mixed-repository/file-detection, invalid-file, download/registration, stale-response, and content-control coverage plus a native walkthrough. Update offline Help and the manual runbook.
+
+**Dependencies**: DMS-016 and DMS-020. DMS-072 is related, not a prerequisite
+for basic LoRA discovery; semantic search remains outside this ticket.
+
 ### Phase 5 — Video
 
 #### DMS-017 · P2 · OPEN · Video generation
@@ -1572,7 +1591,7 @@ signals if selected; neither is required for non-personalized recommendations.
 
 **Dependencies**: DMS-006, DMS-007, DMS-029, and DMS-015. The contract and resolver implementation are Phase 1/2 work; this ticket covers public release and ecosystem governance. **Epic**: split before starting.
 
-#### DMS-020 · P3 · OPEN · Editing and platform expansion
+#### DMS-020 · P3 · IN PROGRESS (2026-11-06) · Editing and platform expansion
 
 **Evaluate post-launch modalities and additional hardware platforms**
 
@@ -1586,8 +1605,46 @@ signals if selected; neither is required for non-personalized recommendations.
 
 **DMS-001 scope decision (2026-10-25)**: LoRA application is explicitly deferred here, not part of the first release.
 
+**Owner-selected LoRA integration (2026-11-06)**: Implement local and
+CivitAI SafeTensors LoRAs, up to eight per image with individual weights from
+`-2.0` to `2.0`, default `1.0`. GGUF adapters are deferred; GGUF base models
+are unaffected. Block known family mismatches and require an explicit warning
+and confirmation for unknown compatibility. Allow a missing or changed LoRA
+to be replaced or removed on Gallery re-run by editing the selection; the
+owner removed the separate change-confirmation checkbox in the UX follow-up.
+The owner approved the implementation plan ahead of deferred DMS-015 and
+selected default-visible LoRA functionality and a first-release boundary update
+after validation. The boundary has not changed; full validation, human
+confirmation, and expanded test-owner capacity remain pending.
+
+The [native feasibility report](research/dms-020-lora-feasibility.md) records
+one exact SD 1.5, SDXL, and FLUX.1 Schnell pair on macOS M3 Max/Metal, numeric
+effect gates, and product exit criteria. All three pairs passed the CLI gates
+at weight `1.0` and both selected endpoints, as well as native app-path
+weight-`1.0` effect checks. Default automatic application aborted for the
+tested SD 1.5 and SDXL pairs, so the implementation forces runtime application.
+The in-progress product integration adds a separate CivitAI LoRA path without
+replacing DMS-016 checkpoint discovery. Live CivitAI downloads and an
+eight-distinct-adapter stack passed the native app-path checks on that device;
+these bypass Tauri IPC and React. See
+[ADR-033](decisions/0033-lora-integration.md). The project test owner is
+identified in DMS-023, but capacity for the expanded matrix needs confirmation.
+
 **Related**: DMS-074 is the dedicated Windows Vulkan feasibility investigation;
 it does not itself approve additional platform support.
+
+**Owner feedback (2026-11-06; implemented and UX approved)**:
+
+- Limit newest-added-first sorting to **My models**; leave other lists unchanged. Use registration time rather than detection-refresh time, with deterministic ordering for ties.
+- Replace the Create inventory checkboxes with a LoRA dropdown and a separate Add button. Adding creates a selected row with weight input (default `1.0`, range `-2.0` to `2.0`) and removal control. Exclude already-selected adapters from the dropdown; disable Add at eight selections.
+- Known unsupported/unavailable choices are disabled without reason suffixes; the info overlay and Help explain compatibility. Unknown compatibility stays selectable with explicit confirmation. Selected missing, changed, or mismatched adapters stay visible and removable, with disabled weights and full-row warnings; generation stays blocked until resolved.
+- No adapter-reordering controls are needed. The compact picker uses +/X controls, truncated names, accessible weight inputs, and an info overlay linked to Help. Re-run edits no longer require a separate confirmation checkbox.
+- Hugging Face LoRA discovery remains DMS-075; vendor-neutral search labels are implemented.
+
+The owner approved committing the UX and integration on 2026-11-06. DMS-020
+remains in progress: advertised-style results need investigation, including
+`animeoutlineV4_16` with SD 1.5. Numeric image differences alone do not prove
+the expected style. The owner requested two reproducible LoRA example setups.
 
 #### DMS-063 · P3 · OPEN · Image-to-image generation
 

@@ -7,6 +7,7 @@ mod family;
 pub mod fit;
 mod generation;
 mod header;
+mod lora;
 mod parity;
 mod recipe;
 mod recipe_lock;
@@ -29,6 +30,10 @@ pub use generation::{
     GenerationSettingsError, NumericBounds, ResolutionPreset, DIMENSION_MULTIPLE,
 };
 use header::{parse_gguf_header, parse_safetensors_header};
+pub use lora::{
+    assess_lora_compatibility, detect_lora_safetensors_header, LoraCompatibility, LoraDetection,
+    LoraDetectionOutcome,
+};
 pub use parity::{
     check_stable_parity, parse_parity_manifest, ssim, ParityAcceptance, ParityCase, ParityError,
     ParityManifest, ParityMetric, ReferenceProvenance, RgbImage,

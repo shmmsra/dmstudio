@@ -26,6 +26,12 @@ changes the checkout. `cargo clean` also removes `target/native/`; rerun
 `make native`. This is a local development build; release bundles come from
 `make bundle` (DMS-030, see [dev setup](../../docs/dev-setup.md#releases-dms-030)).
 
+`make native-source` applies `patches/stable-diffusion.cpp/` and
+`patches/ggml/` to separate generated copies; the pinned submodules stay
+unmodified. The DMS-020 runtime patch makes selected LoRAs required and checks
+for an applied compatible tensor pair. CMake rejects a missing or stale patch;
+rerun `make native-source` rather than editing the generated copy.
+
 Debug desktop builds (`npm run tauri dev`) load the bridge from
 `target/native/bin/` automatically. Set `DMS_SD_BRIDGE` to use a different
 bridge library, for example a retained measured build under `tmp/`. Native
@@ -38,6 +44,14 @@ The worker requires both `dms_sd_generate_ex` and the DMS-052
 `make native`; an incompatible bridge reports a runtime error with rebuild
 guidance. The original `dms_sd_create` and `dms_sd_create_ex` signatures remain
 available and default to flash attention on.
+
+LoRA requests additionally require `dms_sd_create_with_loras` and
+`dms_sd_generate_with_loras`, and use the distinct `generate_with_loras`
+protocol command after `lora_v1` capability negotiation. Selected adapter
+hashes and SafeTensors headers are checked before dispatch. The worker forces
+runtime application and recreates the resident context when adapter
+identities or weights change; failures are not silently ignored. See
+[ADR-033](../../docs/decisions/0033-lora-integration.md).
 
 The worker explicitly requests flash attention on instead of using the
 runtime's load-time auto-probe; unsupported kernels can still fall back to

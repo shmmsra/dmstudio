@@ -4,6 +4,12 @@
 **Status**: Accepted
 **Decider**: Shivam Mishra + Copilot (DMS-016)
 
+**DMS-020 amendment**: [ADR-033](0033-lora-integration.md) adds a separate
+LoRA search and SafeTensors-only adapter downloads while preserving checkpoint
+search and the existing mature, pinning, scan, credential, and permission
+rules. Family declarations remain unverified hints. Example LoRAs are
+disclosed but never applied automatically.
+
 ## Context
 
 The vision (FR-1, FR-7, §16 item 5) calls for CivitAI search next to Hugging
@@ -30,8 +36,9 @@ public REST API on 2026-11-01 found:
 ## Decision
 
 - **Client**: a `CivitaiClient` in `dmstudio-data` mirrors the Hugging Face
-  client. Search is limited to `types=Checkpoint` (20 results, most
-  downloaded). Model details refuse any other type, so LoRA stays with DMS-020.
+  client. The original merged search uses `types=Checkpoint` (20 results, most
+  downloaded); DMS-020 adds a separate `types=LORA` search. Model details
+  accept those two types, not arbitrary resources.
   Responses are capped at 32 MiB, and IDs must be positive integers no larger
   than 2^53−1. Errors are specific to CivitAI: 401 means "save a CivitAI API
   key", 403 means early access or no permission, 404, 429 means rate limited,
@@ -54,11 +61,12 @@ public REST API on 2026-11-01 found:
   verified by SHA-256 before it is saved. Provenance records
   `source_type: civitai`, the version ID as the revision, and a summary of the
   creator's commercial-use permissions as the license.
-- **Downloadable files**: only `Model`/`Pruned Model` files named `.safetensors`
-  (format `SafeTensor`) or `.gguf` (format `GGUF`), with a published SHA-256,
-  and with both scans reported `Success`. Pickle files, `.sft`, training data,
-  VAEs, and unscanned files are listed with the reason they can't be
-  downloaded.
+- **Downloadable files**: eligible checkpoint `Model`/`Pruned Model` files
+  may be `.safetensors` (format `SafeTensor`) or `.gguf` (format `GGUF`);
+  LoRA adapters must be `.safetensors`/`SafeTensor`. Both require a published
+  SHA-256 and both scans reported `Success`. Pickle files, `.sft`, training
+  data, VAEs, GGUF adapters, and unscanned files are listed with the reason
+  they can't be downloaded.
 - **Credentials**: `CatalogProvider::Civitai` stores the API key in its own
   row in the local SQLite registry, as specified by
   [ADR-030](0030-local-catalog-credentials.md). The downloader binds each
@@ -70,11 +78,13 @@ public REST API on 2026-11-01 found:
   key.
 - **Header checks**: "Check compatibility" reads byte ranges through the same
   pinned download URL (redirect included) and uses the same
-  `detect_model_header` rules as Hugging Face and local files. File names and
-  block reasons come from a fresh server-side read, not from the caller.
-- **Search UI**: one search box queries both catalogs in parallel. Results are
-  interleaved in one list with source badges (FR-1), and each catalog's
-  failure is reported separately without hiding the other's results.
+  `detect_model_header` rules as Hugging Face and local files for checkpoints,
+  or the bounded LoRA detector for adapters. File names and block reasons
+  come from a fresh server-side read, not from the caller.
+- **Search UI**: checkpoint mode queries both catalogs in parallel. Results
+  are interleaved in one list with source badges (FR-1), and each catalog's
+  failure is reported separately without hiding the other's results. The
+  separate LoRA mode searches CivitAI only.
 - **Version examples and remote re-runs (DMS-065)**: examples are fetched
   lazily from the selected version endpoint after confirming that version
   belongs to the selected model. The response is bounded to 24 images and
@@ -104,8 +114,8 @@ public REST API on 2026-11-01 found:
   stays blank, and missing/unsupported seeds use random with a notice while
   the original metadata remains unchanged. Known combined sampler/scheduler
   names are mapped conservatively, never replacing an unknown algorithm with
-  a different one. Additional unsupported resources, including LoRAs, are
-  disclosed but not applied. With no ready model, retain source metadata and
+  a different one. Additional example resources, including LoRAs, are
+  disclosed but not applied automatically. With no ready model, retain source metadata and
   editable text in Create and disable Generate. Create rechecks current
   availability/capabilities on entry and remaps source controls when a model
   becomes ready, retaining edited text/seed. Explicitly choosing another model
@@ -141,8 +151,9 @@ public REST API on 2026-11-01 found:
   apply. DM Studio searches, inspects headers, shows selected-version example
   images, and downloads files a user confirms. It does not mirror or
   bulk-download.
-- CivitAI sources are not used in recipes or dependency plans. VAE, LoRA, and
-  other resource types, OAuth, and pickle files remain out of scope.
+- CivitAI sources are not used in recipes or dependency plans. VAE and other
+  resource types, OAuth, and pickle files remain out of scope; LoRA discovery
+  is extended by ADR-033.
 
 ## Alternatives considered
 

@@ -22,11 +22,38 @@ const MAX_EXAMPLE_TEXT_BYTES: usize = 8192;
 /// CivitAI IDs are database integers; keep them within JavaScript's exact range.
 const MAX_ID: u64 = (1 << 53) - 1;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CivitaiModelKind {
+    Checkpoint,
+    Lora,
+}
+
+impl CivitaiModelKind {
+    fn api_name(self) -> &'static str {
+        match self {
+            Self::Checkpoint => "Checkpoint",
+            Self::Lora => "LORA",
+        }
+    }
+
+    fn from_api_name(name: Option<&str>) -> Result<Self, DataError> {
+        match name {
+            Some("Checkpoint") => Ok(Self::Checkpoint),
+            Some("LORA") => Ok(Self::Lora),
+            _ => Err(DataError::new(
+                "Only CivitAI checkpoints and LoRA adapters are supported.",
+            )),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CivitaiModel {
     pub id: u64,
     pub name: String,
+    pub kind: CivitaiModelKind,
     pub creator: Option<String>,
     pub description: Option<String>,
     /// CivitAI's model-level mature flag. Showcase image ratings are not used.
@@ -187,6 +214,24 @@ impl CivitaiClient {
         query: &str,
         include_mature: bool,
     ) -> Result<Vec<CivitaiModel>, DataError> {
+        self.search_kind(query, include_mature, CivitaiModelKind::Checkpoint)
+    }
+
+    /// Searches LoRA listings under the same mature-content policy.
+    pub fn search_loras(
+        &self,
+        query: &str,
+        include_mature: bool,
+    ) -> Result<Vec<CivitaiModel>, DataError> {
+        self.search_kind(query, include_mature, CivitaiModelKind::Lora)
+    }
+
+    fn search_kind(
+        &self,
+        query: &str,
+        include_mature: bool,
+        kind: CivitaiModelKind,
+    ) -> Result<Vec<CivitaiModel>, DataError> {
         let query = query.trim();
         if query.is_empty() || query.len() > 200 {
             return Err(DataError::new(
@@ -201,7 +246,7 @@ impl CivitaiClient {
             pairs
                 .append_pair("query", query)
                 .append_pair("limit", &MAX_SEARCH_RESULTS.to_string())
-                .append_pair("types", "Checkpoint")
+                .append_pair("types", kind.api_name())
                 .append_pair("sort", "Most Downloaded");
             if !include_mature {
                 pairs.append_pair("nsfw", "false");
@@ -216,7 +261,7 @@ impl CivitaiClient {
         search
             .items
             .into_iter()
-            .filter(|model| model.kind.as_deref() == Some("Checkpoint"))
+            .filter(|model| model.kind.as_deref() == Some(kind.api_name()))
             .filter(|model| include_mature || !model.nsfw)
             .take(MAX_SEARCH_RESULTS)
             .map(ApiModel::into_public)
@@ -245,11 +290,6 @@ impl CivitaiClient {
         if model.nsfw && !include_mature {
             return Err(DataError::new(
                 "CivitAI marks this model as mature. Turn on mature CivitAI models in Settings to view it.",
-            ));
-        }
-        if model.kind.as_deref() != Some("Checkpoint") {
-            return Err(DataError::new(
-                "Only CivitAI checkpoint models are supported. LoRA and other resource types are not.",
             ));
         }
         model.into_public()
@@ -472,6 +512,7 @@ struct ApiFile {
 impl ApiModel {
     fn into_public(self) -> Result<CivitaiModel, DataError> {
         validate_id(self.id, "model")?;
+        let kind = CivitaiModelKind::from_api_name(self.kind.as_deref())?;
         let commercial_use = match self.allow_commercial_use {
             Some(Value::Array(values)) => values
                 .iter()
@@ -487,6 +528,7 @@ impl ApiModel {
         Ok(CivitaiModel {
             id: self.id,
             name: bounded_text(self.name, "model name")?,
+            kind,
             creator: self.creator.and_then(|creator| creator.username),
             description: self.description,
             nsfw: self.nsfw,
@@ -495,7 +537,21 @@ impl ApiModel {
             versions: self
                 .model_versions
                 .into_iter()
-                .map(ApiVersion::into_public)
+                .map(|version| {
+                    let mut version = version.into_public()?;
+                    if kind == CivitaiModelKind::Lora {
+                        for file in &mut version.files {
+                            if !file.name.to_ascii_lowercase().ends_with(".safetensors")
+                                || file.format.as_deref() != Some("SafeTensor")
+                            {
+                                file.blocked_reason = Some(
+                                    "Only SafeTensors LoRA adapters can be downloaded.".to_owned(),
+                                );
+                            }
+                        }
+                    }
+                    Ok::<CivitaiVersion, DataError>(version)
+                })
                 .collect::<Result<_, _>>()?,
         })
     }
@@ -890,7 +946,10 @@ fn api_request_error(operation: &str, error: reqwest::Error) -> DataError {
 
 #[cfg(test)]
 mod tests {
-    use super::{ApiExampleImage, CivitaiClient, CivitaiExampleSeed, CivitaiFile, CivitaiModel};
+    use super::{
+        ApiExampleImage, CivitaiClient, CivitaiExampleSeed, CivitaiFile, CivitaiModel,
+        CivitaiModelKind,
+    };
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::thread;
@@ -987,6 +1046,38 @@ mod tests {
         assert_eq!(file.size_bytes, Some(2_132_625_894));
         assert_eq!(file.precision.as_deref(), Some("fp16"));
         assert_eq!(file.blocked_reason, None);
+    }
+
+    #[test]
+    fn searches_and_reads_only_safe_lora_resources() {
+        let safe = file_json(5, "adapter.safetensors", "Model", "SafeTensor", "Success");
+        let gguf = file_json(6, "adapter.gguf", "Model", "GGUF", "Success");
+        let body = format!(
+            r#"{{"items":[{},{},{}]}}"#,
+            model_json(1, false, "LORA", &[safe.clone(), gguf]),
+            model_json(2, true, "LORA", std::slice::from_ref(&safe)),
+            model_json(3, false, "Checkpoint", std::slice::from_ref(&safe)),
+        );
+        let (base, server) = serve_once("200 OK", body);
+        let models = CivitaiClient::with_base_url(&base)
+            .unwrap()
+            .search_loras("style", false)
+            .unwrap();
+        let request = server.join().unwrap();
+        assert!(request.contains("types=LORA"));
+        assert!(request.contains("nsfw=false"));
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].kind, CivitaiModelKind::Lora);
+        assert!(models[0].versions[0].files[0].blocked_reason.is_none());
+        assert!(models[0].versions[0].files[1].blocked_reason.is_some());
+
+        let (base, server) = serve_once("200 OK", model_json(1, false, "LORA", &[safe]));
+        let model = CivitaiClient::with_base_url(&base)
+            .unwrap()
+            .get_model(1, None, false)
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(model.kind, CivitaiModelKind::Lora);
     }
 
     #[test]
@@ -1286,6 +1377,7 @@ mod tests {
         let mut model = CivitaiModel {
             id: 1,
             name: "Model".to_owned(),
+            kind: CivitaiModelKind::Checkpoint,
             creator: None,
             description: None,
             nsfw: false,

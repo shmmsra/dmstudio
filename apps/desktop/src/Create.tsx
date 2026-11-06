@@ -27,6 +27,10 @@ import {
   type RerunDifference,
   type CivitaiExampleRerunPrefill,
   type GalleryRerunResponse,
+  type GenerationLora,
+  type LoraConfirmation,
+  type LoraRerun,
+  type LoraSelection,
 } from "./core";
 import {
   describeFitEstimate,
@@ -110,6 +114,30 @@ export const jobSchedulerLabels: Record<
   exponential: "Exponential",
   sgm_uniform: "SGM uniform",
 };
+
+type LoraReason = "missing" | "mismatch" | "unknown";
+
+const loraReasonLabel: Record<LoraReason, string> = {
+  missing: "missing or changed",
+  mismatch: "different model family",
+  unknown: "compatibility unknown",
+};
+
+/** Why an adapter needs attention for the selected model, if at all. */
+function loraReason(
+  adapter: GenerationLora | undefined,
+  model: GenerationModel | null,
+): LoraReason | null {
+  if (!adapter?.available) return "missing";
+  if (adapter.family === null) return "unknown";
+  if (model && adapter.family !== model.architecture) return "mismatch";
+  return null;
+}
+
+/** Usable adapters first, then unknown compatibility, then unusable ones. */
+function loraReasonRank(reason: LoraReason | null): number {
+  return reason === null ? 0 : reason === "unknown" ? 1 : 2;
+}
 
 function errorText(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
@@ -336,6 +364,18 @@ function JobImage({ job }: { job: GenerationJob }) {
                 {jobSchedulerLabels[job.spec.scheduler]}
               </dd>
             </div>
+            {job.spec.loras && (
+              <div>
+                <dt>LoRA adapters</dt>
+                <dd>
+                  {job.spec.loras.length === 0
+                    ? "None"
+                    : job.spec.loras
+                        .map((lora) => `${lora.displayName} (${lora.weight})`)
+                        .join(", ")}
+                </dd>
+              </div>
+            )}
             <div className="image-detail-fact-wide">
               <dt>Provenance</dt>
               <dd>Generated locally by DM Studio.</dd>
@@ -467,12 +507,14 @@ export default function Create({
   rerun = null,
   examplePrefill = null,
   onOpenModels,
+  onOpenLoraHelp,
 }: {
   active: boolean;
   preferredModelId: string | null;
   rerun?: CreateRerun | null;
   examplePrefill?: CreateExamplePrefill | null;
   onOpenModels: () => void;
+  onOpenLoraHelp?: () => void;
 }) {
   const [options, setOptions] = useState<GenerationOptionsResponse | null>(
     null,
@@ -510,6 +552,14 @@ export default function Create({
     [],
   );
   const [rerunBlocked, setRerunBlocked] = useState(false);
+  const [unverifiedRerun, setUnverifiedRerun] = useState(false);
+  const [selectedLoras, setSelectedLoras] = useState<LoraSelection[] | null>(
+    null,
+  );
+  const [loraRerun, setLoraRerun] = useState<LoraRerun | null>(null);
+  const [loraChoice, setLoraChoice] = useState("");
+  const [loraInfoOpen, setLoraInfoOpen] = useState(false);
+  const [compatibilityApproval, setCompatibilityApproval] = useState("");
   const exampleSource = useRef<CivitaiExampleRerunPrefill | null>(null);
   const exampleTarget = useRef<GenerationModel | null>(null);
   const exampleSelection = useRef<string | undefined>(undefined);
@@ -532,6 +582,8 @@ export default function Create({
       setModelId(mapped.modelId);
       setSettings(mapped.settings);
       if (!preserveText) {
+        setSelectedLoras(null);
+        setLoraRerun(null);
         setPrompt(mapped.prompt);
         setNegativePrompt(mapped.negativePrompt);
         setRandomSeed(mapped.seed === null);
@@ -539,6 +591,7 @@ export default function Create({
       }
       setFormError(null);
       setRerunBlocked(false);
+      setUnverifiedRerun(false);
       setRerunDifferences(
         mapped.notices.map((message, index) => ({
           code: `civitai_mapping_${index}`,
@@ -565,6 +618,7 @@ export default function Create({
       models: GenerationModel[],
       differences: RerunDifference[],
       source: "gallery" | "history",
+      sourceId?: string,
     ) => {
       exampleSource.current = null;
       exampleTarget.current = null;
@@ -582,6 +636,7 @@ export default function Create({
         setRerunNotice(false);
         setRerunDifferences([]);
         setRerunBlocked(true);
+        setUnverifiedRerun(true);
         setFormError(
           request && source === "gallery"
             ? "Models changed while this image was being checked. Return to Gallery and try again."
@@ -589,18 +644,30 @@ export default function Create({
                 .filter((difference) => difference.blocking)
                 .map((difference) => difference.message)
                 .join(" ") ||
-                "The source model is no longer ready. Select an available model or start a New Session.",
+                "The source model is no longer ready. Return to Gallery or start a New Session.",
         );
         return;
       }
       setModelId(target.id);
       setSettings(request.settings);
+      setSelectedLoras(request.loras ?? null);
+      setLoraRerun(
+        request.loraRerun ??
+          (request.loras && source === "history" && sourceId
+            ? {
+                source: { kind: "history", id: sourceId },
+                recordedLoras: request.loras,
+              }
+            : null),
+      );
+      setCompatibilityApproval("");
       setPrompt(request.prompt);
       setNegativePrompt(request.negativePrompt);
       setRandomSeed(false);
       setSeed(String(request.seed));
       setFormError(null);
       setRerunBlocked(false);
+      setUnverifiedRerun(false);
       setRerunDifferences(differences);
       setRerunNotice(true);
       advancedRef.current?.setAttribute("open", "");
@@ -755,7 +822,13 @@ export default function Create({
           message: `Model availability changed since Gallery. Create now uses ${target.displayName}; review the settings before generating.`,
         });
       }
-      applySavedRerun(check.request, response.models, differences, "gallery");
+      applySavedRerun(
+        check.request,
+        response.models,
+        differences,
+        "gallery",
+        pendingRerun.imageName,
+      );
     };
     void load().catch((failure: unknown) => {
       if (!current) return;
@@ -795,6 +868,69 @@ export default function Create({
     readyModels.find((candidate) => candidate.id === modelId) ?? null;
   const invalidSettings =
     model && settings ? incompatibleSettings(settings, model.options) : [];
+  const loraInventory = options?.loras ?? [];
+  const loras = selectedLoras ?? [];
+  const selectedAdapters = loras.map((selection) => ({
+    selection,
+    adapter: loraInventory.find(
+      (candidate) =>
+        candidate.sha256.toLowerCase() === selection.sha256.toLowerCase(),
+    ),
+  }));
+  const missingAdapters = selectedAdapters.filter(
+    ({ adapter }) => !adapter?.available,
+  );
+  const incompatibleAdapters = selectedAdapters.filter(
+    ({ adapter }) =>
+      adapter?.family && model && adapter.family !== model.architecture,
+  );
+  const loraPickerOptions = loraInventory
+    .filter(
+      (adapter) =>
+        !loras.some(
+          (entry) =>
+            entry.sha256.toLowerCase() === adapter.sha256.toLowerCase(),
+        ),
+    )
+    .map((adapter) => ({ adapter, reason: loraReason(adapter, model) }))
+    .sort(
+      (left, right) =>
+        loraReasonRank(left.reason) - loraReasonRank(right.reason),
+    );
+  const chosenLora = loraPickerOptions.find(
+    ({ adapter }) => adapter.sha256 === loraChoice,
+  );
+  const canAddLora =
+    loras.length < 8 &&
+    !!chosenLora &&
+    (chosenLora.reason === null || chosenLora.reason === "unknown");
+  const invalidLoraWeight = loras.some(
+    ({ weight }) => !Number.isFinite(weight) || weight < -2 || weight > 2,
+  );
+  const unknownCompatibility = selectedAdapters.some(
+    ({ adapter }) => adapter?.available && adapter.family === null,
+  );
+  const loraSnapshot: LoraConfirmation | null =
+    model?.modelSha256 && model.components
+      ? {
+          modelSha256: model.modelSha256,
+          components: model.components,
+          loras,
+        }
+      : null;
+  const compatibilityKey = loraSnapshot ? JSON.stringify(loraSnapshot) : "";
+  const loraChanges =
+    loraRerun !== null &&
+    JSON.stringify(loraRerun.recordedLoras) !== JSON.stringify(loras);
+  const loraBlocked =
+    missingAdapters.length > 0 ||
+    incompatibleAdapters.length > 0 ||
+    invalidLoraWeight ||
+    loras.length > 8 ||
+    (loras.length > 0 && !loraSnapshot) ||
+    (unknownCompatibility &&
+      (!compatibilityKey || compatibilityApproval !== compatibilityKey)) ||
+    (loraChanges && !loraSnapshot);
   // At guidance 1 the runtime skips the unconditional pass, so a negative
   // prompt has no effect.
   const guidanceFixed =
@@ -804,7 +940,7 @@ export default function Create({
     model === null || model.options.cfgScale.maximum > 1;
   const [fitEstimate] =
     useFitEstimates(
-      model && settings
+      model && settings && loras.length === 0
         ? [
             {
               architecture: model.architecture,
@@ -845,7 +981,7 @@ export default function Create({
       }
       return;
     }
-    if (usedPreference) {
+    if (usedPreference && !unverifiedRerun) {
       setRerunNotice(false);
       setRerunSource(null);
       setRerunDifferences([]);
@@ -869,6 +1005,7 @@ export default function Create({
     modelId,
     settings,
     rerunNotice,
+    unverifiedRerun,
     applyExample,
   ]);
 
@@ -902,11 +1039,15 @@ export default function Create({
     setNegativePrompt("");
     setRandomSeed(true);
     setSeed("0");
+    setSelectedLoras(null);
+    setLoraRerun(null);
+    setCompatibilityApproval("");
     setFormError(null);
     setRerunNotice(false);
     setRerunSource(null);
     setRerunDifferences([]);
     setRerunBlocked(false);
+    setUnverifiedRerun(false);
     advancedRef.current?.removeAttribute("open");
   };
 
@@ -916,9 +1057,12 @@ export default function Create({
     setSourceImage(null);
     setPreparingHistory(true);
     setRerunBlocked(true);
+    setUnverifiedRerun(true);
     setRerunNotice(false);
     setRerunDifferences([]);
     setFormError(null);
+    setSelectedLoras(null);
+    setLoraRerun(null);
     setPrompt(job.spec.prompt);
     setNegativePrompt(job.spec.negativePrompt);
     setRandomSeed(false);
@@ -937,6 +1081,9 @@ export default function Create({
         job.status === "completed"
           ? job.outputPath?.split(/[\\/]/).pop()
           : null;
+      if (job.status === "completed" && !outputName) {
+        throw new Error("The saved image is unavailable.");
+      }
       if (outputName) {
         const check = await checkGalleryRerun(outputName);
         if (revision !== historyRequest.current) return;
@@ -947,6 +1094,7 @@ export default function Create({
           options?.models ?? [],
           check.differences,
           "history",
+          outputName,
         );
       } else {
         const exact = readyModels.find(
@@ -1005,11 +1153,16 @@ export default function Create({
                 negativePrompt: job.spec.negativePrompt,
                 settings: compatible ? recorded : target.options.defaults,
                 seed: job.spec.seed,
+                loras: job.spec.loras?.map(({ sha256, weight }) => ({
+                  sha256,
+                  weight,
+                })),
               }
             : null,
           options?.models ?? [],
           differences,
           "history",
+          job.id,
         );
       }
     } catch (failure: unknown) {
@@ -1050,7 +1203,14 @@ export default function Create({
   };
 
   const submit = async () => {
-    if (!model || !settings || rerunBlocked || invalidSettings.length > 0)
+    if (
+      !model ||
+      !settings ||
+      rerunBlocked ||
+      unverifiedRerun ||
+      loraBlocked ||
+      invalidSettings.length > 0
+    )
       return;
     if (!prompt.trim()) {
       setFormError("Describe the image you want to create.");
@@ -1077,6 +1237,20 @@ export default function Create({
         negativePrompt: usesNegativePrompt ? negativePrompt : "",
         settings,
         seed: randomSeed ? null : seedValue,
+        ...(selectedLoras !== null ? { loras: selectedLoras } : {}),
+        ...(unknownCompatibility && loraSnapshot
+          ? { loraConfirmation: loraSnapshot }
+          : {}),
+        ...(loraRerun
+          ? {
+              loraRerun: {
+                ...loraRerun,
+                ...(loraChanges && loraSnapshot
+                  ? { confirmation: loraSnapshot }
+                  : {}),
+              },
+            }
+          : {}),
       });
       recordJob(job);
       if (preparationRevision === historyRequest.current) {
@@ -1301,6 +1475,12 @@ export default function Create({
           {preparingHistory && (
             <p role="status">Checking selected generation…</p>
           )}
+          {unverifiedRerun && !preparingHistory && (
+            <p role="status">
+              Saved settings could not be verified. Select another history item
+              or start a New Session before generating.
+            </p>
+          )}
           {readyModels.length === 0 && (
             <div className="create-blocker">
               <p>
@@ -1335,12 +1515,14 @@ export default function Create({
                 appliedPreference.current = preferredModelId;
                 setModelId(next.id);
                 setSettings((current) => current ?? next.options.defaults);
-                setRerunNotice(false);
-                setRerunSource(null);
-                setRerunDifferences([]);
-                if (rerunBlocked) {
-                  setRerunBlocked(false);
-                  setFormError(null);
+                if (!unverifiedRerun) {
+                  setRerunNotice(false);
+                  setRerunSource(null);
+                  setRerunDifferences([]);
+                  if (rerunBlocked) {
+                    setRerunBlocked(false);
+                    setFormError(null);
+                  }
                 }
               }
             }}
@@ -1376,6 +1558,224 @@ export default function Create({
             </p>
           )}
 
+          <fieldset className="create-loras">
+            <legend>
+              LoRA adapters (up to 8){" "}
+              <span
+                className="create-lora-info"
+                onMouseEnter={() => setLoraInfoOpen(true)}
+                onMouseLeave={(event) => {
+                  if (!event.currentTarget.contains(document.activeElement))
+                    setLoraInfoOpen(false);
+                }}
+                onFocus={() => setLoraInfoOpen(true)}
+                onBlur={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget))
+                    setLoraInfoOpen(false);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    setLoraInfoOpen(false);
+                    event.stopPropagation();
+                  }
+                }}
+              >
+                <button
+                  className="create-lora-info-button"
+                  type="button"
+                  aria-label="About LoRA adapters"
+                  aria-expanded={loraInfoOpen}
+                  aria-controls="create-lora-info"
+                  onClick={() => setLoraInfoOpen(true)}
+                >
+                  <svg aria-hidden="true" viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M12 11v6M12 7h.01" />
+                  </svg>
+                </button>
+                {loraInfoOpen && (
+                  <span
+                    id="create-lora-info"
+                    className="create-lora-info-overlay"
+                    role="region"
+                    aria-label="LoRA adapter guidance"
+                  >
+                    <span>
+                      Add up to eight adapters. The number beside each name is
+                      its strength: -2 to 2, default 1; 0 has no effect. Family
+                      matches are suggestions, not a guarantee of compatibility.
+                      Disabled adapters belong to a different model family or
+                      have missing or changed files. Unknown compatibility
+                      requires confirmation.
+                    </span>
+                    {onOpenLoraHelp && (
+                      <button
+                        className="link-button"
+                        type="button"
+                        onClick={() => {
+                          setLoraInfoOpen(false);
+                          onOpenLoraHelp();
+                        }}
+                      >
+                        More about LoRAs in Help
+                      </button>
+                    )}
+                  </span>
+                )}
+              </span>
+            </legend>
+            {loraInventory.length === 0 && loras.length === 0 && (
+              <p className="muted-copy">
+                Import or download a SafeTensors LoRA in Models to select it.
+              </p>
+            )}
+            {loraInventory.length > 0 && (
+              <div className="create-lora-picker">
+                <select
+                  aria-label="LoRA adapter to add"
+                  value={loraChoice}
+                  title={chosenLora?.adapter.displayName}
+                  onChange={(event) => setLoraChoice(event.target.value)}
+                >
+                  <option value="">Choose a LoRA…</option>
+                  {loraPickerOptions.map(({ adapter, reason }) => (
+                    <option
+                      key={adapter.sha256}
+                      value={adapter.sha256}
+                      disabled={reason !== null && reason !== "unknown"}
+                    >
+                      {adapter.displayName}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  className="button-secondary create-lora-icon-button"
+                  type="button"
+                  aria-label="Add"
+                  title="Add LoRA adapter"
+                  disabled={!canAddLora}
+                  onClick={() => {
+                    setSelectedLoras([
+                      ...loras,
+                      { sha256: loraChoice, weight: 1 },
+                    ]);
+                    setLoraChoice("");
+                  }}
+                >
+                  <svg aria-hidden="true" viewBox="0 0 24 24">
+                    <path d="M12 5v14M5 12h14" />
+                  </svg>
+                </button>
+                <span className="muted-copy" aria-live="polite">
+                  {loras.length} / 8
+                </span>
+              </div>
+            )}
+            {selectedAdapters.length > 0 && (
+              <ul className="create-lora-list" aria-label="Added LoRA adapters">
+                {selectedAdapters.map(({ selection, adapter }) => {
+                  const displayName =
+                    adapter?.displayName ??
+                    `Missing adapter ${selection.sha256.slice(0, 12)}`;
+                  const reason = loraReason(adapter, model);
+                  const disabled =
+                    reason === "missing" || reason === "mismatch";
+                  return (
+                    <li key={selection.sha256} className="create-lora">
+                      <span
+                        className={`create-lora-name${disabled ? " create-lora-disabled" : ""}`}
+                        title={displayName}
+                      >
+                        {displayName}
+                      </span>
+                      <input
+                        aria-label={`Weight for ${displayName}`}
+                        title={`Weight for ${displayName}: -2 to 2`}
+                        disabled={disabled}
+                        type="number"
+                        min={-2}
+                        max={2}
+                        step="any"
+                        value={
+                          Number.isFinite(selection.weight)
+                            ? selection.weight
+                            : ""
+                        }
+                        onChange={(event) => {
+                          const weight = event.target.valueAsNumber;
+                          setSelectedLoras(
+                            loras.map((entry) =>
+                              entry === selection
+                                ? { ...entry, weight }
+                                : entry,
+                            ),
+                          );
+                        }}
+                      />
+                      <button
+                        className="button-secondary create-lora-icon-button"
+                        type="button"
+                        aria-label={`Remove ${displayName}`}
+                        title={`Remove ${displayName}`}
+                        onClick={() => {
+                          const next = loras.filter(
+                            (entry) => entry !== selection,
+                          );
+                          setSelectedLoras(
+                            next.length > 0 || loraRerun ? next : null,
+                          );
+                        }}
+                      >
+                        <svg aria-hidden="true" viewBox="0 0 24 24">
+                          <path d="m6 6 12 12M6 18 18 6" />
+                        </svg>
+                      </button>
+                      {reason && (
+                        <span
+                          className={`create-lora-status ${disabled ? "create-lora-warning" : "muted-copy"}`}
+                        >
+                          ({loraReasonLabel[reason]})
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {missingAdapters.length > 0 && (
+              <p role="status">
+                Re-import missing or changed adapters, or remove or replace them
+                and confirm the changes.
+              </p>
+            )}
+            {incompatibleAdapters.length > 0 && (
+              <p role="status">
+                Remove adapters from a different model family before generating.
+              </p>
+            )}
+            {invalidLoraWeight && (
+              <p role="status">Enter a finite LoRA weight from -2 to 2.</p>
+            )}
+            {unknownCompatibility && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={
+                    !!compatibilityKey &&
+                    compatibilityApproval === compatibilityKey
+                  }
+                  onChange={(event) =>
+                    setCompatibilityApproval(
+                      event.target.checked ? compatibilityKey : "",
+                    )
+                  }
+                />{" "}
+                Confirm unknown LoRA compatibility for this model and selection.
+                The result may fail or differ.
+              </label>
+            )}
+          </fieldset>
+
           <label htmlFor="create-prompt">Prompt</label>
           <textarea
             id="create-prompt"
@@ -1384,7 +1784,7 @@ export default function Create({
             value={prompt}
             onChange={(event) => {
               setPrompt(event.target.value);
-              if (rerunBlocked) {
+              if (rerunBlocked && !unverifiedRerun) {
                 setRerunBlocked(false);
                 setFormError(null);
               }
@@ -1629,7 +2029,13 @@ export default function Create({
             </details>
           )}
 
-          {fitEstimate && (
+          {loras.length > 0 && (
+            <p className="create-fit-estimate">
+              Memory estimates cover the base model only; LoRA memory and
+              offload behavior are not validated.
+            </p>
+          )}
+          {fitEstimate && loras.length === 0 && (
             <p className="create-fit-estimate">
               <span>Memory</span>
               <FitEstimateBadge estimate={fitEstimate} />
@@ -1702,6 +2108,8 @@ export default function Create({
               submitting ||
               runtimeBlocked ||
               rerunBlocked ||
+              unverifiedRerun ||
+              loraBlocked ||
               !settings ||
               invalidSettings.length > 0
             }

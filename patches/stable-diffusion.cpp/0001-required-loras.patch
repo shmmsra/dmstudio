@@ -1,0 +1,127 @@
+diff --git a/include/stable-diffusion.h b/include/stable-diffusion.h
+index f4ea0ea..b8d8aab 100644
+--- a/include/stable-diffusion.h
++++ b/include/stable-diffusion.h
+@@ -1,6 +1,8 @@
+ #ifndef __STABLE_DIFFUSION_H__
+ #define __STABLE_DIFFUSION_H__
+ 
++#define DMSTUDIO_REQUIRED_LORA_VERIFICATION 1
++
+ #if defined(_WIN32) || defined(__CYGWIN__)
+ #ifndef SD_BUILD_SHARED_LIB
+ #define SD_API
+diff --git a/src/model/adapter/lora.hpp b/src/model/adapter/lora.hpp
+--- a/src/model/adapter/lora.hpp
++++ b/src/model/adapter/lora.hpp
+@@ -1028,7 +1028,9 @@ struct LoraModel {
+             } else if (applied_lora_tensors.find(kv.first) == applied_lora_tensors.end()) {
+                 if (!at_runntime) {
+-                    LOG_WARN("unused lora tensor |%s|", kv.first.c_str());
+-                    print_ggml_tensor(kv.second, true);
++                    LOG_WARN("unused lora tensor |%s| (%s): shape(%lld, %lld, %lld, %lld)",
++                             kv.first.c_str(), ggml_type_name(kv.second->type),
++                             static_cast<long long>(kv.second->ne[0]), static_cast<long long>(kv.second->ne[1]),
++                             static_cast<long long>(kv.second->ne[2]), static_cast<long long>(kv.second->ne[3]));
+                 }
+             } else {
+                 applied_lora_tensors_count++;
+diff --git a/src/model_manager.cpp b/src/model_manager.cpp
+index 243811d..09a8197 100644
+--- a/src/model_manager.cpp
++++ b/src/model_manager.cpp
+@@ -117,8 +117,10 @@ bool ModelManager::prepare_lora_sources(std::vector<LoraSpec>& loras) {
+     for (auto spec : loras) {
+         const std::string prefix = spec.is_high_noise ? "lora.model.high_noise_" : "lora.";
+         if (!candidate.add_file(spec.path, prefix, &spec.file_id, false, ModelLoader::FileScope::Isolated)) {
+-            if (spec.required)
++            if (spec.required) {
++                LOG_ERROR("cannot register required LoRA source '%s'", spec.path.c_str());
+                 return false;
++            }
+             LOG_WARN("cannot register LoRA source '%s'", spec.path.c_str());
+             continue;
+         }
+diff --git a/src/pipeline/diffusion_engine.cpp b/src/pipeline/diffusion_engine.cpp
+index d161d9e..c907540 100644
+--- a/src/pipeline/diffusion_engine.cpp
++++ b/src/pipeline/diffusion_engine.cpp
+@@ -1806,6 +1806,42 @@ void StableDiffusionGGML::lora_stat() {
+     }
+ }
+ 
++bool StableDiffusionGGML::required_loras_applied() const {
++    for (const auto& spec : conditioning_loras_) {
++        if (!spec.required) {
++            continue;
++        }
++        bool applied = false;
++        for (const auto& entry : runtime_lora_models) {
++            if (!entry.model || !entry.matches(spec)) {
++                continue;
++            }
++            for (const auto& name : entry.model->applied_lora_tensors) {
++                const std::string suffix = ".lora_down";
++                if (name.size() <= suffix.size() ||
++                    name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0) {
++                    continue;
++                }
++                const auto up = name.substr(0, name.size() - suffix.size()) + ".lora_up";
++                if (entry.model->applied_lora_tensors.count(up) != 0 &&
++                    entry.model->skipped_incompatible_lora_tensors.count(name) == 0 &&
++                    entry.model->skipped_incompatible_lora_tensors.count(up) == 0) {
++                    applied = true;
++                    break;
++                }
++            }
++            if (applied) {
++                break;
++            }
++        }
++        if (!applied) {
++            LOG_ERROR("required LoRA did not apply any compatible tensors: %s", spec.path.c_str());
++            return false;
++        }
++    }
++    return true;
++}
++
+ bool StableDiffusionGGML::apply_loras(const sd_lora_t* loras, uint32_t lora_count) {
+     std::vector<ModelManager::LoraSpec> all_loras;
+     all_loras.reserve(lora_count);
+@@ -1815,6 +1851,7 @@ bool StableDiffusionGGML::apply_loras(const sd_lora_t* loras, uint32_t lora_coun
+         lora_spec.path          = lora_id;
+         lora_spec.multiplier    = loras[i].multiplier;
+         lora_spec.is_high_noise = loras[i].is_high_noise;
++        lora_spec.required      = true;
+         all_loras.push_back(std::move(lora_spec));
+         if (loras[i].is_high_noise) {
+             lora_id = "|high_noise|" + lora_id;
+diff --git a/src/pipeline/diffusion_engine.h b/src/pipeline/diffusion_engine.h
+index c7295d8..567f100 100644
+--- a/src/pipeline/diffusion_engine.h
++++ b/src/pipeline/diffusion_engine.h
+@@ -380,6 +380,8 @@ public:
+ 
+     void lora_stat();
+ 
++    bool required_loras_applied() const;
++
+     bool apply_loras(const sd_lora_t* loras, uint32_t lora_count);
+ 
+     SDCondition get_learned_condition(const ConditionerParams& params);
+diff --git a/src/pipeline/image.cpp b/src/pipeline/image.cpp
+index 607ec18..404f03f 100644
+--- a/src/pipeline/image.cpp
++++ b/src/pipeline/image.cpp
+@@ -1135,6 +1135,10 @@ namespace sd::pipeline {
+             }
+         }
+         sd->lora_stat();
++        if (!sd->required_loras_applied()) {
++            free_sd_images(result, num_images);
++            return false;
++        }
+ 
+         int64_t t1 = ggml_time_ms();
+         LOG_INFO("generate_image completed in %.2fs", (t1 - t0) * 1.0f / 1000);

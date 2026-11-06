@@ -96,7 +96,7 @@ export function recipesUsingFile(
   );
 }
 
-export type FileState = "used" | "ready" | "unusable" | "missing";
+export type FileState = "used" | "ready" | "adapter" | "unusable" | "missing";
 
 export function fileState(
   item: LocalImport,
@@ -104,6 +104,7 @@ export function fileState(
 ): FileState {
   if (!item.available) return "missing";
   if (usedBy.length > 0) return "used";
+  if (item.role === "lora") return "adapter";
   return item.usability.status === "ready" ? "ready" : "unusable";
 }
 
@@ -165,6 +166,10 @@ export function fileStatusLabel(
     case "ready":
     case "unusable":
       return usabilityShortLabel(item.usability);
+    case "adapter":
+      return item.architecture
+        ? `LoRA adapter · ${architectureLabel(item.architecture)} family suggested`
+        : "LoRA adapter · family unknown";
   }
 }
 
@@ -247,6 +252,20 @@ export function remoteStatusLabel(
     return checking
       ? { tone: "muted", text: "Checking compatibility…" }
       : { tone: "muted", text: "Compatibility not checked" };
+  }
+  if (check.role === "lora" && check.status === "detected") {
+    return {
+      tone: "muted",
+      text: check.architecture
+        ? `LoRA · ${architectureLabel(check.architecture)} family suggested; compatibility is not guaranteed.`
+        : "LoRA · family unknown; compatibility is not guaranteed.",
+    };
+  }
+  if (check.role === "lora" && check.status === "unsupported") {
+    return {
+      tone: "warn",
+      text: `Not recognized as a LoRA · ${check.reason ?? "The header could not be used."}`,
+    };
   }
   if (check.usability) {
     return check.usability.status === "ready"

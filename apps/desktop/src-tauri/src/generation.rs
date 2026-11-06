@@ -2,11 +2,12 @@
 //! output/preview images. Queue semantics live in `dmstudio_worker::queue`.
 
 use super::{
-    bundled_recipes, inspect_import_file, local_components, DetectionCatalog, StorageState,
-    API_VERSION,
+    bundled_recipes, inspect_import_file, local_components, stored_lora_detection,
+    DetectionCatalog, StorageState, API_VERSION,
 };
 use dmstudio_data::gallery::{
-    self, AppInfo, ComponentInfo, GenerationMetadata, ModelInfo, RuntimeInfo, SettingsInfo,
+    self, AppInfo, ComponentInfo, GenerationMetadata, LoraInfo, ModelInfo, RuntimeInfo,
+    SettingsInfo,
 };
 use dmstudio_data::{ComponentStore, Registry};
 use dmstudio_resolver::{
@@ -17,11 +18,11 @@ use dmstudio_resolver::{
 };
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::protocol::{
-    ComponentSlot, ModelComponent, Sampler, SamplingOptions, Scheduler,
+    ComponentSlot, ModelComponent, Sampler, SamplingOptions, Scheduler, WorkerLora, MAX_LORAS,
 };
 use dmstudio_worker::queue::{
     GenerationExecutor, GenerationJob, GenerationQueue, GenerationSpec, SettingsKind,
-    SettingsSource, SpecComponent,
+    SettingsSource, SpecComponent, SpecLora,
 };
 use dmstudio_worker::supervisor::{
     file_sha256, GenerationRequest, GenerationUpdate, WorkerError, WorkerSupervisor,
@@ -179,41 +180,48 @@ impl GenerationExecutor for DesktopExecutor {
             // observed half-done. The lock is not held while generating: download
             // cleanup needs it exclusively, and a loaded model stays usable if its
             // file is removed later.
-            let files = {
+            let (files, loras) = (|| {
                 let _inventory = self
                     .component_store
                     .inventory_lock()
-                    .map_err(|error| WorkerError::Configuration(error.to_string()))?;
-                job_files(&self.component_store, &self.registry, &job.spec)
-            }
+                    .map_err(|error| error.to_string())?;
+                let files = job_files(&self.component_store, &self.registry, &job.spec)?;
+                let loras = job_lora_files(&self.component_store, &self.registry, &job.spec)?;
+                Ok::<_, String>((files, loras))
+            })()
             .map_err(WorkerError::Configuration)?;
-            let content_rating = self
-                .registry
-                .model_content_rating(&job.spec.model_sha256)
-                .map_err(|error| WorkerError::Configuration(error.to_string()))?;
+            if job.spec.loras.is_some() {
+                verify_job_model_identity(&files, &job.spec).map_err(WorkerError::Configuration)?;
+            }
+            let content_rating = job_content_rating(&self.registry, &job.spec)
+                .map_err(WorkerError::Configuration)?;
             let raw_output = self.paths.raw_output(&job.id);
             let preview = self.paths.preview(&job.id);
             let request = generation_request(job, files, &raw_output, &preview);
-            let result = self
-                .supervisor
-                .generate_with_updates(&request, cancelled, on_update)
-                .and_then(|_| {
-                    let saved = self.paths.saved_output(&job.id);
-                    let mut metadata = output_metadata(job, self.runtime.info(), SystemTime::now());
-                    metadata.content_rating = content_rating;
-                    self.registry
-                        .publish_gallery_output(
-                            &self.paths.outputs_dir,
-                            &format!("{}.png", job.id),
-                            || ppm_file_to_png(&raw_output, &saved, Some(&metadata)),
-                        )
-                        .map_err(|error| {
-                            WorkerError::Io(format!(
-                                "cannot save and index the generated image: {error}"
-                            ))
-                        })
-                        .map(|()| saved.to_string_lossy().into_owned())
-                });
+            let generated = if loras.is_empty() {
+                self.supervisor
+                    .generate_with_updates(&request, cancelled, on_update)
+            } else {
+                self.supervisor
+                    .generate_with_loras_and_updates(&request, &loras, cancelled, on_update)
+            };
+            let result = generated.and_then(|_| {
+                let saved = self.paths.saved_output(&job.id);
+                let mut metadata = output_metadata(job, self.runtime.info(), SystemTime::now());
+                metadata.content_rating = content_rating;
+                self.registry
+                    .publish_gallery_output(
+                        &self.paths.outputs_dir,
+                        &format!("{}.png", job.id),
+                        || ppm_file_to_png(&raw_output, &saved, Some(&metadata)),
+                    )
+                    .map_err(|error| {
+                        WorkerError::Io(format!(
+                            "cannot save and index the generated image: {error}"
+                        ))
+                    })
+                    .map(|()| saved.to_string_lossy().into_owned())
+            });
             let _ = fs::remove_file(&raw_output);
             let _ = fs::remove_file(&preview);
             result
@@ -264,7 +272,11 @@ fn output_metadata(
     GenerationMetadata {
         content_rating: gallery::ContentRating::Unknown,
         schema: gallery::METADATA_SCHEMA.to_owned(),
-        version: gallery::METADATA_VERSION,
+        version: if spec.loras.is_some() {
+            gallery::LORA_METADATA_VERSION
+        } else {
+            gallery::METADATA_VERSION
+        },
         app: AppInfo {
             name: APP_NAME.to_owned(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -298,6 +310,16 @@ fn output_metadata(
         scheduler: job_scheduler_name(spec.scheduler).to_owned(),
         seed: spec.seed,
         runtime,
+        loras: spec.loras.as_ref().map(|loras| {
+            loras
+                .iter()
+                .map(|lora| LoraInfo {
+                    display_name: lora.display_name.clone(),
+                    sha256: lora.sha256.clone(),
+                    weight: lora.weight,
+                })
+                .collect()
+        }),
     }
 }
 
@@ -331,6 +353,81 @@ pub(crate) fn metadata_components(
 /// A job's files on this device: one checkpoint path, or role-specific
 /// component paths.
 type JobFiles = (Option<PathBuf>, Vec<ModelComponent>);
+
+fn job_lora_files(
+    store: &ComponentStore,
+    registry: &Registry,
+    spec: &GenerationSpec,
+) -> Result<Vec<WorkerLora>, String> {
+    spec.loras
+        .iter()
+        .flatten()
+        .map(|lora| {
+            let path = model_file(store, registry, &lora.sha256).ok_or_else(|| {
+                format!(
+                    "The selected LoRA {} is missing or changed. Import it again or remove it from this request.",
+                    lora.display_name
+                )
+            })?;
+            Ok(WorkerLora {
+                path: path
+                    .to_str()
+                    .ok_or_else(|| "LoRA path cannot be represented as Unicode.".to_owned())?
+                    .to_owned(),
+                sha256: lora.sha256.clone(),
+                weight: lora.weight,
+            })
+        })
+        .collect()
+}
+
+fn verify_job_model_identity(files: &JobFiles, spec: &GenerationSpec) -> Result<(), String> {
+    let mut expected = Vec::new();
+    if let Some(path) = &files.0 {
+        expected.push((path.as_path(), spec.model_sha256.as_str()));
+    }
+    for component in &files.1 {
+        let identity = spec
+            .components
+            .iter()
+            .find(|candidate| candidate.slot == component.slot)
+            .ok_or_else(|| "The model component identity is missing.".to_owned())?;
+        expected.push((Path::new(&component.path), identity.sha256.as_str()));
+    }
+    for (path, sha256) in expected {
+        let actual = file_sha256(path)
+            .map_err(|error| format!("Cannot verify model file {}: {error}", path.display()))?;
+        if !actual.eq_ignore_ascii_case(sha256) {
+            return Err(format!(
+                "The model file {} changed since adapter compatibility was checked. Refresh the model and review the adapters again.",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn job_content_rating(
+    registry: &Registry,
+    spec: &GenerationSpec,
+) -> Result<gallery::ContentRating, String> {
+    let mut identities = vec![spec.model_sha256.as_str()];
+    identities.extend(
+        spec.components
+            .iter()
+            .map(|component| component.sha256.as_str()),
+    );
+    identities.extend(spec.loras.iter().flatten().map(|lora| lora.sha256.as_str()));
+    for sha256 in identities {
+        let rating = registry
+            .model_content_rating(sha256)
+            .map_err(|error| error.to_string())?;
+        if matches!(rating, gallery::ContentRating::PotentialNsfw { .. }) {
+            return Ok(rating);
+        }
+    }
+    Ok(gallery::ContentRating::Unknown)
+}
 
 /// Finds every file a job loads; names the first missing one by role.
 fn job_files(
@@ -454,6 +551,8 @@ pub struct GenerationModel {
     pub(crate) settings_name: String,
     /// Checksum of the file a ready model generates with.
     model_sha256: Option<String>,
+    /// Complete file identities for binding adapter confirmations.
+    components: Vec<SpecComponent>,
     /// Combined size of every file the setup loads, for advisory fit estimates.
     weight_bytes: Option<u64>,
     readiness: GenerationReadiness,
@@ -475,6 +574,17 @@ pub struct GenerationOptionsResponse {
     api_version: &'static str,
     runtime: GenerationRuntime,
     models: Vec<GenerationModel>,
+    loras: Vec<GenerationLora>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct GenerationLora {
+    pub(crate) sha256: String,
+    pub(crate) display_name: String,
+    pub(crate) family: Option<String>,
+    pub(crate) size_bytes: u64,
+    pub(crate) available: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -500,6 +610,43 @@ pub struct GenerationInput {
     pub(crate) settings: GenerationSettings,
     /// `None` picks a random seed; the job records the seed actually used.
     pub(crate) seed: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) loras: Option<Vec<LoraSelection>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) lora_confirmation: Option<LoraConfirmation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) lora_rerun: Option<LoraRerun>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct LoraSelection {
+    pub(crate) sha256: String,
+    pub(crate) weight: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct LoraConfirmation {
+    pub(crate) model_sha256: String,
+    pub(crate) components: Vec<SpecComponent>,
+    pub(crate) loras: Vec<LoraSelection>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum LoraRerunSource {
+    Gallery { id: String, sha256: String },
+    History { id: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct LoraRerun {
+    pub(crate) source: LoraRerunSource,
+    pub(crate) recorded_loras: Vec<LoraSelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) confirmation: Option<LoraConfirmation>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -548,6 +695,7 @@ fn setup_readiness(
         settings: settings.clone(),
         settings_name: recipe.display_name.clone(),
         model_sha256: None,
+        components: Vec::new(),
         weight_bytes: None,
         readiness: GenerationReadiness::Unavailable,
         message: None,
@@ -652,6 +800,7 @@ fn setup_readiness(
         {
             model.readiness = GenerationReadiness::Ready;
             model.model_sha256 = Some(model_sha256.clone());
+            model.components = components.clone();
             let ready = ReadyModel {
                 display_name: recipe.display_name.clone(),
                 architecture: recipe.architecture.as_str().to_owned(),
@@ -747,6 +896,7 @@ fn file_models(
                 settings: settings.clone(),
                 settings_name: family.display_name.clone(),
                 model_sha256: Some(sha256.clone()),
+                components: Vec::new(),
                 weight_bytes: Some(file.imported.size_bytes),
                 readiness: GenerationReadiness::Ready,
                 message: None,
@@ -786,6 +936,36 @@ pub(crate) fn generation_models(
             .map(|(model, ready)| (model, Some(ready))),
     );
     Ok(models)
+}
+
+pub(crate) fn generation_loras(
+    registry: &Registry,
+    store: &ComponentStore,
+) -> Result<Vec<GenerationLora>, String> {
+    let mut seen = HashSet::new();
+    let mut loras = Vec::new();
+    for imported in registry
+        .list_local_imports()
+        .map_err(|error| error.to_string())?
+    {
+        let Some(detection) = stored_lora_detection(&imported) else {
+            continue;
+        };
+        let Some(sha256) = imported.sha256.as_ref() else {
+            continue;
+        };
+        if !seen.insert(sha256.to_ascii_lowercase()) {
+            continue;
+        }
+        loras.push(GenerationLora {
+            sha256: sha256.clone(),
+            display_name: imported.display_name.clone(),
+            family: detection.family.map(|family| family.as_str().to_owned()),
+            size_bytes: imported.size_bytes,
+            available: model_file(store, registry, sha256).is_some(),
+        });
+    }
+    Ok(loras)
 }
 
 /// Combined size of a plan's files, or `None` when any size is unknown.
@@ -828,6 +1008,7 @@ pub fn get_generation_options(
             .into_iter()
             .map(|(model, _)| model)
             .collect(),
+        loras: generation_loras(&storage.registry, &storage.component_store)?,
     })
 }
 
@@ -890,6 +1071,7 @@ pub(crate) fn generation_spec(
         architecture: ready.architecture.clone(),
         model_sha256: ready.model_sha256.clone(),
         components: ready.components.clone(),
+        loras: None,
         prompt: prompt.to_owned(),
         negative_prompt: input.negative_prompt.trim().to_owned(),
         width: settings.width,
@@ -902,6 +1084,161 @@ pub(crate) fn generation_spec(
     })
 }
 
+fn resolve_lora_selections(
+    input: &GenerationInput,
+    ready: &ReadyModel,
+    inventory: &[GenerationLora],
+) -> Result<Option<Vec<SpecLora>>, String> {
+    let Some(selections) = &input.loras else {
+        return Ok(None);
+    };
+    if selections.len() > MAX_LORAS {
+        return Err("Select at most eight LoRA adapters.".to_owned());
+    }
+    let mut seen = HashSet::new();
+    let mut result = Vec::with_capacity(selections.len());
+    let mut unknown = false;
+    for selection in selections {
+        if selection.sha256.len() != 64
+            || !selection
+                .sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+            || !seen.insert(selection.sha256.to_ascii_lowercase())
+        {
+            return Err("Each LoRA requires a unique, valid checksum.".to_owned());
+        }
+        if !selection.weight.is_finite() || !(-2.0..=2.0).contains(&selection.weight) {
+            return Err("LoRA weights must be finite values from -2 to 2.".to_owned());
+        }
+        let adapter = inventory
+            .iter()
+            .find(|adapter| adapter.sha256.eq_ignore_ascii_case(&selection.sha256))
+            .filter(|adapter| adapter.available)
+            .ok_or_else(|| {
+                format!(
+                    "LoRA {} is missing or changed. Import it again or remove it from this request.",
+                    &selection.sha256[..12]
+                )
+            })?;
+        match adapter.family.as_deref() {
+            Some(family) if family != ready.architecture => {
+                return Err(format!(
+                    "{} appears to use a different model family and cannot be selected.",
+                    adapter.display_name
+                ));
+            }
+            None => unknown = true,
+            _ => {}
+        }
+        result.push(SpecLora {
+            display_name: adapter.display_name.clone(),
+            sha256: adapter.sha256.clone(),
+            weight: selection.weight,
+        });
+    }
+    if unknown {
+        let expected = LoraConfirmation {
+            model_sha256: ready.model_sha256.clone(),
+            components: ready.components.clone(),
+            loras: selections.clone(),
+        };
+        if input.lora_confirmation.as_ref() != Some(&expected) {
+            return Err("Confirm the unknown LoRA compatibility for the current model and adapter selection before generating.".to_owned());
+        }
+    }
+    Ok(Some(result))
+}
+
+fn validate_lora_rerun(
+    input: &GenerationInput,
+    ready: &ReadyModel,
+    recorded: Option<&[LoraSelection]>,
+) -> Result<(), String> {
+    let Some(rerun) = &input.lora_rerun else {
+        return Ok(());
+    };
+    let recorded = recorded.ok_or_else(|| {
+        "The original LoRA selection is no longer available. Open the source again.".to_owned()
+    })?;
+    if recorded != rerun.recorded_loras {
+        return Err(
+            "The original LoRA selection changed. Open the source again before generating."
+                .to_owned(),
+        );
+    }
+    let selections = input.loras.as_ref().ok_or_else(|| {
+        "The recorded LoRA selection must be reviewed before generating.".to_owned()
+    })?;
+    if selections != recorded {
+        let expected = LoraConfirmation {
+            model_sha256: ready.model_sha256.clone(),
+            components: ready.components.clone(),
+            loras: selections.clone(),
+        };
+        if rerun.confirmation.as_ref() != Some(&expected) {
+            return Err(
+                "Confirm changes to recorded LoRAs for the current model and selection.".to_owned(),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn rerun_recorded_loras(
+    rerun: &LoraRerun,
+    outputs_dir: &Path,
+    queue: &GenerationQueue,
+) -> Result<Vec<LoraSelection>, String> {
+    let from_info = |loras: Vec<LoraInfo>| {
+        loras
+            .into_iter()
+            .map(|lora| LoraSelection {
+                sha256: lora.sha256,
+                weight: lora.weight,
+            })
+            .collect()
+    };
+    match &rerun.source {
+        LoraRerunSource::Gallery { id, sha256 } => {
+            let path = gallery::output_path(outputs_dir, id).map_err(|error| error.to_string())?;
+            let current = file_sha256(&path).map_err(|error| error.to_string())?;
+            if !current.eq_ignore_ascii_case(sha256) {
+                return Err("The source image changed. Open it again before generating.".to_owned());
+            }
+            let (_, state) =
+                gallery::read_png_metadata(&path).map_err(|error| error.to_string())?;
+            let gallery::MetadataState::Recorded { metadata } = state else {
+                return Err("The source image's recorded settings are unavailable.".to_owned());
+            };
+            if file_sha256(&path).map_err(|error| error.to_string())? != current {
+                return Err("The source image changed. Open it again before generating.".to_owned());
+            }
+            metadata
+                .loras
+                .map(from_info)
+                .ok_or_else(|| "The source image no longer records LoRA selections.".to_owned())
+        }
+        LoraRerunSource::History { id } => {
+            let job = queue
+                .get(id)
+                .ok_or_else(|| "The source job is no longer in this session.".to_owned())?;
+            job.spec
+                .loras
+                .map(|loras| {
+                    loras
+                        .into_iter()
+                        .map(|lora| LoraSelection {
+                            sha256: lora.sha256,
+                            weight: lora.weight,
+                        })
+                        .collect()
+                })
+                .ok_or_else(|| "The source job does not record LoRA selections.".to_owned())
+        }
+    }
+}
+
 #[tauri::command]
 pub fn enqueue_generation(
     input: GenerationInput,
@@ -909,15 +1246,31 @@ pub fn enqueue_generation(
     worker: State<'_, WorkerSupervisor>,
     generation: State<'_, GenerationState>,
 ) -> Result<GenerationJobResponse, String> {
+    let recorded = input
+        .lora_rerun
+        .as_ref()
+        .map(|rerun| rerun_recorded_loras(rerun, &generation.paths.outputs_dir, &generation.queue))
+        .transpose()?;
     Ok(GenerationJobResponse {
         api_version: API_VERSION,
-        job: enqueue_job(
-            input,
-            &storage.registry,
-            &storage.component_store,
-            &worker,
-            &generation.queue,
-        )?,
+        job: if let Some(recorded) = recorded {
+            enqueue_job_with_recorded_loras(
+                input,
+                &storage.registry,
+                &storage.component_store,
+                &worker,
+                &generation.queue,
+                Some(&recorded),
+            )?
+        } else {
+            enqueue_job(
+                input,
+                &storage.registry,
+                &storage.component_store,
+                &worker,
+                &generation.queue,
+            )?
+        },
     })
 }
 
@@ -929,6 +1282,17 @@ pub(crate) fn enqueue_job(
     store: &ComponentStore,
     worker: &WorkerSupervisor,
     queue: &GenerationQueue,
+) -> Result<GenerationJob, String> {
+    enqueue_job_with_recorded_loras(input, registry, store, worker, queue, None)
+}
+
+fn enqueue_job_with_recorded_loras(
+    input: GenerationInput,
+    registry: &Registry,
+    store: &ComponentStore,
+    worker: &WorkerSupervisor,
+    queue: &GenerationQueue,
+    recorded: Option<&[LoraSelection]>,
 ) -> Result<GenerationJob, String> {
     let runtime = runtime_status(worker);
     if !runtime.available {
@@ -950,7 +1314,10 @@ pub(crate) fn enqueue_job(
             .unwrap_or_else(|| "This model isn't ready to generate.".to_owned())
     })?;
     let seed = input.seed.unwrap_or_else(random_seed);
-    let spec = generation_spec(input, &ready, seed)?;
+    validate_lora_rerun(&input, &ready, recorded)?;
+    let loras = resolve_lora_selections(&input, &ready, &generation_loras(registry, store)?)?;
+    let mut spec = generation_spec(input, &ready, seed)?;
+    spec.loras = loras;
     Ok(queue.enqueue(spec))
 }
 
@@ -1112,6 +1479,7 @@ pub(crate) mod tests_support {
                 settings: settings.clone(),
                 settings_name: settings_name.clone(),
                 model_sha256: Some(sha256.to_owned()),
+                components: Vec::new(),
                 weight_bytes: None,
                 readiness: GenerationReadiness::Ready,
                 message: None,
@@ -1344,7 +1712,294 @@ mod tests {
             negative_prompt: "  blurry ".to_owned(),
             settings: ready_sd15().options.defaults,
             seed: None,
+            loras: None,
+            lora_confirmation: None,
+            lora_rerun: None,
         }
+    }
+
+    #[test]
+    fn adapter_approval_is_bound_to_the_current_base_and_selection() {
+        let ready = ready_sd15();
+        let unknown = GenerationLora {
+            sha256: "b".repeat(64),
+            display_name: "Unknown adapter".to_owned(),
+            family: None,
+            size_bytes: 10,
+            available: true,
+        };
+        let selection = LoraSelection {
+            sha256: unknown.sha256.clone(),
+            weight: 1.0,
+        };
+        let mut request = input("kite");
+        request.loras = Some(vec![selection.clone()]);
+        assert!(resolve_lora_selections(&request, &ready, std::slice::from_ref(&unknown)).is_err());
+        request.lora_confirmation = Some(LoraConfirmation {
+            model_sha256: ready.model_sha256.clone(),
+            components: ready.components.clone(),
+            loras: vec![selection.clone()],
+        });
+        assert!(resolve_lora_selections(&request, &ready, std::slice::from_ref(&unknown)).is_ok());
+        request.loras.as_mut().unwrap()[0].weight = 0.5;
+        assert!(resolve_lora_selections(&request, &ready, std::slice::from_ref(&unknown)).is_err());
+        request.loras = Some(vec![selection.clone()]);
+        let mut changed_base = ready_sd15();
+        changed_base.model_sha256 = "c".repeat(64);
+        assert!(
+            resolve_lora_selections(&request, &changed_base, std::slice::from_ref(&unknown))
+                .is_err()
+        );
+        changed_base.model_sha256 = ready.model_sha256.clone();
+        changed_base.components.push(SpecComponent {
+            slot: ComponentSlot::Vae,
+            sha256: "d".repeat(64),
+        });
+        assert!(
+            resolve_lora_selections(&request, &changed_base, std::slice::from_ref(&unknown))
+                .is_err()
+        );
+        let mismatched = GenerationLora {
+            family: Some("stable-diffusion-xl".to_owned()),
+            ..unknown.clone()
+        };
+        assert!(resolve_lora_selections(&request, &ready, &[mismatched]).is_err());
+        request.loras = Some(vec![selection.clone(), selection]);
+        assert!(resolve_lora_selections(&request, &ready, &[unknown]).is_err());
+    }
+
+    #[test]
+    fn adapter_selection_enforces_count_and_weight_boundaries() {
+        let ready = ready_sd15();
+        let adapters = (0..9)
+            .map(|index| GenerationLora {
+                sha256: format!("{index:064x}"),
+                display_name: format!("Adapter {index}"),
+                family: Some(ready.architecture.clone()),
+                size_bytes: 10,
+                available: true,
+            })
+            .collect::<Vec<_>>();
+        let mut request = input("kite");
+        request.loras = Some(
+            adapters[..8]
+                .iter()
+                .enumerate()
+                .map(|(index, adapter)| LoraSelection {
+                    sha256: adapter.sha256.clone(),
+                    weight: if index == 0 { -2.0 } else { 2.0 },
+                })
+                .collect(),
+        );
+        assert_eq!(
+            resolve_lora_selections(&request, &ready, &adapters)
+                .unwrap()
+                .unwrap()
+                .len(),
+            8
+        );
+        request.loras.as_mut().unwrap().push(LoraSelection {
+            sha256: adapters[8].sha256.clone(),
+            weight: 1.0,
+        });
+        assert!(resolve_lora_selections(&request, &ready, &adapters)
+            .unwrap_err()
+            .contains("at most eight"));
+        request.loras.as_mut().unwrap().pop();
+        for weight in [f32::NAN, f32::INFINITY, -2.01, 2.01] {
+            request.loras.as_mut().unwrap()[0].weight = weight;
+            assert!(resolve_lora_selections(&request, &ready, &adapters)
+                .unwrap_err()
+                .contains("weights"));
+        }
+    }
+
+    #[test]
+    fn rerun_adapter_changes_require_a_current_identity_bound_confirmation() {
+        let ready = ready_sd15();
+        let recorded = vec![LoraSelection {
+            sha256: "b".repeat(64),
+            weight: 1.0,
+        }];
+        let mut request = input("kite");
+        request.loras = Some(recorded.clone());
+        request.lora_rerun = Some(LoraRerun {
+            source: LoraRerunSource::History {
+                id: "original".to_owned(),
+            },
+            recorded_loras: recorded.clone(),
+            confirmation: None,
+        });
+        assert!(validate_lora_rerun(&request, &ready, Some(&recorded)).is_ok());
+        request.loras = Some(Vec::new());
+        assert!(validate_lora_rerun(&request, &ready, Some(&recorded)).is_err());
+        request.lora_rerun.as_mut().unwrap().confirmation = Some(LoraConfirmation {
+            model_sha256: ready.model_sha256.clone(),
+            components: ready.components.clone(),
+            loras: Vec::new(),
+        });
+        assert!(validate_lora_rerun(&request, &ready, Some(&recorded)).is_ok());
+        let mut changed = ready_sd15();
+        changed.model_sha256 = "c".repeat(64);
+        assert!(validate_lora_rerun(&request, &changed, Some(&recorded)).is_err());
+        changed.model_sha256 = ready.model_sha256.clone();
+        changed.components.push(SpecComponent {
+            slot: ComponentSlot::Vae,
+            sha256: "d".repeat(64),
+        });
+        assert!(validate_lora_rerun(&request, &changed, Some(&recorded)).is_err());
+        assert!(validate_lora_rerun(&request, &ready, Some(&[])).is_err());
+        assert!(validate_lora_rerun(&request, &ready, None).is_err());
+        request.loras = None;
+        assert!(validate_lora_rerun(&request, &ready, Some(&recorded)).is_err());
+    }
+
+    #[test]
+    fn output_records_adapters_and_distinguishes_an_explicit_empty_selection() {
+        let runtime = || RuntimeIdentity::new(Backend::Metal, None).info();
+        let mut spec = generation_spec(input("kite"), &ready_sd15(), 42).unwrap();
+        assert!(
+            output_metadata(&completed_job(spec.clone()), runtime(), SystemTime::now())
+                .loras
+                .is_none()
+        );
+        spec.loras = Some(vec![SpecLora {
+            display_name: "Style".to_owned(),
+            sha256: "b".repeat(64),
+            weight: -0.5,
+        }]);
+        let metadata = output_metadata(&completed_job(spec.clone()), runtime(), SystemTime::now());
+        assert_eq!(metadata.version, gallery::LORA_METADATA_VERSION);
+        assert_eq!(metadata.loras.unwrap()[0].weight, -0.5);
+        spec.loras = Some(Vec::new());
+        let metadata = output_metadata(&completed_job(spec), runtime(), SystemTime::now());
+        assert_eq!(metadata.version, gallery::LORA_METADATA_VERSION);
+        assert_eq!(metadata.loras, Some(Vec::new()));
+    }
+
+    #[test]
+    fn output_content_rating_includes_components_and_adapters() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tmp/dms020-ratings-tests")
+            .join(format!(
+                "{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+        fs::create_dir_all(&root).unwrap();
+        let registry = Registry::open(root.join("registry.sqlite3")).unwrap();
+        let mut spec = generation_spec(input("kite"), &ready_sd15(), 42).unwrap();
+        spec.components = vec![SpecComponent {
+            slot: ComponentSlot::Vae,
+            sha256: "c".repeat(64),
+        }];
+        spec.loras = Some(vec![SpecLora {
+            display_name: "Style".to_owned(),
+            sha256: "b".repeat(64),
+            weight: 1.0,
+        }]);
+        assert_eq!(
+            job_content_rating(&registry, &spec).unwrap(),
+            gallery::ContentRating::Unknown
+        );
+        registry
+            .record_mature_civitai_model(&"b".repeat(64))
+            .unwrap();
+        assert!(matches!(
+            job_content_rating(&registry, &spec).unwrap(),
+            gallery::ContentRating::PotentialNsfw { .. }
+        ));
+        spec.loras = None;
+        assert_eq!(
+            job_content_rating(&registry, &spec).unwrap(),
+            gallery::ContentRating::Unknown
+        );
+        registry
+            .record_mature_civitai_model(&"c".repeat(64))
+            .unwrap();
+        assert!(matches!(
+            job_content_rating(&registry, &spec).unwrap(),
+            gallery::ContentRating::PotentialNsfw { .. }
+        ));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rerun_sources_reject_changed_images_and_missing_history() {
+        struct Noop;
+        impl GenerationExecutor for Noop {
+            fn execute(
+                &self,
+                _: &GenerationJob,
+                _: &AtomicBool,
+                _: &mut dyn FnMut(GenerationUpdate),
+            ) -> Result<String, WorkerError> {
+                Err(WorkerError::Configuration("not used".to_owned()))
+            }
+        }
+
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tmp/dms020-rerun-tests")
+            .join(format!(
+                "{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+        fs::create_dir_all(&root).unwrap();
+        let mut spec = generation_spec(input("kite"), &ready_sd15(), 42).unwrap();
+        spec.loras = Some(vec![SpecLora {
+            display_name: "Style".to_owned(),
+            sha256: "b".repeat(64),
+            weight: 0.5,
+        }]);
+        let metadata = output_metadata(
+            &completed_job(spec.clone()),
+            RuntimeIdentity::new(Backend::Metal, None).info(),
+            SystemTime::now(),
+        );
+        let image = root.join("source.png");
+        gallery::save_png(&image, 1, 1, &[10, 20, 30], Some(&metadata)).unwrap();
+        let queue = GenerationQueue::new(Noop, |_| {});
+        let mut rerun = LoraRerun {
+            source: LoraRerunSource::Gallery {
+                id: "source.png".to_owned(),
+                sha256: file_sha256(&image).unwrap(),
+            },
+            recorded_loras: vec![LoraSelection {
+                sha256: "b".repeat(64),
+                weight: 0.5,
+            }],
+            confirmation: None,
+        };
+        assert_eq!(
+            rerun_recorded_loras(&rerun, &root, &queue).unwrap(),
+            rerun.recorded_loras
+        );
+        gallery::save_png(&image, 1, 1, &[11, 20, 30], Some(&metadata)).unwrap();
+        assert!(rerun_recorded_loras(&rerun, &root, &queue)
+            .unwrap_err()
+            .contains("source image changed"));
+
+        rerun.source = LoraRerunSource::History {
+            id: "missing".to_owned(),
+        };
+        assert!(rerun_recorded_loras(&rerun, &root, &queue)
+            .unwrap_err()
+            .contains("no longer in this session"));
+        rerun.source = LoraRerunSource::History {
+            id: queue.enqueue(spec).id,
+        };
+        assert_eq!(
+            rerun_recorded_loras(&rerun, &root, &queue).unwrap(),
+            rerun.recorded_loras
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -1507,6 +2162,9 @@ mod tests {
                 negative_prompt: String::new(),
                 settings: ready.options.defaults.clone(),
                 seed: None,
+                loras: None,
+                lora_confirmation: None,
+                lora_rerun: None,
             },
             ready,
             7,
@@ -1656,6 +2314,9 @@ mod tests {
                 negative_prompt: String::new(),
                 settings: portrait.clone(),
                 seed: Some(1),
+                loras: None,
+                lora_confirmation: None,
+                lora_rerun: None,
             },
             &ready,
             1,
@@ -1850,6 +2511,9 @@ mod tests {
                 negative_prompt: String::new(),
                 settings: ready.options.defaults.clone(),
                 seed: Some(1),
+                loras: None,
+                lora_confirmation: None,
+                lora_rerun: None,
             },
             &ready,
             1,

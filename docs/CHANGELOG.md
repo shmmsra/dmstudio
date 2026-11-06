@@ -6,6 +6,85 @@
 
 ---
 
+## 2026-11-06 — DMS-020 LoRA integration in progress
+
+**What changed**: Implemented local and separate CivitAI SafeTensors LoRA
+discovery/import, up to eight weighted selections, explicit unknown-family
+confirmation and source-bound re-run checks, adapter-aware worker capability negotiation,
+a required-application patch on a build-time runtime copy, and v2 portable
+Gallery metadata with a legacy-safe SQLite companion record. Schema v15 needs
+a pre-upgrade backup for rollback. Offline Help, the worker and resolver
+contracts, and [ADR-033](decisions/0033-lora-integration.md) describe the
+boundaries.
+
+**Why**: The owner approved LoRAs ahead of the deferred DMS-015 work; older
+worker and Gallery readers must not silently discard an adapter selection.
+
+**What was rejected**: Upstream automatic application for these Metal pairs
+and silently omitting unavailable or unapplied adapters.
+
+**Status**: Native app-path effect tests for the three exact feasibility pairs,
+live CivitAI downloads, and an eight-distinct-adapter stack pass on the macOS
+M3 Max. A failure/recovery test also passed after correcting upstream
+unused-tensor diagnostics that corrupted the worker protocol. These tests do
+not exercise Tauri IPC or React. The pre-commit macOS `make check` passed
+(382 Rust, 270 UI, 26 ignored Rust). The owner approved the native UX and
+requested a follow-up investigation into weak advertised-style effects,
+including `animeoutlineV4_16` on SD 1.5. The
+first-release boundary is unchanged, and support claims still require validation,
+LoRA-specific test-owner capacity, and human confirmation.
+
+**What's next**: Investigate expected-style quality and reproducible LoRA
+examples; confirm remaining validation and capacity before changing the
+first-release boundary.
+
+**Owner feedback (same day)**: Create now adds LoRAs from a dropdown with a
+separate **Add** button instead of a checkbox list; added adapters become rows
+with a weight and **Remove**, leave the dropdown, and Add stops at eight.
+Mismatched or missing adapters are greyed out and listed last. My models →
+Files now lists newest-added first; other lists keep their order. Adapter
+order is not exposed because runtime deltas are additive. Hugging Face LoRA
+discovery is tracked in DMS-075; vendor-neutral search labels are implemented.
+
+**Compact-picker follow-up**: Moved compatibility and weight guidance into
+a hover/focus/click info overlay linked to the offline LoRA topic. Dropdown
+entries now show names only; Add/Remove use +/X icons and weight inputs keep
+accessible labels without visible label text. Long names truncate with
+full-name hover text. Unsupported recorded adapters have greyed names and
+disabled weights, enabled removal, full-row warnings, and entry separators.
+Full-suite testing was initially omitted for this UX-only follow-up; the
+pre-commit gate subsequently passed, and the owner approved the native UX.
+
+**Re-run follow-up**: Removed the Create checkbox for confirming recorded-LoRA
+changes on re-runs (Help notes that changed LoRAs change results), and renamed
+the Models "Search for" option to the vendor-neutral **LoRAs**.
+
+## 2026-11-06 — DMS-020 LoRA feasibility
+
+**What changed**: Recorded pinned sources, verified hashes, licenses and
+caveats, a macOS M3 Max/Metal test matrix, numeric image-effect checks, and
+proposed product exit criteria for one SD 1.5, SDXL, and FLUX.1 Schnell LoRA
+pair. Forced runtime application generated nonblank images with measurable
+effects for all three at weight `1.0` and both endpoints of the owner's chosen
+`-2.0` to `2.0` range. Default automatic application aborted for the tested
+SD 1.5 and SDXL pairs. An eight-entry SD 1.5 probe used aliases of one adapter,
+not eight different adapters. The owner selected SafeTensors-only adapters
+initially and required explicit confirmation before replacement or removal
+of missing or changed adapters on Gallery re-runs. The owner selected default
+visibility and a first-release boundary update after validation. See the
+[feasibility report](research/dms-020-lora-feasibility.md).
+
+**Why**: The owner selected LoRA first and approved investigation ahead of
+the deferred DMS-015 release work. Real runtime evidence and measurable gates
+are required before choosing a product integration.
+
+**At the end of the feasibility investigation**: No app code, CivitAI behavior, release boundary, or
+support claim changed. CivitAI LoRA downloads, eight distinct adapters, worker
+state isolation, and the native app path remain unverified. Confirm
+LoRA-specific test-owner capacity and obtain separate owner approval for the
+implementation plan and proceeding ahead of DMS-015. The owner subsequently
+approved that plan; see the integration entry above.
+
 ## 2026-11-05 — DMS-067 Gallery filters, sorting, and SQLite inventory
 
 **What changed**: Replaced the proposed collapsed NSFW section with a

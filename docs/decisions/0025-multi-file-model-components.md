@@ -4,6 +4,11 @@
 **Status**: Accepted; re-run substitution amended by [ADR-028](0028-gallery-rerun-fallback.md) (2026-11-02)
 **Decider**: Shivam Mishra + Copilot (DMS-040)
 
+**DMS-020 amendment**: [ADR-033](0033-lora-integration.md) keeps LoRA
+adapters separate from base dependency slots. Adapter-aware jobs rehash all
+selected base components before dispatch; confirmations bind the complete
+component identity and selected adapters.
+
 ## Context
 
 DMS-040 adds FLUX.1, which the pinned stable-diffusion.cpp runtime loads from

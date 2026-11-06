@@ -3,12 +3,15 @@ import { invoke } from "./diagnostics";
 import {
   getCivitaiVersionExamples,
   getCivitaiModel,
+  checkGalleryRerun,
+  listGalleryImages,
   CivitaiVisibilityError,
   getHuggingFaceModel,
   listModelBookmarks,
   prepareCivitaiExampleRerun,
   resolveCivitaiExampleRerun,
   searchCivitaiModels,
+  searchCivitaiLoras,
   searchHuggingFaceModels,
   setModelBookmark,
   syncGalleryImages,
@@ -41,6 +44,117 @@ describe("Gallery folder synchronization", () => {
     await expect(syncGalleryImages()).rejects.toThrow(
       "Cannot read outputs directory",
     );
+  });
+
+  it("rejects adapter re-runs without an intact, source-bound selection", async () => {
+    const loras = [{ sha256: "c".repeat(64), weight: 1 }];
+    const request = {
+      modelId: "model",
+      prompt: "kite",
+      negativePrompt: "",
+      settings: readyModel.options!.defaults,
+      seed: 1,
+      loras,
+    };
+    const response = {
+      apiVersion: "1.0",
+      name: "source.png",
+      status: "ready",
+      differences: [],
+      request,
+    };
+    invokeMock.mockResolvedValueOnce(response);
+    await expect(checkGalleryRerun("source.png")).rejects.toThrow();
+    invokeMock.mockResolvedValueOnce({
+      ...response,
+      request: {
+        ...request,
+        loraRerun: {
+          source: { kind: "gallery", id: "source.png", sha256: "d".repeat(64) },
+          recordedLoras: loras,
+        },
+      },
+    });
+    await expect(checkGalleryRerun("source.png")).resolves.toMatchObject({
+      request: { loras },
+    });
+  });
+
+  it("accepts only consistent v1 and v2 recorded metadata", async () => {
+    const metadata = {
+      schema: "dmstudio.generation",
+      version: 1,
+      app: { name: "DM Studio", version: "0.1.0" },
+      createdAtUnixMs: 1,
+      jobId: "job",
+      model: {
+        displayName: "Model",
+        architecture: "stable-diffusion-1.5",
+        components: [],
+      },
+      settings: { kind: "family", id: "sd15", revision: 1 },
+      prompt: "kite",
+      negativePrompt: "",
+      width: 512,
+      height: 512,
+      steps: 20,
+      cfgScale: 7,
+      sampler: "euler_a",
+      scheduler: "normal",
+      seed: 1,
+      runtime: {
+        name: "runtime",
+        version: "pinned",
+        backend: "metal",
+        bridgeSha256: null,
+      },
+    };
+    const response = (recorded: object) => ({
+      apiVersion: "1.0",
+      images: [
+        {
+          name: "image.png",
+          width: 512,
+          height: 512,
+          sizeBytes: 123,
+          modifiedUnixMs: 1,
+          metadata: { state: "recorded", metadata: recorded },
+        },
+      ],
+    });
+    for (const invalid of [
+      { ...metadata, loras: [] },
+      { ...metadata, version: 2 },
+      { ...metadata, version: 3, loras: [] },
+    ]) {
+      invokeMock.mockResolvedValueOnce(response(invalid));
+      await expect(listGalleryImages()).rejects.toThrow();
+    }
+    for (const valid of [metadata, { ...metadata, version: 2, loras: [] }]) {
+      invokeMock.mockResolvedValueOnce(response(valid));
+      await expect(listGalleryImages()).resolves.toMatchObject({
+        images: [{ metadata: { state: "recorded" } }],
+      });
+    }
+  });
+});
+
+describe("CivitAI LoRA search contract", () => {
+  it("accepts only explicitly typed LoRA results", async () => {
+    invokeMock.mockResolvedValueOnce({
+      apiVersion: "1.0",
+      models: [{ ...model, kind: "checkpoint" }],
+      matureHidden: true,
+    });
+    await expect(searchCivitaiLoras("style")).rejects.toThrow();
+    invokeMock.mockResolvedValueOnce({
+      apiVersion: "1.0",
+      models: [{ ...model, kind: "lora" }],
+      matureHidden: true,
+    });
+    await expect(searchCivitaiLoras("style")).resolves.toMatchObject({
+      models: [{ kind: "lora" }],
+    });
   });
 });
 
@@ -387,6 +501,28 @@ describe("CivitAI example contract", () => {
 });
 
 describe("prepareCivitaiExampleRerun", () => {
+  it("discloses a LoRA listing is not applied even without resource metadata", () => {
+    const result = prepareCivitaiExampleRerun(
+      example({ resources: [] }),
+      { ...model, kind: "lora", name: "Example style" },
+      version,
+      [readyModel],
+    );
+    expect(result.prefill.modelSha256).toBeNull();
+    expect(result.notices).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/Example style.*not applied automatically/i),
+      ]),
+    );
+    expect(
+      resolveCivitaiExampleRerun(result.prefill, [readyModel]).notices,
+    ).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/Example style.*not applied automatically/i),
+      ]),
+    );
+  });
+
   it("prefers the exact ready checkpoint and copies its compatible settings", () => {
     const result = prepareCivitaiExampleRerun(example(), model, version, [
       { ...readyModel, id: "fallback", modelSha256: "b".repeat(64) },

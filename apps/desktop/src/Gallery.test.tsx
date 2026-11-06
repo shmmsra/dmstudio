@@ -568,7 +568,9 @@ describe("Gallery", () => {
     expect(tile).toHaveAttribute("data-blurred", "true");
     fireEvent.click(tile);
     expect(
-      await screen.findByText("Potentially NSFW — model flagged by CivitAI"),
+      await screen.findByText(
+        "Potentially NSFW — model or adapter flagged by CivitAI",
+      ),
     ).toBeVisible();
     expect(
       screen.getByText(/Updated source evidence; the saved PNG is unchanged/),
@@ -621,7 +623,9 @@ describe("Gallery", () => {
     expect(tile).toHaveAttribute("data-blurred", "true");
     fireEvent.click(tile);
     expect(
-      await screen.findByText("Potentially NSFW — model flagged by CivitAI"),
+      await screen.findByText(
+        "Potentially NSFW — model or adapter flagged by CivitAI",
+      ),
     ).toBeVisible();
     expect(
       await screen.findByRole("img", { name: "Saved image: a red paper kite" }),
@@ -708,6 +712,47 @@ describe("Gallery", () => {
     expect(invokeMock).toHaveBeenCalledWith("check_gallery_rerun", {
       name: "gen-2-1.png",
     });
+  });
+
+  it("shows recorded adapter names, weights, and explicit removal", async () => {
+    const adapterImage: GalleryImage = {
+      ...kite,
+      metadata: {
+        state: "recorded",
+        metadata: metadata({
+          version: 2,
+          loras: [
+            { displayName: "Ink style", sha256: "c".repeat(64), weight: -0.5 },
+          ],
+        }),
+      },
+    };
+    const removedImage: GalleryImage = {
+      ...kite,
+      name: "removed.png",
+      metadata: {
+        state: "recorded",
+        metadata: metadata({
+          version: 2,
+          prompt: "after removal",
+          loras: [],
+        }),
+      },
+    };
+    mockCore([adapterImage, removedImage]);
+    renderGallery();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    );
+    expect(screen.getByText("LoRA adapters").nextSibling).toHaveTextContent(
+      "Ink style · weight -0.5 · cccccccccccc",
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "after removal" }),
+    );
+    expect(screen.getByText("LoRA adapters").nextSibling).toHaveTextContent(
+      "None",
+    );
   });
 
   it("lists every file of a multi-file model by role", async () => {

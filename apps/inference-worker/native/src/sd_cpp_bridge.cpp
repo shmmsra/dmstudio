@@ -2,13 +2,19 @@
 
 #include "stable-diffusion.h"
 
+#if !defined(DMSTUDIO_REQUIRED_LORA_VERIFICATION) || DMSTUDIO_REQUIRED_LORA_VERIFICATION != 1
+#error "DM Studio requires the pinned fail-closed LoRA runtime patch"
+#endif
+
 #include <cstdio>
 #include <atomic>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 #include <exception>
 #include <fstream>
 #include <string>
+#include <vector>
 #ifdef __APPLE__
 #include <libproc.h>
 #include <sys/resource.h>
@@ -191,13 +197,14 @@ bool parse_scheduler(const char* name, scheduler_t* scheduler) {
 
 }  // namespace
 
-extern "C" dms_sd_context* dms_sd_create_with_flash_attention(
+static dms_sd_context* create_context(
     const dms_sd_model_file* files,
     size_t file_count,
     const char* backend,
     int offload_to_cpu,
     int threads,
     const char* flash_attention,
+    bool use_loras,
     char* error,
     size_t error_capacity) {
     if (backend == nullptr) {
@@ -226,6 +233,9 @@ extern "C" dms_sd_context* dms_sd_create_with_flash_attention(
         // Metal batched CFG needs patches/ggml/0001 (upstream #2149); CUDA is unverified.
         params.batched_cfg = std::strcmp(backend, "metal") == 0;
         params.flash_attn_mode = std::strcmp(flash_attention, "on") == 0 ? "on" : "off";
+        if (use_loras) {
+            params.lora_apply_mode = LORA_APPLY_AT_RUNTIME;
+        }
         // torch-CPU-compatible noise: a seed reproduces ComfyUI's starting noise (ADR-022).
         params.rng_type = CPU_RNG;
         sd_set_log_callback(log_to_stderr, nullptr);
@@ -254,6 +264,32 @@ extern "C" dms_sd_context* dms_sd_create_with_flash_attention(
         set_error(error, error_capacity, "unknown exception while loading model");
         return nullptr;
     }
+}
+
+extern "C" dms_sd_context* dms_sd_create_with_flash_attention(
+    const dms_sd_model_file* files,
+    size_t file_count,
+    const char* backend,
+    int offload_to_cpu,
+    int threads,
+    const char* flash_attention,
+    char* error,
+    size_t error_capacity) {
+    return create_context(
+        files, file_count, backend, offload_to_cpu, threads, flash_attention, false, error, error_capacity);
+}
+
+extern "C" dms_sd_context* dms_sd_create_with_loras(
+    const dms_sd_model_file* files,
+    size_t file_count,
+    const char* backend,
+    int offload_to_cpu,
+    int threads,
+    const char* flash_attention,
+    char* error,
+    size_t error_capacity) {
+    return create_context(
+        files, file_count, backend, offload_to_cpu, threads, flash_attention, true, error, error_capacity);
 }
 
 extern "C" dms_sd_context* dms_sd_create_ex(
@@ -342,9 +378,11 @@ extern "C" int dms_sd_generate(
     }
 }
 
-extern "C" int dms_sd_generate_ex(
+static int generate_with_adapters(
     dms_sd_context* context,
     const dms_sd_generation_params* request,
+    const dms_sd_lora* loras,
+    size_t lora_count,
     dms_sd_progress_callback progress,
     dms_sd_preview_callback preview,
     void* user_data,
@@ -365,8 +403,22 @@ extern "C" int dms_sd_generate_ex(
         set_error(error, error_capacity, "unsupported scheduler");
         return 1;
     }
-
+    if (lora_count > 8 || (lora_count > 0 && loras == nullptr)) {
+        set_error(error, error_capacity, "one to eight LoRA adapters are required");
+        return 1;
+    }
     try {
+        std::vector<sd_lora_t> runtime_loras;
+        runtime_loras.reserve(lora_count);
+        for (size_t index = 0; index < lora_count; ++index) {
+            const auto& lora = loras[index];
+            if (lora.path == nullptr || lora.path[0] == '\0' ||
+                !std::isfinite(lora.weight) || lora.weight < -2.0f || lora.weight > 2.0f) {
+                set_error(error, error_capacity, "LoRA paths and weights are invalid");
+                return 1;
+            }
+            runtime_loras.push_back({false, lora.weight, lora.path});
+        }
         generation_out_of_memory.store(false);
         ProgressContext progress_context{progress, user_data};
         PreviewContext preview_context{preview, user_data, request->preview_path};
@@ -389,6 +441,8 @@ extern "C" int dms_sd_generate_ex(
         params.sample_params.sample_steps = request->steps;
         params.sample_params.sample_method = sample_method;
         params.sample_params.scheduler = scheduler;
+        params.loras = runtime_loras.data();
+        params.lora_count = static_cast<uint32_t>(runtime_loras.size());
         if (request->cfg_scale >= 0.0f) {
             params.sample_params.guidance.txt_cfg = request->cfg_scale;
         }
@@ -401,7 +455,9 @@ extern "C" int dms_sd_generate_ex(
                 set_error(error, error_capacity, "inference ran out of memory");
                 return 2;
             }
-            set_error(error, error_capacity, "generate_image failed");
+            set_error(error, error_capacity, lora_count == 0
+                ? "generate_image failed"
+                : "generation failed or a selected LoRA could not be loaded or applied");
             return 1;
         }
         const bool saved = result->count > 0 && write_ppm(result->items[0].image, request->output_path);
@@ -424,6 +480,36 @@ extern "C" int dms_sd_generate_ex(
         set_error(error, error_capacity, "unknown exception during image generation");
         return 1;
     }
+}
+
+extern "C" int dms_sd_generate_ex(
+    dms_sd_context* context,
+    const dms_sd_generation_params* request,
+    dms_sd_progress_callback progress,
+    dms_sd_preview_callback preview,
+    void* user_data,
+    char* error,
+    size_t error_capacity) {
+    return generate_with_adapters(
+        context, request, nullptr, 0, progress, preview, user_data, error, error_capacity);
+}
+
+extern "C" int dms_sd_generate_with_loras(
+    dms_sd_context* context,
+    const dms_sd_generation_params* request,
+    const dms_sd_lora* loras,
+    size_t lora_count,
+    dms_sd_progress_callback progress,
+    dms_sd_preview_callback preview,
+    void* user_data,
+    char* error,
+    size_t error_capacity) {
+    if (lora_count == 0) {
+        set_error(error, error_capacity, "one to eight LoRA adapters are required");
+        return 1;
+    }
+    return generate_with_adapters(
+        context, request, loras, lora_count, progress, preview, user_data, error, error_capacity);
 }
 
 extern "C" void dms_sd_cancel(dms_sd_context* context) {

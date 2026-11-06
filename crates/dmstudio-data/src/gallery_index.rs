@@ -28,12 +28,40 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), DataError> {
     Ok(())
 }
 
+pub(crate) fn migrate_lora_metadata(connection: &Connection) -> Result<(), DataError> {
+    connection.execute_batch(
+        "CREATE TABLE gallery_lora_metadata (
+            name TEXT PRIMARY KEY REFERENCES gallery_images(name) ON DELETE CASCADE,
+            size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
+            modified_unix_ms INTEGER NOT NULL CHECK (modified_unix_ms >= 0),
+            metadata_json TEXT NOT NULL CHECK (json_valid(metadata_json))
+        );",
+    )?;
+    Ok(())
+}
+
 fn integer(value: u64) -> Result<i64, DataError> {
     i64::try_from(value).map_err(|_| DataError::new("Image value exceeds registry limits."))
 }
 
 fn upsert(connection: &Connection, image: &GalleryImage) -> Result<(), DataError> {
-    let metadata = serde_json::to_string(&image.metadata)
+    if let MetadataState::Recorded { metadata } = &image.metadata {
+        if !gallery::valid_metadata(metadata) {
+            return Err(DataError::new("Cannot index invalid image metadata."));
+        }
+    }
+    let companion = matches!(
+        &image.metadata,
+        MetadataState::Recorded { metadata } if metadata.version == gallery::LORA_METADATA_VERSION
+    );
+    let legacy_metadata = if companion {
+        MetadataState::Unsupported {
+            version: Some(u64::from(gallery::LORA_METADATA_VERSION)),
+        }
+    } else {
+        image.metadata.clone()
+    };
+    let metadata = serde_json::to_string(&legacy_metadata)
         .map_err(|error| DataError::new(format!("Cannot record image metadata: {error}")))?;
     connection.execute(
         "INSERT INTO gallery_images VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
@@ -50,13 +78,35 @@ fn upsert(connection: &Connection, image: &GalleryImage) -> Result<(), DataError
             metadata
         ],
     )?;
+    if companion {
+        let full_metadata = serde_json::to_string(&image.metadata)
+            .map_err(|error| DataError::new(format!("Cannot record image metadata: {error}")))?;
+        connection.execute(
+            "INSERT INTO gallery_lora_metadata VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(name) DO UPDATE SET size_bytes = excluded.size_bytes,
+             modified_unix_ms = excluded.modified_unix_ms, metadata_json = excluded.metadata_json",
+            params![
+                image.name,
+                integer(image.size_bytes)?,
+                integer(image.modified_unix_ms)?,
+                full_metadata
+            ],
+        )?;
+    } else {
+        connection.execute(
+            "DELETE FROM gallery_lora_metadata WHERE name = ?1",
+            [&image.name],
+        )?;
+    }
     Ok(())
 }
 
-fn read_index(connection: &Connection) -> Result<Vec<GalleryImage>, DataError> {
+fn read_index(connection: &Connection, recovering: bool) -> Result<Vec<GalleryImage>, DataError> {
     let mut statement = connection.prepare(
-        "SELECT name, width, height, size_bytes, modified_unix_ms, metadata_json
-         FROM gallery_images ORDER BY created_unix_ms DESC, name DESC",
+        "SELECT i.name, i.width, i.height, i.size_bytes, i.modified_unix_ms, i.metadata_json,
+                l.size_bytes, l.modified_unix_ms, l.metadata_json
+         FROM gallery_images i LEFT JOIN gallery_lora_metadata l ON l.name = i.name
+         ORDER BY i.created_unix_ms DESC, i.name DESC",
     )?;
     let mut rows = statement.query([])?;
     let mut images = Vec::new();
@@ -67,17 +117,66 @@ fn read_index(connection: &Connection) -> Result<Vec<GalleryImage>, DataError> {
                 "The gallery index contains an invalid image name.",
             ));
         }
-        let metadata: MetadataState =
+        let legacy: MetadataState =
             serde_json::from_str(&row.get::<_, String>(5)?).map_err(|error| {
                 DataError::new(format!("Cannot read indexed image metadata: {error}"))
             })?;
+        let size: i64 = row.get(3)?;
+        let modified: i64 = row.get(4)?;
+        let companion_size: Option<i64> = row.get(6)?;
+        let companion_modified: Option<i64> = row.get(7)?;
+        let companion_json: Option<String> = row.get(8)?;
+        let sentinel = legacy
+            == (MetadataState::Unsupported {
+                version: Some(u64::from(gallery::LORA_METADATA_VERSION)),
+            });
+        let unexpected_v2 = matches!(
+            &legacy,
+            MetadataState::Recorded { metadata } if metadata.version != gallery::METADATA_VERSION
+                || !gallery::valid_metadata(metadata)
+        );
+        let metadata = if sentinel {
+            let full = companion_json.as_deref().and_then(|json| {
+                serde_json::from_str::<MetadataState>(json)
+                    .ok()
+                    .filter(|state| {
+                        matches!(
+                            state,
+                            MetadataState::Recorded { metadata }
+                                if metadata.version == gallery::LORA_METADATA_VERSION
+                                    && gallery::valid_metadata(metadata)
+                        )
+                    })
+            });
+            if companion_size != Some(size)
+                || companion_modified != Some(modified)
+                || full.is_none()
+            {
+                if recovering {
+                    continue;
+                }
+                return Err(DataError::new(
+                    "Gallery adapter metadata is missing or doesn't match the image; sync the Gallery folder to recover it.",
+                ));
+            }
+            full.expect("companion was checked")
+        } else if companion_json.is_some() || unexpected_v2 {
+            if recovering {
+                continue;
+            }
+            return Err(DataError::new(
+                "Gallery adapter metadata doesn't match its index; sync the Gallery folder to recover it.",
+            ));
+        } else {
+            legacy
+        };
         images.push(GalleryImage {
             name,
             width: row.get(1)?,
             height: row.get(2)?,
-            size_bytes: u64::try_from(row.get::<_, i64>(3)?)
+            size_bytes: u64::try_from(size)
                 .map_err(|_| DataError::new("The gallery index contains an invalid image size."))?,
-            modified_unix_ms: u64::try_from(row.get::<_, i64>(4)?)
+            modified_unix_ms: u64::try_from(modified)
                 .map_err(|_| DataError::new("The gallery index contains an invalid timestamp."))?,
             metadata,
             source_content_rating: gallery::ContentRating::Unknown,
@@ -134,7 +233,7 @@ fn reconcile(registry: &Registry, outputs: &Path) -> Result<(), DataError> {
         return Err(DataError::new("The outputs path is not a directory."));
     }
     let mut connection = registry.connection()?;
-    let cached: BTreeMap<_, _> = read_index(&connection)?
+    let cached: BTreeMap<_, _> = read_index(&connection, true)?
         .into_iter()
         .map(|image| (image.name.clone(), image))
         .collect();
@@ -172,7 +271,7 @@ impl Registry {
         if !initialized {
             reconcile(self, outputs)?;
         }
-        let mut images = read_index(&self.connection()?)?;
+        let mut images = read_index(&self.connection()?, false)?;
         self.annotate_gallery_images(&mut images)?;
         Ok(images)
     }
@@ -184,7 +283,7 @@ impl Registry {
             .map_err(|_| DataError::new("The gallery index lock is unavailable."))?;
         recover(self, outputs)?;
         reconcile(self, outputs)?;
-        let mut images = read_index(&self.connection()?)?;
+        let mut images = read_index(&self.connection()?, false)?;
         self.annotate_gallery_images(&mut images)?;
         Ok(images)
     }
@@ -459,6 +558,7 @@ mod tests {
                 backend: "metal".to_owned(),
                 bridge_sha256: None,
             },
+            loras: None,
         };
         gallery::save_png(
             &outputs.join("recorded.png"),
@@ -474,12 +574,12 @@ mod tests {
         let connection = registry.connection().unwrap();
         connection
             .execute_batch(
-                "DROP TABLE gallery_images; DROP TABLE gallery_index_state;
+                "DROP TABLE gallery_lora_metadata; DROP TABLE gallery_images; DROP TABLE gallery_index_state;
              DROP TABLE gallery_pending_outputs; PRAGMA user_version = 13;",
             )
             .unwrap();
         let migrated = Registry::open(outputs.parent().unwrap().join("registry.sqlite3")).unwrap();
-        assert_eq!(migrated.schema_version().unwrap(), 14);
+        assert_eq!(migrated.schema_version().unwrap(), crate::SCHEMA_VERSION);
         let images = migrated.list_gallery_index(&outputs).unwrap();
         assert_eq!(images[0].content_rating_override, Some(false));
         assert_eq!(
@@ -507,5 +607,127 @@ mod tests {
                 metadata: Box::new(metadata)
             }
         );
+    }
+
+    #[test]
+    fn v2_metadata_uses_legacy_safe_sentinel_and_sync_repairs_missing_companion() {
+        let (outputs, registry) = fixture("v2-adapters");
+        let json = serde_json::json!({
+            "schema": gallery::METADATA_SCHEMA,
+            "version": 2,
+            "app": {"name": "DM Studio", "version": "0.1.0"},
+            "createdAtUnixMs": 123,
+            "jobId": "job-v2",
+            "model": {
+                "displayName": "Model",
+                "architecture": "stable-diffusion-1.5",
+                "components": [{"role": "checkpoint", "sha256": "a".repeat(64)}]
+            },
+            "settings": {"kind": "family", "id": "sd15", "revision": 1},
+            "prompt": "test",
+            "negativePrompt": "",
+            "width": 1,
+            "height": 1,
+            "steps": 1,
+            "cfgScale": 1.0,
+            "sampler": "euler",
+            "scheduler": "discrete",
+            "seed": 1,
+            "runtime": {"name": "stable-diffusion.cpp", "version": "pinned", "backend": "metal", "bridgeSha256": null},
+            "loras": [{"displayName": "Adapter", "sha256": "b".repeat(64), "weight": 0.5}]
+        });
+        let metadata: gallery::GenerationMetadata = serde_json::from_value(json.clone()).unwrap();
+        registry.list_gallery_index(&outputs).unwrap();
+        registry
+            .publish_gallery_output(&outputs, "adapter.png", || {
+                gallery::save_png(
+                    &outputs.join("adapter.png"),
+                    1,
+                    1,
+                    &[1, 2, 3],
+                    Some(&metadata),
+                )
+            })
+            .unwrap();
+        let connection = registry.connection().unwrap();
+        let legacy_json: String = connection
+            .query_row(
+                "SELECT metadata_json FROM gallery_images WHERE name = 'adapter.png'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<gallery::MetadataState>(&legacy_json).unwrap(),
+            gallery::MetadataState::Unsupported { version: Some(2) }
+        );
+        let images = registry.list_gallery_index(&outputs).unwrap();
+        let gallery::MetadataState::Recorded { metadata } = &images[0].metadata else {
+            panic!("new readers must restore the full adapter metadata");
+        };
+        assert_eq!(
+            serde_json::to_value(metadata).unwrap()["loras"],
+            json["loras"]
+        );
+
+        registry
+            .record_mature_civitai_model(&"b".repeat(64))
+            .unwrap();
+        assert!(matches!(
+            registry.list_gallery_index(&outputs).unwrap()[0].source_content_rating,
+            gallery::ContentRating::PotentialNsfw { .. }
+        ));
+
+        connection
+            .execute(
+                "UPDATE gallery_lora_metadata SET size_bytes = size_bytes + 1",
+                [],
+            )
+            .unwrap();
+        assert!(registry
+            .list_gallery_index(&outputs)
+            .unwrap_err()
+            .to_string()
+            .contains("sync"));
+        registry.sync_gallery_index(&outputs).unwrap();
+
+        connection
+            .execute_batch(
+                "CREATE TRIGGER reject_lora_update BEFORE UPDATE ON gallery_lora_metadata
+                 BEGIN SELECT RAISE(FAIL, 'test companion write failure'); END;",
+            )
+            .unwrap();
+        let mut changed = registry.list_gallery_index(&outputs).unwrap().remove(0);
+        changed.size_bytes += 1;
+        let transaction = connection.unchecked_transaction().unwrap();
+        assert!(super::upsert(&transaction, &changed).is_err());
+        drop(transaction);
+        let (legacy_size, companion_size): (i64, i64) = connection
+            .query_row(
+                "SELECT i.size_bytes, l.size_bytes FROM gallery_images i
+                 JOIN gallery_lora_metadata l ON i.name = l.name",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(legacy_size, companion_size, "failed writes must roll back");
+        connection
+            .execute_batch("DROP TRIGGER reject_lora_update")
+            .unwrap();
+        assert!(registry.list_gallery_index(&outputs).is_ok());
+
+        connection
+            .execute("DELETE FROM gallery_lora_metadata", [])
+            .unwrap();
+        assert!(registry
+            .list_gallery_index(&outputs)
+            .unwrap_err()
+            .to_string()
+            .contains("sync"));
+        let repaired = registry.sync_gallery_index(&outputs).unwrap();
+        assert!(matches!(
+            repaired[0].metadata,
+            gallery::MetadataState::Recorded { .. }
+        ));
     }
 }

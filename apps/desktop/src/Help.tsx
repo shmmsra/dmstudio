@@ -34,7 +34,7 @@ const concepts = [
   [
     "LoRA",
     "Model files",
-    "A small add-on that changes a compatible base model's style or subject. It is not a standalone checkpoint and must match its model family. Applying LoRAs is not currently supported in DM Studio.",
+    "A small add-on that changes a base model's style or subject; it is not a standalone checkpoint. Import a local SafeTensors LoRA or find one in CivitAI, then in Create choose one from the LoRA dropdown and select + (Add), up to eight. The number beside each added adapter is its weight or strength, from -2 to 2 (default 1); 0 has no effect. Select X (Remove) to remove a row. Added adapters leave the dropdown until removed. Disabled dropdown entries belong to a different model family or have missing or changed files; their names stay visible without explanatory suffixes. Hover, focus, or click the info icon beside LoRA adapters for guidance and a link here. Long adapter names are truncated; hover to see the full name. A missing or incompatible recorded adapter stays visible as a greyed-out row with a disabled weight input, an enabled X, and a warning below the whole row. GGUF adapters are not accepted, though GGUF base models are unaffected. A detected family is only a hint, not a compatibility guarantee. Known family mismatches are blocked; unknown compatibility requires your explicit confirmation. Validation is limited to selected examples on macOS, not all adapters or devices. LoRAs may increase memory use; base-model fit estimates do not cover them. Saved images record selections and weights. If a recorded adapter is missing or changed, re-import it or remove it with X. Changing a re-run's recorded LoRAs is allowed without an extra confirmation step, but the result will differ from the saved image. If saved settings cannot be verified, select another history item or start a New Session before generating.",
   ],
   [
     "Quantization and file formats",
@@ -109,12 +109,12 @@ const concepts = [
   [
     "Gallery and potentially NSFW labels",
     "Gallery",
-    "New PNGs keep their generation settings for inspection and re-run. If the original model or its files are unavailable, Gallery warns before choosing the first available model. The saved prompt and seed are kept; saved settings are reused if compatible, otherwise the replacement model's defaults are used. The new image may be different, and some models do not use negative prompts. If no model is ready, re-run is unavailable. A CivitAI warning means the source marked the model mature, not that DM Studio analyzed the image. Unrated images are Unknown, not verified safe. Use Mark image as NSFW below a completed Create result or in Gallery to label that image yourself. Unchecking it overrides source-based blurring only for that image, not other outputs from the model. Your local labels persist without rewriting the PNG. Flagged thumbnails are blurred by default; selecting one intentionally shows the full image. Gallery blurring and showing mature catalog results are separate settings.",
+    "New PNGs keep their generation settings and any LoRA selections for inspection and re-run. If the original model or its files are unavailable, Gallery warns before choosing the first available model. The saved prompt and seed are kept; saved settings are reused if compatible, otherwise the replacement model's defaults are used. The new image may be different, and some models do not use negative prompts. If no model is ready, re-run is unavailable. A CivitAI warning means the source marked the model or an adapter mature, not that DM Studio analyzed the image. Unrated images are Unknown, not verified safe. Use Mark image as NSFW below a completed Create result or in Gallery to label that image yourself. Unchecking it overrides source-based blurring only for that image, not other outputs from the model. Your local labels persist without rewriting the PNG. Flagged thumbnails are blurred by default; selecting one intentionally shows the full image. Gallery blurring and showing mature catalog results are separate settings.",
   ],
   [
     "CivitAI example images",
     "Gallery",
-    "The selected CivitAI model version may have example images above Files. Scroll horizontally through the continuous image strip, or focus an image and use Left/Right arrows or Home/End. Select any image to open its details; the X or Escape closes the dialog. The background cannot scroll while it is open; long image information scrolls independently. Ratings belong to each image: a CivitAI rating greater than 2 is flagged as potentially NSFW and blurs its thumbnail when mature-image blurring is enabled. Ratings from 0 through 2 are not flagged, and a missing rating remains Unknown. Opening an example intentionally reveals it and shows the metadata CivitAI provided. Unusable optional metadata does not hide the image: the dialog shows warnings. Seeds outside the local supported range are shown unchanged, not rounded. Prepare re-run fills Create for review even if the original model is not installed. It prefers the exact ready local model, otherwise the first ready model, and explains any substitution. Compatible parameters are copied individually; missing or unsupported settings use the selected model's defaults, missing text stays blank, and a missing or unsupported seed becomes random with a notice. Unsupported resources, including LoRAs, are not applied. With no ready model, source parameters are retained and Generate stays disabled; add a model in Models and return to Create to match its settings. Choosing another local model preserves your current parameters; adjust unsupported values before generating. It never downloads a model or starts generation. Results may differ: review everything and select Generate yourself.",
+    "The selected CivitAI model version may have example images above Files. Scroll horizontally through the continuous image strip, or focus an image and use Left/Right arrows or Home/End. Select any image to open its details; the X or Escape closes the dialog. The background cannot scroll while it is open; long image information scrolls independently. Ratings belong to each image: a CivitAI rating greater than 2 is flagged as potentially NSFW and blurs its thumbnail when mature-image blurring is enabled. Ratings from 0 through 2 are not flagged, and a missing rating remains Unknown. Opening an example intentionally reveals it and shows the metadata CivitAI provided. Unusable optional metadata does not hide the image: the dialog shows warnings. Seeds outside the local supported range are shown unchanged, not rounded. Prepare re-run fills Create for review even if the original model is not installed. It prefers the exact ready local model, otherwise the first ready model, and explains any substitution. Compatible parameters are copied individually; missing or unsupported settings use the selected model's defaults, missing text stays blank, and a missing or unsupported seed becomes random with a notice. Source resources, including LoRAs, are not applied automatically; select available adapters and weights deliberately. With no ready model, source parameters are retained and Generate stays disabled; add a model in Models and return to Create to match its settings. Choosing another local model preserves your current parameters; adjust unsupported values before generating. It never downloads a model or starts generation. Results may differ: review everything and select Generate yourself.",
   ],
 ] as const;
 
@@ -154,10 +154,14 @@ const chapters = [
   concepts: concepts.filter(([, category]) => category === chapter.category),
 }));
 
-export default function Help() {
+export default function Help({ initialTopic }: { initialTopic?: string }) {
   const preview = useRef<HTMLElement>(null);
   const [query, setQuery] = useState("");
-  const [selectedTitle, setSelectedTitle] = useState(chapters[0].title);
+  const [selectedTitle, setSelectedTitle] = useState(
+    chapters.find((chapter) =>
+      chapter.concepts.some(([title]) => title === initialTopic),
+    )?.title ?? chapters[0].title,
+  );
   const search = query.trim().toLowerCase();
   const matches = chapters.filter((chapter) =>
     [chapter.title, chapter.summary, ...chapter.concepts.flat()]
@@ -170,6 +174,13 @@ export default function Help() {
   useEffect(() => {
     if (preview.current) preview.current.scrollTop = 0;
   }, [selected?.title]);
+  useEffect(() => {
+    if (initialTopic) {
+      Array.from(preview.current?.querySelectorAll("h4") ?? [])
+        .find((heading) => heading.textContent === initialTopic)
+        ?.focus();
+    }
+  }, [initialTopic]);
   return (
     <section className="help-workspace" aria-label="Quick reference">
       <div className="help-browser">
@@ -218,7 +229,9 @@ export default function Help() {
               <h3>{selected.title}</h3>
               {selected.concepts.map(([title, , explanation]) => (
                 <section key={title} className="help-topic">
-                  <h4>{title}</h4>
+                  <h4 tabIndex={title === initialTopic ? -1 : undefined}>
+                    {title}
+                  </h4>
                   <p>{explanation}</p>
                 </section>
               ))}

@@ -4,6 +4,11 @@
 **Status**: Accepted; re-run substitution amended by [ADR-028](0028-gallery-rerun-fallback.md) (2026-11-02); listing/storage amended by [ADR-032](0032-sqlite-gallery-index.md) (2026-11-05)
 **Decider**: Shivam Mishra + Copilot (owner-approved DMS-027 plan and decisions, 2026-10-31)
 
+**DMS-020 amendment**: [ADR-033](0033-lora-integration.md) adds PNG metadata
+v2 for adapter-aware jobs, including an explicit empty list after confirmed
+removal. Ordinary no-adapter outputs remain v1. Older readers must treat v2 as
+unsupported rather than re-running without its adapters.
+
 ## Context
 
 DMS-026 saved each finished image as a plain PNG under the app data `outputs/`

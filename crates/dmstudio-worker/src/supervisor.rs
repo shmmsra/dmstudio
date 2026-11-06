@@ -1,7 +1,8 @@
 use crate::backend::Backend;
 use crate::protocol::{
-    read_frame, validate_model_files, write_frame, ModelComponent, SamplingOptions, WorkerCommand,
-    WorkerEvent, WorkerEventKind, WorkerRequest, PROTOCOL_VERSION,
+    read_frame, validate_loras, validate_model_files, write_frame, ModelComponent, SamplingOptions,
+    WorkerCommand, WorkerEvent, WorkerEventKind, WorkerLora, WorkerRequest, LORA_CAPABILITY,
+    PROTOCOL_VERSION,
 };
 use dmstudio_resolver::{FitQuery, ValidatedOffloadProfile};
 use sha2::{Digest, Sha256};
@@ -171,6 +172,7 @@ struct Process {
     stderr: StderrCapture,
     next_request_id: u64,
     workload: Option<dmstudio_resolver::WorkloadIdentity>,
+    capabilities: Vec<String>,
 }
 
 impl Process {
@@ -277,8 +279,36 @@ impl WorkerSupervisor {
         cancelled: &AtomicBool,
         mut on_update: impl FnMut(GenerationUpdate),
     ) -> Result<String, WorkerError> {
+        self.generate_internal(request, &[], cancelled, &mut on_update)
+    }
+
+    pub fn generate_with_loras_and_updates(
+        &self,
+        request: &GenerationRequest,
+        loras: &[WorkerLora],
+        cancelled: &AtomicBool,
+        mut on_update: impl FnMut(GenerationUpdate),
+    ) -> Result<String, WorkerError> {
+        validate_loras(loras).map_err(|error| WorkerError::Configuration(error.to_owned()))?;
+        self.generate_internal(request, loras, cancelled, &mut on_update)
+    }
+
+    fn generate_internal(
+        &self,
+        request: &GenerationRequest,
+        loras: &[WorkerLora],
+        cancelled: &AtomicBool,
+        on_update: &mut impl FnMut(GenerationUpdate),
+    ) -> Result<String, WorkerError> {
         if cancelled.load(Ordering::Relaxed) {
             return Err(WorkerError::Cancelled);
+        }
+        if !loras.is_empty()
+            && (request.fit_query.workload.is_some() || request.offload_retry_profile.is_some())
+        {
+            return Err(WorkerError::Configuration(
+                "LoRA jobs cannot use measured base-model or validated offload profiles".to_owned(),
+            ));
         }
         let execution_policy = self
             .execution_policy()
@@ -335,14 +365,15 @@ impl WorkerSupervisor {
             .offload_retry_profile
             .as_ref()
             .is_some_and(ValidatedOffloadProfile::start_with_offload);
-        let result = self.generate_attempt(request, start_with_offload, cancelled, &mut on_update);
+        let result =
+            self.generate_attempt(request, loras, start_with_offload, cancelled, on_update);
         match result {
             Err(WorkerError::JobFailed { ref code, .. })
                 if code == "out_of_memory"
                     && request.offload_retry_profile.is_some()
                     && !start_with_offload =>
             {
-                self.generate_attempt(request, true, cancelled, &mut on_update)
+                self.generate_attempt(request, loras, true, cancelled, on_update)
             }
             result => result,
         }
@@ -360,6 +391,7 @@ impl WorkerSupervisor {
     fn generate_attempt(
         &self,
         request: &GenerationRequest,
+        loras: &[WorkerLora],
         offload_to_cpu: bool,
         cancelled: &AtomicBool,
         on_update: &mut impl FnMut(GenerationUpdate),
@@ -392,24 +424,43 @@ impl WorkerSupervisor {
         }
 
         let process = state.process.as_mut().expect("process was started");
+        if !loras.is_empty()
+            && !process
+                .capabilities
+                .iter()
+                .any(|capability| capability == LORA_CAPABILITY)
+        {
+            return Err(WorkerError::Protocol(
+                "worker does not support LoRA jobs; rebuild or reinstall the generation runtime"
+                    .to_owned(),
+            ));
+        }
         let request_id = process.next_request_id;
         process.next_request_id = process.next_request_id.saturating_add(1);
+        let generation = WorkerCommand::Generate {
+            job_id: request.job_id.clone(),
+            model_path: request.model_path.clone(),
+            output_path: request.output_path.clone(),
+            prompt: request.prompt.clone(),
+            width: request.width,
+            height: request.height,
+            steps: request.steps,
+            seed: request.seed,
+            offload_to_cpu,
+            sampling: request.sampling.clone(),
+            preview_path: request.preview_path.clone(),
+            components: request.components.clone(),
+        };
         let protocol_request = WorkerRequest {
             protocol_version: PROTOCOL_VERSION.to_owned(),
             request_id,
-            command: WorkerCommand::Generate {
-                job_id: request.job_id.clone(),
-                model_path: request.model_path.clone(),
-                output_path: request.output_path.clone(),
-                prompt: request.prompt.clone(),
-                width: request.width,
-                height: request.height,
-                steps: request.steps,
-                seed: request.seed,
-                offload_to_cpu,
-                sampling: request.sampling.clone(),
-                preview_path: request.preview_path.clone(),
-                components: request.components.clone(),
+            command: if loras.is_empty() {
+                generation
+            } else {
+                WorkerCommand::GenerateWithLoras {
+                    generation: Box::new(generation),
+                    loras: loras.to_vec(),
+                }
             },
         };
         if let Err(error) = write_frame(&mut process.stdin, &protocol_request) {
@@ -624,13 +675,19 @@ fn spawn_process(config: &WorkerConfig) -> Result<Process, WorkerError> {
         stderr,
         next_request_id: 1,
         workload: None,
+        capabilities: Vec::new(),
     };
     match process.events.recv_timeout(config.startup_timeout) {
         Ok(Ok(event)) => {
             validate_event(&event, 0)?;
             match event.event {
-                WorkerEventKind::Ready { backend } if backend == config.backend.as_str() => {}
-                WorkerEventKind::Ready { backend } => {
+                WorkerEventKind::Ready {
+                    backend,
+                    capabilities,
+                } if backend == config.backend.as_str() => {
+                    process.capabilities = capabilities;
+                }
+                WorkerEventKind::Ready { backend, .. } => {
                     return Err(WorkerError::BackendMismatch {
                         expected: config.backend.as_str().to_owned(),
                         actual: backend,

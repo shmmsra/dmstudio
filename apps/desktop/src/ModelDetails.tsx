@@ -1349,17 +1349,19 @@ export function CivitaiDetail({
     0,
   );
   const unusableSelected = selectedFiles.filter((file) => {
-    const usability = checks[String(file.id)]?.usability;
+    const check = checks[String(file.id)];
+    const usability = check?.usability;
     return (
-      usability !== undefined &&
-      usability !== null &&
-      usability.status !== "ready"
+      (check?.role === "lora" && check.status === "unsupported") ||
+      (usability !== undefined &&
+        usability !== null &&
+        usability.status !== "ready")
     );
   }).length;
   const sortedFiles = [...files].sort(
     (left, right) => Number(eligible(right)) - Number(eligible(left)),
   );
-  const estimatedFiles = sortedFiles
+  const estimatedFiles = (model?.kind === "lora" ? [] : sortedFiles)
     .filter((file) => eligible(file) && file.sizeBytes !== null)
     .slice(0, MAX_FILE_ESTIMATES);
   const fileEstimateResults = useFitEstimates(
@@ -1533,6 +1535,12 @@ export function CivitaiDetail({
             View on CivitAI
           </a>
           <dl className="detail-facts">
+            {model.kind === "lora" && (
+              <div>
+                <dt>Resource</dt>
+                <dd>LoRA adapter</dd>
+              </div>
+            )}
             <div>
               <dt>Creator</dt>
               <dd>{model.creator ?? "Not listed"}</dd>
@@ -1782,10 +1790,9 @@ export function CivitaiDetail({
             )}
           </div>
           <p className="muted-copy">
-            Check compatibility reads only selected files' headers to see
-            whether DM Studio can use them. Memory estimates use each file's
-            size and, once checked, its detected model type; they are guidance
-            only.
+            {model.kind === "lora"
+              ? "Check compatibility reads only selected files' headers. The detected family is a hint, not a guarantee that an adapter works with a particular model."
+              : "Check compatibility reads only selected files' headers to see whether DM Studio can use them. Memory estimates use each file's size and, once checked, its detected model type; they are guidance only."}
           </p>
           {files.length === 0 && <p>No files were listed for this version.</p>}
           <ul className="model-file-list">
@@ -1879,8 +1886,10 @@ export function CivitaiDetail({
               {unusableSelected > 0 && (
                 <p className="license-warning" role="status">
                   {unusableSelected} selected{" "}
-                  {unusableSelected === 1 ? "file" : "files"} won't be ready to
-                  generate in DM Studio after download.
+                  {unusableSelected === 1 ? "file" : "files"}{" "}
+                  {model.kind === "lora"
+                    ? "could not be recognized as LoRA adapters."
+                    : "won't be ready to generate in DM Studio after download."}
                 </p>
               )}
               <p>
@@ -1997,6 +2006,8 @@ export function LocalFileDetail({
           `Part of the ${usedBy.map((recipe) => recipe.displayName).join(", ")} setup. Create images with it from that setup or the Create page.`}
         {(state === "ready" || state === "unusable") &&
           usabilityExplanation(item.usability)}
+        {state === "adapter" &&
+          `This SafeTensors LoRA can be selected in Create alongside a compatible model. ${item.architecture ? "Its detected family is a suggestion, not a guarantee." : "Its model family is unknown and requires confirmation."}`}
         {state === "missing" &&
           "The file was moved, deleted, or changed since it was added. Download or import it again."}
       </p>

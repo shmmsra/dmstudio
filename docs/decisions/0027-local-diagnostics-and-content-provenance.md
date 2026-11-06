@@ -6,6 +6,11 @@
 **Review amendment**: Owner approved automatic description images and requested
 image-level manual mark/unmark controls in Create and Gallery on 2026-11-02.
 
+**DMS-020 amendment**: Positive CivitAI evidence for any selected adapter or
+base component also propagates to new output provenance and Gallery
+annotations. This remains source evidence, not an image classification; see
+[ADR-033](0033-lora-integration.md).
+
 ## Context
 
 The owner requested persistent debugging information and a conservative way to

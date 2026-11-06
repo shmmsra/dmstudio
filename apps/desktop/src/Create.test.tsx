@@ -10,10 +10,12 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { readFileSync } from "node:fs";
 import Create, { jobStatusLabel } from "./Create";
 import {
   isGenerationJob,
   type CivitaiExampleRerunPrefill,
+  type GalleryRerunResponse,
   type GenerationJob,
 } from "./core";
 
@@ -209,7 +211,9 @@ function fitEstimate(
 
 function mockCore(
   overrides: Record<string, (args: Record<string, unknown>) => unknown> = {},
-  response = optionsResponse(),
+  response: ReturnType<typeof optionsResponse> & {
+    loras?: unknown[];
+  } = optionsResponse(),
 ) {
   invokeMock.mockImplementation(async (command, args) => {
     const handler = overrides[command];
@@ -290,12 +294,332 @@ function civitaiPrefill(): CivitaiExampleRerunPrefill & { nonce: number } {
   };
 }
 
+function addLora(sha256: string) {
+  fireEvent.change(
+    screen.getByRole("combobox", { name: "LoRA adapter to add" }),
+    { target: { value: sha256 } },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+}
+
 async function openNotes() {
   const summary = await screen.findByText(/^Notes \(/);
   if (!summary.closest("details")!.open) fireEvent.click(summary);
 }
 
 describe("Create", () => {
+  it("shows compact LoRA guidance on hover and keyboard focus with a Help action", async () => {
+    mockCore();
+    const onOpenLoraHelp = vi.fn();
+    render(
+      <Create
+        active
+        preferredModelId={null}
+        onOpenModels={vi.fn()}
+        onOpenLoraHelp={onOpenLoraHelp}
+      />,
+    );
+    const info = await screen.findByRole("button", {
+      name: "About LoRA adapters",
+    });
+    expect(
+      screen.queryByRole("region", { name: "LoRA adapter guidance" }),
+    ).toBeNull();
+    fireEvent.mouseEnter(info.parentElement!);
+    expect(
+      screen.getByRole("region", { name: "LoRA adapter guidance" }),
+    ).toHaveTextContent("default 1; 0 has no effect");
+    fireEvent.mouseLeave(info.parentElement!);
+    expect(
+      screen.queryByRole("region", { name: "LoRA adapter guidance" }),
+    ).toBeNull();
+    fireEvent.focus(info);
+    expect(info).toHaveAttribute("aria-expanded", "true");
+    fireEvent.keyDown(info, { key: "Escape" });
+    expect(info).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(info);
+    fireEvent.click(
+      screen.getByRole("button", { name: "More about LoRAs in Help" }),
+    );
+    expect(onOpenLoraHelp).toHaveBeenCalledOnce();
+  });
+
+  it("uses the adapter layout independently of the system color scheme", () => {
+    const style = document.createElement("style");
+    const adapters = document.createElement("fieldset");
+    const adapter = document.createElement("div");
+    style.textContent = readFileSync("src/styles.css", "utf8");
+    adapters.className = "create-loras";
+    adapter.className = "create-lora";
+    adapters.append(adapter);
+    document.head.append(style);
+    document.body.append(adapters);
+    try {
+      expect(getComputedStyle(adapters).display).toBe("grid");
+      expect(getComputedStyle(adapters).padding).toBe("12px");
+      expect(getComputedStyle(adapters).minWidth).toBe("0px");
+      expect(getComputedStyle(adapters).overflowWrap).toBe("anywhere");
+      expect(getComputedStyle(adapter).minWidth).toBe("0px");
+    } finally {
+      adapters.remove();
+      style.remove();
+    }
+  });
+
+  it("requires renewed confirmation when an unknown LoRA's weight changes", async () => {
+    const adapter = {
+      sha256: "c".repeat(64),
+      displayName: "Uncertain style",
+      family: null,
+      sizeBytes: 123,
+      available: true,
+    };
+    const response = {
+      ...optionsResponse(),
+      models: [{ ...setupModel("ready"), components: [] }],
+      loras: [adapter],
+    };
+    mockCore({}, response);
+    renderCreate();
+    fireEvent.change(await screen.findByLabelText("Prompt"), {
+      target: { value: "a kite" },
+    });
+    addLora(adapter.sha256);
+    const confirm = screen.getByRole("checkbox", {
+      name: /confirm unknown LoRA compatibility/i,
+    });
+    const generate = screen.getByRole("button", { name: "Generate" });
+    expect(generate).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(generate).toBeEnabled();
+    fireEvent.change(screen.getByLabelText("Weight for Uncertain style"), {
+      target: { value: "0.5" },
+    });
+    expect(generate).toBeDisabled();
+    fireEvent.click(confirm);
+    fireEvent.click(generate);
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "enqueue_generation",
+        expect.objectContaining({
+          input: expect.objectContaining({
+            loras: [{ sha256: adapter.sha256, weight: 0.5 }],
+            loraConfirmation: {
+              modelSha256: "a".repeat(64),
+              components: [],
+              loras: [{ sha256: adapter.sha256, weight: 0.5 }],
+            },
+          }),
+        }),
+      ),
+    );
+    expect(screen.getByText(/base model only/i)).toBeInTheDocument();
+  });
+
+  it("adds LoRAs from a picker that hides added and greys unusable adapters", async () => {
+    const adapters = Array.from({ length: 10 }, (_, index) => ({
+      sha256: index.toString(16).repeat(64),
+      displayName: `Style ${index}`,
+      family: "stable-diffusion-1.5",
+      sizeBytes: 123,
+      available: true,
+    }));
+    const mismatch = {
+      ...adapters[8],
+      displayName: "XL style",
+      family: "stable-diffusion-xl",
+    };
+    const missing = { ...adapters[9], displayName: "Gone", available: false };
+    mockCore(
+      {},
+      {
+        ...optionsResponse(),
+        models: [{ ...setupModel("ready"), components: [] }],
+        loras: [mismatch, missing, ...adapters.slice(0, 8)],
+      },
+    );
+    renderCreate();
+    const picker = await screen.findByRole("combobox", {
+      name: "LoRA adapter to add",
+    });
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("option", { name: "XL style" }) as HTMLOptionElement)
+          .disabled,
+      ).toBe(true),
+    );
+    const add = screen.getByRole("button", { name: "Add" });
+    expect(add).toBeDisabled();
+    const option = (name: RegExp) =>
+      screen.getByRole("option", { name }) as HTMLOptionElement;
+    expect(option(/^XL style$/).disabled).toBe(true);
+    expect(option(/^Gone$/).disabled).toBe(true);
+    const labels = Array.from(
+      (picker as HTMLSelectElement).options,
+      (entry) => entry.text,
+    );
+    expect(labels.indexOf("Style 0")).toBeLessThan(labels.indexOf("XL style"));
+    fireEvent.change(picker, { target: { value: mismatch.sha256 } });
+    expect(add).toBeDisabled();
+
+    addLora(adapters[0].sha256);
+    expect(screen.queryByRole("option", { name: "Style 0" })).toBeNull();
+    expect(screen.getByLabelText("Weight for Style 0")).toHaveValue(1);
+    expect(screen.getByText("1 / 8")).toBeInTheDocument();
+    for (const adapter of adapters.slice(1, 8)) addLora(adapter.sha256);
+    expect(screen.getByText("8 / 8")).toBeInTheDocument();
+    fireEvent.change(picker, { target: { value: mismatch.sha256 } });
+    expect(add).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove Style 3" }));
+    expect(screen.getByRole("option", { name: "Style 3" })).toBeInTheDocument();
+    expect(screen.getByText("7 / 8")).toBeInTheDocument();
+  });
+
+  it("omits adapter metadata when a normal selection is fully deselected", async () => {
+    const adapter = {
+      sha256: "c".repeat(64),
+      displayName: "Style",
+      family: "stable-diffusion-1.5",
+      sizeBytes: 123,
+      available: true,
+    };
+    mockCore(
+      {},
+      {
+        ...optionsResponse(),
+        models: [{ ...setupModel("ready"), components: [] }],
+        loras: [adapter],
+      },
+    );
+    renderCreate();
+    await screen.findByRole("combobox", { name: "LoRA adapter to add" });
+    addLora(adapter.sha256);
+    fireEvent.click(screen.getByRole("button", { name: "Remove Style" }));
+    fireEvent.change(screen.getByLabelText("Prompt"), {
+      target: { value: "kite" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() => {
+      const call = invokeMock.mock.calls.find(
+        ([command]) => command === "enqueue_generation",
+      );
+      expect(call).toBeDefined();
+      expect((call![1] as { input: object }).input).not.toHaveProperty("loras");
+    });
+  });
+
+  it.each(["missing", "mismatch"])(
+    "disables a %s recorded LoRA but allows confirmed removal",
+    async (state) => {
+      const recorded = [{ sha256: "c".repeat(64), weight: 1 }];
+      const request: NonNullable<GalleryRerunResponse["request"]> = {
+        modelId: "setup:stable-diffusion-1-5",
+        prompt: "a kite",
+        negativePrompt: "",
+        settings: {
+          ...sd15Options.defaults,
+          sampler: "euler_a",
+          scheduler: "normal",
+        },
+        seed: 42,
+        loras: recorded,
+        loraRerun: {
+          source: {
+            kind: "gallery" as const,
+            id: "source.png",
+            sha256: "d".repeat(64),
+          },
+          recordedLoras: recorded,
+        },
+      };
+      mockCore(
+        {
+          check_gallery_rerun: () => ({
+            apiVersion: "1.0",
+            name: "source.png",
+            status: "changed",
+            differences: [],
+            request,
+          }),
+        },
+        {
+          ...optionsResponse(),
+          models: [{ ...setupModel("ready"), components: [] }],
+          loras:
+            state === "missing"
+              ? []
+              : [
+                  {
+                    sha256: recorded[0].sha256,
+                    displayName: "A very long XL adapter name.safetensors",
+                    family: "stable-diffusion-xl",
+                    sizeBytes: 123,
+                    available: true,
+                  },
+                ],
+        },
+      );
+      render(
+        <Create
+          active
+          preferredModelId={null}
+          onOpenModels={vi.fn()}
+          rerun={{ ...request, imageName: "source.png", nonce: 1 }}
+        />,
+      );
+      const displayName =
+        state === "missing"
+          ? "Missing adapter cccccccccccc"
+          : "A very long XL adapter name.safetensors";
+      const missing = await screen.findByRole("button", {
+        name: `Remove ${displayName}`,
+      });
+      expect(missing).toBeEnabled();
+      const warning = await screen.findByText(
+        state === "missing"
+          ? "(missing or changed)"
+          : "(different model family)",
+      );
+      expect(warning).toHaveClass("create-lora-status");
+      expect(screen.getByLabelText(`Weight for ${displayName}`)).toBeDisabled();
+      expect(screen.getByText(displayName)).toHaveAttribute(
+        "title",
+        displayName,
+      );
+      expect(screen.getByText(displayName)).toHaveClass("create-lora-disabled");
+      const generate = screen.getByRole("button", { name: "Generate" });
+      expect(generate).toBeDisabled();
+      fireEvent.click(missing);
+      expect(
+        screen.queryByRole("checkbox", {
+          name: /confirm changes to recorded LoRAs/i,
+        }),
+      ).not.toBeInTheDocument();
+      await waitFor(() => expect(generate).toBeEnabled());
+      fireEvent.click(generate);
+      await waitFor(() =>
+        expect(invokeMock).toHaveBeenCalledWith(
+          "enqueue_generation",
+          expect.objectContaining({
+            input: expect.objectContaining({
+              loras: [],
+              loraRerun: expect.objectContaining({
+                source: {
+                  kind: "gallery",
+                  id: "source.png",
+                  sha256: "d".repeat(64),
+                },
+                recordedLoras: recorded,
+                confirmation: expect.objectContaining({ loras: [] }),
+              }),
+            }),
+          }),
+        ),
+      );
+    },
+  );
+
   it("synchronizes three size presets with custom dimension inputs and rejects invalid sizes", async () => {
     mockCore();
     renderCreate();
@@ -829,6 +1153,113 @@ describe("Create", () => {
     ).toBeVisible();
     expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
   });
+
+  it("blocks a completed LoRA history item that has no saved-image path", async () => {
+    const adapter = {
+      sha256: "c".repeat(64),
+      displayName: "Style",
+      family: "stable-diffusion-1.5",
+      sizeBytes: 123,
+      available: true,
+    };
+    const recorded = job({
+      status: "completed",
+      outputPath: null,
+      spec: {
+        ...job().spec,
+        loras: [{ sha256: adapter.sha256, displayName: "Style", weight: 1 }],
+      },
+    });
+    mockCore(
+      { list_generation_jobs: () => ({ apiVersion: "1.0", jobs: [recorded] }) },
+      {
+        ...optionsResponse(),
+        models: [{ ...setupModel("ready"), components: [] }],
+        loras: [adapter],
+      },
+    );
+    renderCreate();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /a red paper kite.*Done/ }),
+    );
+    expect(
+      await screen.findByText("The saved image is unavailable."),
+    ).toBeVisible();
+    fireEvent.change(screen.getByLabelText("Prompt"), {
+      target: { value: "edited" },
+    });
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "+ New Session" }));
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+  });
+
+  it.each(["blocked", "failed"] as const)(
+    "keeps a %s LoRA history check blocked through edits until a new session",
+    async (outcome) => {
+      const recorded = job({
+        status: "completed",
+        outputPath: "/outputs/gen-1.png",
+        spec: {
+          ...job().spec,
+          loras: [{ sha256: "c".repeat(64), displayName: "Style", weight: 1 }],
+        },
+      });
+      mockCore(
+        {
+          list_generation_jobs: () => ({ apiVersion: "1.0", jobs: [recorded] }),
+          check_gallery_rerun: () => {
+            if (outcome === "failed")
+              throw new Error("Cannot read saved image.");
+            return {
+              apiVersion: "1.0",
+              name: "gen-1.png",
+              status: "blocked",
+              differences: [
+                {
+                  code: "model_missing",
+                  blocking: true,
+                  message: "Recorded model is unavailable.",
+                },
+              ],
+              request: null,
+            };
+          },
+        },
+        optionsResponse({ files: [fileModel] }),
+      );
+      const props = {
+        active: true,
+        onOpenModels: vi.fn(),
+        preferredModelId: null,
+      };
+      const view = render(<Create {...props} />);
+      fireEvent.click(
+        await screen.findByRole("button", { name: /a red paper kite.*Done/ }),
+      );
+      await screen.findByText(
+        outcome === "failed"
+          ? "Cannot read saved image."
+          : "Recorded model is unavailable.",
+      );
+      fireEvent.change(screen.getByLabelText("Prompt"), {
+        target: { value: "edited" },
+      });
+      expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+      fireEvent.change(screen.getByLabelText("Model"), {
+        target: { value: fileModel.id },
+      });
+      expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+      view.rerender(<Create {...props} preferredModelId={fileModel.id} />);
+      expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+      expect(invokeMock).not.toHaveBeenCalledWith(
+        "enqueue_generation",
+        expect.anything(),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "+ New Session" }));
+      expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+      expect(screen.getByLabelText("Prompt")).toHaveValue("");
+    },
+  );
 
   it("surfaces a source image failure without restoring the old generation preview", async () => {
     const source = {
@@ -2409,7 +2840,7 @@ describe("Create", () => {
     );
   });
 
-  it("allows an explicit model selection to recover from a blocked re-run", async () => {
+  it("requires a new session after an unverified Gallery re-run", async () => {
     const request = {
       modelId: fileModel.id,
       prompt: "a lighthouse at night",
@@ -2456,9 +2887,12 @@ describe("Create", () => {
         rerun={rerun}
       />,
     );
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
-    );
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    expect(
+      screen.getByText(/start a New Session before generating/),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "+ New Session" }));
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
     expect(screen.queryByText(/No model was ready/)).not.toBeInTheDocument();
   });
 

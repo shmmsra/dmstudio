@@ -16,6 +16,8 @@ pub const METADATA_KEYWORD: &str = "dmstudio";
 pub const PARAMETERS_KEYWORD: &str = "parameters";
 pub const METADATA_SCHEMA: &str = "dmstudio.generation";
 pub const METADATA_VERSION: u32 = 1;
+pub const LORA_METADATA_VERSION: u32 = 2;
+pub const MAX_LORAS: usize = 8;
 const MAX_OUTPUT_NAME_CHARS: usize = 128;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +63,14 @@ pub struct RuntimeInfo {
     pub bridge_sha256: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoraInfo {
+    pub display_name: String,
+    pub sha256: String,
+    pub weight: f32,
+}
+
 /// Everything needed to understand and repeat a generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -102,6 +112,31 @@ pub struct GenerationMetadata {
     pub scheduler: String,
     pub seed: i64,
     pub runtime: RuntimeInfo,
+    /// Present in v2, including an empty list when a re-run removes adapters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loras: Option<Vec<LoraInfo>>,
+}
+
+pub(crate) fn valid_metadata(metadata: &GenerationMetadata) -> bool {
+    if metadata.schema != METADATA_SCHEMA {
+        return false;
+    }
+    match (metadata.version, &metadata.loras) {
+        (METADATA_VERSION, None) => true,
+        (LORA_METADATA_VERSION, Some(loras)) if loras.len() <= MAX_LORAS => {
+            let mut hashes = std::collections::BTreeSet::new();
+            loras.iter().all(|lora| {
+                !lora.display_name.trim().is_empty()
+                    && lora.display_name.len() <= 512
+                    && lora.sha256.len() == 64
+                    && lora.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    && hashes.insert(lora.sha256.to_ascii_lowercase())
+                    && lora.weight.is_finite()
+                    && (-2.0..=2.0).contains(&lora.weight)
+            })
+        }
+        _ => false,
+    }
 }
 
 impl GenerationMetadata {
@@ -325,18 +360,16 @@ fn parse_metadata(text: &str) -> MetadataState {
     let Ok(probe) = serde_json::from_str::<Probe>(text) else {
         return MetadataState::Malformed;
     };
-    if probe.schema.as_deref() != Some(METADATA_SCHEMA)
-        || probe.version != Some(u64::from(METADATA_VERSION))
-    {
+    if probe.schema.as_deref() != Some(METADATA_SCHEMA) || !matches!(probe.version, Some(1 | 2)) {
         return MetadataState::Unsupported {
             version: probe.version,
         };
     }
     match serde_json::from_str::<GenerationMetadata>(text) {
-        Ok(metadata) => MetadataState::Recorded {
+        Ok(metadata) if valid_metadata(&metadata) => MetadataState::Recorded {
             metadata: Box::new(metadata),
         },
-        Err(_) => MetadataState::Malformed,
+        _ => MetadataState::Malformed,
     }
 }
 
@@ -537,6 +570,7 @@ mod tests {
                 backend: "metal".to_owned(),
                 bridge_sha256: Some("cd".repeat(32)),
             },
+            loras: None,
         }
     }
 
@@ -688,6 +722,50 @@ mod tests {
     }
 
     #[test]
+    fn adapter_metadata_requires_a_valid_explicit_v2_list() {
+        let mut metadata = serde_json::to_value(sample_metadata()).unwrap();
+        metadata["version"] = serde_json::json!(2);
+        metadata["loras"] = serde_json::json!([{
+            "displayName": "Detail adapter",
+            "sha256": "a".repeat(64),
+            "weight": -0.5
+        }]);
+        let MetadataState::Recorded { metadata: recorded } = parse_metadata(&metadata.to_string())
+        else {
+            panic!("valid v2 adapter metadata must be readable");
+        };
+        assert_eq!(
+            serde_json::to_value(recorded).unwrap()["loras"],
+            metadata["loras"]
+        );
+
+        metadata["loras"] = serde_json::json!([]);
+        assert!(matches!(
+            parse_metadata(&metadata.to_string()),
+            MetadataState::Recorded { .. }
+        ));
+        metadata.as_object_mut().unwrap().remove("loras");
+        assert_eq!(
+            parse_metadata(&metadata.to_string()),
+            MetadataState::Malformed
+        );
+        metadata["loras"] = serde_json::json!([{
+            "displayName": "Invalid",
+            "sha256": "a".repeat(64),
+            "weight": 2.1
+        }]);
+        assert_eq!(
+            parse_metadata(&metadata.to_string()),
+            MetadataState::Malformed
+        );
+        metadata["version"] = serde_json::json!(1);
+        assert_eq!(
+            parse_metadata(&metadata.to_string()),
+            MetadataState::Malformed
+        );
+    }
+
+    #[test]
     fn writes_an_automatic1111_summary_as_latin1_text_when_possible() {
         let mut metadata = sample_metadata();
         metadata.prompt = "a red kite".to_owned();
@@ -740,10 +818,10 @@ mod tests {
             read_png_metadata(&path).unwrap().1
         };
         let mut newer = serde_json::to_value(sample_metadata()).unwrap();
-        newer["version"] = 2.into();
+        newer["version"] = 3.into();
         assert_eq!(
             write_chunk("newer.png", &newer.to_string()),
-            MetadataState::Unsupported { version: Some(2) }
+            MetadataState::Unsupported { version: Some(3) }
         );
         assert_eq!(
             write_chunk("other.png", r#"{"schema":"other","version":1}"#),

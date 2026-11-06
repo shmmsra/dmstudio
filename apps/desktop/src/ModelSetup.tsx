@@ -22,6 +22,7 @@ import {
   pickLocalModelPaths,
   removePartialDownload,
   retryDownloadJob,
+  searchCivitaiLoras,
   searchCivitaiModels,
   searchHuggingFaceModels,
   setModelBookmark,
@@ -111,6 +112,13 @@ function formatProgress(received: number, total: number): string {
     total >= 1024 ** 3 ? ["GiB", 1024 ** 3] : ["MiB", 1024 ** 2];
   const digits = unit === "GiB" ? 2 : 1;
   return `${(received / divisor).toFixed(digits)} / ${(total / divisor).toFixed(digits)} ${unit}`;
+}
+
+/** My models lists files newest-added first; files without a time sort last. */
+function newestFirst(imports: LocalImport[]): LocalImport[] {
+  return [...imports].sort((left, right) =>
+    (right.addedAt ?? "").localeCompare(left.addedAt ?? ""),
+  );
 }
 
 function baseName(path: string): string {
@@ -214,6 +222,7 @@ export default function ModelSetup({
   const [importError, setImportError] = useState<string | null>(null);
 
   const [query, setQuery] = useState("");
+  const [searchKind, setSearchKind] = useState<"models" | "loras">("models");
   const [results, setResults] = useState<SearchResult[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [searchErrors, setSearchErrors] = useState<string[]>([]);
@@ -555,12 +564,15 @@ export default function ModelSetup({
       const ready = added.filter(
         (item) => item.usability.status === "ready",
       ).length;
+      const adapters = added.filter(
+        (item) => item.role === "lora" && item.available,
+      ).length;
       setImports(response.imports);
       setPendingImport(null);
       setLibraryNotice(
         added.length === 0
           ? "Those files were already in My models."
-          : `Added ${added.length} ${added.length === 1 ? "file" : "files"}: ${ready} ready to generate, ${added.length - ready} can't generate. Select a file to see details.`,
+          : `Added ${added.length} ${added.length === 1 ? "file" : "files"}: ${ready} ready to generate, ${adapters ? `${adapters} LoRA ${adapters === 1 ? "adapter" : "adapters"}, ` : ""}${added.length - ready - adapters} can't generate. Select a file to see details.`,
       );
       onFilesChanged();
     } catch (failure: unknown) {
@@ -576,8 +588,16 @@ export default function ModelSetup({
     setSearching(true);
     setSearchErrors([]);
     const [huggingFace, civitai] = await Promise.allSettled([
-      searchHuggingFaceModels(query),
-      searchCivitaiModels(query),
+      searchKind === "models"
+        ? searchHuggingFaceModels(query)
+        : Promise.resolve({
+            apiVersion: "1.0",
+            models: [],
+            bookmarkWarning: null,
+          }),
+      searchKind === "models"
+        ? searchCivitaiModels(query)
+        : searchCivitaiLoras(query),
     ]);
     const warnings = [
       huggingFace.status === "fulfilled" && huggingFace.value.bookmarkWarning
@@ -619,7 +639,8 @@ export default function ModelSetup({
       civitai.status === "fulfilled" ? civitai.value.matureHidden : false,
     );
     setResults(
-      errors.length === 2
+      errors.length === 2 ||
+        (searchKind === "loras" && civitai.status === "rejected")
         ? null
         : interleave(
             huggingFace.status === "fulfilled" ? huggingFace.value.models : [],
@@ -1155,26 +1176,27 @@ export default function ModelSetup({
                   to download.
                 </li>
               )}
-              {imports?.map((item) => {
-                const usedBy = recipesUsingFile(item, recipes, plans);
-                const next: Selection = {
-                  kind: "file",
-                  sourcePath: item.sourcePath,
-                };
-                return (
-                  <SelectableRow
-                    badge={isDownloadedFile(item) ? "Downloaded" : "Imported"}
-                    bookmarkControls={bookmarkControls}
-                    key={item.sourcePath}
-                    name={item.displayName}
-                    onSelect={(trigger) => select(next, trigger)}
-                    selected={sameSelection(selection, next)}
-                    size={formatBytes(item.sizeBytes)}
-                    status={fileStatusLabel(item, usedBy)}
-                    tone={fileState(item, usedBy)}
-                  />
-                );
-              })}
+              {imports &&
+                newestFirst(imports).map((item) => {
+                  const usedBy = recipesUsingFile(item, recipes, plans);
+                  const next: Selection = {
+                    kind: "file",
+                    sourcePath: item.sourcePath,
+                  };
+                  return (
+                    <SelectableRow
+                      badge={isDownloadedFile(item) ? "Downloaded" : "Imported"}
+                      bookmarkControls={bookmarkControls}
+                      key={item.sourcePath}
+                      name={item.displayName}
+                      onSelect={(trigger) => select(next, trigger)}
+                      selected={sameSelection(selection, next)}
+                      size={formatBytes(item.sizeBytes)}
+                      status={fileStatusLabel(item, usedBy)}
+                      tone={fileState(item, usedBy)}
+                    />
+                  );
+                })}
             </LibraryGroup>
           </section>
         )}
@@ -1185,6 +1207,37 @@ export default function ModelSetup({
               className="model-search"
               onSubmit={(event) => void search(event)}
             >
+              <fieldset className="model-search-kind">
+                <legend>Search for</legend>
+                <label>
+                  <input
+                    type="radio"
+                    name="model-search-kind"
+                    checked={searchKind === "models"}
+                    disabled={searching}
+                    onChange={() => {
+                      setSearchKind("models");
+                      setResults(null);
+                      setSearchErrors([]);
+                    }}
+                  />{" "}
+                  Models
+                </label>
+                <label>
+                  <input
+                    type="radio"
+                    name="model-search-kind"
+                    checked={searchKind === "loras"}
+                    disabled={searching}
+                    onChange={() => {
+                      setSearchKind("loras");
+                      setResults(null);
+                      setSearchErrors([]);
+                    }}
+                  />{" "}
+                  LoRAs
+                </label>
+              </fieldset>
               <label htmlFor="hugging-face-query">Search models</label>
               <input
                 autoCapitalize="off"
@@ -1206,8 +1259,9 @@ export default function ModelSetup({
               </button>
             </form>
             <p className="model-search-hint" id="model-search-source">
-              Searching Hugging Face and CivitAI. Choose a result to check which
-              files DM Studio can use before downloading.
+              {searchKind === "loras"
+                ? "Searching CivitAI for SafeTensors LoRA adapters. Check each file and its creator's permissions before downloading."
+                : "Searching Hugging Face and CivitAI. Choose a result to check which files DM Studio can use before downloading."}
             </p>
             {(matureHidden || results !== null) &&
               !showMatureCatalogResults && (
@@ -1279,6 +1333,9 @@ export default function ModelSetup({
                                   "Family not declared"}
                               </span>
                               <span className="model-source">CivitAI</span>
+                              {result.model.kind === "lora" && (
+                                <span>LoRA</span>
+                              )}
                             </span>
                           </div>
                         )}

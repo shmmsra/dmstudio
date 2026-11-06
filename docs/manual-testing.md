@@ -59,6 +59,211 @@ temporarily renames an isolated VAE copy, not the original model file.
 
 ---
 
+## DMS-020 SafeTensors LoRAs (native macOS)
+
+**Scope and setup**: Run on the native M3 Max/macOS device, not a VM,
+container, emulator, or remote host. The steps exercise development behavior,
+not a blanket compatibility or platform claim. Keep at least 5 GiB free disk
+and 15% system-wide free memory; FLUX in particular can use more than 25 GB
+of worker footprint. Stop rather than continue if resources are insufficient.
+Do not delete or alter the retained source fixtures. The commands create
+isolated test outputs under `tmp/`; the desktop walkthrough also adds normal
+imports, downloads, jobs, and images to the chosen app data.
+
+The retained inputs and hashes are listed in the
+[DMS-020 evidence](research/dms-020-lora-feasibility.md#environment-and-inputs).
+The SD 1.5 walkthrough uses `tmp/dms021-sd15.safetensors` and
+`tmp/dms020-lora-feasibility-20261106/models/sd15.safetensors`. The optional
+SDXL/FLUX app-path tests additionally require the pinned recipe components in
+`tmp/dms039/` and `tmp/dms040/`, and their corresponding adapters in that
+`models/` folder. Missing files are a blocked test, not a pass.
+
+**Backup before opening the development app**: Quit all DM Studio instances.
+Schema v15 cannot be opened by older app versions. A consistent backup made
+before the upgrade is the rollback path; restoring it loses later registry
+changes. The registry backup can contain catalog credentials, so keep it
+private. If the registry is already v15, a new backup does not restore an
+older schema.
+
+```bash
+set -eu
+cd /Volumes/Data/Work/github/shmmsra/dmstudio
+df -h .
+memory_pressure | grep 'System-wide memory free percentage'
+export DMS_OWNER_RUN="$PWD/tmp/dms020-owner-$(date +%Y%m%d-%H%M%S)-$$"
+umask 077
+mkdir "$DMS_OWNER_RUN"
+DB="$HOME/Library/Application Support/com.dmstudio.desktop/registry.sqlite3"
+if [ -f "$DB" ]; then
+  sqlite3 "$DB" 'PRAGMA user_version; PRAGMA integrity_check;'
+  sqlite3 "$DB" ".backup '$DMS_OWNER_RUN/registry-before.sqlite3'"
+  sqlite3 "$DMS_OWNER_RUN/registry-before.sqlite3" 'PRAGMA user_version; PRAGMA integrity_check;'
+fi
+shasum -a 256 tmp/dms021-sd15.safetensors \
+  tmp/dms020-lora-feasibility-20261106/models/sd15.safetensors
+printf 'Owner evidence and backup: %s\n' "$DMS_OWNER_RUN"
+```
+
+The two hashes must respectively be
+`6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa` and
+`23b2cf95d702b5b64ca9e691c4eebd43b665c66c12cee6675e9bde2f1885b838`;
+any reported integrity check must say `ok`.
+
+Create a distinct **disposable** linked adapter for the missing-file check. The
+single byte change only affects this copy, not the retained source:
+
+```bash
+cp tmp/dms020-lora-feasibility-20261106/models/sd15.safetensors \
+  "$DMS_OWNER_RUN/owner-test.safetensors"
+python3 - "$DMS_OWNER_RUN/owner-test.safetensors" <<'PY'
+import sys
+with open(sys.argv[1], "r+b") as output:
+    output.seek(-1, 2)
+    byte = output.read(1)
+    output.seek(-1, 2)
+    output.write(bytes([byte[0] ^ 1]))
+PY
+```
+
+For the eight-selection desktop check, the seven retained CivitAI files can
+be copied into the owner evidence folder with SafeTensors filenames. This
+uses about 300 MB and leaves the original content-addressed files untouched.
+The commands verify each retained and copied checksum and require at least
+5.5 GiB free before copying. Skip this setup and record that check as blocked
+if the files or space are unavailable. These are local test copies; review
+the creator's current terms before any other use.
+
+```bash
+set -eu
+STACK_SRC="$PWD/tmp/dms020-civitai-20261106-01/dms020-civitai-stack/app-data/components/sha256"
+test -d "$STACK_SRC"
+df -Pk "$DMS_OWNER_RUN" | awk 'NR==2 { if ($4 < 5767168) exit 1 }'
+mkdir "$DMS_OWNER_RUN/civitai-fixtures"
+for HASH in \
+  47aaaf0d2945ca937151d61304946dd229b3f072140b85484bc93e38f2a6e2f7 \
+  2fcd88e6aa07b2db73befca54b3956131e1decc8e6e719508ce32c28768f9b91 \
+  d9cf2f88dec53a8dd8c09aba2b1d67963b265ebdf8255660f5bcd7f1c8edba33 \
+  3be24d2e6d581baec264ecaa843b0ca45524c95984c576da641e8a8406f0ec5f \
+  81680c064e9f50dfcc11ec5e25da1832f523ec84afd544f372c7786f3ddcbbac \
+  8a122035c8f93558b5b6dd7f09f0855da0ea42c8d1dd0e72a83522bfaf23cbd9 \
+  8a2e1ea746eaff717cd8451d9a28349ee7d1d5594e15d7b91e0ed6f9ef743fd3
+do
+  PREFIX="$(printf '%.2s' "$HASH")"
+  shasum -a 256 "$STACK_SRC/$PREFIX/$HASH" | grep -q "^$HASH "
+  cp "$STACK_SRC/$PREFIX/$HASH" "$DMS_OWNER_RUN/civitai-fixtures/$HASH.safetensors"
+  shasum -a 256 "$DMS_OWNER_RUN/civitai-fixtures/$HASH.safetensors" | grep -q "^$HASH "
+done
+```
+
+Start the development app:
+
+```bash
+make native
+npm run tauri dev
+```
+
+**Desktop observations**:
+
+1. In Models → My models, use **Import files…** for
+   `owner-test.safetensors`, select **Keep files where they are**, and import.
+   The file is identified as a LoRA rather than a standalone checkpoint.
+   Ensure the pinned SD 1.5 setup or an appropriate ready SD 1.5 model exists.
+2. To exercise compatibility controls, also import
+   `tmp/dms020-lora-feasibility-20261106/models/flux.safetensors` and
+   `tmp/dms020-lora-feasibility-20261106/models/sdxl.safetensors` in place.
+   With the SD 1.5 base selected in Create, the FLUX adapter must appear
+   greyed out in the **LoRA adapter to add** dropdown, listed after usable
+   adapters without a family-warning suffix, and **+ (Add)** must stay disabled
+   for it; the conflicting SDXL
+   fixture is classified as unknown. Add the unknown adapter and enter a
+   prompt: Generate must stay disabled until the compatibility checkbox is
+   checked. Changing the model, adapter, or weight invalidates that
+   confirmation. Remove it without generating; it must return to the dropdown.
+   Add `owner-test.safetensors` under **LoRA adapters (up to 8)**. It must
+   leave the dropdown and appear as a row with an unlabeled weight input and
+   **X (Remove)**;
+   the counter must read `1 / 8`. Weight starts at `1`; values outside `-2`
+   to `2` disable generation. With a LoRA
+   selected, base-only fit/offload estimates are not presented as adapter
+   guarantees.
+   Hover or keyboard-focus the info icon beside **LoRA adapters**: guidance
+   must overlay the controls without taking permanent space. Move the pointer
+   into the overlay and select **More about LoRAs in Help**: Help must open
+   the Model files chapter at LoRA. Escape must dismiss the overlay.
+   Long added adapter names must stay on one line with an ellipsis; hover
+   shows their full name. Re-run with an adapter from a different family:
+   its name and weight input must be greyed out, the weight must be disabled,
+   and X must remain enabled. Its warning spans the row below all controls;
+   neighboring entries are separated by a line. Generation stays blocked
+   until removal and the existing confirmation.
+3. Use seed `42`, the SD 1.5 prompt in the evidence report, and identical
+   settings for a no-LoRA baseline and a weight-`1` adapter generation.
+   Both must complete as nonblank images and the adapter image must visibly
+   differ. Open the saved image in Gallery and verify **LoRA adapters** shows
+   its name and weight. Re-run it; the same adapter and weight must be
+   selected. No re-run confirmation checkbox should appear.
+4. Temporarily move only `owner-test.safetensors` out of its printed owner
+   evidence folder, then refresh Models and prepare the saved Gallery image
+   again. Its missing adapter must remain visible and block Generate. Removing
+   it with X must enable Generate without an extra confirmation checkbox; a
+   successful result must show **LoRA adapters: None**, not the old adapter.
+   Move the same file back afterward and refresh Models. In **My models →
+   Files**, the most recently added file must be listed first. If the saved-image
+   verification fails entirely, editing the prompt or choosing a model must not
+   enable generation; select another history item or **+ New Session**.
+5. In Models search choose **LoRAs**, search `Detail Tweaker`, open
+   an eligible result, and inspect its version and file. Only a scanned
+   SafeTensors LoRA with a pinned checksum may be selected. Review the
+   creator's permissions and explicitly confirm before download; a listed GGUF
+   adapter or unscanned file must not be selectable. After a successful
+   download, check the managed adapter appears in Create. If an example image
+   is available, **Prepare re-run** must disclose that example resources and
+   the listing's LoRA are not automatically applied.
+6. If the SDXL and FLUX setups are ready, repeat the fixed-seed baseline and
+   one-adapter visual checks with the exact pairs and prompts in the evidence
+   report. Record a blocked case if a setup, memory, or disk is unavailable.
+   Check **Help → LoRA** and verify its limits and warnings match the controls.
+7. If the optional CivitAI test copies are available, use **Import folder…**
+   to import `civitai-fixtures` and **Import files…** for the retained
+   `models/sd15.safetensors`, keeping both in place. Together with
+   `owner-test.safetensors`, these are nine distinct SD 1.5 adapters. In
+   Create, add `owner-test.safetensors` and the seven copies; at `8 / 8`
+   confirm **Add** is disabled even with `sd15.safetensors` chosen. Change
+   individual weights,
+   confirm unknown compatibility if requested, and generate an image. Gallery
+   must show those eight names, shortened checksums, and weights. Remove one
+   and verify `sd15.safetensors` can be added. Record this step as
+   blocked if the fixtures are unavailable.
+
+**Optional quantitative reproduction**: After closing the app and without
+running another GPU-heavy job, run the focused native tests below from the
+same checkout. Each uses a fresh run ID and preserves PNGs/log output in
+`tmp/`; the recovery test also creates and changes only its own fixtures.
+They exercise core/queue/worker/bridge/Gallery, not Tauri IPC or React.
+
+```bash
+export DMS_TEST_RUN_ID="dms020-owner-tests-$(date +%s)-$$"
+cargo test -p dmstudio --lib lora_app_path::sd15_pair_changes_images_through_the_app -- --ignored --nocapture
+cargo test -p dmstudio --lib lora_app_path::sdxl_pair_changes_images_through_the_app -- --ignored --nocapture
+cargo test -p dmstudio --lib lora_app_path::flux_pair_changes_images_through_the_app -- --ignored --nocapture
+cargo test -p dmstudio --lib lora_app_path::text_encoder_failures_cancellation_and_retry_through_the_app -- --ignored --nocapture
+```
+
+**Pass criteria**: Every applicable UI step behaves as described, test commands
+exit zero, and each exact-pair log reports `baseline_variation` and
+`lora_effect` with effect at least `1.0` RGB level and at least three times
+baseline variation. Record which steps, files, and device were actually
+checked; do not treat skipped tests as passed.
+
+**Fail indicators**: A selected LoRA silently disappears, a known mismatch
+generates, an unconfirmed unknown or changed re-run generates, a missing or
+changed file produces an image, wrong weights/metadata are saved, a failed
+job poisons the next job, an example auto-selects an adapter, an invalid file
+downloads, the app crashes, or the measurements fail the stated thresholds.
+Keep the evidence and report the exact step and visible error.
+
+---
+
 ## Product foundation smoke test
 
 **Test command(s)**:
@@ -1546,7 +1751,7 @@ check, then reconnect it.
    Bookmarks reports a hidden count. Re-enable the setting and verify the
    saved entry returns; restore the original setting afterward.
 6. Close the app, disconnect the network, and relaunch with `npm run tauri
-   dev`. Bookmarks still lists the saved setup and non-mature remote models.
+dev`. Bookmarks still lists the saved setup and non-mature remote models.
    Opening a remote bookmark reports the network error and keeps its
    last-saved context without claiming live availability. Search Help for
    “bookmark” and check the offline guidance. Remove a remote star offline and

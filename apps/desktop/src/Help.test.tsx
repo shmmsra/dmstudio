@@ -4,6 +4,15 @@ import Help from "./Help";
 
 afterEach(cleanup);
 
+it("opens and focuses the requested LoRA reference topic", () => {
+  render(<Help initialTopic="LoRA" />);
+  expect(screen.getByRole("heading", { name: "LoRA" })).toHaveFocus();
+  expect(screen.getByRole("button", { name: /Model files/ })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+});
+
 it("explains gallery filters, sort direction, explicit sync, and portable metadata offline", () => {
   render(<Help />);
   fireEvent.change(screen.getByRole("searchbox"), {
@@ -122,6 +131,22 @@ it("explains local bookmarks, identity, offline access, and visibility limits", 
   expect(explanation).toHaveTextContent(/never deletes.*files/i);
   expect(explanation).toHaveTextContent(/mature.*hidden/i);
   expect(explanation).toHaveTextContent(/compatibility/i);
+});
+
+it("explains LoRA selection, compatibility, and the current validation limits", () => {
+  render(<Help />);
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "LoRA" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Model files/ }));
+  const explanation = screen.getByRole("region", {
+    name: "Concept explanation",
+  });
+  expect(explanation).toHaveTextContent(/SafeTensors/i);
+  expect(explanation).toHaveTextContent(/up to eight/i);
+  expect(explanation).toHaveTextContent(/-2.*2/i);
+  expect(explanation).toHaveTextContent(/unknown compatibility.*confirm/i);
+  expect(explanation).toHaveTextContent(/validation.*macOS/i);
 });
 
 it("explains bounded Create panes, custom dimensions, and collapsed preparation notes", () => {

@@ -4,6 +4,12 @@
 **Status**: Accepted
 **Decider**: Shivam Mishra + Copilot (owner-approved DMS-061 follow-up)
 
+**DMS-020 amendment**: [ADR-033](0033-lora-integration.md) preserves recorded
+LoRA identities and weights. Changes require source- and selection-bound
+confirmation; an unverified saved-image check stays blocked until another
+history item or a new session is selected. LoRA-aware enqueue rechecks the
+source PNG and current component identities.
+
 ## Context
 
 Gallery originally blocked re-runs when the recorded model was unavailable

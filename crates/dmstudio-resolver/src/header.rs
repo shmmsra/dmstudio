@@ -26,6 +26,7 @@ struct TensorInfo {
 
 struct SafeTensorsHeader {
     tensors: Vec<(String, TensorInfo)>,
+    metadata: BTreeMap<String, String>,
 }
 
 impl<'de> Deserialize<'de> for SafeTensorsHeader {
@@ -48,12 +49,13 @@ impl<'de> Deserialize<'de> for SafeTensorsHeader {
             {
                 let mut keys = BTreeSet::new();
                 let mut tensors = Vec::new();
+                let mut metadata = BTreeMap::new();
                 while let Some(name) = map.next_key::<String>()? {
                     if !keys.insert(name.clone()) {
                         return Err(A::Error::custom("duplicate SafeTensors header key"));
                     }
                     if name == "__metadata__" {
-                        let metadata = map.next_value::<BTreeMap<String, String>>()?;
+                        metadata = map.next_value::<BTreeMap<String, String>>()?;
                         if metadata.len() > MAX_METADATA_ENTRIES {
                             return Err(A::Error::custom(
                                 "SafeTensors metadata exceeds the 100,000 entry limit",
@@ -83,7 +85,7 @@ impl<'de> Deserialize<'de> for SafeTensorsHeader {
                     }
                     tensors.push((name, info));
                 }
-                Ok(SafeTensorsHeader { tensors })
+                Ok(SafeTensorsHeader { tensors, metadata })
             }
         }
 
@@ -94,6 +96,12 @@ impl<'de> Deserialize<'de> for SafeTensorsHeader {
 pub(super) fn parse_safetensors_header(
     header: &[u8],
 ) -> Result<Vec<TensorSignature>, HeaderParseError> {
+    parse_safetensors_header_with_metadata(header).map(|(tensors, _)| tensors)
+}
+
+pub(super) fn parse_safetensors_header_with_metadata(
+    header: &[u8],
+) -> Result<(Vec<TensorSignature>, BTreeMap<String, String>), HeaderParseError> {
     let length_prefix = header.get(..8).ok_or(HeaderParseError {
         code: "invalid_header",
         reason: "SafeTensors header is shorter than its length prefix.",
@@ -123,7 +131,7 @@ pub(super) fn parse_safetensors_header(
             reason: "SafeTensors header contains malformed, duplicate, or oversized metadata.",
         })?;
 
-    Ok(parsed
+    let tensors = parsed
         .tensors
         .into_iter()
         .map(|(name, info)| TensorSignature {
@@ -131,7 +139,8 @@ pub(super) fn parse_safetensors_header(
             dtype: info.dtype,
             shape: info.shape,
         })
-        .collect())
+        .collect();
+    Ok((tensors, parsed.metadata))
 }
 
 pub(super) fn parse_gguf_header(header: &[u8]) -> Result<Vec<TensorSignature>, HeaderParseError> {

@@ -4,6 +4,10 @@
 **Status**: Accepted; extended by ADR-020 (family-card readiness and `model_load_failed`)
 **Decider**: Shivam Mishra + Copilot (owner-approved DMS-026 plan and decisions)
 
+**DMS-020 amendment**: [ADR-033](0033-lora-integration.md) adds immutable
+LoRA snapshots, adapter-aware failure handling, and conservative fit-profile
+behavior without changing the existing no-adapter queue contract.
+
 ## Context
 
 DMS-026 adds the first image-creation screen. The worker protocol (DMS-024)

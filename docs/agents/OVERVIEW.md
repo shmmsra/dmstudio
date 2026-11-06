@@ -7,7 +7,7 @@
 
 ## What is this project?
 
-**DM Studio** — A native, Python-free desktop app for discovering, downloading, and running local image and video generation models: the LM Studio experience for diffusion models. The [first-release product boundary](../dmstudio-product-vision.md#55-approved-initial-product-boundary-dms-001) was owner-approved in DMS-001 on 2026-10-25: a desktop image workflow, initially targeting SD 1.5, SDXL, and FLUX.1 candidates subject to validation. LoRA application is deferred to DMS-020. The DMS-005 stack decision is recorded in [ADR-005](../decisions/0005-rust-tauri-inference-worker.md); broader video/integration capabilities remain later work.
+**DM Studio** — A native, Python-free desktop app for discovering, downloading, and running local image and video generation models: the LM Studio experience for diffusion models. The [first-release product boundary](../dmstudio-product-vision.md#55-approved-initial-product-boundary-dms-001) was owner-approved in DMS-001 on 2026-10-25: a desktop image workflow, initially targeting SD 1.5, SDXL, and FLUX.1 candidates subject to validation. DMS-020 is implementing LoRA application, but its validation and a first-release boundary update remain pending. The DMS-005 stack decision is recorded in [ADR-005](../decisions/0005-rust-tauri-inference-worker.md); broader video/integration capabilities remain later work.
 
 **Owner**: Shivam Mishra
 **AI-first SDLC**: Designed to be built by humans and multiple AI agents across many sessions. Every significant decision and status change is committed to this repo so agents never need manual context transfer.
@@ -39,6 +39,7 @@ Full ADRs in [`docs/decisions/`](../decisions/). Read the ADR before changing an
 | [ADR-028](../decisions/0028-gallery-rerun-fallback.md) | Warned Gallery re-run fallback | Prefer the exact component set; explicitly explain any replacement and settings defaults |
 | [ADR-031](../decisions/0031-local-model-bookmarks.md) | Local model bookmarks | SQLite model-page bookmarks, automatic download bookmarks, and persistent manual unstar choices |
 | [ADR-032](../decisions/0032-sqlite-gallery-index.md) | SQLite Gallery inventory | Filename/metadata-only index, one-time import, journaled saves/deletions, explicit folder sync; portable PNG metadata preserved |
+| [ADR-033](../decisions/0033-lora-integration.md) | SafeTensors LoRA integration | Local/CivitAI adapters, bounded weights, explicit compatibility and re-run checks; owner validation pending |
 
 *Add new rows as ADRs accumulate.*
 
@@ -117,7 +118,8 @@ If the project later requires credentials, document the variables in `docs/dev-s
 ├── third_party/
 │   └── stable-diffusion.cpp/ # Pinned runtime git submodule (ADR-019); fetched by `make native`
 ├── patches/
-│   └── ggml/               # Runtime fixes applied to a ggml copy by `make native` (DMS-062)
+│   ├── ggml/               # Runtime fixes applied to a ggml copy (DMS-062)
+│   └── stable-diffusion.cpp/ # Required LoRA checks applied to a runtime copy (DMS-020)
 ├── spikes/
 │   └── native-worker/      # Disposable DMS-021 harness; separate Cargo lockfile
 ├── docs/                   # All project documentation

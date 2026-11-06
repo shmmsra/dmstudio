@@ -3,7 +3,9 @@ use dmstudio_resolver::{
     MemoryRequirement,
 };
 use dmstudio_worker::backend::Backend;
-use dmstudio_worker::protocol::{ComponentSlot, ModelComponent, Sampler, SamplingOptions};
+use dmstudio_worker::protocol::{
+    ComponentSlot, ModelComponent, Sampler, SamplingOptions, WorkerLora,
+};
 use dmstudio_worker::supervisor::{
     GenerationRequest, GenerationUpdate, WorkerConfig, WorkerError, WorkerSupervisor,
 };
@@ -96,6 +98,57 @@ fn component_request() -> GenerationRequest {
         },
     ];
     request
+}
+
+#[test]
+fn lora_jobs_require_worker_capability_and_do_not_use_measured_profiles() {
+    let adapter = WorkerLora {
+        path: "/models/adapter.safetensors".to_owned(),
+        sha256: "a".repeat(64),
+        weight: 0.5,
+    };
+    let log = test_marker();
+    let mut configuration = config("legacy-no-lora", None);
+    configuration.environment.push((
+        OsString::from("DMS_FAKE_WORKER_REQUEST_LOG"),
+        log.clone().into_os_string(),
+    ));
+    let supervisor = WorkerSupervisor::new(configuration);
+    let error = supervisor
+        .generate_with_loras_and_updates(
+            &request(),
+            std::slice::from_ref(&adapter),
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap_err();
+    assert!(matches!(error, WorkerError::Protocol(message) if message.contains("LoRA")));
+    assert!(
+        !log.exists(),
+        "an old worker must never receive the request"
+    );
+    supervisor
+        .generate(&request(), &AtomicBool::new(false), |_, _| {})
+        .unwrap();
+
+    let mut measured = request();
+    measured.fit_query.workload = Some(dmstudio_resolver::WorkloadIdentity {
+        model_sha256: "a".repeat(64),
+        bridge_sha256: "b".repeat(64),
+        execution_policy: "test".to_owned(),
+        backend: "metal".to_owned(),
+        steps: measured.steps,
+        prompt: measured.prompt.clone(),
+    });
+    assert!(matches!(
+        supervisor.generate_with_loras_and_updates(
+            &measured,
+            &[adapter],
+            &AtomicBool::new(false),
+            |_| {}
+        ),
+        Err(WorkerError::Configuration(message)) if message.contains("LoRA")
+    ));
 }
 
 #[cfg(target_os = "windows")]

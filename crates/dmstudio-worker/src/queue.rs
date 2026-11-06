@@ -3,7 +3,7 @@
 
 use crate::protocol::{ComponentSlot, Sampler, Scheduler};
 use crate::supervisor::{GenerationUpdate, WorkerError};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -34,11 +34,19 @@ pub struct SettingsSource {
 }
 
 /// One file of a multi-file model, identified by checksum.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpecComponent {
     pub slot: ComponentSlot,
     pub sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpecLora {
+    pub display_name: String,
+    pub sha256: String,
+    pub weight: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -54,6 +62,9 @@ pub struct GenerationSpec {
     /// Every file of a multi-file model, including the diffusion model; empty
     /// for a single checkpoint.
     pub components: Vec<SpecComponent>,
+    /// `None` is a legacy no-adapter job; `Some([])` records explicit removal.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loras: Option<Vec<SpecLora>>,
     pub prompt: String,
     pub negative_prompt: String,
     pub width: u32,
@@ -116,6 +127,11 @@ impl GenerationFailure {
                 "model_load_failed",
                 "DM Studio couldn't load this model file.",
                 "The file may be damaged, incomplete, or a variant the image engine doesn't support. Choose another model, or remove the file in Models and download or import it again.",
+            ),
+            WorkerError::JobFailed { code, .. } if code == "lora_failed" => (
+                "lora_failed",
+                "The image engine couldn't apply the selected LoRA adapters.",
+                "Check that every selected adapter is unchanged and compatible with the model, then retry.",
             ),
             WorkerError::JobFailed { .. } => (
                 "generation_failed",

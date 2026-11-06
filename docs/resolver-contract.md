@@ -103,6 +103,17 @@ input header to the same limits, and rejects malformed or truncated fields.
 `detect_tensor_signatures` accepts already-normalized metadata for callers that
 provide their own safe parser.
 
+For DMS-020, `detect_lora_safetensors_header` is a separate bounded
+SafeTensors-only adapter detector. It requires recognized down/up tensor pairs
+but can return an adapter with no known family, rather than inventing the
+architecture required by the ordinary checkpoint detection result. Certain
+SD 1.5, SDXL, and FLUX tensor shapes and names provide conservative family
+signals; insufficient or conflicting evidence stays unknown. Creator and
+catalog declarations are untrusted hints, not proof of compatibility.
+Filename or metadata alone cannot make an adapter compatible, and GGUF
+adapters are outside this detector. The detector does not establish that all
+tensors will match a particular checkpoint or runtime.
+
 Detection evaluates each parsed recipe rule against a single tensor: every
 predicate in that rule must match that tensor. A recipe's `minimum_matches`
 applies to distinct matched rules, and automatic classification additionally
@@ -174,6 +185,8 @@ start in offload mode; otherwise it permits one explicit-OOM retry. The desktop
 core loads `crates/dmstudio-resolver/profiles/measured-v1.json` through the
 schema-v1 validator. Invalid identities, ambiguous budgets, empty evidence,
 unknown schema/fields, and duplicate keys are errors, never silently skipped.
+Those measured profiles describe base-only workloads; LoRA-aware generation
+does not reuse their fit or offload guarantees.
 
 `peakMemory` is retained as the response field for compatibility, but a
 `sharedBudgetBytes` value means a **conservative shared-pool budget**, not a

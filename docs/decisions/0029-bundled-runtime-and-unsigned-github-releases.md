@@ -4,6 +4,13 @@
 **Status**: Accepted
 **Decider**: Shivam Mishra + Copilot (owner-approved DMS-030 proposal)
 
+**DMS-020 amendment**: Installing an older app does not downgrade registry
+schema v15. Older versions refuse the upgraded database; rollback requires a
+consistent pre-upgrade SQLite backup, and restoring it loses later registry
+changes. Preserve backups privately because they can contain catalog
+credentials. PNGs remain on disk, but older versions cannot faithfully re-run
+v2 adapter metadata. See [ADR-033](0033-lora-integration.md).
+
 ## Context
 
 [ADR-005](0005-rust-tauri-inference-worker.md) and the product vision

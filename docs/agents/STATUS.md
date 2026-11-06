@@ -22,9 +22,12 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
-**Latest full-suite baseline**: The DMS-067 macOS `make check` passed on
-2026-11-06 with **360 Rust tests and 246 UI tests**, with 19 ignored Rust
-tests. The owner approved DMS-067 native macOS behavior and the final toolbar
+**Latest full-suite baseline**: The in-progress DMS-020 macOS `make check`
+passed on 2026-11-06 with **382 Rust tests and 270 UI tests**, with 26 ignored
+Rust tests. The owner approved the native LoRA UX; expected-style verification
+remains open after weak SD 1.5 and SDXL results. The earlier DMS-067
+gate passed with 360 Rust and 246 UI tests, with 19 ignored Rust tests. The
+owner approved DMS-067 native macOS behavior and the final toolbar
 correction on 2026-11-06. The earlier DMS-069 gate
 passed 352 Rust and 234 UI tests with 19 ignored; its applicable owner native
 walkthrough steps passed. The earlier DMS-065 gate
@@ -33,6 +36,15 @@ owner-requested usability follow-ups are implemented; the owner confirmed
 their native macOS walkthrough passed on 2026-11-02. The original DMS-062
 investigation passed owner verification on 2026-11-03; Windows/Linux
 verification remains pending.
+
+**DMS-020 compact LoRA picker follow-up**: Info-overlay guidance and an offline
+Help link, +/X controls, unlabeled weight inputs with accessible names, and
+truncated adapter names are implemented. Unsupported re-run entries keep
+enabled removal but disabled weights and full-row warnings. Full-suite testing
+was initially not repeated at the owner's request; the pre-commit gate
+subsequently passed. The owner approved the UX on 2026-11-06. Changed re-runs
+no longer need a separate checkbox, and the search choice is named **LoRAs**;
+unknown-compatibility confirmation remains.
 
 **DMS-062 investigation (owner-verified 2026-11-03; review pending)**: Five
 warm native worker requests had a 21.514 s median versus 9.337 s for the
@@ -134,6 +146,35 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 ## What's next
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
+
+**DMS-020 LoRA integration (2026-11-06; in progress)**:
+The owner approved implementation ahead of deferred DMS-015 for local and
+CivitAI SafeTensors LoRAs, up to eight with
+individual weights from `-2.0` to `2.0` (default `1.0`), with known mismatches
+blocked and unknown compatibility confirmed. GGUF adapters are deferred, not
+GGUF base models. Gallery re-runs preserve recorded adapters until the user
+edits them; Generate submits the current source-bound selection without a
+separate change-confirmation checkbox. The in-progress development build adds
+local import, separate CivitAI LoRA discovery, Create selection, a
+capability-negotiated worker command and required-adapter runtime patch, plus
+v2 Gallery metadata and source-bound re-run checks
+([ADR-033](../decisions/0033-lora-integration.md)). Schema v15 needs a
+pre-upgrade backup for rollback.
+
+The three exact pairs passed CLI endpoint/effect checks and native macOS
+app-path effect checks. A live CivitAI download and an eight-distinct-adapter
+stack also passed through the app path, including resident-worker switching
+and ninth-adapter rejection. Failure, cancellation, retry, and subsequent
+baseline recovery passed after correcting a native stdout/protocol collision.
+These tests bypass Tauri IPC and React.
+Default automatic application aborted for the tested SD 1.5 and SDXL pairs,
+so the product forces runtime application. See the
+[feasibility report](../research/dms-020-lora-feasibility.md) for provenance,
+measurements, and remaining gates. The owner selected default visibility and a
+first-release boundary update after validation, but the boundary remains
+unchanged. The full project gate passed; native human confirmation and
+LoRA-specific test-owner capacity are pending, and no broad support claim is
+made.
 
 **DMS-067 complete (`0192779`; owner approved native macOS behavior and final toolbar correction 2026-11-06)**:
 The owner replaced collapsed NSFW groups with Include NSFW, multi-model

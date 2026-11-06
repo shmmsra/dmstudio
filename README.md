@@ -34,6 +34,15 @@ libraries; Windows PCs without an NVIDIA GPU cannot generate images yet.
 Uninstall by deleting `DM Studio.app` on macOS, or on Windows the
 `%LOCALAPPDATA%\Programs\DM Studio` folder and its Start menu shortcut. See [ADR-029](docs/decisions/0029-bundled-runtime-and-unsigned-github-releases.md).
 
+**Rollback warning for the DMS-020 development build**: Opening existing app
+data migrates its registry to schema v15. Older app versions cannot open that
+registry. Before upgrading, quit DM Studio and make a private, consistent
+SQLite backup of `registry.sqlite3`, including any WAL state. Restoring that
+backup for an older version loses later registry changes; copied PNGs remain
+on disk, but older versions cannot faithfully re-run v2 adapter metadata.
+Registry backups may contain catalog credentials and should be protected.
+See [ADR-033](docs/decisions/0033-lora-integration.md).
+
 ## Getting started
 
 Full setup — language toolchains, dependencies, tools, agent skills, MCP servers, git hooks — is documented in **[`docs/dev-setup.md`](docs/dev-setup.md)**. Read that first on a fresh clone.

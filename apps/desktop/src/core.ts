@@ -278,6 +278,7 @@ export interface CivitaiVersion {
 export interface CivitaiModel {
   id: number;
   name: string;
+  kind?: "checkpoint" | "lora";
   creator: string | null;
   description?: string | null;
   nsfw: boolean;
@@ -440,6 +441,8 @@ export interface LocalImport {
   filePath: string;
   available: boolean;
   usability: FileUsability;
+  /** When the file was first added to My models (ISO 8601). */
+  addedAt?: string;
 }
 
 export interface LocalImportsResponse {
@@ -916,7 +919,8 @@ function isLocalImport(value: unknown): value is LocalImport {
     typeof value.confident === "boolean" &&
     typeof value.filePath === "string" &&
     typeof value.available === "boolean" &&
-    isFileUsability(value.usability)
+    isFileUsability(value.usability) &&
+    (value.addedAt === undefined || typeof value.addedAt === "string")
   );
 }
 
@@ -977,6 +981,9 @@ function isCivitaiModel(value: unknown): value is CivitaiModel {
     isRecord(value) &&
     isCivitaiId(value.id) &&
     typeof value.name === "string" &&
+    (value.kind === undefined ||
+      value.kind === "checkpoint" ||
+      value.kind === "lora") &&
     isOptionalString(value.creator) &&
     (value.description === undefined || isOptionalString(value.description)) &&
     typeof value.nsfw === "boolean" &&
@@ -1479,6 +1486,18 @@ export function searchCivitaiModels(
   ).catch(handleCivitaiError);
 }
 
+export function searchCivitaiLoras(
+  query: string,
+): Promise<CivitaiModelsResponse> {
+  return requestDependency(
+    "search_civitai_loras",
+    { query },
+    (value): value is CivitaiModelsResponse =>
+      isCivitaiModelsResponse(value) &&
+      value.models.every((model) => model.kind === "lora"),
+  ).catch(handleCivitaiError);
+}
+
 export function getCivitaiModel(
   modelId: number,
 ): Promise<CivitaiModelResponse> {
@@ -1875,6 +1894,7 @@ export interface GenerationModel {
   settings: SettingsSource;
   settingsName: string;
   modelSha256: string | null;
+  components?: SpecComponent[];
   weightBytes: number | null;
   readiness: "ready" | "needs_files" | "unavailable";
   message: string | null;
@@ -1884,6 +1904,7 @@ export interface GenerationModel {
 export interface CivitaiExampleRerunPrefill {
   modelSha256: string | null;
   modelName: string;
+  modelKind?: CivitaiModel["kind"];
   versionName: string;
   metadata: CivitaiExampleMetadata;
   image?: Pick<CivitaiExampleImage, "url" | "width" | "height">;
@@ -1916,16 +1937,20 @@ export function prepareCivitaiExampleRerun(
       )
       .map((resource) => resource.hash),
   ].map((hash) => hash?.trim().toLowerCase());
-  const file = version.files.find(
-    (candidate) =>
-      candidate.sha256 !== null &&
-      candidate.autoV2 !== null &&
-      hashes.includes(candidate.autoV2.toLowerCase()),
-  );
+  const file =
+    model.kind === "lora"
+      ? undefined
+      : version.files.find(
+          (candidate) =>
+            candidate.sha256 !== null &&
+            candidate.autoV2 !== null &&
+            hashes.includes(candidate.autoV2.toLowerCase()),
+        );
   return resolveCivitaiExampleRerun(
     {
       modelSha256: file?.sha256 ?? null,
       modelName: model.name,
+      modelKind: model.kind,
       versionName: version.name,
       metadata,
       image: { url: example.url, width: example.width, height: example.height },
@@ -1957,6 +1982,11 @@ export function resolveCivitaiExampleRerun(
     exact ??
     readyModels[0];
   const notices = [...metadata.warnings];
+  if (prefill.modelKind === "lora") {
+    notices.push(
+      `The listed LoRA adapter ${prefill.modelName} is not applied automatically. Select it and its weight deliberately; results may differ.`,
+    );
+  }
   const prompt = metadata.prompt ?? "";
   const negativePrompt = metadata.negativePrompt ?? "";
   if (!prompt.trim())
@@ -1987,7 +2017,7 @@ export function resolveCivitaiExampleRerun(
   );
   if (unsupported.length > 0) {
     notices.push(
-      `Unsupported resources (${unsupported.map((resource) => (resource.kind?.toLowerCase() === "lora" ? "LoRA" : resource.kind || "unknown")).join(", ")}) are not applied. Results will differ.`,
+      `Source resources (${unsupported.map((resource) => `${resource.kind?.toLowerCase() === "lora" ? "LoRA" : resource.kind || "unknown"}${resource.name ? `: ${resource.name}` : ""}`).join(", ")}) are not applied automatically. Select available adapters and their weights deliberately; results may differ.`,
     );
   }
   if (metadata.resources.length - unsupported.length > 1) {
@@ -2128,12 +2158,49 @@ export interface GenerationOptionsResponse {
     recovery: string | null;
   };
   models: GenerationModel[];
+  loras?: GenerationLora[];
 }
 
 export type GenerationJobStatus =
   "queued" | "running" | "completed" | "failed" | "cancelled";
 
 export type ComponentSlot = "diffusion_model" | "clip_l" | "t5xxl" | "vae";
+export interface SpecComponent {
+  slot: ComponentSlot;
+  sha256: string;
+}
+
+export interface LoraSelection {
+  sha256: string;
+  weight: number;
+}
+
+export interface GenerationLora {
+  sha256: string;
+  displayName: string;
+  family: string | null;
+  sizeBytes: number;
+  available: boolean;
+}
+
+export interface LoraConfirmation {
+  modelSha256: string;
+  components: SpecComponent[];
+  loras: LoraSelection[];
+}
+
+export interface LoraRerun {
+  source:
+    | { kind: "gallery"; id: string; sha256: string }
+    | { kind: "history"; id: string };
+  recordedLoras: LoraSelection[];
+  confirmation?: LoraConfirmation;
+}
+
+export interface RecordedLora extends LoraSelection {
+  displayName: string;
+}
+
 const COMPONENT_SLOTS: readonly string[] = [
   "diffusion_model",
   "clip_l",
@@ -2154,6 +2221,56 @@ function isSpecComponents(value: unknown): boolean {
   );
 }
 
+function isLoraSelections(value: unknown, withName = false): boolean {
+  if (!Array.isArray(value) || value.length > 8) return false;
+  const hashes = new Set<string>();
+  return value.every((lora) => {
+    if (
+      !isRecord(lora) ||
+      typeof lora.sha256 !== "string" ||
+      !/^[a-f0-9]{64}$/i.test(lora.sha256) ||
+      hashes.has(lora.sha256.toLowerCase()) ||
+      typeof lora.weight !== "number" ||
+      !Number.isFinite(lora.weight) ||
+      lora.weight < -2 ||
+      lora.weight > 2 ||
+      (withName &&
+        (typeof lora.displayName !== "string" ||
+          !lora.displayName.trim() ||
+          lora.displayName.length > 512))
+    )
+      return false;
+    hashes.add(lora.sha256.toLowerCase());
+    return true;
+  });
+}
+
+function isLoraConfirmation(value: unknown): value is LoraConfirmation {
+  return (
+    isRecord(value) &&
+    typeof value.modelSha256 === "string" &&
+    /^[a-f0-9]{64}$/i.test(value.modelSha256) &&
+    Array.isArray(value.components) &&
+    isSpecComponents(value.components) &&
+    isLoraSelections(value.loras)
+  );
+}
+
+function isLoraRerun(value: unknown): value is LoraRerun {
+  return (
+    isRecord(value) &&
+    isRecord(value.source) &&
+    typeof value.source.id === "string" &&
+    value.source.id.length > 0 &&
+    (value.source.kind === "history" ||
+      (value.source.kind === "gallery" &&
+        typeof value.source.sha256 === "string" &&
+        /^[a-f0-9]{64}$/i.test(value.source.sha256))) &&
+    isLoraSelections(value.recordedLoras) &&
+    (value.confirmation === undefined || isLoraConfirmation(value.confirmation))
+  );
+}
+
 export interface GenerationJob {
   id: string;
   /** Monotonically increasing for this job; retries start a new sequence. */
@@ -2164,7 +2281,8 @@ export interface GenerationJob {
     architecture: string;
     modelSha256: string;
     /** Every file of a multi-file model; empty for a single checkpoint. */
-    components?: { slot: ComponentSlot; sha256: string }[];
+    components?: SpecComponent[];
+    loras?: RecordedLora[];
     prompt: string;
     negativePrompt: string;
     width: number;
@@ -2206,6 +2324,9 @@ export interface GenerationInput {
   negativePrompt: string;
   settings: GenerationSettings;
   seed: number | null;
+  loras?: LoraSelection[];
+  loraConfirmation?: LoraConfirmation;
+  loraRerun?: LoraRerun;
 }
 
 const GENERATION_SAMPLERS = ["euler", "euler_a", "heun", "dpmpp2m"];
@@ -2291,6 +2412,18 @@ function isGenerationOptionsResponse(
     typeof value.runtime.available === "boolean" &&
     isOptionalString(value.runtime.message) &&
     isOptionalString(value.runtime.recovery) &&
+    (value.loras === undefined ||
+      (Array.isArray(value.loras) &&
+        value.loras.every(
+          (lora) =>
+            isRecord(lora) &&
+            typeof lora.sha256 === "string" &&
+            /^[a-f0-9]{64}$/i.test(lora.sha256) &&
+            typeof lora.displayName === "string" &&
+            isOptionalString(lora.family) &&
+            isCount(lora.sizeBytes) &&
+            typeof lora.available === "boolean",
+        ))) &&
     Array.isArray(value.models) &&
     value.models.every(
       (model) =>
@@ -2302,6 +2435,7 @@ function isGenerationOptionsResponse(
         isSettingsSource(model.settings) &&
         typeof model.settingsName === "string" &&
         isOptionalString(model.modelSha256) &&
+        isSpecComponents(model.components) &&
         isOptionalByteCount(model.weightBytes) &&
         ["ready", "needs_files", "unavailable"].includes(
           model.readiness as string,
@@ -2324,6 +2458,7 @@ export function isGenerationJob(value: unknown): value is GenerationJob {
     typeof spec.architecture === "string" &&
     typeof spec.modelSha256 === "string" &&
     isSpecComponents(spec.components) &&
+    (spec.loras === undefined || isLoraSelections(spec.loras, true)) &&
     typeof spec.prompt === "string" &&
     typeof spec.negativePrompt === "string" &&
     isCount(spec.width) &&
@@ -2461,6 +2596,7 @@ export interface GenerationMetadata {
   contentRating?: SourceContentRating;
   schema: string;
   version: number;
+  loras?: RecordedLora[];
   app: { name: string; version: string };
   createdAtUnixMs: number;
   jobId: string;
@@ -2551,9 +2687,10 @@ function isGenerationMetadata(value: unknown): value is GenerationMetadata {
   const { app, model, settings, runtime } = value;
   return (
     typeof value.schema === "string" &&
+    ((value.version === 1 && value.loras === undefined) ||
+      (value.version === 2 && isLoraSelections(value.loras, true))) &&
     (value.contentRating === undefined ||
       isSourceContentRating(value.contentRating)) &&
-    isCount(value.version) &&
     typeof app.name === "string" &&
     typeof app.version === "string" &&
     isCount(value.createdAtUnixMs) &&
@@ -2704,6 +2841,13 @@ function isGalleryRerunResponse(value: unknown): value is GalleryRerunResponse {
         typeof request.modelId === "string" &&
         typeof request.prompt === "string" &&
         typeof request.negativePrompt === "string" &&
+        (request.loras === undefined ||
+          (isLoraSelections(request.loras) &&
+            isLoraRerun(request.loraRerun) &&
+            request.loraRerun.source.kind === "gallery" &&
+            request.loraRerun.source.id === value.name &&
+            JSON.stringify(request.loraRerun.recordedLoras) ===
+              JSON.stringify(request.loras))) &&
         isGenerationSettings(request.settings) &&
         isCount(request.seed))) &&
     (value.status === "blocked") === (request === null)

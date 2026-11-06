@@ -1586,7 +1586,7 @@ mod tests {
         registry
             .connection()
             .unwrap()
-            .execute_batch("DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs; DROP TABLE bookmark_download_events; PRAGMA user_version = 12;")
+            .execute_batch("DROP TABLE gallery_lora_metadata; DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs; DROP TABLE bookmark_download_events; PRAGMA user_version = 12;")
             .unwrap();
         drop(registry);
         let registry = Registry::open(&path).unwrap();

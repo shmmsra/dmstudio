@@ -21,8 +21,8 @@ pub use bookmarks::{
 };
 pub use civitai::{
     CivitaiClient, CivitaiExampleImage, CivitaiExampleMetadata, CivitaiExampleResource,
-    CivitaiExampleSeed, CivitaiFile, CivitaiModel, CivitaiVersion, CivitaiVersionExamples,
-    CIVITAI_SOURCE_TYPE,
+    CivitaiExampleSeed, CivitaiFile, CivitaiModel, CivitaiModelKind, CivitaiVersion,
+    CivitaiVersionExamples, CIVITAI_SOURCE_TYPE,
 };
 pub use download::{
     ComponentStore, DownloadCancellation, DownloadPhase, DownloadProgress, DownloadSpec,
@@ -30,7 +30,7 @@ pub use download::{
 };
 pub use hugging_face::{HuggingFaceClient, HuggingFaceFile, HuggingFaceModel};
 
-pub const SCHEMA_VERSION: i64 = 14;
+pub const SCHEMA_VERSION: i64 = 15;
 const SETTINGS_KEY: &str = "user_preferences";
 
 #[derive(Debug)]
@@ -250,13 +250,26 @@ impl Registry {
                 .map_err(|_| DataError::new("Image timestamp exceeds registry limits."))?;
             image.source_content_rating = gallery::ContentRating::Unknown;
             if let gallery::MetadataState::Recorded { metadata } = &image.metadata {
-                if let Some(sha256) = metadata.model_sha256() {
+                let hashes = metadata
+                    .model
+                    .components
+                    .iter()
+                    .map(|component| component.sha256.as_str())
+                    .chain(
+                        metadata
+                            .loras
+                            .iter()
+                            .flatten()
+                            .map(|adapter| adapter.sha256.as_str()),
+                    );
+                for sha256 in hashes {
                     if source
                         .query_row([sha256.to_ascii_lowercase()], |row| row.get::<_, bool>(0))?
                     {
                         image.source_content_rating = gallery::ContentRating::PotentialNsfw {
                             source: gallery::RatingSource::Civitai,
                         };
+                        break;
                     }
                 }
             }
@@ -632,12 +645,16 @@ impl Registry {
         if import.role.as_deref().is_some_and(|role| {
             !matches!(
                 role,
-                "checkpoint" | "diffusion-model" | "text-encoder" | "vae"
+                "checkpoint" | "diffusion-model" | "text-encoder" | "vae" | "lora"
             )
         }) {
             return Err(DataError::new(
                 "Local import has an unsupported component role.",
             ));
+        }
+        if import.role.as_deref() == Some("lora") && import.format.as_deref() != Some("safetensors")
+        {
+            return Err(DataError::new("LoRA adapters must use SafeTensors format."));
         }
         if import.status == "detected" && import.sha256.is_none() {
             return Err(DataError::new(
@@ -701,7 +718,7 @@ impl Registry {
                         &model_id,
                         sha256,
                         role,
-                        if import.confident {
+                        if import.confident && role != "lora" {
                             "verified"
                         } else {
                             "uncertain"
@@ -770,6 +787,18 @@ impl Registry {
             })
         })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(DataError::from)
+    }
+
+    /// When each local import was first added, keyed by source path. Re-imports
+    /// and detection refreshes keep the original time.
+    pub fn local_import_added_at(
+        &self,
+    ) -> Result<std::collections::HashMap<String, String>, DataError> {
+        let connection = self.connection()?;
+        let mut statement =
+            connection.prepare("SELECT source_path, created_at FROM local_imports")?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect::<Result<_, _>>().map_err(DataError::from)
     }
 
     pub fn register_recipe_revision(
@@ -1333,6 +1362,12 @@ fn open_and_migrate(path: &Path) -> Result<(), DataError> {
         transaction.execute_batch("PRAGMA user_version = 14;")?;
         transaction.commit()?;
     }
+    if version < 15 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        gallery_index::migrate_lora_metadata(&transaction)?;
+        transaction.execute_batch("PRAGMA user_version = 15;")?;
+        transaction.commit()?;
+    }
     connection.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
     Ok(())
 }
@@ -1543,7 +1578,7 @@ mod tests {
         registry
             .connection()
             .unwrap()
-            .execute_batch("DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs; DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files; DROP TABLE model_bookmarks; DROP TABLE catalog_credentials; DROP TABLE gallery_content_overrides; PRAGMA user_version = 8;")
+            .execute_batch("DROP TABLE gallery_lora_metadata; DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs; DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files; DROP TABLE model_bookmarks; DROP TABLE catalog_credentials; DROP TABLE gallery_content_overrides; PRAGMA user_version = 8;")
             .unwrap();
         let reopened = Registry::open(&database).unwrap();
         assert_eq!(reopened.schema_version().unwrap(), SCHEMA_VERSION);
@@ -1612,7 +1647,7 @@ mod tests {
             .connection()
             .unwrap()
             .execute_batch(
-                "DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs;
+                "DROP TABLE gallery_lora_metadata; DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs;
                  DROP TABLE IF EXISTS bookmark_observations; DROP TABLE IF EXISTS bookmark_observation_clock; DROP TABLE IF EXISTS bookmark_catalog_files;
                  DROP TABLE IF EXISTS model_bookmarks;
                  PRAGMA user_version = 10;",
@@ -1666,7 +1701,7 @@ mod tests {
             .connection()
             .unwrap()
             .execute_batch(
-                "DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs;
+                "DROP TABLE gallery_lora_metadata; DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs;
                  DROP TABLE bookmark_observations;
                  DROP TABLE bookmark_observation_clock;
                  PRAGMA user_version = 11;",
@@ -1737,7 +1772,7 @@ mod tests {
         drop(registry);
         Connection::open(&path)
             .unwrap()
-            .execute_batch("DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs; DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files; DROP TABLE model_bookmarks; DROP TABLE catalog_credentials; DROP TABLE gallery_content_overrides; DROP TABLE model_content_ratings; PRAGMA user_version = 7;")
+            .execute_batch("DROP TABLE gallery_lora_metadata; DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs; DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files; DROP TABLE model_bookmarks; DROP TABLE catalog_credentials; DROP TABLE gallery_content_overrides; DROP TABLE model_content_ratings; PRAGMA user_version = 7;")
             .unwrap();
         let reopened = Registry::open(&path).unwrap();
         assert_eq!(reopened.schema_version().unwrap(), SCHEMA_VERSION);
@@ -1789,6 +1824,15 @@ mod tests {
             confident: false,
         };
         registry.register_local_import(&unsupported).unwrap();
+        let added_at = registry.local_import_added_at().unwrap();
+        assert_eq!(added_at.len(), 2);
+        let first_added = added_at[&detected.source_path].clone();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        registry.register_local_import(&detected).unwrap();
+        assert_eq!(
+            registry.local_import_added_at().unwrap()[&detected.source_path],
+            first_added
+        );
 
         let imports = registry.list_local_imports().unwrap();
         assert_eq!(imports.len(), 2);
@@ -1804,6 +1848,40 @@ mod tests {
             Some("verified")
         );
         assert_eq!(registry.register_local_import(&detected).unwrap(), model_id);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn registers_lora_without_claiming_verified_base_model_compatibility() {
+        let directory = temp_dir();
+        let registry = Registry::open(directory.join("registry.sqlite3")).unwrap();
+        let adapter = LocalImportRecord {
+            display_name: "adapter.safetensors".to_owned(),
+            architecture: None,
+            status: "detected".to_owned(),
+            source_path: directory
+                .join("adapter.safetensors")
+                .to_string_lossy()
+                .into_owned(),
+            sha256: Some("a".repeat(64)),
+            format: Some("safetensors".to_owned()),
+            size_bytes: 128,
+            detection_json: r#"{"status":"lora"}"#.to_owned(),
+            relative_path: None,
+            role: Some("lora".to_owned()),
+            confident: true,
+        };
+
+        registry
+            .register_local_import(&adapter)
+            .expect("LoRA files should be registrable");
+        let components = registry.list_components().unwrap();
+        assert_eq!(components.len(), 1);
+        assert_eq!(components[0].role.as_deref(), Some("lora"));
+        assert_eq!(
+            components[0].compatibility_status.as_deref(),
+            Some("uncertain")
+        );
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -1969,7 +2047,7 @@ mod tests {
         drop(registry);
         let connection = Connection::open(&database_path).unwrap();
         connection
-            .execute_batch("DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs; DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files; DROP TABLE model_bookmarks; DROP TABLE catalog_credentials; DROP TABLE recipe_components; DROP TABLE gallery_content_overrides; DROP TABLE model_content_ratings; PRAGMA user_version = 2;")
+            .execute_batch("DROP TABLE gallery_lora_metadata; DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs; DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files; DROP TABLE model_bookmarks; DROP TABLE catalog_credentials; DROP TABLE recipe_components; DROP TABLE gallery_content_overrides; DROP TABLE model_content_ratings; PRAGMA user_version = 2;")
             .unwrap();
         drop(connection);
 
@@ -1999,7 +2077,7 @@ mod tests {
         let connection = Connection::open(&database_path).unwrap();
         connection
             .execute_batch(
-                "DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs;
+                "DROP TABLE gallery_lora_metadata; DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs;
                  DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files;
                  DROP TABLE model_bookmarks;
                  DROP TABLE catalog_credentials;
@@ -2169,7 +2247,7 @@ mod tests {
         registry
             .connection()
             .unwrap()
-            .execute_batch("DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs; DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files; DROP TABLE model_bookmarks; DROP TABLE catalog_credentials; PRAGMA user_version = 9;")
+            .execute_batch("DROP TABLE gallery_lora_metadata; DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs; DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files; DROP TABLE model_bookmarks; DROP TABLE catalog_credentials; PRAGMA user_version = 9;")
             .unwrap();
         drop(registry);
 
@@ -2313,7 +2391,7 @@ mod tests {
         let connection = Connection::open(&database_path).unwrap();
         connection
             .execute_batch(
-                "DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs;
+                "DROP TABLE gallery_lora_metadata; DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs;
                  DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files;
                 DROP TABLE model_bookmarks;
                 DROP TABLE catalog_credentials;

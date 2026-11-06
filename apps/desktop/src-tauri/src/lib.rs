@@ -1,18 +1,18 @@
 use dmstudio_data::{
     AppDataPaths, BookmarkKind, CatalogCredentialStore, CatalogProvider, CivitaiClient,
-    CivitaiFile, CivitaiModel, CivitaiVersionExamples, ComponentStore, DataError,
+    CivitaiFile, CivitaiModel, CivitaiModelKind, CivitaiVersionExamples, ComponentStore, DataError,
     DownloadCancellation, DownloadJob, DownloadJobKind, DownloadJobStatus, DownloadPhase,
     DownloadProgress, DownloadSpec, FileRemovalReview, HuggingFaceClient, HuggingFaceModel,
     LocalImportRecord, ModelBookmark, ModelBookmarks, PartialDownload, RegisteredComponent,
     Registry, StoredComponent, UserSettings, CIVITAI_SOURCE_TYPE,
 };
 use dmstudio_resolver::{
-    detect_gguf_header_with, detect_safetensors_header_with, estimate_fit, file_usability,
-    parse_measured_profiles, parse_model_family, parse_recipe, plan_catalog_dependencies,
-    plan_dependencies, Architecture, ComponentRole, Confidence, DependencyPlan,
-    DependencyPlanStatus, DependencyStatus, DetectionOutcome, DetectionProfile, FileUsability,
-    FitProfile, FitQuery, FitResult, LocalCompatibility, LocalComponent, ModelFamily, Recipe,
-    RecipeStatus, SourceReference,
+    detect_gguf_header_with, detect_lora_safetensors_header, detect_safetensors_header_with,
+    estimate_fit, file_usability, parse_measured_profiles, parse_model_family, parse_recipe,
+    plan_catalog_dependencies, plan_dependencies, Architecture, ComponentRole, Confidence,
+    DependencyPlan, DependencyPlanStatus, DependencyStatus, DetectionOutcome, DetectionProfile,
+    FileUsability, FitProfile, FitQuery, FitResult, LocalCompatibility, LocalComponent,
+    LoraDetection, LoraDetectionOutcome, ModelFamily, Recipe, RecipeStatus, SourceReference,
 };
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::supervisor::{file_sha256, WorkerConfig, WorkerSupervisor};
@@ -34,6 +34,8 @@ mod gallery;
 mod generation;
 mod hardware;
 mod logging;
+#[cfg(all(test, target_os = "macos"))]
+mod lora_app_path;
 #[cfg(test)]
 mod sdxl_app_path;
 
@@ -796,6 +798,12 @@ fn civitai_download_spec(
     if let Some(reason) = &file.blocked_reason {
         return Err(reason.clone());
     }
+    if model.kind == CivitaiModelKind::Lora
+        && (!file.name.to_ascii_lowercase().ends_with(".safetensors")
+            || file.format.as_deref() != Some("SafeTensor"))
+    {
+        return Err("Only SafeTensors LoRA adapters can be downloaded.".to_owned());
+    }
     let expected_sha256 = sha256.to_ascii_lowercase();
     if file.name != file_name || file.sha256.as_deref() != Some(expected_sha256.as_str()) {
         return Err(
@@ -1505,12 +1513,31 @@ async fn search_civitai_models(
     query: String,
     storage: State<'_, StorageState>,
 ) -> Result<CivitaiModelsResponse, String> {
+    search_civitai_kind(query, storage, CivitaiModelKind::Checkpoint).await
+}
+
+#[tauri::command]
+async fn search_civitai_loras(
+    query: String,
+    storage: State<'_, StorageState>,
+) -> Result<CivitaiModelsResponse, String> {
+    search_civitai_kind(query, storage, CivitaiModelKind::Lora).await
+}
+
+async fn search_civitai_kind(
+    query: String,
+    storage: State<'_, StorageState>,
+    kind: CivitaiModelKind,
+) -> Result<CivitaiModelsResponse, String> {
     let include_mature = show_mature_catalog_results(&storage)?;
     let registry = storage.registry.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let sequence = registry.begin_catalog_observation();
         let models = CivitaiClient::new()
-            .and_then(|client| client.search_models(&query, include_mature))
+            .and_then(|client| match kind {
+                CivitaiModelKind::Checkpoint => client.search_models(&query, include_mature),
+                CivitaiModelKind::Lora => client.search_loras(&query, include_mature),
+            })
             .map_err(|error| error.to_string())?;
         finish_civitai_search(&registry, sequence, models)
     })
@@ -1659,6 +1686,26 @@ async fn check_civitai_files(
             .into_iter()
             .map(|file_id| {
                 let key = file_id.to_string();
+                if model.kind == CivitaiModelKind::Lora {
+                    let outcome = match version.files.iter().find(|file| file.id == file_id) {
+                        None => Err("This file is no longer listed by CivitAI.".to_owned()),
+                        Some(file) => match &file.blocked_reason {
+                            Some(reason) => Err(reason.clone()),
+                            None => detect_lora_header(&file.name, |start, length| {
+                                client
+                                    .read_file_range(
+                                        version_id,
+                                        file_id,
+                                        start,
+                                        length,
+                                        api_key.as_deref(),
+                                    )
+                                    .map_err(|error| error.to_string())
+                            }),
+                        },
+                    };
+                    return remote_lora_compatibility(key, outcome);
+                }
                 let outcome = match version.files.iter().find(|file| file.id == file_id) {
                     None => Err("This file is no longer listed by CivitAI.".to_owned()),
                     Some(file) => match &file.blocked_reason {
@@ -1763,14 +1810,16 @@ fn register_downloaded_file(
         .try_exists()
         .map_err(|error| error.to_string())?
     {
-        detect_model_file_named(&component.path, file_name, catalog)?
+        detect_import_file(&component.path, file_name, catalog)?
     } else {
-        DetectionOutcome::Unsupported(dmstudio_resolver::UnsupportedReason {
-            code: "missing_local_file".to_owned(),
-            reason: "The stored model file is missing.".to_owned(),
-        })
+        ImportDetection::Model(DetectionOutcome::Unsupported(
+            dmstudio_resolver::UnsupportedReason {
+                code: "missing_local_file".to_owned(),
+                reason: "The stored model file is missing.".to_owned(),
+            },
+        ))
     };
-    let (status, architecture, role, confident, format) = local_detection_fields(&outcome);
+    let (status, architecture, role, confident, format) = outcome.fields();
     let imported = LocalImportRecord {
         display_name: file_name
             .rsplit('/')
@@ -1787,8 +1836,7 @@ fn register_downloaded_file(
         sha256: Some(component.sha256.clone()),
         format,
         size_bytes: component.size_bytes,
-        detection_json: serde_json::to_string(&outcome)
-            .map_err(|error| format!("Cannot serialize local detection result: {error}"))?,
+        detection_json: outcome.json()?,
         relative_path: Some(
             store
                 .relative_path(component)
@@ -1856,10 +1904,13 @@ struct LocalImportFile {
     available: bool,
     /// Whether the file can generate on its own with its family's defaults.
     usability: FileUsability,
+    /// When the file was first added to My models.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    added_at: Option<String>,
 }
 
 fn inspect_import_file(
-    imported: LocalImportRecord,
+    mut imported: LocalImportRecord,
     store: &ComponentStore,
     catalog: &DetectionCatalog,
 ) -> Result<LocalImportFile, String> {
@@ -1876,6 +1927,9 @@ fn inspect_import_file(
             ));
         }
     };
+    if stored_lora_detection(&imported).is_some() {
+        imported.role = Some("lora".to_owned());
+    }
     Ok(LocalImportFile {
         file_path: path
             .to_str()
@@ -1884,6 +1938,7 @@ fn inspect_import_file(
         usability: catalog.stored_usability(&imported.detection_json),
         imported,
         available,
+        added_at: None,
     })
 }
 
@@ -1940,6 +1995,9 @@ fn local_import_files(
             .unwrap_or(&fallback);
         register_downloaded_file(registry, store, &component, file_name, &catalog)?;
     }
+    let added_at = registry
+        .local_import_added_at()
+        .map_err(|error| error.to_string())?;
     Ok(LocalImportsResponse {
         api_version: API_VERSION,
         imports: registry
@@ -1949,6 +2007,7 @@ fn local_import_files(
             .map(|imported| {
                 let mut file = inspect_import_file(imported, store, &catalog)?;
                 refresh_stale_detection(&mut file, registry, &catalog)?;
+                file.added_at = added_at.get(&file.imported.source_path).cloned();
                 Ok(file)
             })
             .collect::<Result<Vec<_>, String>>()?,
@@ -2002,11 +2061,11 @@ fn refresh_stale_detection(
         return Ok(());
     }
     let path = PathBuf::from(&file.file_path);
-    let outcome = detect_model_file_named(&path, &file.imported.display_name, catalog)?;
-    if outcome == previous {
+    let outcome = detect_import_file(&path, &file.imported.display_name, catalog)?;
+    if matches!(&outcome, ImportDetection::Model(current) if *current == previous) {
         return Ok(());
     }
-    let (status, architecture, role, confident, format) = local_detection_fields(&outcome);
+    let (status, architecture, role, confident, format) = outcome.fields();
     let imported = &mut file.imported;
     if status == "detected" && imported.sha256.is_none() {
         imported.sha256 = Some(
@@ -2019,12 +2078,11 @@ fn refresh_stale_detection(
     imported.role = role;
     imported.confident = confident;
     imported.format = format.or(imported.format.take());
-    imported.detection_json = serde_json::to_string(&outcome)
-        .map_err(|error| format!("Cannot serialize local detection result: {error}"))?;
+    imported.detection_json = outcome.json()?;
     registry
         .register_local_import(imported)
         .map_err(|error| error.to_string())?;
-    file.usability = catalog.usability(&outcome);
+    file.usability = catalog.stored_usability(&imported.detection_json);
     Ok(())
 }
 
@@ -2295,9 +2353,12 @@ async fn import_local_models(
                     canonical.display()
                 )
             })?;
-            let detection = detect_local_model_file(&canonical, &catalog)?;
-            let (status, architecture, role, confident, format) =
-                local_detection_fields(&detection);
+            let file_name = canonical
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            let detection = detect_import_file(&canonical, file_name, &catalog)?;
+            let (status, architecture, role, confident, format) = detection.fields();
             let is_detected = status == "detected";
             let sha256 = if is_detected {
                 Some(
@@ -2345,8 +2406,7 @@ async fn import_local_models(
                 sha256,
                 format,
                 size_bytes: metadata.len(),
-                detection_json: serde_json::to_string(&detection)
-                    .map_err(|error| format!("Cannot serialize local detection result: {error}"))?,
+                detection_json: detection.json()?,
                 relative_path,
                 role,
                 confident,
@@ -2484,6 +2544,94 @@ fn is_model_candidate(path: &Path) -> bool {
         })
 }
 
+enum ImportDetection {
+    Model(DetectionOutcome),
+    Lora(LoraDetection),
+}
+
+impl ImportDetection {
+    fn fields(
+        &self,
+    ) -> (
+        &'static str,
+        Option<String>,
+        Option<String>,
+        bool,
+        Option<String>,
+    ) {
+        match self {
+            Self::Model(outcome) => local_detection_fields(outcome),
+            Self::Lora(detection) => (
+                "detected",
+                detection
+                    .family
+                    .as_ref()
+                    .map(|family| family.as_str().to_owned()),
+                Some("lora".to_owned()),
+                false,
+                Some("safetensors".to_owned()),
+            ),
+        }
+    }
+
+    fn json(&self) -> Result<String, String> {
+        let result = match self {
+            Self::Model(outcome) => serde_json::to_string(outcome),
+            Self::Lora(detection) => {
+                serde_json::to_string(&LoraDetectionOutcome::Detected(detection.clone()))
+            }
+        };
+        result.map_err(|error| format!("Cannot serialize local detection result: {error}"))
+    }
+}
+
+fn stored_lora_detection(imported: &LocalImportRecord) -> Option<LoraDetection> {
+    if imported.status != "detected" || imported.format.as_deref() != Some("safetensors") {
+        return None;
+    }
+    match serde_json::from_str(&imported.detection_json) {
+        Ok(LoraDetectionOutcome::Detected(detection)) => Some(detection),
+        _ => None,
+    }
+}
+
+fn detect_import_file(
+    path: &Path,
+    file_name: &str,
+    catalog: &DetectionCatalog,
+) -> Result<ImportDetection, String> {
+    if Path::new(file_name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("safetensors"))
+    {
+        let mut file = fs::File::open(path)
+            .map_err(|error| format!("Cannot open model file {}: {error}", path.display()))?;
+        let mut header = Vec::new();
+        file.by_ref()
+            .take(8)
+            .read_to_end(&mut header)
+            .map_err(|error| format!("Cannot read model header {}: {error}", path.display()))?;
+        if let Some(length) = header
+            .get(..8)
+            .and_then(|prefix| <[u8; 8]>::try_from(prefix).ok())
+            .map(u64::from_le_bytes)
+            .filter(|length| *length <= MAX_MODEL_HEADER_BYTES - 8)
+        {
+            file.take(length)
+                .read_to_end(&mut header)
+                .map_err(|error| format!("Cannot read model header {}: {error}", path.display()))?;
+        }
+        if let LoraDetectionOutcome::Detected(detection) =
+            detect_lora_safetensors_header(file_name, &header)
+        {
+            return Ok(ImportDetection::Lora(detection));
+        }
+    }
+    detect_model_file_named(path, file_name, catalog).map(ImportDetection::Model)
+}
+
+#[cfg(test)]
 fn detect_local_model_file(
     path: &Path,
     catalog: &DetectionCatalog,
@@ -2580,6 +2728,27 @@ fn detect_model_header(
     }
 }
 
+fn detect_lora_header(
+    file_name: &str,
+    mut fetch: impl FnMut(u64, u64) -> Result<Vec<u8>, String>,
+) -> Result<LoraDetectionOutcome, String> {
+    if !file_name.to_ascii_lowercase().ends_with(".safetensors") {
+        return Ok(detect_lora_safetensors_header(file_name, &[]));
+    }
+    let mut header = fetch(0, 8)?;
+    if let Some(length) = header
+        .get(..8)
+        .and_then(|prefix| <[u8; 8]>::try_from(prefix).ok())
+        .map(u64::from_le_bytes)
+    {
+        header.truncate(8);
+        if length > 0 && length <= MAX_MODEL_HEADER_BYTES - 8 {
+            header.extend(fetch(8, length)?);
+        }
+    }
+    Ok(detect_lora_safetensors_header(file_name, &header))
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RemoteFileCompatibility {
@@ -2592,6 +2761,39 @@ struct RemoteFileCompatibility {
     /// The same readiness rule My models applies after download; `None` when
     /// the header could not be checked.
     usability: Option<FileUsability>,
+}
+
+fn remote_lora_compatibility(
+    file_path: String,
+    outcome: Result<LoraDetectionOutcome, String>,
+) -> RemoteFileCompatibility {
+    let (status, architecture, code, reason) = match outcome {
+        Ok(LoraDetectionOutcome::Detected(detection)) => (
+            "detected",
+            detection.family.map(|family| family.as_str().to_owned()),
+            None,
+            None,
+        ),
+        Ok(LoraDetectionOutcome::NotLora) => (
+            "unsupported",
+            None,
+            Some("not_lora".to_owned()),
+            Some("The file header does not contain recognizable LoRA tensors.".to_owned()),
+        ),
+        Ok(LoraDetectionOutcome::Unsupported(reason)) => {
+            ("unsupported", None, Some(reason.code), Some(reason.reason))
+        }
+        Err(error) => ("unchecked", None, None, Some(error)),
+    };
+    RemoteFileCompatibility {
+        file_path,
+        status,
+        architecture,
+        role: Some("lora".to_owned()),
+        code,
+        reason,
+        usability: None,
+    }
 }
 
 fn remote_compatibility(
@@ -2880,6 +3082,7 @@ fn local_components(records: Vec<RegisteredComponent>) -> Result<Vec<LocalCompon
             "diffusion-model" => dmstudio_resolver::DependencyRole::DiffusionModel,
             "text-encoder" => dmstudio_resolver::DependencyRole::TextEncoder,
             "vae" => dmstudio_resolver::DependencyRole::Vae,
+            "lora" => continue,
             _ => return Err(format!("Unsupported local component role: {role}")),
         };
         let compatibility = match record.compatibility_status.as_deref() {
@@ -3323,6 +3526,7 @@ pub fn run() {
             check_hugging_face_files,
             enqueue_hugging_face_download,
             search_civitai_models,
+            search_civitai_loras,
             get_civitai_model,
             get_civitai_version_examples,
             check_civitai_files,
@@ -3381,6 +3585,27 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
+
+    #[test]
+    fn setup_dependency_inventory_ignores_adapters_but_rejects_unknown_roles() {
+        let record = |role: &str| dmstudio_data::RegisteredComponent {
+            sha256: "a".repeat(64),
+            format: Some("safetensors".to_owned()),
+            size_bytes: Some(12),
+            relative_path: None,
+            status: "available".to_owned(),
+            role: Some(role.to_owned()),
+            compatibility_status: Some("uncertain".to_owned()),
+            source_uri: None,
+            source_revision: None,
+            source_license: None,
+        };
+        let components =
+            super::local_components(vec![record("checkpoint"), record("lora")]).unwrap();
+        assert_eq!(components.len(), 1);
+        assert_eq!(components[0].role, DependencyRole::Checkpoint);
+        assert!(super::local_components(vec![record("unknown")]).is_err());
+    }
 
     #[test]
     fn bridge_override_takes_precedence_over_every_default_location() {
@@ -3518,6 +3743,50 @@ mod tests {
     }
 
     #[test]
+    fn managed_lora_import_keeps_its_identity_and_is_not_a_checkpoint() {
+        let directory = temp_dir();
+        let paths = AppDataPaths::create(directory.join("data"), directory.join("cache")).unwrap();
+        let registry = Registry::open(paths.registry_path()).unwrap();
+        let store = ComponentStore::open(&paths, registry.clone()).unwrap();
+        let json = br#"{
+          "lora_unet_a_attn2_to_k.lora_down.weight":{"dtype":"F16","shape":[8,768],"data_offsets":[0,0]},
+          "lora_unet_a_attn2_to_k.lora_up.weight":{"dtype":"F16","shape":[320,8],"data_offsets":[0,0]}
+        }"#;
+        let mut bytes = (json.len() as u64).to_le_bytes().to_vec();
+        bytes.extend_from_slice(json);
+        let original = directory.join("adapter.safetensors");
+        fs::write(&original, bytes).unwrap();
+        let component = store.import_local_copy(&original).unwrap();
+        let catalog = DetectionCatalog::bundled().unwrap();
+        let imported = super::register_downloaded_file(
+            &registry,
+            &store,
+            &component,
+            "adapter.safetensors",
+            &catalog,
+        )
+        .unwrap();
+        assert_eq!(imported.role.as_deref(), Some("lora"));
+        assert_eq!(
+            imported.architecture.as_deref(),
+            Some("stable-diffusion-1.5")
+        );
+        let listed = super::local_import_files(&registry, &store).unwrap();
+        assert_eq!(listed.imports[0].imported.role.as_deref(), Some("lora"));
+        assert_eq!(
+            registry.list_components().unwrap()[0]
+                .compatibility_status
+                .as_deref(),
+            Some("uncertain")
+        );
+        assert!(!matches!(
+            listed.imports[0].usability,
+            FileUsability::Ready { .. }
+        ));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn remote_header_checks_fetch_only_the_safetensors_header() {
         let catalog = DetectionCatalog::bundled().unwrap();
         let json =
@@ -3559,6 +3828,46 @@ mod tests {
             super::remote_compatibility("x.gguf".to_owned(), Err("offline".to_owned()), &catalog);
         assert_eq!(summary.status, "unchecked");
         assert_eq!(summary.reason.as_deref(), Some("offline"));
+    }
+
+    #[test]
+    fn remote_lora_checks_are_bounded_and_do_not_treat_adapters_as_checkpoints() {
+        let json = br#"{
+          "lora_unet_a_attn2_to_k.lora_down.weight":{"dtype":"F16","shape":[8,768],"data_offsets":[0,0]},
+          "lora_unet_a_attn2_to_k.lora_up.weight":{"dtype":"F16","shape":[320,8],"data_offsets":[0,0]}
+        }"#;
+        let mut bytes = (json.len() as u64).to_le_bytes().to_vec();
+        bytes.extend_from_slice(json);
+        bytes.extend_from_slice(&[0; 20]);
+        let mut reads = Vec::new();
+        let outcome = super::detect_lora_header("style.safetensors", |start, length| {
+            reads.push((start, length));
+            let start = usize::try_from(start).unwrap();
+            let end = (start + usize::try_from(length).unwrap()).min(bytes.len());
+            Ok(bytes[start..end].to_vec())
+        })
+        .unwrap();
+        assert!(matches!(
+            outcome,
+            dmstudio_resolver::LoraDetectionOutcome::Detected(_)
+        ));
+        assert_eq!(reads, [(0, 8), (8, json.len() as u64)]);
+        let check = super::remote_lora_compatibility("1".to_owned(), Ok(outcome));
+        assert_eq!(check.role.as_deref(), Some("lora"));
+        assert_eq!(check.architecture.as_deref(), Some("stable-diffusion-1.5"));
+        assert!(check.usability.is_none());
+
+        let mut reads = 0;
+        let outcome = super::detect_lora_header("style.gguf", |_, _| {
+            reads += 1;
+            Ok(Vec::new())
+        })
+        .unwrap();
+        assert!(matches!(
+            outcome,
+            dmstudio_resolver::LoraDetectionOutcome::Unsupported(_)
+        ));
+        assert_eq!(reads, 0);
     }
 
     #[test]
@@ -4493,6 +4802,7 @@ mod tests {
         dmstudio_data::CivitaiModel {
             id: 4384,
             name: "DreamShaper".to_owned(),
+            kind: dmstudio_data::CivitaiModelKind::Checkpoint,
             creator: Some("Lykon".to_owned()),
             description: None,
             nsfw: false,
@@ -4813,6 +5123,16 @@ mod tests {
             .unwrap_err(),
             "Not scanned."
         );
+    }
+
+    #[test]
+    fn civitai_lora_download_rejects_gguf_even_with_stale_unblocked_metadata() {
+        let mut model = civitai_model("adapter.gguf", None);
+        model.kind = dmstudio_data::CivitaiModelKind::Lora;
+        model.versions[0].files[0].format = Some("GGUF".to_owned());
+        let error = civitai_download_spec(&model, 128713, 93211, "adapter.gguf", &"a".repeat(64))
+            .unwrap_err();
+        assert!(error.contains("SafeTensors"));
     }
 
     #[test]

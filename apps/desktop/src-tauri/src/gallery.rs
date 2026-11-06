@@ -3,8 +3,9 @@
 //! SQLite index serves listings (ADR-032).
 
 use super::generation::{
-    generation_models, generation_spec, metadata_components, GenerationInput, GenerationModel,
-    GenerationState, ReadyModel, MAX_SEED,
+    generation_loras, generation_models, generation_spec, metadata_components, GenerationInput,
+    GenerationLora, GenerationModel, GenerationState, LoraRerun, LoraRerunSource, LoraSelection,
+    ReadyModel, MAX_SEED,
 };
 use super::{StorageState, API_VERSION};
 use dmstudio_data::gallery::{
@@ -12,6 +13,7 @@ use dmstudio_data::gallery::{
 };
 use dmstudio_resolver::{validate_generation_settings, AllowedCategory, GenerationSettings};
 use dmstudio_worker::queue::SettingsKind;
+use dmstudio_worker::supervisor::file_sha256;
 use serde::Serialize;
 use std::fs;
 use tauri::{AppHandle, State};
@@ -133,6 +135,33 @@ fn runtime_differences(recorded: &RuntimeInfo, current: &RuntimeInfo) -> Option<
             "This image was made with a different build of the image engine. The new image may not match exactly.".to_owned(),
         )),
         _ => None,
+    }
+}
+
+fn recorded_lora_differences(
+    loras: &[gallery::LoraInfo],
+    inventory: &[GenerationLora],
+) -> Vec<RerunDifference> {
+    let missing = loras
+        .iter()
+        .filter(|recorded| {
+            !inventory.iter().any(|adapter| {
+                adapter.available && adapter.sha256.eq_ignore_ascii_case(&recorded.sha256)
+            })
+        })
+        .map(|recorded| format!("{} ({})", recorded.display_name, short(&recorded.sha256)))
+        .collect::<Vec<_>>();
+    if missing.is_empty() {
+        Vec::new()
+    } else {
+        vec![difference(
+            "loras_missing",
+            false,
+            format!(
+                "These recorded LoRAs are missing or changed: {}. Re-import them, or explicitly confirm their removal or replacement in Create.",
+                missing.join(", ")
+            ),
+        )]
     }
 }
 
@@ -325,6 +354,17 @@ fn rerun_check(
         negative_prompt,
         settings,
         seed: Some(seed),
+        loras: metadata.loras.as_ref().map(|loras| {
+            loras
+                .iter()
+                .map(|lora| LoraSelection {
+                    sha256: lora.sha256.clone(),
+                    weight: lora.weight,
+                })
+                .collect()
+        }),
+        lora_confirmation: None,
+        lora_rerun: None,
     };
     if let Err(error) = generation_spec(input.clone(), ready, seed) {
         differences.push(difference(
@@ -498,7 +538,42 @@ pub async fn check_gallery_rerun(
             return Err("This image doesn't record the settings that made it.".to_owned());
         };
         let models = generation_models(&registry, &store)?;
-        let (status, differences, request) = rerun_check(&metadata, &models, &runtime.info());
+        let (mut status, mut differences, mut request) =
+            rerun_check(&metadata, &models, &runtime.info());
+        if let (Some(input), Some(recorded)) = (request.as_mut(), metadata.loras.as_ref()) {
+            differences.extend(recorded_lora_differences(
+                recorded,
+                &generation_loras(&registry, &store)?,
+            ));
+            if !differences.is_empty() {
+                status = RerunStatus::Changed;
+            }
+            let digest = file_sha256(&path).map_err(|error| error.to_string())?;
+            let (_, current) =
+                gallery::read_png_metadata(&path).map_err(|error| gallery_error(error.into()))?;
+            if current
+                != (gallery::MetadataState::Recorded {
+                    metadata: metadata.clone(),
+                })
+                || file_sha256(&path).map_err(|error| error.to_string())? != digest
+            {
+                return Err(
+                    "The source image changed while it was being checked. Try again.".to_owned(),
+                );
+            }
+            let recorded_loras = input
+                .loras
+                .clone()
+                .ok_or_else(|| "The recorded LoRA selection is unavailable.".to_owned())?;
+            input.lora_rerun = Some(LoraRerun {
+                source: LoraRerunSource::Gallery {
+                    id: name.clone(),
+                    sha256: digest,
+                },
+                recorded_loras,
+                confirmation: None,
+            });
+        }
         Ok(GalleryRerunResponse {
             api_version: API_VERSION,
             name,
@@ -598,6 +673,7 @@ mod tests {
             scheduler: "karras".to_owned(),
             seed: 1234,
             runtime: runtime(),
+            loras: None,
         }
     }
 
@@ -639,6 +715,45 @@ mod tests {
         assert_eq!(json["modelId"], "setup:stable-diffusion-1-5");
         assert_eq!(json["settings"]["cfgScale"], 6.5);
         assert_eq!(json["settings"]["sampler"], "dpmpp2m");
+    }
+
+    #[test]
+    fn adapter_aware_reruns_preserve_recorded_selections() {
+        for loras in [
+            Vec::new(),
+            vec![gallery::LoraInfo {
+                display_name: "adapter".to_owned(),
+                sha256: "a".repeat(64),
+                weight: 1.0,
+            }],
+        ] {
+            let mut recorded = metadata();
+            recorded.version = gallery::LORA_METADATA_VERSION;
+            recorded.loras = Some(loras.clone());
+            let (status, differences, request) =
+                rerun_check(&recorded, &ready_setup(SHA), &runtime());
+            assert_eq!(status, RerunStatus::Ready);
+            assert!(differences.is_empty());
+            let selections = request.unwrap().loras.unwrap();
+            assert_eq!(selections.len(), loras.len());
+            for (selection, lora) in selections.iter().zip(loras) {
+                assert_eq!(selection.sha256, lora.sha256);
+                assert_eq!(selection.weight, lora.weight);
+            }
+        }
+    }
+
+    #[test]
+    fn missing_recorded_adapters_are_reported_for_review() {
+        let loras = vec![gallery::LoraInfo {
+            display_name: "Old style".to_owned(),
+            sha256: "a".repeat(64),
+            weight: 0.75,
+        }];
+        let differences = recorded_lora_differences(&loras, &[]);
+        assert_eq!(codes(&differences), ["loras_missing"]);
+        assert!(!differences[0].blocking);
+        assert!(differences[0].message.contains("Old style"));
     }
 
     #[test]

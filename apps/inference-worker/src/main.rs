@@ -1,12 +1,14 @@
+use dmstudio_resolver::{detect_lora_safetensors_header, LoraDetectionOutcome};
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::protocol::{
-    read_frame, validate_model_files, write_frame, ComponentSlot, ModelComponent, SamplingOptions,
-    WorkerCommand, WorkerEvent, WorkerEventKind, WorkerRequest, PROTOCOL_VERSION,
+    read_frame, validate_loras, validate_model_files, write_frame, ComponentSlot, ModelComponent,
+    SamplingOptions, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerLora, WorkerRequest,
+    LORA_CAPABILITY, PROTOCOL_VERSION,
 };
-use dmstudio_worker::supervisor::{FlashAttentionMode, FLASH_ATTENTION_ENV};
+use dmstudio_worker::supervisor::{file_sha256, FlashAttentionMode, FLASH_ATTENTION_ENV};
 use libloading::Library;
 use std::ffi::{c_char, c_void, CStr, CString};
-use std::io::{self, BufReader};
+use std::io::{self, BufReader, Read};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -15,6 +17,11 @@ use std::sync::{Arc, Mutex};
 struct NativeModelFile {
     slot: *const c_char,
     path: *const c_char,
+}
+#[repr(C)]
+struct NativeLora {
+    path: *const c_char,
+    weight: f32,
 }
 /// The bridge's slot for a full checkpoint.
 const CHECKPOINT_SLOT: &str = "model";
@@ -52,6 +59,17 @@ type Generate = unsafe extern "C" fn(
     *mut c_char,
     usize,
 ) -> i32;
+type GenerateWithLoras = unsafe extern "C" fn(
+    *mut c_void,
+    *const NativeGenerationParams,
+    *const NativeLora,
+    usize,
+    Option<ProgressCallback>,
+    Option<ProgressCallback>,
+    *mut c_void,
+    *mut c_char,
+    usize,
+) -> i32;
 type Destroy = unsafe extern "C" fn(*mut c_void);
 type ProgressCallback = unsafe extern "C" fn(i32, i32, *mut c_void);
 #[cfg(target_os = "macos")]
@@ -61,10 +79,12 @@ struct LoadedModel {
     _library: Library,
     context: *mut c_void,
     generate: Generate,
+    generate_with_loras: Option<GenerateWithLoras>,
     destroy: Destroy,
     files: ModelFiles,
     backend: Backend,
     offload_to_cpu: bool,
+    loras: Vec<WorkerLora>,
     #[cfg(target_os = "macos")]
     process_memory_footprint: ProcessMemoryFootprint,
 }
@@ -163,6 +183,45 @@ struct GenerationInput {
     offload_to_cpu: bool,
     sampling: SamplingOptions,
     preview_path: Option<String>,
+    loras: Vec<WorkerLora>,
+}
+
+fn verify_lora_file(lora: &WorkerLora) -> Result<(), String> {
+    let path = std::path::Path::new(&lora.path);
+    let actual = file_sha256(path)
+        .map_err(|error| format!("lora_failed:cannot verify {}: {error}", lora.path))?;
+    if !actual.eq_ignore_ascii_case(&lora.sha256) {
+        return Err(format!(
+            "lora_failed:the selected LoRA has changed: {}",
+            lora.path
+        ));
+    }
+    let mut file = std::fs::File::open(path)
+        .map_err(|error| format!("lora_failed:cannot read {}: {error}", lora.path))?;
+    let mut header = Vec::new();
+    file.by_ref()
+        .take(8)
+        .read_to_end(&mut header)
+        .map_err(|error| format!("lora_failed:cannot read {}: {error}", lora.path))?;
+    let length = header
+        .get(..8)
+        .and_then(|prefix| <[u8; 8]>::try_from(prefix).ok())
+        .map(u64::from_le_bytes)
+        .filter(|length| *length <= 16 * 1024 * 1024)
+        .ok_or_else(|| format!("lora_failed:invalid SafeTensors header in {}", lora.path))?;
+    file.take(length)
+        .read_to_end(&mut header)
+        .map_err(|error| format!("lora_failed:cannot read {}: {error}", lora.path))?;
+    if !matches!(
+        detect_lora_safetensors_header("adapter.safetensors", &header),
+        LoraDetectionOutcome::Detected(_)
+    ) {
+        return Err(format!(
+            "lora_failed:{} is not a recognized SafeTensors LoRA adapter",
+            lora.path
+        ));
+    }
+    Ok(())
 }
 
 fn write_sink_event(user_data: *mut c_void, event: impl FnOnce(String) -> WorkerEventKind) {
@@ -220,18 +279,33 @@ fn load_model(
     backend: Backend,
     offload_to_cpu: bool,
     flash_attention: FlashAttentionMode,
+    loras: &[WorkerLora],
 ) -> Result<LoadedModel, String> {
     let bridge_path =
         std::env::var_os("DMS_SD_BRIDGE").ok_or("native inference bridge is not configured")?;
     let library = unsafe { Library::new(bridge_path) }.map_err(|error| error.to_string())?;
-    let create: Create = *unsafe { library.get(b"dms_sd_create_with_flash_attention\0") }
+    let create_symbol: &[u8] = if loras.is_empty() {
+        b"dms_sd_create_with_flash_attention\0"
+    } else {
+        b"dms_sd_create_with_loras\0"
+    };
+    let create: Create = *unsafe { library.get(create_symbol) }
         .map_err(|error| {
-            format!("bridge_incompatible:native inference bridge is outdated or missing flash-attention support; rebuild it with `make native`: {error}")
+            format!("bridge_incompatible:native inference bridge is outdated or missing required flash-attention or LoRA support; rebuild it with `make native`: {error}")
         })?;
     let generate: Generate =
         *unsafe { library.get(b"dms_sd_generate_ex\0") }.map_err(|error| error.to_string())?;
     let destroy: Destroy =
         *unsafe { library.get(b"dms_sd_destroy\0") }.map_err(|error| error.to_string())?;
+    let generate_with_loras: Option<GenerateWithLoras> = if loras.is_empty() {
+        None
+    } else {
+        Some(
+            *unsafe { library.get(b"dms_sd_generate_with_loras\0") }.map_err(|error| {
+                format!("bridge_incompatible:native inference bridge lacks required LoRA support; rebuild it with `make native`: {error}")
+            })?,
+        )
+    };
     #[cfg(target_os = "macos")]
     let process_memory_footprint: ProcessMemoryFootprint =
         *unsafe { library.get(b"dms_sd_process_memory_footprint\0") }
@@ -265,10 +339,12 @@ fn load_model(
         _library: library,
         context,
         generate,
+        generate_with_loras,
         destroy,
         files: files.clone(),
         backend,
         offload_to_cpu,
+        loras: loras.to_vec(),
         #[cfg(target_os = "macos")]
         process_memory_footprint,
     })
@@ -306,10 +382,14 @@ fn handle_generate(
     loaded: &mut Option<LoadedModel>,
     output: &Arc<Mutex<io::Stdout>>,
 ) -> Result<(), String> {
+    for lora in &generation.loras {
+        verify_lora_file(lora)?;
+    }
     if loaded.as_ref().is_some_and(|model| {
         model.files != generation.files
             || model.backend != backend
             || model.offload_to_cpu != generation.offload_to_cpu
+            || model.loras != generation.loras
     }) {
         *loaded = None;
     }
@@ -323,6 +403,7 @@ fn handle_generate(
                 backend,
                 generation.offload_to_cpu,
                 flash_attention,
+                &generation.loras,
             )
             .map_err(|error| {
                 if error.starts_with("out_of_memory:") || error.starts_with("bridge_incompatible:")
@@ -371,18 +452,47 @@ fn handle_generate(
         request_id: generation.request_id,
         job_id: generation.job_id,
     };
+    let lora_paths = generation
+        .loras
+        .iter()
+        .map(|lora| CString::new(lora.path.as_str()).map_err(|error| error.to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let native_loras = generation
+        .loras
+        .iter()
+        .zip(&lora_paths)
+        .map(|(lora, path)| NativeLora {
+            path: path.as_ptr(),
+            weight: lora.weight,
+        })
+        .collect::<Vec<_>>();
+    let preview_callback = preview_path
+        .as_ref()
+        .map(|_| write_preview as ProgressCallback);
     let status = unsafe {
-        (model.generate)(
-            model.context,
-            &params,
-            Some(write_progress),
-            preview_path
-                .as_ref()
-                .map(|_| write_preview as ProgressCallback),
-            (&progress_sink as *const ProgressSink).cast_mut().cast(),
-            error.as_mut_ptr(),
-            error.len(),
-        )
+        if let Some(generate_with_loras) = model.generate_with_loras {
+            generate_with_loras(
+                model.context,
+                &params,
+                native_loras.as_ptr(),
+                native_loras.len(),
+                Some(write_progress),
+                preview_callback,
+                (&progress_sink as *const ProgressSink).cast_mut().cast(),
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        } else {
+            (model.generate)(
+                model.context,
+                &params,
+                Some(write_progress),
+                preview_callback,
+                (&progress_sink as *const ProgressSink).cast_mut().cast(),
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        }
     };
     #[cfg(target_os = "macos")]
     log_process_memory_footprint(model);
@@ -390,6 +500,8 @@ fn handle_generate(
         let message = error_text(&error);
         return Err(if status == 2 {
             format!("out_of_memory:{message}")
+        } else if !generation.loras.is_empty() {
+            format!("lora_failed:{message}")
         } else {
             format!("generation failed: {message}")
         });
@@ -448,6 +560,7 @@ fn run() -> Result<(), String> {
         0,
         WorkerEventKind::Ready {
             backend: backend.as_str().to_owned(),
+            capabilities: vec![LORA_CAPABILITY.to_owned()],
         },
     )?;
     let stdin = io::stdin();
@@ -462,7 +575,31 @@ fn run() -> Result<(), String> {
                 request.protocol_version
             ));
         }
-        match request.command {
+        let (command, loras) = match request.command {
+            WorkerCommand::GenerateWithLoras { generation, loras } => {
+                if !matches!(generation.as_ref(), WorkerCommand::Generate { .. }) {
+                    return Err("LoRA command must contain one generation request".to_owned());
+                }
+                if let Err(message) = validate_loras(&loras) {
+                    let WorkerCommand::Generate { job_id, .. } = generation.as_ref() else {
+                        unreachable!("the nested command was checked");
+                    };
+                    emit(
+                        &output,
+                        request.request_id,
+                        WorkerEventKind::Failed {
+                            job_id: job_id.clone(),
+                            code: "invalid_request".to_owned(),
+                            message: message.to_owned(),
+                        },
+                    )?;
+                    continue;
+                }
+                (*generation, loras)
+            }
+            command => (command, Vec::new()),
+        };
+        match command {
             WorkerCommand::Generate {
                 job_id,
                 model_path,
@@ -523,6 +660,7 @@ fn run() -> Result<(), String> {
                     offload_to_cpu,
                     sampling,
                     preview_path,
+                    loras,
                 };
                 if let Err(message) =
                     handle_generate(generation, backend, flash_attention, &mut loaded, &output)
@@ -544,6 +682,9 @@ fn run() -> Result<(), String> {
                 emit(&output, request.request_id, WorkerEventKind::Stopped)?;
                 return Ok(());
             }
+            WorkerCommand::GenerateWithLoras { .. } => {
+                return Err("nested LoRA commands are unsupported".to_owned());
+            }
         }
     }
 }
@@ -551,7 +692,12 @@ fn run() -> Result<(), String> {
 /// Splits a `code:` prefix from a generation error; unprefixed errors are
 /// generic inference failures.
 fn failure_code(message: &str) -> (&'static str, &str) {
-    for code in ["out_of_memory", "model_load_failed", "bridge_incompatible"] {
+    for code in [
+        "out_of_memory",
+        "model_load_failed",
+        "bridge_incompatible",
+        "lora_failed",
+    ] {
         if let Some(detail) = message
             .strip_prefix(code)
             .and_then(|rest| rest.strip_prefix(':'))
@@ -571,8 +717,9 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{failure_code, ModelFiles};
-    use dmstudio_worker::protocol::{ComponentSlot, ModelComponent};
+    use super::{failure_code, verify_lora_file, ModelFiles};
+    use dmstudio_worker::protocol::{ComponentSlot, ModelComponent, WorkerLora};
+    use dmstudio_worker::supervisor::file_sha256;
     use std::ffi::CStr;
 
     fn component(slot: ComponentSlot, path: &str) -> ModelComponent {
@@ -580,6 +727,35 @@ mod tests {
             slot,
             path: path.to_owned(),
         }
+    }
+
+    #[test]
+    fn verifies_adapter_content_and_identity_before_loading() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tmp/dms020-worker-verification");
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join(format!("adapter-{}.safetensors", std::process::id()));
+        let json = br#"{
+          "lora_unet_a.lora_down.weight":{"dtype":"F16","shape":[8,768],"data_offsets":[0,0]},
+          "lora_unet_a.lora_up.weight":{"dtype":"F16","shape":[320,8],"data_offsets":[0,0]}
+        }"#;
+        let mut bytes = (json.len() as u64).to_le_bytes().to_vec();
+        bytes.extend_from_slice(json);
+        std::fs::write(&path, &bytes).unwrap();
+        let mut adapter = WorkerLora {
+            path: path.to_str().unwrap().to_owned(),
+            sha256: file_sha256(&path).unwrap(),
+            weight: 1.0,
+        };
+        assert!(verify_lora_file(&adapter).is_ok());
+        std::fs::write(&path, vec![b'x'; bytes.len()]).unwrap();
+        assert!(verify_lora_file(&adapter).unwrap_err().contains("changed"));
+        adapter.sha256 = file_sha256(&path).unwrap();
+        assert!(verify_lora_file(&adapter)
+            .unwrap_err()
+            .contains("SafeTensors"));
+        std::fs::remove_file(&path).unwrap();
+        assert!(verify_lora_file(&adapter).is_err());
     }
 
     fn native_pairs(files: &ModelFiles) -> Vec<(String, String)> {

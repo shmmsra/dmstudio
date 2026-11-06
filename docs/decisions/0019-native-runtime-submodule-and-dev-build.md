@@ -25,10 +25,14 @@ fetched by hand-copied README commands.
   builds the bridge into `target/native/bin/` and the debug worker into
   `target/debug/`. It uses Metal on macOS and CUDA with Ninja on Windows (run
   from an x64 Visual Studio developer prompt). Other hosts are rejected.
-- The worker `CMakeLists.txt` defaults `SDCPP_SOURCE_DIR` to the submodule. It
-  verifies, without fetching or changing anything, that the checkout matches
-  the pin in the repository index and that its `ggml` matches
-  stable-diffusion.cpp's own pin.
+- The worker `CMakeLists.txt` defaults `SDCPP_SOURCE_DIR` to the patched build
+  copy under `target/native/sdcpp-src`. It verifies, without fetching or
+  changing anything, that the checkout matches the pin in the repository
+  index, its `ggml` matches stable-diffusion.cpp's own pin, and the required
+  stable-diffusion.cpp patch is present. `make native-source` applies
+  `patches/stable-diffusion.cpp/` and `patches/ggml/` to separate generated
+  copies, refreshing each when its pin or patch set changes. The submodules
+  remain untouched; see [ADR-033](0033-lora-integration.md).
 - Debug desktop builds look for the bridge in `<repo>/target/native/bin/`;
   `DMS_SD_BRIDGE` still overrides. Release lookup (resource directory) is
   unchanged and remains DMS-030's packaging concern.

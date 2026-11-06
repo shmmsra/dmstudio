@@ -4,6 +4,8 @@ use std::io::{self, Read, Write};
 
 pub const PROTOCOL_VERSION: &str = "1.0";
 pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
+pub const LORA_CAPABILITY: &str = "lora_v1";
+pub const MAX_LORAS: usize = 8;
 
 /// Sampling methods the worker accepts; names match the pinned runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,6 +108,46 @@ pub struct ModelComponent {
     pub path: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerLora {
+    pub path: String,
+    pub sha256: String,
+    pub weight: f32,
+}
+
+pub fn validate_loras(loras: &[WorkerLora]) -> Result<(), &'static str> {
+    if loras.is_empty() || loras.len() > MAX_LORAS {
+        return Err("select between one and eight LoRA adapters");
+    }
+    let mut hashes = std::collections::BTreeSet::new();
+    let mut paths = std::collections::BTreeSet::new();
+    for lora in loras {
+        if lora.sha256.len() != 64 || !lora.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err("each LoRA requires a valid SHA-256 checksum");
+        }
+        let path = std::path::Path::new(&lora.path);
+        let safe_extension = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("safetensors"));
+        let managed_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case(&lora.sha256));
+        if lora.path.is_empty() || lora.path.contains('\0') || !(safe_extension || managed_name) {
+            return Err("LoRA adapters require SafeTensors files or content-addressed paths");
+        }
+        if !hashes.insert(lora.sha256.to_ascii_lowercase()) || !paths.insert(&lora.path) {
+            return Err("each LoRA adapter may be selected only once");
+        }
+        if !lora.weight.is_finite() || !(-2.0..=2.0).contains(&lora.weight) {
+            return Err("LoRA weights must be finite values from -2 to 2");
+        }
+    }
+    Ok(())
+}
+
 /// A generation loads either one full checkpoint (`model_path`) or a set of
 /// role-specific components that includes a diffusion model, never both.
 pub fn validate_model_files(
@@ -170,6 +212,11 @@ pub enum WorkerCommand {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         components: Vec<ModelComponent>,
     },
+    /// A separate command prevents an older worker from ignoring adapter fields.
+    GenerateWithLoras {
+        generation: Box<WorkerCommand>,
+        loras: Vec<WorkerLora>,
+    },
     Shutdown,
 }
 
@@ -185,6 +232,8 @@ pub struct WorkerRequest {
 pub enum WorkerEventKind {
     Ready {
         backend: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        capabilities: Vec<String>,
     },
     Progress {
         job_id: String,

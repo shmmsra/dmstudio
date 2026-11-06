@@ -40,6 +40,7 @@ fn spec(prompt: &str) -> GenerationSpec {
         architecture: "stable-diffusion-1.5".to_owned(),
         model_sha256: "0".repeat(64),
         components: Vec::new(),
+        loras: None,
         prompt: prompt.to_owned(),
         negative_prompt: String::new(),
         width: 64,

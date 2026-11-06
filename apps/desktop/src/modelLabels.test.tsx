@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { RemoteFileCompatibility } from "./core";
-import { remoteStatusLabel } from "./modelLabels";
+import type { LocalImport, RemoteFileCompatibility } from "./core";
+import { fileState, fileStatusLabel, remoteStatusLabel } from "./modelLabels";
 
 const check = (
   usability: RemoteFileCompatibility["usability"],
@@ -14,7 +14,60 @@ const check = (
   usability,
 });
 
+describe("local adapter labels", () => {
+  const adapter: LocalImport = {
+    displayName: "style.safetensors",
+    architecture: "stable-diffusion-1.5",
+    status: "detected",
+    sourcePath: "/models/style.safetensors",
+    sha256: "a".repeat(64),
+    format: "safetensors",
+    sizeBytes: 12,
+    detectionJson: "{}",
+    relativePath: null,
+    role: "lora",
+    confident: false,
+    filePath: "/models/style.safetensors",
+    available: true,
+    usability: {
+      status: "unrecognized",
+      code: "adapter",
+      reason: "not a checkpoint",
+    },
+  };
+
+  it("distinguishes adapters and their family hints from missing files", () => {
+    expect(fileState(adapter, [])).toBe("adapter");
+    expect(fileStatusLabel(adapter, [])).toBe(
+      "LoRA adapter · Stable Diffusion 1.5 family suggested",
+    );
+    expect(fileStatusLabel({ ...adapter, architecture: null }, [])).toBe(
+      "LoRA adapter · family unknown",
+    );
+    expect(fileStatusLabel({ ...adapter, available: false }, [])).toBe(
+      "File missing or changed",
+    );
+  });
+});
+
 describe("remoteStatusLabel", () => {
+  it("describes LoRA header results without claiming compatibility", () => {
+    expect(
+      remoteStatusLabel({ ...check(null), role: "lora" }, false).text,
+    ).toMatch(/LoRA.*family.*not guaranteed/i);
+    expect(
+      remoteStatusLabel(
+        {
+          ...check(null),
+          role: "lora",
+          status: "unsupported",
+          reason: "No LoRA tensors found.",
+        },
+        false,
+      ).text,
+    ).toContain("No LoRA tensors found");
+  });
+
   it("calls a file compatible only when it will be ready to generate after download", () => {
     expect(
       remoteStatusLabel(
