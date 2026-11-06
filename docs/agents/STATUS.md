@@ -23,7 +23,7 @@
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
 **Latest full-suite baseline**: The DMS-067 macOS `make check` passed on
-2026-11-05 with **360 Rust tests and 245 UI tests**, with 19 ignored Rust
+2026-11-06 with **360 Rust tests and 246 UI tests**, with 19 ignored Rust
 tests. The owner approved DMS-067 native macOS behavior and the final toolbar
 correction on 2026-11-06. The earlier DMS-069 gate
 passed 352 Rust and 234 UI tests with 19 ignored; its applicable owner native
@@ -135,7 +135,7 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
-**DMS-067 complete (owner approved native macOS behavior and final toolbar correction 2026-11-06)**:
+**DMS-067 complete (`0192779`; owner approved native macOS behavior and final toolbar correction 2026-11-06)**:
 The owner replaced collapsed NSFW groups with Include NSFW, multi-model
 selection/Clear all, and date/model/NSFW sorting with explicit direction.
 Filtering/sorting precede pagination; rating changes preserve selected details.
@@ -148,7 +148,8 @@ deletions update the index with recoverable filename journals.
 See [ADR-032](../decisions/0032-sqlite-gallery-index.md) and the
 [native walkthrough](../manual-testing.md#dms-067-gallery-filters-sorting-and-sqlite-inventory).
 Windows/Linux verification remains pending.
-The full gate passed (360 Rust, 245 UI, 19 ignored Rust). Real-component
+The full gate passed after the final toolbar correction (360 Rust, 246 UI, 19
+ignored Rust). Real-component
 Chromium checks with synthetic PNGs/metadata passed at 960 x 640 and
 1600 x 900 in Light/Dark styling, including the 28-pixel overlay title-bar
 budget: no document overflow, a popup contained within the results pane,

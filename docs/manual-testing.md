@@ -1902,7 +1902,7 @@ real-component Chromium checks use synthetic PNGs/metadata, not native IPC or
 generation. Final 960 x 640 and 1600 x 900 checks, including a 28-pixel overlay
 title-bar budget and Light/Dark styling, had no horizontal/document vertical
 overflow, no popup clipping, independent results scrolling, and Escape focus
-restoration. Full `make check` passed: 360 Rust tests, 19 ignored, and 245 UI
+restoration. Full `make check` passed after the final correction: 360 Rust tests, 19 ignored, and 246 UI
 tests. Windows/Linux verification remains pending.
 
 ## DMS-027 gallery, embedded metadata, and re-run

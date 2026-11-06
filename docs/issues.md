@@ -1224,7 +1224,7 @@ need a distinct action identity rather than relying on an ID change.
 
 **Dependencies**: DMS-026, DMS-043, and DMS-061 (complete).
 
-#### DMS-067 · P2 · DONE (2026-11-06) · Gallery filtering, sorting, and SQLite inventory
+#### DMS-067 · P2 · DONE (2026-11-06; `0192779`) · Gallery filtering, sorting, and SQLite inventory
 
 **Browse saved outputs with clear filters and sorting without routine folder scans**
 
@@ -1644,7 +1644,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
-| 2026-11-06 | DMS-067 · DONE | Gallery NSFW/model filters, sorting, and SQLite filename/metadata index with portable PNG metadata and explicit folder sync; owner approved native macOS behavior and final toolbar correction. Windows/Linux pending. | pending |
+| 2026-11-06 | DMS-067 · DONE | Gallery NSFW/model filters, sorting, and SQLite filename/metadata index with portable PNG metadata and explicit folder sync; owner approved native macOS behavior and final toolbar correction. Windows/Linux pending. | 0192779 |
 | 2026-11-05 | DMS-074 · DONE | Native Windows Vulkan feasibility: NVIDIA RTX A1000 and Intel Iris Xe SD 1.5 runs, matched CUDA comparison, progress/cancellation/crash evidence, and packaging/licensing review. AMD unavailable; disk-cold load and per-operator CPU fallback remain unverified. Product support unchanged; any integration evaluation requires owner approval. | 4d69461 |
 | 2026-11-05 | DMS-069 · DONE | Persistent model-page and setup bookmarks, automatic download bookmarks, Downloaded badges, and offline browsing; applicable native macOS walkthrough steps passed, Windows/Linux pending. | e375171 |
 | 2026-11-05 | DMS-068 · DONE | Local SQLite credentials for Hugging Face and CivitAI in the existing app-data registry; per-user directory permissions, explicit disk-storage disclosure, and owner-approved key re-entry after upgrade. `make check` and native macOS walkthrough passed; Windows/Linux pending. | 40b7c35 |
