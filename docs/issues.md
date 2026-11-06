@@ -718,7 +718,7 @@ criteria describe the signed-index option and move to DMS-019.
 
 **Dependencies**: DMS-007. DMS-019 owns the broader public ecosystem process, including the signed index.
 
-#### DMS-030 · P1 · OPEN · Distribution
+#### DMS-030 · P1 · DEFERRED · Distribution
 
 **Package, release, and update the desktop app**
 
@@ -737,6 +737,11 @@ notarization, an in-app updater, Vulkan, Linux, and Intel Macs are out of scope.
 - [ ] Owner verification of install, update, generation, and uninstall on macOS and Windows ([manual test](manual-testing.md#dms-030-release-install-and-update)).
 
 **Dependencies**: DMS-005, DMS-023, and DMS-024.
+
+**Deferral (2026-11-06)**: The owner is not ready to make the repository public.
+The first GitHub release run and owner install/update verification are deferred
+until the repository is ready to be public; the install scripts and release
+asset downloads are not usable anonymously against a private repository.
 
 **Related follow-ups**: DMS-071 covers changing local storage after installation;
 DMS-074's completed Windows Vulkan feasibility study is recorded in its

@@ -256,7 +256,7 @@ Any DMS-075 integration/packaging evaluation requires separate owner approval;
 no such ticket or support commitment is created here. See
 [`docs/issues.md`](../issues.md).
 
-**DMS-030 in progress (2026-11-04) — distribution.**
+**DMS-030 deferred (2026-11-06) — distribution.**
 Implemented per [ADR-029](../decisions/0029-bundled-runtime-and-unsigned-github-releases.md):
 the root `VERSION` file drives all manifests (`make version-sync`; checked by
 `make check`); merging a `VERSION` change into `main` tags `vX.Y.Z` and runs
@@ -269,9 +269,11 @@ After the owner reported console pop-ups, the Windows inference worker and
 NVIDIA GPU probe were changed to start without console windows; regression
 tests cover both launches. The owner confirmed model previews and SD 1.5
 generation from the updated ZIP without console pop-ups on 2026-11-05.
-Windows ZIP installation and rollback are tested with a mocked download; the
-first real GitHub release run and install/update tests are pending. The hosted
-repository must be public for the scripts to work.
+Windows ZIP installation and rollback are tested with a mocked download. The
+owner is not ready to make the repository public, so the first real GitHub
+release run and owner install/update verification are deferred until then. The
+install scripts and release asset downloads are not usable anonymously against
+a private repository.
 
 **Later candidates (P3)**: DMS-063 covers image-to-image generation and
 DMS-064 covers mask-based inpainting on the DMS-063 foundation. Both remain
@@ -286,8 +288,8 @@ best-effort with no response-time or runtime-support SLA. GitHub private
 vulnerability reporting is the designated channel when enabled for the hosted
 repository. The existing macOS-primary, non-blocking Windows test boundary is
 unchanged. See [`SECURITY.md`](../../SECURITY.md) and DMS-023 in
-[`docs/issues.md`](../issues.md). DMS-030 is now the next release-blocking
-ticket; DMS-015 follows it.
+[`docs/issues.md`](../issues.md). DMS-030 is deferred until the repository is
+ready to be public; DMS-015 remains after its release work.
 
 **DMS-061 complete (2026-11-02) — generation queue ordering and Gallery/model
 navigation follow-ups.**
