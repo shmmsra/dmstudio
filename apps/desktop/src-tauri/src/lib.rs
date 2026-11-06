@@ -3348,6 +3348,7 @@ pub fn run() {
             generation::retry_generation,
             generation::get_generation_image,
             gallery::list_gallery_images,
+            gallery::sync_gallery_images,
             gallery::get_gallery_image_details,
             gallery::set_gallery_image_content_rating,
             gallery::get_gallery_image,

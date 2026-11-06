@@ -11,6 +11,7 @@ import {
   searchCivitaiModels,
   searchHuggingFaceModels,
   setModelBookmark,
+  syncGalleryImages,
   MatureCatalogHiddenError,
   type CivitaiExampleImage,
   type CivitaiModel,
@@ -23,6 +24,25 @@ vi.mock("./diagnostics", () => ({ invoke: vi.fn() }));
 
 const invokeMock = vi.mocked(invoke);
 const checkpointSha = "a".repeat(64);
+
+describe("Gallery folder synchronization", () => {
+  it("uses the typed synchronization command", async () => {
+    invokeMock.mockResolvedValueOnce({ apiVersion: "1.0", images: [] });
+    expect(await syncGalleryImages()).toEqual({
+      apiVersion: "1.0",
+      images: [],
+    });
+    expect(invokeMock).toHaveBeenCalledWith("sync_gallery_images", {});
+  });
+  it("rejects invalid responses and surfaces synchronization errors", async () => {
+    invokeMock.mockResolvedValueOnce({ apiVersion: "1.0", images: [{}] });
+    await expect(syncGalleryImages()).rejects.toThrow();
+    invokeMock.mockRejectedValueOnce("Cannot read outputs directory");
+    await expect(syncGalleryImages()).rejects.toThrow(
+      "Cannot read outputs directory",
+    );
+  });
+});
 
 const model: CivitaiModel = {
   id: 12,

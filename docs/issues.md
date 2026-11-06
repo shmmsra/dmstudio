@@ -1224,24 +1224,32 @@ need a distinct action identity rather than relying on an ID change.
 
 **Dependencies**: DMS-026, DMS-043, and DMS-061 (complete).
 
-#### DMS-067 · P2 · OPEN · Collapsed NSFW Gallery section
+#### DMS-067 · P2 · DONE (2026-11-06) · Gallery filtering, sorting, and SQLite inventory
 
-**Group NSFW-marked outputs beneath the remaining Gallery images**
+**Browse saved outputs with clear filters and sorting without routine folder scans**
+
+The owner-approved revision replaces collapsed NSFW groups with an Include
+NSFW checkbox, multi-model selection, explicit sort direction, and a SQLite
+filename/metadata inventory. Image pixels stay on disk and PNG metadata stays
+embedded. See [ADR-032](decisions/0032-sqlite-gallery-index.md).
 
 **Acceptance criteria**:
 
-- [ ] Partition images using the existing effective content rating, including explicit image mark/unmark overrides and source evidence. Do not introduce a classifier, filename guessing, or label unrated images safe.
-- [ ] Keep unmarked/unknown images first. Put all effectively NSFW-marked images in a clearly labeled expandable section immediately below, collapsed on app launch.
-- [ ] Expanding/collapsing is accessible by keyboard and announces its state and image count. Preserve existing thumbnail blur independently of the collapsed state.
-- [ ] Partition before pagination so hidden NSFW entries do not consume the ordinary image page or prevent ordinary images from being reached. Both groups remain fully browsable.
-- [ ] Mark/unmark moves an image to the correct group immediately. Preserve coherent selection, preview/dialog state, re-run, deletion, refresh, and empty/all-NSFW states.
-- [ ] Add regression coverage for rating overrides, collapsed startup, expansion, pagination, and rating changes; update offline Help and the manual runbook.
+- [x] Include NSFW uses existing effective ratings, including explicit overrides and source evidence. Initially follow the inverse of the Gallery blur preference; explicit choices remain independent. Never classify images or label unrated images safe.
+- [x] Accessible model dropdown allows multiple selections and Clear all; no selections means all. Include Unknown model for unavailable metadata.
+- [x] Sort by creation date, model, or NSFW status with a visible direction button. Apply filtering/sorting before pagination, with matching/total counts and Reset filters.
+- [x] Live mark/unmark updates results while preserving selected details, zoom, re-run, deletion, refresh, and empty/all-NSFW states.
+- [x] SQLite schema v14 stores filenames and typed metadata only, never image bytes. Keep all PNG metadata intact and continue embedding it in new outputs.
+- [x] Import existing outputs once; routine listings and restarts use the index. Journal app-managed saves/deletions and recover only named files. Sync folder explicitly reconciles external changes transactionally.
+- [x] Add regression coverage and update offline Help and the manual runbook.
+- [x] Owner approved native Gallery behavior and the final toolbar correction on macOS (2026-11-06); detailed step-by-step results were not reported. Windows/Linux verification remains pending.
 
-**Implementation planning surfaces**: `apps/desktop/src/Gallery.tsx`,
-`Gallery.test.tsx`, and `styles.css`; reuse `galleryContentRating` in `core.ts`.
+**Implementation surfaces**: Gallery/core/App/Help frontend code and tests;
+Tauri gallery/generation adapters; `crates/dmstudio-data/src/gallery_index.rs`
+and schema migration. Reuse `galleryContentRating` in `core.ts`.
 
 **Dependencies**: DMS-027 and DMS-056 (complete). Coordinate with DMS-065's
-shared viewer; grouping does not depend on remote CivitAI preview support.
+shared viewer; local filtering does not depend on remote CivitAI preview support.
 
 #### DMS-070 · P2 · OPEN · Persistent generation history
 
@@ -1636,6 +1644,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| 2026-11-06 | DMS-067 · DONE | Gallery NSFW/model filters, sorting, and SQLite filename/metadata index with portable PNG metadata and explicit folder sync; owner approved native macOS behavior and final toolbar correction. Windows/Linux pending. | pending |
 | 2026-11-05 | DMS-074 · DONE | Native Windows Vulkan feasibility: NVIDIA RTX A1000 and Intel Iris Xe SD 1.5 runs, matched CUDA comparison, progress/cancellation/crash evidence, and packaging/licensing review. AMD unavailable; disk-cold load and per-operator CPU fallback remain unverified. Product support unchanged; any integration evaluation requires owner approval. | 4d69461 |
 | 2026-11-05 | DMS-069 · DONE | Persistent model-page and setup bookmarks, automatic download bookmarks, Downloaded badges, and offline browsing; applicable native macOS walkthrough steps passed, Windows/Linux pending. | e375171 |
 | 2026-11-05 | DMS-068 · DONE | Local SQLite credentials for Hugging Face and CivitAI in the existing app-data registry; per-user directory permissions, explicit disk-storage disclosure, and owner-approved key re-entry after upgrade. `make check` and native macOS walkthrough passed; Windows/Linux pending. | 40b7c35 |

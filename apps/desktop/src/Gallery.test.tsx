@@ -219,6 +219,229 @@ function deferred<T>() {
 }
 
 describe("Gallery", () => {
+  it("anchors the model popup to its button and constrains it within a resized toolbar", async () => {
+    mockCore();
+    renderGallery();
+    const summary = await screen.findByText("Models · All");
+    const dropdown = summary.closest("details")!;
+    const toolbar = screen.getByRole("group", {
+      name: "Gallery filters and sorting",
+    });
+    const menu = dropdown.querySelector<HTMLElement>(".gallery-model-options")!;
+    const bounds = vi
+      .spyOn(toolbar, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(100, 100, 600, 48));
+    vi.spyOn(dropdown, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(228, 113, 150, 30),
+    );
+    fireEvent.click(summary);
+    fireEvent(dropdown, new Event("toggle"));
+    expect(menu.style.width).toBe("300px");
+    expect(menu.style.left).toBe("0px");
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Stable Diffusion 1.5" }),
+    );
+    expect(summary).toHaveTextContent("Models · 1 selected");
+    expect(menu.style.left).toBe("0px");
+    bounds.mockReturnValue(new DOMRect(100, 100, 260, 96));
+    fireEvent(window, new Event("resize"));
+    expect(menu.style.width).toBe("236px");
+    expect(menu.style.left).toBe("-116px");
+  });
+  it("closes the model dropdown with Escape and restores keyboard focus", async () => {
+    mockCore();
+    renderGallery();
+    const summary = await screen.findByText("Models · All");
+    fireEvent.click(summary);
+    const model = screen.getByRole("checkbox", {
+      name: "Stable Diffusion 1.5",
+    });
+    model.focus();
+    fireEvent.keyDown(model, { key: "Escape" });
+    expect(summary.closest("details")).not.toHaveAttribute("open");
+    expect(summary).toHaveFocus();
+    fireEvent.click(summary);
+    fireEvent.pointerDown(document.body);
+    expect(summary.closest("details")).not.toHaveAttribute("open");
+  });
+  it("defaults NSFW visibility from blurring and keeps an explicit choice across settings changes", async () => {
+    mockCore([{ ...kite, contentRatingOverride: true }, legacy]);
+    const view = render(
+      <Gallery active onOpenCreate={vi.fn()} onRerun={vi.fn()} />,
+    );
+    const filter = await screen.findByRole("checkbox", {
+      name: "Include NSFW",
+    });
+    expect(filter).not.toBeChecked();
+    expect(
+      screen.queryByRole("button", { name: "a red paper kite" }),
+    ).toBeNull();
+    expect(screen.getByText("1 of 2 images")).toBeVisible();
+    view.rerender(
+      <Gallery
+        active
+        blurMatureImages={false}
+        onOpenCreate={vi.fn()}
+        onRerun={vi.fn()}
+      />,
+    );
+    expect(filter).toBeChecked();
+    fireEvent.click(filter);
+    view.rerender(<Gallery active onOpenCreate={vi.fn()} onRerun={vi.fn()} />);
+    view.rerender(
+      <Gallery
+        active
+        blurMatureImages={false}
+        onOpenCreate={vi.fn()}
+        onRerun={vi.fn()}
+      />,
+    );
+    expect(filter).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
+    expect(filter).toBeChecked();
+  });
+  it("filters multiple recorded models, includes Unknown model, and clears back to all", async () => {
+    const flux = {
+      ...lighthouse,
+      metadata: {
+        state: "recorded" as const,
+        metadata: metadata({
+          prompt: "a lighthouse at night",
+          model: {
+            displayName: "FLUX.1",
+            architecture: "flux",
+            components: [],
+          },
+        }),
+      },
+    };
+    mockCore([kite, flux, legacy]);
+    renderGallery();
+    const dropdown = await screen.findByText("Models · All");
+    fireEvent.click(dropdown);
+    fireEvent.click(screen.getByRole("checkbox", { name: "FLUX.1" }));
+    expect(
+      screen.queryByRole("button", { name: "a red paper kite" }),
+    ).toBeNull();
+    expect(screen.getByText("1 of 3 images")).toBeVisible();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Unknown model" }));
+    expect(screen.getByText("2 of 3 images")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    expect(screen.getByText("3 of 3 images")).toBeVisible();
+    expect(
+      invokeMock.mock.calls.filter(
+        ([command]) => command === "list_gallery_images",
+      ),
+    ).toHaveLength(1);
+  });
+  it("sorts the entire filtered collection before pagination and reverses each mode", async () => {
+    const images = Array.from({ length: 50 }, (_, i) => ({
+      ...kite,
+      name: `image-${i}.png`,
+      metadata: {
+        state: "recorded" as const,
+        metadata: metadata({
+          prompt: `Image ${i}`,
+          createdAtUnixMs: i,
+          model: {
+            displayName: i === 0 ? "A model" : "Z model",
+            architecture: "sd15",
+            components: [],
+          },
+        }),
+      },
+      contentRatingOverride: i === 0,
+    }));
+    mockCore(images);
+    renderGallery();
+    const include = await screen.findByRole("checkbox", {
+      name: "Include NSFW",
+    });
+    const tiles = () =>
+      within(screen.getByRole("list", { name: "Gallery images" })).getAllByRole(
+        "button",
+      );
+    expect(tiles()[0]).toHaveAccessibleName("Image 49");
+    expect(tiles()).toHaveLength(48);
+    fireEvent.click(include);
+    fireEvent.change(screen.getByRole("combobox", { name: "Sort by" }), {
+      target: { value: "model" },
+    });
+    expect(tiles()[0]).toHaveAccessibleName("Image 0");
+    fireEvent.click(screen.getByRole("button", { name: /Sort direction:/ }));
+    expect(tiles()[0]).toHaveAccessibleName("Image 49");
+    fireEvent.change(screen.getByRole("combobox", { name: "Sort by" }), {
+      target: { value: "nsfw" },
+    });
+    expect(tiles()[0]).toHaveAccessibleName("Image 49");
+    fireEvent.click(screen.getByRole("button", { name: /Sort direction:/ }));
+    expect(tiles()[0]).toHaveAccessibleName("Image 0");
+    fireEvent.change(screen.getByRole("combobox", { name: "Sort by" }), {
+      target: { value: "date" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Sort direction:/ }));
+    expect(tiles()[0]).toHaveAccessibleName("Image 0");
+    fireEvent.click(screen.getByRole("button", { name: "Show more (2 more)" }));
+    expect(tiles()).toHaveLength(50);
+    fireEvent.click(include);
+    expect(tiles()).toHaveLength(48);
+    expect(screen.queryByRole("button", { name: "Image 0" })).toBeNull();
+  });
+  it("keeps details open when a rating change removes the selected image from results", async () => {
+    mockCore([kite], {
+      set_gallery_image_content_rating: ({ flagged }) => ({
+        apiVersion: "1.0",
+        image: { ...kite, contentRatingOverride: flagged },
+      }),
+    });
+    renderGallery();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    );
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Mark image as NSFW" }),
+    );
+    expect(
+      await screen.findByText("No images match your filters."),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Re-run with these settings" }),
+    ).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Mark image as NSFW" }),
+    );
+    expect(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    ).toBeVisible();
+  });
+  it("syncs external files explicitly, preserving results on failure and allowing retry", async () => {
+    let fail = true;
+    mockCore([kite], {
+      sync_gallery_images: () => {
+        if (fail) throw "Cannot sync folder";
+        return { apiVersion: "1.0", images: [kite, legacy] };
+      },
+    });
+    renderGallery();
+    fireEvent.click(await screen.findByRole("button", { name: "Sync folder" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Cannot sync folder",
+    );
+    expect(
+      screen.getByRole("button", { name: "a red paper kite" }),
+    ).toBeVisible();
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Sync folder" }));
+    expect(await screen.findByText("2 of 2 images")).toBeVisible();
+  });
+  it("allows folder synchronization when the gallery is empty", async () => {
+    mockCore([], {
+      sync_gallery_images: () => ({ apiVersion: "1.0", images: [legacy] }),
+    });
+    renderGallery();
+    fireEvent.click(await screen.findByRole("button", { name: "Sync folder" }));
+    expect(await screen.findByText("1 of 1 images")).toBeVisible();
+  });
   it("does not let a stale gallery refresh undo a newer image label", async () => {
     const pending = deferred<unknown>();
     let listings = 0;
@@ -233,6 +456,9 @@ describe("Gallery", () => {
       }),
     });
     const { setActive } = renderGallery();
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: "Include NSFW" }),
+    );
     const tile = await screen.findByRole("button", {
       name: "a red paper kite",
     });
@@ -285,6 +511,9 @@ describe("Gallery", () => {
       }),
     });
     renderGallery();
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: "Include NSFW" }),
+    );
     const tile = await screen.findByRole("button", {
       name: "a red paper kite",
     });
@@ -330,6 +559,9 @@ describe("Gallery", () => {
       },
     ]);
     renderGallery();
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: "Include NSFW" }),
+    );
     const tile = await screen.findByRole("button", {
       name: "a red paper kite",
     });
@@ -380,6 +612,9 @@ describe("Gallery", () => {
       },
     ]);
     renderGallery();
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: "Include NSFW" }),
+    );
     const tile = await screen.findByRole("button", {
       name: "a red paper kite",
     });
@@ -412,10 +647,10 @@ describe("Gallery", () => {
     expect(onOpenCreate).toHaveBeenCalledOnce();
   });
 
-  it("lists saved images in the order given and shows the selected image's recorded settings", async () => {
+  it("lists saved images newest first and shows the selected image's recorded settings", async () => {
     mockCore();
     renderGallery();
-    const list = await screen.findByRole("region", { name: "Saved images" });
+    const list = await screen.findByRole("list", { name: "Gallery images" });
     const tiles = within(list).getAllByRole("button");
     expect(tiles.map((tile) => tile.getAttribute("aria-label"))).toEqual([
       "a red paper kite",

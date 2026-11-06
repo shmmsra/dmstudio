@@ -1815,7 +1815,101 @@ license confirmation was performed. These were automated native-app checks,
 not an owner visual review or a release-package test. Logs and screenshots are
 in `tmp/windows-validation-20261031-160027-255/`.
 
+## DMS-067 gallery filters, sorting, and SQLite inventory
+
+**Test command(s)** (repository root, native macOS):
+
+```bash
+npm run tauri dev
+```
+
+Optional read-only inventory inspection on macOS:
+
+```bash
+sqlite3 -readonly "$HOME/Library/Application Support/com.dmstudio.desktop/registry.sqlite3" \
+  "PRAGMA user_version; SELECT name, width, height, length(metadata_json) FROM gallery_images LIMIT 5; PRAGMA table_info(gallery_images);"
+```
+
+**Setup**: Use existing generated outputs, preferably from two models and with
+at least one NSFW-marked image. Legacy images and a gallery with more than 48
+matches provide additional coverage when available. A ready model and the
+already-built native worker/bridge are needed for the new-generation step.
+Use only disposable copies for external-file/deletion checks.
+
+**What to observe**:
+
+1. Open Gallery with thumbnail blurring enabled in Settings. Include NSFW
+   starts unchecked; marked images are absent, and matching/total counts are
+   shown. Check it: marked images appear but remain blurred. Before explicitly
+   choosing a filter, disabling blurring in Settings makes Include NSFW checked.
+   After choosing a filter, changing blur no longer overwrites that choice.
+   Reset filters returns visibility to the settings default.
+2. Open Models with keyboard or pointer, select two options, then Clear all.
+   Matches use either selected model; no selection restores all models.
+   Unknown model covers legacy/unreadable metadata when present. Tab reaches
+   every checkbox and Clear all; Escape closes the dropdown and returns focus
+   to its summary. At 960 x 640 and a wide window, the popup and controls fit
+   the results pane without horizontal clipping in Light and Dark themes.
+   Selecting a model keeps Include NSFW and the selection-count label on
+   single lines. Filters and sorting share a compact row when space permits;
+   narrow panes wrap complete controls, not their text. The model popup opens
+   directly beneath its button and remains inside the toolbar's horizontal bounds.
+3. Select Date created, Model, and NSFW status, reversing each with the direction
+   button. Default dates are newest first, model order is A to Z, and NSFW
+   order starts with unmarked/unknown. With more than 48 matches, Show more
+   reaches all matches in the selected order. Changing a filter returns to
+   the first page; excluded entries do not consume it.
+4. Select an unmarked image with Include NSFW off, then mark it in details.
+   Its tile disappears immediately but details/re-run/zoom remain usable.
+   Unmark it: its tile returns. An explicit image unmark overrides source
+   evidence without changing other images. No text describes unknown/unmarked
+   images as assessed safe.
+5. Generate one image in Create, return to Gallery, inspect its metadata,
+   open its larger viewer, and prepare a re-run. It is listed automatically,
+   with the recorded settings still embedded in its PNG. Use the optional
+   [DMS-027 chunk inspection](#dms-027-gallery-embedded-metadata-and-re-run).
+   Cancel an in-app deletion, then confirm deletion of a disposable image:
+   both file and tile disappear. Restart: the inventory persists and filter/
+   sort choices reset. SQLite shows schema 14, filename/metadata records, and
+   no BLOB/image-bytes column.
+6. Make a disposable copy of an output in the outputs folder with a new valid
+   filename, for example `external-copy.png`. It is not discovered merely by
+   switching tabs or restarting. Sync folder discovers it. Change or delete
+   only that copy externally; Sync folder refreshes/removes it. Existing
+   outputs, embedded metadata, and image-level labels remain intact.
+7. Open Help and search for `Sync folder`, `Include NSFW`, or `sorting`.
+   The offline reference explains visibility versus blur, model clearing,
+   direction controls, database filenames/metadata without pixels, portable
+   PNG metadata, and explicit external-file reconciliation.
+
+**Pass criteria**: All applicable steps match the observations above. Native
+image actions still work; no clipping occurs at minimum/wide window sizes.
+Only the initial import and explicit Sync folder enumerate the entire outputs
+directory; routine listings/restarts use SQLite. Recovery is separately covered
+by automated save/delete journal and failed-indexing regression tests, without
+requiring deliberate interruption of the owner's application.
+
+**Fail indicators**: Wrong filter counts/order, missing matches after Show more,
+filters changing unexpectedly across navigation, clipped controls/popup,
+lost selection after marking, new outputs requiring manual sync, deleted
+outputs returning after restart, missing PNG metadata, binary images in SQLite,
+or a failed sync replacing the existing gallery.
+
+**Verification status**: The owner approved native macOS Gallery behavior and
+the final toolbar correction on 2026-11-06; individual walkthrough steps were
+not reported. Agent
+real-component Chromium checks use synthetic PNGs/metadata, not native IPC or
+generation. Final 960 x 640 and 1600 x 900 checks, including a 28-pixel overlay
+title-bar budget and Light/Dark styling, had no horizontal/document vertical
+overflow, no popup clipping, independent results scrolling, and Escape focus
+restoration. Full `make check` passed: 360 Rust tests, 19 ignored, and 245 UI
+tests. Windows/Linux verification remains pending.
+
 ## DMS-027 gallery, embedded metadata, and re-run
+
+The file-backed listing described by the original ticket is now replaced by
+the DMS-067 SQLite index. Embedded PNG chunks and image actions remain unchanged;
+externally changed files require explicit Sync folder.
 
 **Test command(s)** (native OS, repository root; on Windows use a CUDA-enabled
 x64 Visual Studio developer shell for `make native`):

@@ -79,7 +79,7 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0018](0018-advisory-fit-estimates.md) | Advisory size-based fit estimates; measured profiles optional | Accepted |
 | [0019](0019-native-runtime-submodule-and-dev-build.md) | Native runtime as a git submodule with a fixed development build | Accepted |
 | [0020](0020-model-family-settings-cards.md) | Model-family settings cards and complete-checkpoint readiness | Accepted |
-| [0021](0021-generation-metadata-and-gallery.md) | Generation metadata in saved PNGs and a file-backed gallery | Accepted; amended by ADR-028 |
+| [0021](0021-generation-metadata-and-gallery.md) | Generation metadata in saved PNGs and a file-backed gallery | Accepted; amended by ADR-028 and ADR-032 |
 | [0022](0022-output-parity-validation.md) | Fixed-seed output parity against ComfyUI references | Accepted |
 | [0023](0023-bundled-recipes-and-recipe-lock.md) | Bundled recipes pinned by a recipe lock for the first release | Accepted |
 | [0024](0024-native-window-chrome-and-theme-choice.md) | Native window chrome, window sizing, and explicit theme choice | Accepted |
@@ -90,6 +90,7 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0029](0029-bundled-runtime-and-unsigned-github-releases.md) | Bundled runtime and unsigned GitHub Releases | Accepted |
 | [0030](0030-local-catalog-credentials.md) | Disk-backed local catalog credentials | Accepted |
 | [0031](0031-local-model-bookmarks.md) | Local model bookmarks and verified identity | Accepted |
+| [0032](0032-sqlite-gallery-index.md) | SQLite Gallery index with portable PNG metadata | Accepted |
 
 *Add new rows as ADRs accumulate.*
 

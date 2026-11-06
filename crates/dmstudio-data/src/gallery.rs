@@ -127,7 +127,7 @@ impl GenerationMetadata {
 }
 
 /// What a saved image says about how it was made.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum MetadataState {
     Recorded {
@@ -362,7 +362,7 @@ pub fn read_png_metadata(path: &Path) -> io::Result<(Option<(u32, u32)>, Metadat
     Ok((dimensions, state))
 }
 
-fn is_output_name(name: &str) -> bool {
+pub(crate) fn is_output_name(name: &str) -> bool {
     !name.is_empty()
         && name.chars().count() <= MAX_OUTPUT_NAME_CHARS
         && !name.starts_with('.')
@@ -417,11 +417,17 @@ pub fn output_info(outputs_dir: &Path, name: &str) -> Result<GalleryImage, Galle
 /// Lists saved PNGs, newest first. Partial files, other files, folders, and
 /// links are ignored.
 pub fn list_outputs(outputs_dir: &Path) -> io::Result<Vec<GalleryImage>> {
-    let entries = match fs::read_dir(outputs_dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error),
-    };
+    match list_outputs_cached(outputs_dir, &std::collections::BTreeMap::new()) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        result => result,
+    }
+}
+
+pub(crate) fn list_outputs_cached(
+    outputs_dir: &Path,
+    cached: &std::collections::BTreeMap<String, GalleryImage>,
+) -> io::Result<Vec<GalleryImage>> {
+    let entries = fs::read_dir(outputs_dir)?;
     let mut images = Vec::new();
     for entry in entries {
         let entry = entry?;
@@ -431,10 +437,20 @@ pub fn list_outputs(outputs_dir: &Path) -> io::Result<Vec<GalleryImage>> {
         if !is_output_name(&name) {
             continue;
         }
-        let Ok(file_metadata) = fs::symlink_metadata(entry.path()) else {
-            continue;
+        let file_metadata = match fs::symlink_metadata(entry.path()) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
         };
         if !file_metadata.file_type().is_file() {
+            continue;
+        }
+        if let Some(image) = cached.get(&name).filter(|image| {
+            image.size_bytes == file_metadata.len()
+                && image.modified_unix_ms == unix_ms(&file_metadata)
+                && image.metadata != MetadataState::Unreadable
+        }) {
+            images.push(image.clone());
             continue;
         }
         let (dimensions, metadata) = match read_png_metadata(&entry.path()) {

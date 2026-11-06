@@ -1646,6 +1646,66 @@ describe("application shell", () => {
     );
   });
 
+  it("uses Gallery settings for initial NSFW visibility and preserves the local filter across navigation", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    let settings = { ...savedSettings, blurMatureGalleryImages: false };
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "get_user_settings") return settings;
+      if (command === "set_user_settings") {
+        settings = (args as { settings: typeof settings }).settings;
+        return;
+      }
+      if (command === "list_gallery_images")
+        return {
+          apiVersion: "1.0",
+          images: [
+            {
+              name: "marked.png",
+              width: 1,
+              height: 1,
+              sizeBytes: 70,
+              modifiedUnixMs: 1,
+              metadata: { state: "missing" },
+              contentRatingOverride: true,
+            },
+          ],
+        };
+      if (command === "get_gallery_image")
+        return new Uint8Array([137, 80, 78, 71]).buffer;
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("checkbox", {
+          name: "Blur potentially NSFW thumbnails",
+        }),
+      ).not.toBeChecked(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Gallery" }));
+    const include = await screen.findByRole("checkbox", {
+      name: "Include NSFW",
+    });
+    expect(include).toBeChecked();
+    expect(screen.getByText("1 of 1 images")).toBeVisible();
+    fireEvent.click(include);
+    expect(screen.getByText("0 of 1 images")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: "Blur potentially NSFW thumbnails",
+      }),
+    );
+    await waitFor(() => expect(settings.blurMatureGalleryImages).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: "Gallery" }));
+    expect(
+      screen.getByRole("checkbox", { name: "Include NSFW" }),
+    ).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
+    expect(include).not.toBeChecked();
+  });
+
   it("checks only selected Hub files and publishes each result before the next finishes", async () => {
     const defaultInvoke = invokeMock.getMockImplementation()!;
     const model = {

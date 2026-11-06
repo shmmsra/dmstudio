@@ -4,6 +4,26 @@ import Help from "./Help";
 
 afterEach(cleanup);
 
+it("explains gallery filters, sort direction, explicit sync, and portable metadata offline", () => {
+  render(<Help />);
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "Sync folder" },
+  });
+  const explanation = screen.getByRole("region", {
+    name: "Concept explanation",
+  });
+  expect(explanation).toHaveTextContent("Include NSFW");
+  expect(explanation).toHaveTextContent("Clear all");
+  expect(explanation).toHaveTextContent("Unknown model");
+  expect(explanation).toHaveTextContent("direction button");
+  expect(explanation).toHaveTextContent("before Show more");
+  expect(explanation).toHaveTextContent("never image bytes");
+  expect(explanation).toHaveTextContent(
+    "embedded generation information intact",
+  );
+  expect(explanation).toHaveTextContent("app restarts do not scan");
+});
+
 it("groups the offline reference into chapters with complete concept subsections", () => {
   render(<Help />);
   expect(screen.getAllByRole("button")).toHaveLength(6);

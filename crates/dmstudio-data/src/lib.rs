@@ -6,13 +6,14 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod bookmarks;
 mod civitai;
 mod download;
 pub mod gallery;
+mod gallery_index;
 mod hugging_face;
 
 pub use bookmarks::{
@@ -29,7 +30,7 @@ pub use download::{
 };
 pub use hugging_face::{HuggingFaceClient, HuggingFaceFile, HuggingFaceModel};
 
-pub const SCHEMA_VERSION: i64 = 13;
+pub const SCHEMA_VERSION: i64 = 14;
 const SETTINGS_KEY: &str = "user_preferences";
 
 #[derive(Debug)]
@@ -167,6 +168,7 @@ impl Default for UserSettings {
 pub struct Registry {
     path: Arc<PathBuf>,
     recovery_backup: Option<PathBuf>,
+    gallery_lock: Arc<Mutex<()>>,
 }
 
 impl Registry {
@@ -303,6 +305,7 @@ impl Registry {
             Ok(()) => Ok(Self {
                 path: Arc::new(path),
                 recovery_backup: None,
+                gallery_lock: Arc::new(Mutex::new(())),
             }),
             Err(error) if error.corrupt_database => {
                 let backup = preserve_corrupt_database(&path)?;
@@ -310,6 +313,7 @@ impl Registry {
                 Ok(Self {
                     path: Arc::new(path),
                     recovery_backup: Some(backup),
+                    gallery_lock: Arc::new(Mutex::new(())),
                 })
             }
             Err(error) => Err(error),
@@ -1323,6 +1327,12 @@ fn open_and_migrate(path: &Path) -> Result<(), DataError> {
         transaction.execute_batch("PRAGMA user_version = 13;")?;
         transaction.commit()?;
     }
+    if version < 14 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        gallery_index::migrate(&transaction)?;
+        transaction.execute_batch("PRAGMA user_version = 14;")?;
+        transaction.commit()?;
+    }
     connection.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
     Ok(())
 }
@@ -1533,7 +1543,7 @@ mod tests {
         registry
             .connection()
             .unwrap()
-            .execute_batch("DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files; DROP TABLE model_bookmarks; DROP TABLE catalog_credentials; DROP TABLE gallery_content_overrides; PRAGMA user_version = 8;")
+            .execute_batch("DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs; DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files; DROP TABLE model_bookmarks; DROP TABLE catalog_credentials; DROP TABLE gallery_content_overrides; PRAGMA user_version = 8;")
             .unwrap();
         let reopened = Registry::open(&database).unwrap();
         assert_eq!(reopened.schema_version().unwrap(), SCHEMA_VERSION);
@@ -1602,7 +1612,8 @@ mod tests {
             .connection()
             .unwrap()
             .execute_batch(
-                "DROP TABLE IF EXISTS bookmark_observations; DROP TABLE IF EXISTS bookmark_observation_clock; DROP TABLE IF EXISTS bookmark_catalog_files;
+                "DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs;
+                 DROP TABLE IF EXISTS bookmark_observations; DROP TABLE IF EXISTS bookmark_observation_clock; DROP TABLE IF EXISTS bookmark_catalog_files;
                  DROP TABLE IF EXISTS model_bookmarks;
                  PRAGMA user_version = 10;",
             )
@@ -1655,7 +1666,8 @@ mod tests {
             .connection()
             .unwrap()
             .execute_batch(
-                "DROP TABLE bookmark_observations;
+                "DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs;
+                 DROP TABLE bookmark_observations;
                  DROP TABLE bookmark_observation_clock;
                  PRAGMA user_version = 11;",
             )
@@ -1725,7 +1737,7 @@ mod tests {
         drop(registry);
         Connection::open(&path)
             .unwrap()
-            .execute_batch("DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files; DROP TABLE model_bookmarks; DROP TABLE catalog_credentials; DROP TABLE gallery_content_overrides; DROP TABLE model_content_ratings; PRAGMA user_version = 7;")
+            .execute_batch("DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs; DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files; DROP TABLE model_bookmarks; DROP TABLE catalog_credentials; DROP TABLE gallery_content_overrides; DROP TABLE model_content_ratings; PRAGMA user_version = 7;")
             .unwrap();
         let reopened = Registry::open(&path).unwrap();
         assert_eq!(reopened.schema_version().unwrap(), SCHEMA_VERSION);
@@ -1957,7 +1969,7 @@ mod tests {
         drop(registry);
         let connection = Connection::open(&database_path).unwrap();
         connection
-            .execute_batch("DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files; DROP TABLE model_bookmarks; DROP TABLE catalog_credentials; DROP TABLE recipe_components; DROP TABLE gallery_content_overrides; DROP TABLE model_content_ratings; PRAGMA user_version = 2;")
+            .execute_batch("DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs; DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files; DROP TABLE model_bookmarks; DROP TABLE catalog_credentials; DROP TABLE recipe_components; DROP TABLE gallery_content_overrides; DROP TABLE model_content_ratings; PRAGMA user_version = 2;")
             .unwrap();
         drop(connection);
 
@@ -1987,7 +1999,8 @@ mod tests {
         let connection = Connection::open(&database_path).unwrap();
         connection
             .execute_batch(
-                "DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files;
+                "DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs;
+                 DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files;
                  DROP TABLE model_bookmarks;
                  DROP TABLE catalog_credentials;
                  DROP TABLE gallery_content_overrides;
@@ -2156,7 +2169,7 @@ mod tests {
         registry
             .connection()
             .unwrap()
-            .execute_batch("DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files; DROP TABLE model_bookmarks; DROP TABLE catalog_credentials; PRAGMA user_version = 9;")
+            .execute_batch("DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs; DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files; DROP TABLE model_bookmarks; DROP TABLE catalog_credentials; PRAGMA user_version = 9;")
             .unwrap();
         drop(registry);
 
@@ -2300,7 +2313,8 @@ mod tests {
         let connection = Connection::open(&database_path).unwrap();
         connection
             .execute_batch(
-                "DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files;
+                "DROP TABLE gallery_images; DROP TABLE gallery_index_state; DROP TABLE gallery_pending_outputs;
+                 DROP TABLE bookmark_observations; DROP TABLE bookmark_observation_clock; DROP TABLE bookmark_catalog_files;
                 DROP TABLE model_bookmarks;
                 DROP TABLE catalog_credentials;
                 DROP TABLE gallery_content_overrides;

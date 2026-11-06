@@ -1,6 +1,6 @@
 # DM Studio — Current Status & Backlog
 
-> Updated: 2026-11-05
+> Updated: 2026-11-06
 > For the full feature history see [`docs/CHANGELOG.md`](../CHANGELOG.md).
 > For per-ticket detail see [`docs/issues.md`](../issues.md).
 > For the full phase breakdown see [`docs/requirements.md`](../requirements.md).
@@ -22,9 +22,12 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
-**Latest full-suite baseline**: The DMS-069 macOS `make check` passed on
-2026-11-05 with **352 Rust tests and 234 UI tests**, with 19 ignored Rust
-tests. The applicable owner native walkthrough steps passed. The earlier DMS-065 gate
+**Latest full-suite baseline**: The DMS-067 macOS `make check` passed on
+2026-11-05 with **360 Rust tests and 245 UI tests**, with 19 ignored Rust
+tests. The owner approved DMS-067 native macOS behavior and the final toolbar
+correction on 2026-11-06. The earlier DMS-069 gate
+passed 352 Rust and 234 UI tests with 19 ignored; its applicable owner native
+walkthrough steps passed. The earlier DMS-065 gate
 passed 324 Rust and 172 UI tests with 20 ignored. The DMS-061 queue fix and
 owner-requested usability follow-ups are implemented; the owner confirmed
 their native macOS walkthrough passed on 2026-11-02. The original DMS-062
@@ -132,6 +135,36 @@ The isolated Rust MLX candidate additionally passed 54 upstream library tests
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
+**DMS-067 complete (owner approved native macOS behavior and final toolbar correction 2026-11-06)**:
+The owner replaced collapsed NSFW groups with Include NSFW, multi-model
+selection/Clear all, and date/model/NSFW sorting with explicit direction.
+Filtering/sorting precede pagination; rating changes preserve selected details.
+Initial NSFW visibility follows the inverse of the blur preference until
+explicitly overridden, with choices retained during navigation, not restart.
+Schema v14 stores a filename/metadata-only Gallery inventory; image bytes stay
+on disk and PNG generation/interoperability chunks remain intact. One-time
+import and explicit Sync folder replace routine folder scans; new saves and
+deletions update the index with recoverable filename journals.
+See [ADR-032](../decisions/0032-sqlite-gallery-index.md) and the
+[native walkthrough](../manual-testing.md#dms-067-gallery-filters-sorting-and-sqlite-inventory).
+Windows/Linux verification remains pending.
+The full gate passed (360 Rust, 245 UI, 19 ignored Rust). Real-component
+Chromium checks with synthetic PNGs/metadata passed at 960 x 640 and
+1600 x 900 in Light/Dark styling, including the 28-pixel overlay title-bar
+budget: no document overflow, a popup contained within the results pane,
+independent results scrolling, and Escape focus restoration. An initial
+minimum-width popup clipping issue was corrected before these final checks.
+These checks do not exercise native IPC or generation.
+The owner approved the remaining native behavior and requested a toolbar-only
+correction after model selection. A two-row revision was rejected; the compact
+toolbar now keeps control text on single lines and anchors the model popup
+directly beneath its button, constrained to the pane. Final focused Gallery
+tests passed (34), with TypeScript and real-component layout checks for
+selected-model labels and popup placement at wide/minimum widths. This
+correction was approved by the owner on native macOS; individual walkthrough
+steps were not reported. The full suite was not rerun at that stage, per owner
+instruction.
+
 **DMS-065 complete (owner native walkthrough passed 2026-11-05)**:
 The latest owner-directed Create revision uses left session history, a central
 height-bounded preview, and right-side controls. Create does not scroll as a
@@ -187,8 +220,9 @@ subsequently confirmed the native walkthrough passed. See
 
 **Remaining owner-requested enhancements**: DMS-066's Create model selector
 now preserves edits and flags incompatibilities; explicit Models-tab launch
-defaults still need work. DMS-067 groups NSFW-marked outputs in a section
-collapsed on launch. DMS-068 now stores catalog keys in the existing SQLite
+defaults still need work. DMS-067 Gallery filtering/sorting and its SQLite
+filename/metadata inventory are complete and owner-approved on macOS.
+DMS-068 now stores catalog keys in the existing SQLite
 registry under app data; the owner approved re-entering keys after upgrade
 without reading or deleting old Keychain entries. Automated checks and the
 implementation are complete; `make check` and the owner native macOS walkthrough

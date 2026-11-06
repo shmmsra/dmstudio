@@ -1,7 +1,7 @@
 # ADR-021: Generation Metadata in Saved PNGs and a File-Backed Gallery
 
 **Date**: 2026-10-31
-**Status**: Accepted; re-run substitution amended by [ADR-028](0028-gallery-rerun-fallback.md) (2026-11-02)
+**Status**: Accepted; re-run substitution amended by [ADR-028](0028-gallery-rerun-fallback.md) (2026-11-02); listing/storage amended by [ADR-032](0032-sqlite-gallery-index.md) (2026-11-05)
 **Decider**: Shivam Mishra + Copilot (owner-approved DMS-027 plan and decisions, 2026-10-31)
 
 ## Context
@@ -16,11 +16,14 @@ through the worker protocol.
 
 ## Decision
 
-1. **Saved PNGs are the source of truth.** The gallery lists `outputs/*.png`
+1. **Original file-backed listing (amended by ADR-032).** The gallery originally listed `outputs/*.png`
    (ignoring `.partial` files, other names, folders, and links) and reads only
    the chunks before the image data. There is no registry table or migration,
    so images stay self-describing when copied elsewhere and the gallery cannot
-   disagree with the files.
+   disagree with the files. ADR-032 now serves routine listings from a SQLite
+   filename/metadata index with one-time import, app-managed updates, and
+   explicit folder synchronization. PNGs still retain all embedded metadata;
+   no image bytes are stored in SQLite.
 2. **Versioned metadata chunk.** Each new image has an uncompressed iTXt chunk
    with keyword `dmstudio` containing JSON `{schema: "dmstudio.generation",
    version: 1, ...}`: app name and version, creation time, job id, model

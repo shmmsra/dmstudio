@@ -2714,6 +2714,10 @@ export function listGalleryImages(): Promise<GalleryImagesResponse> {
   return requestDependency("list_gallery_images", {}, isGalleryImagesResponse);
 }
 
+export function syncGalleryImages(): Promise<GalleryImagesResponse> {
+  return requestDependency("sync_gallery_images", {}, isGalleryImagesResponse);
+}
+
 /** Returns a PNG data URL for a saved gallery image. */
 export function getGalleryImage(name: string): Promise<string> {
   return requestPngDataUrl("get_gallery_image", { name });

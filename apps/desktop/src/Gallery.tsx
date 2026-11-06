@@ -1,10 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   checkGalleryRerun,
   deleteGalleryImage,
   getGalleryImage,
   galleryContentRating,
   listGalleryImages,
+  syncGalleryImages,
   onGenerationQueueChanged,
   onGalleryImageRatingChanged,
   revealGalleryImage,
@@ -18,6 +26,47 @@ import ImageContentRating from "./ImageContentRating";
 import ImageDetailDialog from "./ImageDetailDialog";
 
 const PAGE_SIZE = 48;
+type SortMode = "date" | "model" | "nsfw";
+
+function positionModelMenu(dropdown: HTMLDetailsElement | null) {
+  if (!dropdown?.open) return;
+  const toolbar = dropdown.parentElement;
+  const menu = dropdown.querySelector<HTMLElement>(".gallery-model-options");
+  if (!toolbar || !menu) return;
+  const bounds = toolbar.getBoundingClientRect();
+  const trigger = dropdown.getBoundingClientRect();
+  const width = Math.max(0, Math.min(300, bounds.width - 24));
+  const left = Math.max(
+    bounds.left + 12,
+    Math.min(trigger.left, bounds.right - 12 - width),
+  );
+  menu.style.width = `${width}px`;
+  menu.style.left = `${left - trigger.left}px`;
+}
+
+function imageModel(image: GalleryImage): {
+  key: string;
+  label: string;
+  detail: string;
+} {
+  if (image.metadata.state !== "recorded")
+    return {
+      key: "unknown",
+      label: "Unknown model",
+      detail: "metadata unavailable",
+    };
+  const { model } = image.metadata.metadata;
+  const components = [...model.components].sort((left, right) =>
+    left.role.localeCompare(right.role),
+  );
+  return {
+    key: JSON.stringify([model.displayName, model.architecture, components]),
+    label: model.displayName,
+    detail: components.length
+      ? components.map((component) => short(component.sha256)).join(" / ")
+      : architectureLabel(model.architecture),
+  };
+}
 
 /** A saved image and the request most recently checked in Gallery. */
 export type RerunRequest = NonNullable<GalleryRerunResponse["request"]> & {
@@ -62,18 +111,22 @@ function short(value: string): string {
   return value.slice(0, 12);
 }
 
-/** Loads each saved image once per gallery visit. */
+/** Caches saved image sources until explicit folder synchronization. */
 function useImageSources() {
   const cache = useRef(new Map<string, Promise<string>>());
-  return useCallback((name: string) => {
+  const load = useCallback((name: string) => {
     let source = cache.current.get(name);
     if (!source) {
       source = getGalleryImage(name);
-      void source.catch(() => cache.current.delete(name));
+      void source.catch(() => {
+        if (cache.current.get(name) === source) cache.current.delete(name);
+      });
       cache.current.set(name, source);
     }
     return source;
   }, []);
+  const invalidate = useCallback(() => cache.current.clear(), []);
+  return { load, invalidate };
 }
 
 function SavedImage({
@@ -577,8 +630,106 @@ export default function Gallery({
   const [selectedName, setSelectedName] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [notice, setNotice] = useState<string | null>(null);
-  const load = useImageSources();
+  const [includeNsfwOverride, setIncludeNsfwOverride] = useState<
+    boolean | null
+  >(null);
+  const [models, setModels] = useState<string[]>([]);
+  const [sort, setSort] = useState<SortMode>("date");
+  const [descending, setDescending] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [sourceRevision, setSourceRevision] = useState(0);
+  const modelDropdown = useRef<HTMLDetailsElement>(null);
+  const { load, invalidate } = useImageSources();
   const imageRevision = useRef(0);
+  const includeNsfw = includeNsfwOverride ?? !blurMatureImages;
+  const modelOptions = useMemo(() => {
+    const options = new Map<string, { label: string; detail: string }>();
+    for (const image of images ?? []) {
+      const model = imageModel(image);
+      options.set(model.key, model);
+    }
+    return [...options]
+      .map(([key, { label, detail }]) => ({
+        key,
+        label:
+          [...options.values()].filter((value) => value.label === label)
+            .length > 1
+            ? `${label} (${detail})`
+            : label,
+      }))
+      .sort((left, right) => left.label.localeCompare(right.label));
+  }, [images]);
+  const filtered = useMemo(() => {
+    const result = (images ?? []).filter(
+      (image) =>
+        (includeNsfw ||
+          galleryContentRating(image).state !== "potential_nsfw") &&
+        (models.length === 0 || models.includes(imageModel(image).key)),
+    );
+    return result.sort((left, right) => {
+      const primary =
+        sort === "date"
+          ? createdAt(left) - createdAt(right)
+          : sort === "model"
+            ? imageModel(left).label.localeCompare(imageModel(right).label)
+            : Number(galleryContentRating(left).state === "potential_nsfw") -
+              Number(galleryContentRating(right).state === "potential_nsfw");
+      return (
+        primary * (descending ? -1 : 1) ||
+        createdAt(right) - createdAt(left) ||
+        right.name.localeCompare(left.name)
+      );
+    });
+  }, [images, includeNsfw, models, sort, descending]);
+  const resetFilters = () => {
+    setIncludeNsfwOverride(null);
+    setModels([]);
+    setVisibleCount(PAGE_SIZE);
+  };
+  const syncFolder = async () => {
+    setSyncing(true);
+    setSyncError(null);
+    // Invalidate earlier listings before and after the scan, not rating updates.
+    const revision = ++imageRevision.current;
+    try {
+      const response = await syncGalleryImages();
+      const unchanged = revision === imageRevision.current;
+      imageRevision.current += 1;
+      invalidate();
+      setSourceRevision((value) => value + 1);
+      setListError(null);
+      setNotice("Folder synchronized.");
+      setVisibleCount(PAGE_SIZE);
+      if (unchanged) setImages(response.images);
+      else setRefresh((value) => value + 1);
+    } catch (failure: unknown) {
+      setSyncError(errorMessage(failure));
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  useEffect(() => {
+    const closeDropdown = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !modelDropdown.current?.contains(event.target)
+      )
+        modelDropdown.current?.removeAttribute("open");
+    };
+    document.addEventListener("pointerdown", closeDropdown);
+    const reposition = () => positionModelMenu(modelDropdown.current);
+    window.addEventListener("resize", reposition);
+    return () => {
+      document.removeEventListener("pointerdown", closeDropdown);
+      window.removeEventListener("resize", reposition);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    positionModelMenu(modelDropdown.current);
+  }, [models, sort, descending, active, selectedName]);
 
   useEffect(
     () =>
@@ -669,12 +820,40 @@ export default function Gallery({
         <button className="button-primary" onClick={onOpenCreate} type="button">
           Go to Create <span aria-hidden="true">→</span>
         </button>
+        <button
+          className="button-secondary"
+          disabled={syncing}
+          onClick={() => void syncFolder()}
+          type="button"
+        >
+          {syncing ? "Syncing folder…" : "Sync folder"}
+        </button>
+        {syncError && (
+          <p className="dependency-error" role="alert">
+            {syncError}
+          </p>
+        )}
+        <p className="muted-copy">
+          Copied images here yourself? Sync folder to update the gallery.
+        </p>
       </section>
     );
   }
 
   const selected = images.find((image) => image.name === selectedName) ?? null;
-  const visible = images.slice(0, visibleCount);
+  const visible = filtered.slice(0, visibleCount);
+  const directionLabel =
+    sort === "date"
+      ? descending
+        ? "Newest first"
+        : "Oldest first"
+      : sort === "model"
+        ? descending
+          ? "Z to A"
+          : "A to Z"
+        : descending
+          ? "NSFW first"
+          : "Unmarked first";
 
   return (
     <div
@@ -682,6 +861,138 @@ export default function Gallery({
       data-detail-open={selected !== null}
     >
       <section aria-label="Saved images" className="model-browser-results">
+        <div
+          className="gallery-toolbar"
+          role="group"
+          aria-label="Gallery filters and sorting"
+        >
+          <label
+            className="gallery-nsfw-filter"
+            title="Include potentially NSFW-marked images. Thumbnail blurring is controlled separately in Settings."
+          >
+            <input
+              type="checkbox"
+              checked={includeNsfw}
+              onChange={(event) => {
+                setIncludeNsfwOverride(event.target.checked);
+                setVisibleCount(PAGE_SIZE);
+              }}
+            />
+            Include NSFW
+          </label>
+          <details
+            className="gallery-model-filter"
+            ref={modelDropdown}
+            onToggle={(event) => positionModelMenu(event.currentTarget)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.currentTarget.open = false;
+                event.currentTarget.querySelector("summary")?.focus();
+              }
+            }}
+          >
+            <summary>
+              Models ·{" "}
+              {models.length === 0 ? "All" : `${models.length} selected`}
+            </summary>
+            <div className="gallery-model-options">
+              <div className="gallery-model-options-header">
+                <span>Filter by model</span>
+                <button
+                  type="button"
+                  className="gallery-clear-models"
+                  disabled={models.length === 0}
+                  onClick={() => {
+                    setModels([]);
+                    setVisibleCount(PAGE_SIZE);
+                  }}
+                >
+                  Clear all
+                </button>
+              </div>
+              <div className="gallery-model-options-list">
+                {modelOptions.map((model) => (
+                  <label key={model.key}>
+                    <input
+                      type="checkbox"
+                      checked={models.includes(model.key)}
+                      onChange={(event) => {
+                        setModels((current) =>
+                          event.target.checked
+                            ? [...current, model.key]
+                            : current.filter((key) => key !== model.key),
+                        );
+                        setVisibleCount(PAGE_SIZE);
+                      }}
+                    />
+                    <span>{model.label}</span>
+                  </label>
+                ))}
+              </div>
+              <p>No selection shows all models.</p>
+            </div>
+          </details>
+          <div className="gallery-sort-controls">
+            <label>
+              <span className="visually-hidden">Sort by</span>
+              <select
+                value={sort}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  if (next !== "date" && next !== "model" && next !== "nsfw")
+                    return;
+                  setSort(next);
+                  setDescending(next === "date");
+                  setVisibleCount(PAGE_SIZE);
+                }}
+              >
+                <option value="date">Date created</option>
+                <option value="model">Model</option>
+                <option value="nsfw">NSFW status</option>
+              </select>
+            </label>
+            <button
+              type="button"
+              className="button-secondary"
+              aria-label={`Sort direction: ${directionLabel}. Reverse order`}
+              onClick={() => {
+                setDescending((value) => !value);
+                setVisibleCount(PAGE_SIZE);
+              }}
+            >
+              <span aria-hidden="true">{descending ? "↓" : "↑"}</span>{" "}
+              {directionLabel}
+            </button>
+          </div>
+        </div>
+        <div className="gallery-results-summary">
+          <p role="status">
+            {filtered.length} of {images.length} images
+          </p>
+          {(models.length > 0 || includeNsfwOverride !== null) && (
+            <button
+              type="button"
+              className="gallery-clear-models"
+              onClick={resetFilters}
+            >
+              Reset filters
+            </button>
+          )}
+          <button
+            type="button"
+            className="gallery-clear-models gallery-sync"
+            disabled={syncing}
+            title="Update the index after files are changed outside DM Studio"
+            onClick={() => void syncFolder()}
+          >
+            {syncing ? "Syncing folder…" : "Sync folder"}
+          </button>
+        </div>
+        {syncError && (
+          <p className="dependency-error" role="alert">
+            {syncError}
+          </p>
+        )}
         {notice && (
           <p className="muted-copy" role="status">
             {notice}
@@ -692,7 +1003,16 @@ export default function Gallery({
             {listError}
           </p>
         )}
-        <ul className="gallery-grid">
+        {filtered.length === 0 && (
+          <div className="gallery-no-matches">
+            <h3>No images match your filters.</h3>
+            <p>
+              Try including NSFW-marked images or clearing the model selection.
+              Unrated images are not verified safe.
+            </p>
+          </div>
+        )}
+        <ul className="gallery-grid" aria-label="Gallery images">
           {visible.map((image) => (
             <li key={image.name}>
               <button
@@ -711,6 +1031,7 @@ export default function Gallery({
                 type="button"
               >
                 <SavedImage
+                  key={`${image.name}-${sourceRevision}`}
                   alt=""
                   className="gallery-thumbnail"
                   height={image.height}
@@ -727,13 +1048,13 @@ export default function Gallery({
             </li>
           ))}
         </ul>
-        {images.length > visibleCount && (
+        {filtered.length > visibleCount && (
           <button
             className="button-secondary gallery-more"
             onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}
             type="button"
           >
-            Show more ({images.length - visibleCount} more)
+            Show more ({filtered.length - visibleCount} more)
           </button>
         )}
       </section>
@@ -742,7 +1063,7 @@ export default function Gallery({
           <ImageDetails
             active={active}
             image={selected}
-            key={selected.name}
+            key={`${selected.name}-${sourceRevision}`}
             load={load}
             onClose={() => setSelectedName(null)}
             onDeleted={(name) => {

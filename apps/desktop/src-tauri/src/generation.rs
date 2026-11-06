@@ -201,9 +201,16 @@ impl GenerationExecutor for DesktopExecutor {
                     let saved = self.paths.saved_output(&job.id);
                     let mut metadata = output_metadata(job, self.runtime.info(), SystemTime::now());
                     metadata.content_rating = content_rating;
-                    ppm_file_to_png(&raw_output, &saved, Some(&metadata))
+                    self.registry
+                        .publish_gallery_output(
+                            &self.paths.outputs_dir,
+                            &format!("{}.png", job.id),
+                            || ppm_file_to_png(&raw_output, &saved, Some(&metadata)),
+                        )
                         .map_err(|error| {
-                            WorkerError::Io(format!("cannot save the generated image: {error}"))
+                            WorkerError::Io(format!(
+                                "cannot save and index the generated image: {error}"
+                            ))
                         })
                         .map(|()| saved.to_string_lossy().into_owned())
                 });

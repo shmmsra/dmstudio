@@ -6,6 +6,44 @@
 
 ---
 
+## 2026-11-05 — DMS-067 Gallery filters, sorting, and SQLite inventory
+
+**What changed**: Replaced the proposed collapsed NSFW section with a
+theme-matched toolbar: Include NSFW, multi-model checkboxes with Clear all,
+date/model/NSFW sorting, and explicit direction buttons. Filters/sorting apply
+before 48-image pagination; counts, Reset filters, and no-matches states are
+explicit. Include NSFW initially follows the inverse of the blur preference,
+then preserves the user's independent choice through tab navigation. Existing
+image ratings, selected details, zoom, re-run, and confirmed deletion remain.
+
+The existing SQLite registry now has a schema-v14 image index and a filename
+save/delete journal. Records contain filenames and typed metadata, never image
+bytes; all PNG generation/interoperability chunks remain embedded and new
+outputs continue writing them. Existing outputs are imported once; routine
+listings and later launches use SQLite. App-managed outputs update the index,
+interrupted changes recover only named files, and Sync folder explicitly
+reconciles external edits/additions/deletions transactionally. Added migration,
+recovery, metadata-preservation, UI/contract/Help coverage and
+[ADR-032](decisions/0032-sqlite-gallery-index.md).
+
+**Why**: Owner direction favored intuitive browsing controls over hidden
+groups, and a database inventory over repeated folder/header scans. The model
+dropdown is constrained to its results pane so it remains usable at the
+native minimum width.
+The owner approved the remaining native behavior and requested a layout-only
+follow-up. The two-row revision was rejected in favor of a compact row with
+non-wrapping control labels; narrow panes wrap complete controls. The model
+popup now anchors beneath its own button and adjusts horizontally to stay
+inside the pane, including after selection or window resizing. Focused Gallery
+regressions and selected-model layout checks passed. The owner approved native
+macOS Gallery behavior and the final correction on 2026-11-06; individual
+walkthrough steps were not reported.
+
+**Rejected / next**: No classifier, collapsed group, hidden double-selection
+sort gesture, image BLOB storage, PNG metadata removal, filesystem watcher,
+thumbnail cache, or persistent filter preference. SQL-side pagination and
+generation-job history are outside this change. Windows/Linux are unverified.
+
 ## 2026-11-05 — DMS-074 Windows Vulkan feasibility
 
 **What changed**: Recorded native Windows SD 1.5 Vulkan generation on an

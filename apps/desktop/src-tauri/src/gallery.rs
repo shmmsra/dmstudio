@@ -1,6 +1,6 @@
 //! Tauri adapter for the gallery: saved outputs, their embedded metadata, and
-//! "re-run with these settings" checks (DMS-027, ADR-021). Saved PNGs in the
-//! outputs directory are the only source of truth.
+//! "re-run with these settings" checks. PNGs keep portable metadata; the
+//! SQLite index serves listings (ADR-032).
 
 use super::generation::{
     generation_models, generation_spec, metadata_components, GenerationInput, GenerationModel,
@@ -377,15 +377,32 @@ pub async fn list_gallery_images(
     let outputs_dir = generation.paths.outputs_dir.clone();
     let registry = storage.registry.clone();
     let images = tauri::async_runtime::spawn_blocking(move || {
-        let mut images = gallery::list_outputs(&outputs_dir)
-            .map_err(|error| format!("The gallery couldn't be read: {error}"))?;
         registry
-            .annotate_gallery_images(&mut images)
-            .map_err(|error| error.to_string())?;
-        Ok::<_, String>(images)
+            .list_gallery_index(&outputs_dir)
+            .map_err(|error| error.to_string())
     })
     .await
     .map_err(|error| format!("Gallery listing task failed: {error}"))??;
+    Ok(GalleryImagesResponse {
+        api_version: API_VERSION,
+        images,
+    })
+}
+
+#[tauri::command]
+pub async fn sync_gallery_images(
+    generation: State<'_, GenerationState>,
+    storage: State<'_, StorageState>,
+) -> Result<GalleryImagesResponse, String> {
+    let outputs = generation.paths.outputs_dir.clone();
+    let registry = storage.registry.clone();
+    let images = tauri::async_runtime::spawn_blocking(move || {
+        registry
+            .sync_gallery_index(&outputs)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| format!("Gallery synchronization task failed: {error}"))??;
     Ok(GalleryImagesResponse {
         api_version: API_VERSION,
         images,
@@ -508,7 +525,7 @@ pub fn reveal_gallery_image(
 
 /// Permanently deletes a saved image after the user confirmed it in the UI.
 #[tauri::command]
-pub fn delete_gallery_image(
+pub async fn delete_gallery_image(
     name: String,
     confirmed: bool,
     generation: State<'_, GenerationState>,
@@ -517,11 +534,15 @@ pub fn delete_gallery_image(
     if !confirmed {
         return Err("Confirm deleting this image first.".to_owned());
     }
-    gallery::delete_output(&generation.paths.outputs_dir, &name).map_err(gallery_error)?;
-    storage
-        .registry
-        .remove_image_content_rating(&name)
-        .map_err(|error| error.to_string())
+    let registry = storage.registry.clone();
+    let outputs = generation.paths.outputs_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        registry
+            .delete_indexed_output(&outputs, &name)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| format!("Image deletion task failed: {error}"))?
 }
 
 #[cfg(test)]
