@@ -173,16 +173,21 @@ npm run tauri dev
    `tmp/dms020-lora-feasibility-20261106/models/sdxl.safetensors` in place.
    With the SD 1.5 base selected in Create, the FLUX adapter must appear
    greyed out in the **LoRA adapter to add** dropdown, listed after usable
-   adapters without a family-warning suffix, and **+ (Add)** must stay disabled
-   for it; the conflicting SDXL
+   adapters without a family-warning suffix and must not be selectable;
+   the conflicting SDXL
    fixture is classified as unknown. Add the unknown adapter and enter a
    prompt: Generate must stay disabled until the compatibility checkbox is
    checked. Changing the model, adapter, or weight invalidates that
    confirmation. Remove it without generating; it must return to the dropdown.
-   Add `owner-test.safetensors` under **LoRA adapters (up to 8)**. It must
+   Select `owner-test.safetensors` under **LoRA adapters (up to 8)**. It must
+   be added immediately without a separate **+ (Add)** button, and the
+   dropdown must reset to **Choose a LoRA…**. It must
    leave the dropdown and appear as a row with an unlabeled weight input and
    **X (Remove)**;
-   the counter must read `1 / 8`. Weight starts at `1`; values outside `-2`
+   the counter must read `1 / 8`. Added adapters cannot be selected twice.
+   At eight adapters the dropdown must be disabled; removing one with X
+   must re-enable it and make that adapter available again.
+   Weight starts at `1`; values outside `-2`
    to `2` disable generation. With a LoRA
    selected, base-only fit/offload estimates are not presented as adapter
    guarantees.

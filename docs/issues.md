@@ -1641,6 +1641,14 @@ it does not itself approve additional platform support.
 - No adapter-reordering controls are needed. The compact picker uses +/X controls, truncated names, accessible weight inputs, and an info overlay linked to Help. Re-run edits no longer require a separate confirmation checkbox.
 - Hugging Face LoRA discovery remains DMS-075; vendor-neutral search labels are implemented.
 
+**Selection-only follow-up (2026-11-06; implemented, owner verification pending)**:
+The owner requested removing + because choosing an adapter looked like it had
+already been added. Selection now adds the adapter immediately at weight `1`
+and resets the dropdown. Already-added entries remain excluded; the picker
+disables at eight selections and re-enables after removal. Compatibility
+checks and X removal are unchanged. The owner will manually verify; no
+full-suite rerun is requested.
+
 The owner approved committing the UX and integration on 2026-11-06. DMS-020
 remains in progress: advertised-style results need investigation, including
 `animeoutlineV4_16` with SD 1.5. Numeric image differences alone do not prove
@@ -1711,7 +1719,29 @@ unrelated DMS-020 capabilities.
 
 ---
 
-_Add new tickets to their phase section using the next sequential ID (next: DMS-075). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
+#### DMS-076 · P3 · OPEN · Custom VAE overrides
+
+**Allow a separate VAE with SD 1.5 and SDXL checkpoints**
+
+Owner request (2026-11-06): low-priority backlog work, to be picked up later
+if needed. Let users replace a checkpoint's bundled VAE with a compatible
+standalone file, similar to the explicit VAE dependency in FLUX setups.
+This is not a first-release blocker.
+
+**Acceptance criteria**:
+
+- [ ] Verify checkpoint-plus-VAE support with the pinned native runtime for SD 1.5 and SDXL; document supported file formats and compatibility limits without assuming arbitrary VAEs are interchangeable.
+- [ ] Support an optional VAE override alongside a checkpoint through setup resolution, the worker protocol, and native loading. Preserve bundled-VAE defaults and existing FLUX component setups.
+- [ ] Let users select and clear a compatible local VAE in Create, and allow setups to declare a VAE dependency. Validate family compatibility, readiness, and missing or changed files explicitly.
+- [ ] Record the selected VAE identity in saved image metadata and restore it for re-runs, explicitly handling unavailable or changed files rather than silently substituting another VAE.
+- [ ] Add targeted automated and native-device coverage for both families, defaults, invalid combinations, and re-runs. Update offline Help and the manual runbook, explaining that a VAE affects decoding rather than supplying a LoRA's style.
+
+**Related**: DMS-020 (LoRA/style investigation) and DMS-016 (model discovery).
+No VAE implementation or expanded support claim is approved by this ticket.
+
+---
+
+_Add new tickets to their phase section using the next sequential ID (next: DMS-077). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
 
 ---
 

@@ -592,7 +592,6 @@ export default function Create({
     null,
   );
   const [loraRerun, setLoraRerun] = useState<LoraRerun | null>(null);
-  const [loraChoice, setLoraChoice] = useState("");
   const [loraInfoOpen, setLoraInfoOpen] = useState(false);
   const [compatibilityApproval, setCompatibilityApproval] = useState("");
   const exampleSource = useRef<CivitaiExampleRerunPrefill | null>(null);
@@ -932,13 +931,6 @@ export default function Create({
       (left, right) =>
         loraReasonRank(left.reason) - loraReasonRank(right.reason),
     );
-  const chosenLora = loraPickerOptions.find(
-    ({ adapter }) => adapter.sha256 === loraChoice,
-  );
-  const canAddLora =
-    loras.length < 8 &&
-    !!chosenLora &&
-    (chosenLora.reason === null || chosenLora.reason === "unknown");
   const invalidLoraWeight = loras.some(
     ({ weight }) => !Number.isFinite(weight) || weight < -2 || weight > 2,
   );
@@ -1712,9 +1704,23 @@ export default function Create({
               <div className="create-lora-picker">
                 <select
                   aria-label="LoRA adapter to add"
-                  value={loraChoice}
-                  title={chosenLora?.adapter.displayName}
-                  onChange={(event) => setLoraChoice(event.target.value)}
+                  value=""
+                  disabled={loras.length >= 8}
+                  onChange={(event) => {
+                    const choice = loraPickerOptions.find(
+                      ({ adapter }) => adapter.sha256 === event.target.value,
+                    );
+                    if (
+                      loras.length < 8 &&
+                      choice &&
+                      (choice.reason === null || choice.reason === "unknown")
+                    ) {
+                      setSelectedLoras([
+                        ...loras,
+                        { sha256: choice.adapter.sha256, weight: 1 },
+                      ]);
+                    }
+                  }}
                 >
                   <option value="">Choose a LoRA…</option>
                   {loraPickerOptions.map(({ adapter, reason }) => (
@@ -1727,24 +1733,6 @@ export default function Create({
                     </option>
                   ))}
                 </select>
-                <button
-                  className="button-secondary create-lora-icon-button"
-                  type="button"
-                  aria-label="Add"
-                  title="Add LoRA adapter"
-                  disabled={!canAddLora}
-                  onClick={() => {
-                    setSelectedLoras([
-                      ...loras,
-                      { sha256: loraChoice, weight: 1 },
-                    ]);
-                    setLoraChoice("");
-                  }}
-                >
-                  <svg aria-hidden="true" viewBox="0 0 24 24">
-                    <path d="M12 5v14M5 12h14" />
-                  </svg>
-                </button>
                 <span className="muted-copy" aria-live="polite">
                   {loras.length} / 8
                 </span>

@@ -6,6 +6,19 @@
 
 ---
 
+## 2026-11-06 — DMS-020 immediate LoRA selection; DMS-076 VAE backlog
+
+Selecting a LoRA in Create now adds its weight row immediately and resets the
+dropdown; the separate + button is removed because it was easy to mistake a
+pending selection for an added adapter. Existing compatibility restrictions,
+duplicate prevention, weights, and removal remain unchanged. The dropdown
+disables at eight adapters and re-enables after removal. Offline Help and the
+manual runbook describe the selection-only flow. Owner manual verification
+is pending; the full suite is not repeated at the owner's request.
+
+DMS-076 records custom VAE overrides for SD 1.5 and SDXL as P3 backlog work.
+No VAE runtime or UI support is implemented.
+
 ## 2026-11-06 — DMS-020 expected-style investigation and recipe follow-up
 
 The owner approved committing the LoRA integration and compact UX in

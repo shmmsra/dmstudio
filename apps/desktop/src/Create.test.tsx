@@ -299,7 +299,6 @@ function addLora(sha256: string) {
     screen.getByRole("combobox", { name: "LoRA adapter to add" }),
     { target: { value: sha256 } },
   );
-  fireEvent.click(screen.getByRole("button", { name: "Add" }));
 }
 
 async function openNotes() {
@@ -485,7 +484,7 @@ describe("Create", () => {
   });
 
   it("adds LoRAs from a picker that hides added and greys unusable adapters", async () => {
-    const adapters = Array.from({ length: 10 }, (_, index) => ({
+    const adapters = Array.from({ length: 11 }, (_, index) => ({
       sha256: index.toString(16).repeat(64),
       displayName: `Style ${index}`,
       family: "stable-diffusion-1.5",
@@ -493,17 +492,17 @@ describe("Create", () => {
       available: true,
     }));
     const mismatch = {
-      ...adapters[8],
+      ...adapters[9],
       displayName: "XL style",
       family: "stable-diffusion-xl",
     };
-    const missing = { ...adapters[9], displayName: "Gone", available: false };
+    const missing = { ...adapters[10], displayName: "Gone", available: false };
     mockCore(
       {},
       {
         ...optionsResponse(),
         models: [{ ...setupModel("ready"), components: [] }],
-        loras: [mismatch, missing, ...adapters.slice(0, 8)],
+        loras: [mismatch, missing, ...adapters.slice(0, 9)],
       },
     );
     renderCreate();
@@ -516,8 +515,8 @@ describe("Create", () => {
           .disabled,
       ).toBe(true),
     );
-    const add = screen.getByRole("button", { name: "Add" });
-    expect(add).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
+    expect(picker).toBeEnabled();
     const option = (name: RegExp) =>
       screen.getByRole("option", { name }) as HTMLOptionElement;
     expect(option(/^XL style$/).disabled).toBe(true);
@@ -528,20 +527,31 @@ describe("Create", () => {
     );
     expect(labels.indexOf("Style 0")).toBeLessThan(labels.indexOf("XL style"));
     fireEvent.change(picker, { target: { value: mismatch.sha256 } });
-    expect(add).toBeDisabled();
+    expect(screen.getByText("0 / 8")).toBeInTheDocument();
+    fireEvent.change(picker, { target: { value: missing.sha256 } });
+    expect(screen.getByText("0 / 8")).toBeInTheDocument();
 
     addLora(adapters[0].sha256);
     expect(screen.queryByRole("option", { name: "Style 0" })).toBeNull();
     expect(screen.getByLabelText("Weight for Style 0")).toHaveValue(1);
     expect(screen.getByText("1 / 8")).toBeInTheDocument();
+    expect(picker).toHaveValue("");
+    addLora(adapters[0].sha256);
+    expect(screen.getByText("1 / 8")).toBeInTheDocument();
     for (const adapter of adapters.slice(1, 8)) addLora(adapter.sha256);
     expect(screen.getByText("8 / 8")).toBeInTheDocument();
-    fireEvent.change(picker, { target: { value: mismatch.sha256 } });
-    expect(add).toBeDisabled();
+    expect(picker).toBeDisabled();
+    addLora(adapters[8].sha256);
+    expect(screen.getByText("8 / 8")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Weight for Style 8")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Remove Style 3" }));
     expect(screen.getByRole("option", { name: "Style 3" })).toBeInTheDocument();
     expect(screen.getByText("7 / 8")).toBeInTheDocument();
+    expect(picker).toBeEnabled();
+    addLora(adapters[3].sha256);
+    expect(screen.getByLabelText("Weight for Style 3")).toHaveValue(1);
+    expect(screen.getByText("8 / 8")).toBeInTheDocument();
   });
 
   it("omits adapter metadata when a normal selection is fully deselected", async () => {

@@ -38,13 +38,20 @@ investigation passed owner verification on 2026-11-03; Windows/Linux
 verification remains pending.
 
 **DMS-020 compact LoRA picker follow-up**: Info-overlay guidance and an offline
-Help link, +/X controls, unlabeled weight inputs with accessible names, and
+Help link, immediate dropdown selection with X removal, unlabeled weight inputs with accessible names, and
 truncated adapter names are implemented. Unsupported re-run entries keep
 enabled removal but disabled weights and full-row warnings. Full-suite testing
 was initially not repeated at the owner's request; the pre-commit gate
 subsequently passed. The owner approved the UX on 2026-11-06. Changed re-runs
 no longer need a separate checkbox, and the search choice is named **LoRAs**;
 unknown-compatibility confirmation remains.
+
+**DMS-020 selection-only follow-up (2026-11-06)**: Choosing a dropdown entry
+now adds the adapter immediately; the separate + button is removed. The picker
+resets after selection and disables at eight adapters until one is removed.
+Owner manual verification is pending; no full-suite rerun was requested.
+**DMS-076** records custom SD 1.5/SDXL VAE overrides as low-priority P3 backlog
+work only, with no implementation started.
 
 **DMS-020 style follow-up (2026-11-06)**: The UX/integration is committed in
 `82bb611`. New fixed-seed native-worker comparisons show visible line-art
