@@ -1189,7 +1189,7 @@ timing metadata), DMS-051 (FLUX.1 performance).
 
 **Dependencies**: none.
 
-#### DMS-015 · P1 · OPEN · First release readiness
+#### DMS-015 · P1 · DEFERRED · First release readiness
 
 **Harden and document the supported image release**
 
@@ -1204,6 +1204,11 @@ timing metadata), DMS-051 (FLUX.1 performance).
 - [ ] Update `STATUS.md`, `CHANGELOG.md`, `requirements.md`, `manual-testing.md`, `README.md`, and `dev-setup.md` as applicable.
 
 **Dependencies**: DMS-014, DMS-023, DMS-029, and DMS-030.
+
+**Deferral (2026-11-06)**: The owner deferred this ticket as non-blocking. It
+becomes valuable only when the repository is made public and builds are
+published, which also gates the deferred DMS-030 release work. Resume both
+together.
 
 #### DMS-066 · P2 · OPEN · Preserve Create parameters
 

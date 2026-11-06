@@ -7,6 +7,12 @@
 
 ## 1. Contribution workflow
 
+### Issue tracking
+
+All tickets (`DMS-NNN`) are tracked locally in [`docs/issues.md`](../issues.md).
+There is no Jira, GitHub Issues, or other external tracker; do not query or
+update one for this project.
+
 ### What counts as non-trivial (requires a written plan + explicit human approval before coding)
 
 - Any new file

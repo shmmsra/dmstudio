@@ -289,7 +289,9 @@ vulnerability reporting is the designated channel when enabled for the hosted
 repository. The existing macOS-primary, non-blocking Windows test boundary is
 unchanged. See [`SECURITY.md`](../../SECURITY.md) and DMS-023 in
 [`docs/issues.md`](../issues.md). DMS-030 is deferred until the repository is
-ready to be public; DMS-015 remains after its release work.
+ready to be public. DMS-015 is also deferred (2026-11-06) as non-blocking; the
+owner will resume it with DMS-030 when the repository is public and builds are
+published.
 
 **DMS-061 complete (2026-11-02) — generation queue ordering and Gallery/model
 navigation follow-ups.**
