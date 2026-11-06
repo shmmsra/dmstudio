@@ -31,6 +31,7 @@ import {
   type LoraConfirmation,
   type LoraRerun,
   type LoraSelection,
+  type RecipeSamplePrompt,
 } from "./core";
 import {
   describeFitEstimate,
@@ -46,6 +47,38 @@ export type CreateRerun = RerunRequest & { nonce: number };
 export type CreateExamplePrefill = CivitaiExampleRerunPrefill & {
   nonce: number;
 };
+
+/** A setup's sample prompt, opened from Models without starting a run. */
+export type CreateSamplePrompt = RecipeSamplePrompt & {
+  modelId: string;
+  nonce: number;
+};
+
+/** The LoRAs a setup applies by default, or none for other models. */
+export function setupLoras(
+  model: Pick<GenerationModel, "defaultLoras"> | null | undefined,
+): LoraSelection[] | null {
+  const defaults = model?.defaultLoras ?? [];
+  return defaults.length > 0
+    ? defaults.map(({ sha256, weight }) => ({ sha256, weight }))
+    : null;
+}
+
+/**
+ * Switching models swaps a setup's default LoRAs in or out, but keeps a
+ * selection the user has edited.
+ */
+export function switchedLoras(
+  current: LoraSelection[] | null,
+  from: Pick<GenerationModel, "defaultLoras"> | null | undefined,
+  to: Pick<GenerationModel, "defaultLoras"> | null | undefined,
+): LoraSelection[] | null {
+  const untouched =
+    current === null ||
+    current.length === 0 ||
+    JSON.stringify(current) === JSON.stringify(setupLoras(from));
+  return untouched ? setupLoras(to) : current;
+}
 
 const MAX_SEED = 4294967295;
 
@@ -506,11 +539,13 @@ export default function Create({
   preferredModelId,
   rerun = null,
   examplePrefill = null,
+  samplePrompt = null,
   onOpenModels,
   onOpenLoraHelp,
 }: {
   active: boolean;
   preferredModelId: string | null;
+  samplePrompt?: CreateSamplePrompt | null;
   rerun?: CreateRerun | null;
   examplePrefill?: CreateExamplePrefill | null;
   onOpenModels: () => void;
@@ -996,6 +1031,13 @@ export default function Create({
       );
     }
     if (target.id !== modelId || settings === null) {
+      const previous = readyModels.find(
+        (candidate) => candidate.id === modelId,
+      );
+      const next = target;
+      if (usedPreference || modelId === null) {
+        setSelectedLoras((current) => switchedLoras(current, previous, next));
+      }
       setModelId(target.id);
       setSettings((current) => current ?? target.options.defaults);
     }
@@ -1008,6 +1050,38 @@ export default function Create({
     unverifiedRerun,
     applyExample,
   ]);
+
+  const appliedSamplePrompt = useRef<number | null>(null);
+  useEffect(() => {
+    const target =
+      samplePrompt && appliedSamplePrompt.current !== samplePrompt.nonce
+        ? readyModels.find((candidate) => candidate.id === samplePrompt.modelId)
+        : undefined;
+    if (samplePrompt && target) {
+      appliedSamplePrompt.current = samplePrompt.nonce;
+      historyRequest.current += 1;
+      setPreparingHistory(false);
+      setSourceImage(null);
+      setSelectedJobId(null);
+      exampleSource.current = null;
+      exampleTarget.current = null;
+      exampleSelection.current = undefined;
+      appliedPreference.current = preferredModelId;
+      setModelId(target.id);
+      setSettings(target.options.defaults);
+      setPrompt(samplePrompt.prompt);
+      setNegativePrompt(samplePrompt.negativePrompt ?? "");
+      setSelectedLoras(setupLoras(target));
+      setLoraRerun(null);
+      setCompatibilityApproval("");
+      setFormError(null);
+      setRerunNotice(false);
+      setRerunSource(null);
+      setRerunDifferences([]);
+      setRerunBlocked(false);
+      setUnverifiedRerun(false);
+    }
+  }, [samplePrompt, readyModels, preferredModelId]);
 
   useEffect(() => {
     if (rerunNotice) advancedRef.current?.setAttribute("open", "");
@@ -1039,7 +1113,7 @@ export default function Create({
     setNegativePrompt("");
     setRandomSeed(true);
     setSeed("0");
-    setSelectedLoras(null);
+    setSelectedLoras(setupLoras(defaultModel));
     setLoraRerun(null);
     setCompatibilityApproval("");
     setFormError(null);
@@ -1515,6 +1589,11 @@ export default function Create({
                 appliedPreference.current = preferredModelId;
                 setModelId(next.id);
                 setSettings((current) => current ?? next.options.defaults);
+                if (!loraRerun) {
+                  setSelectedLoras((current) =>
+                    switchedLoras(current, model, next),
+                  );
+                }
                 if (!unverifiedRerun) {
                   setRerunNotice(false);
                   setRerunSource(null);

@@ -3951,6 +3951,106 @@ describe("application shell", () => {
     expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
   });
 
+  it("opens a setup's sample prompt in Create with its LoRA", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const lora = { sha256: "e".repeat(64), displayName: "Stickers", weight: 1 };
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_catalog_recipes") {
+        return {
+          ...catalog,
+          recipes: [
+            {
+              ...catalog.recipes[0],
+              loras: [lora],
+              samplePrompts: [
+                { prompt: "Stickers, a fox", negativePrompt: "blurry" },
+              ],
+            },
+          ],
+        };
+      }
+      if (command === "get_generation_options") {
+        return {
+          apiVersion: "1.0",
+          runtime: { available: true, message: null, recovery: null },
+          models: [
+            {
+              id: "setup:stable-diffusion-1-5",
+              kind: "setup",
+              displayName: "Stable Diffusion 1.5",
+              architecture: "stable-diffusion-1.5",
+              settings: {
+                kind: "setup",
+                id: "stable-diffusion-1-5",
+                revision: 2,
+              },
+              settingsName: "Stable Diffusion 1.5",
+              modelSha256: "a".repeat(64),
+              components: [],
+              weightBytes: 4265146304,
+              readiness: "ready",
+              message: null,
+              defaultLoras: [lora],
+              options: {
+                defaults: {
+                  width: 512,
+                  height: 512,
+                  steps: 20,
+                  cfgScale: 7,
+                  sampler: "euler_a",
+                  scheduler: "normal",
+                },
+                presets: [{ label: "Square", width: 512, height: 512 }],
+                steps: { minimum: 1, maximum: 100 },
+                cfgScale: { minimum: 1, maximum: 20 },
+                width: { minimum: 256, maximum: 1024 },
+                height: { minimum: 256, maximum: 1024 },
+                dimensionMultiple: 64,
+                samplers: ["euler_a"],
+                schedulers: ["normal"],
+              },
+            },
+          ],
+          loras: [
+            {
+              sha256: lora.sha256,
+              displayName: "Stickers.safetensors",
+              family: "stable-diffusion-1.5",
+              sizeBytes: 1,
+              available: true,
+            },
+          ],
+        };
+      }
+      if (command === "list_generation_jobs") {
+        return { apiVersion: "1.0", jobs: [] };
+      }
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    await openSetup();
+    expect(await screen.findByText("Stickers at weight 1")).toBeInTheDocument();
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Use in Create: Stickers, a fox",
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.getByLabelText("Model")).toHaveValue(
+        "setup:stable-diffusion-1-5",
+      );
+      expect(screen.getByLabelText("Prompt")).toHaveValue("Stickers, a fox");
+      expect(screen.getByLabelText("Negative prompt")).toHaveValue("blurry");
+      expect(
+        screen.getByLabelText("Weight for Stickers.safetensors"),
+      ).toHaveValue(1);
+    });
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "enqueue_generation",
+      expect.anything(),
+    );
+  });
+
   it("shows catalog loading, empty and recoverable error states explicitly", async () => {
     const defaultInvoke = invokeMock.getMockImplementation()!;
     let finishCatalog: (value: unknown) => void = () => undefined;

@@ -18,7 +18,11 @@ import {
   type HardwareReport,
   type HardwareFitResponse,
 } from "./core";
-import Create, { type CreateRerun, type CreateExamplePrefill } from "./Create";
+import Create, {
+  type CreateExamplePrefill,
+  type CreateRerun,
+  type CreateSamplePrompt,
+} from "./Create";
 import {
   applyColorScheme,
   readCachedColorScheme,
@@ -630,6 +634,8 @@ export default function App() {
     boolean | null
   >(null);
   const [createModelId, setCreateModelId] = useState<string | null>(null);
+  const [createSamplePrompt, setCreateSamplePrompt] =
+    useState<CreateSamplePrompt | null>(null);
   const [helpTopic, setHelpTopic] = useState<string | undefined>();
   const [createRerun, setCreateRerun] = useState<CreateRerun | null>(null);
   const [createExamplePrefill, setCreateExamplePrefill] =
@@ -886,8 +892,15 @@ export default function App() {
                 setActiveSection("settings");
                 mainRef.current?.focus();
               }}
-              onCreate={(modelId) => {
+              onCreate={(modelId, sample) => {
                 setCreateModelId(modelId);
+                if (sample) {
+                  setCreateSamplePrompt((current) => ({
+                    ...sample,
+                    modelId,
+                    nonce: (current?.nonce ?? 0) + 1,
+                  }));
+                }
                 setActiveSection("generation");
                 mainRef.current?.focus();
               }}
@@ -914,6 +927,7 @@ export default function App() {
             <Create
               active={activeSection === "generation"}
               preferredModelId={createModelId}
+              samplePrompt={createSamplePrompt}
               rerun={createRerun}
               examplePrefill={createExamplePrefill}
               onOpenModels={() => {

@@ -2,8 +2,9 @@
 //! output/preview images. Queue semantics live in `dmstudio_worker::queue`.
 
 use super::{
-    bundled_recipes, inspect_import_file, local_components, stored_lora_detection,
-    DetectionCatalog, StorageState, API_VERSION,
+    bundled_recipes, inspect_import_file, local_components, recipe_loras, recipe_sample_prompts,
+    stored_lora_detection, DetectionCatalog, RecipeLora, RecipeSamplePrompt, StorageState,
+    API_VERSION,
 };
 use dmstudio_data::gallery::{
     self, AppInfo, ComponentInfo, GenerationMetadata, LoraInfo, ModelInfo, RuntimeInfo,
@@ -558,6 +559,10 @@ pub struct GenerationModel {
     readiness: GenerationReadiness,
     message: Option<String>,
     options: Option<GenerationOptions>,
+    /// LoRAs a setup applies by default; Create starts with them (DMS-020).
+    pub(crate) default_loras: Vec<RecipeLora>,
+    /// Example prompts a setup suggests.
+    pub(crate) sample_prompts: Vec<RecipeSamplePrompt>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -700,6 +705,8 @@ fn setup_readiness(
         readiness: GenerationReadiness::Unavailable,
         message: None,
         options: None,
+        default_loras: recipe_loras(recipe),
+        sample_prompts: recipe_sample_prompts(recipe),
     };
     let family = catalog
         .families
@@ -721,14 +728,27 @@ fn setup_readiness(
         .map_err(|error| error.to_string())?;
     let plan = plan_catalog_dependencies(recipe, &local_components(records)?);
     model.weight_bytes = plan_weight_bytes(&plan);
-    if let [checkpoint] = plan.components.as_slice() {
+    // A setup's LoRAs apply to its model rather than load into a slot; each
+    // must be the exact pinned file, stored and present (DMS-020).
+    let (loras, model_components): (Vec<_>, Vec<_>) = plan
+        .components
+        .iter()
+        .partition(|planned| planned.role == DependencyRole::Lora);
+    let loras_present = loras.iter().all(|planned| {
+        planned.status == dmstudio_resolver::DependencyStatus::Cached
+            && planned
+                .local_sha256
+                .as_deref()
+                .is_some_and(|sha| model_file(store, registry, sha).is_some())
+    });
+    if let [checkpoint] = model_components.as_slice() {
         if checkpoint.role == DependencyRole::Checkpoint {
             let present = checkpoint
                 .local_sha256
                 .as_deref()
                 .and_then(|sha| model_file(store, registry, sha).map(|_| sha.to_owned()));
             return Ok(match (plan.status, present) {
-                (DependencyPlanStatus::Complete, Some(model_sha256)) => {
+                (DependencyPlanStatus::Complete, Some(model_sha256)) if loras_present => {
                     model.readiness = GenerationReadiness::Ready;
                     model.model_sha256 = Some(model_sha256.clone());
                     let ready = ReadyModel {
@@ -766,7 +786,7 @@ fn setup_readiness(
     }
     let mut components = Vec::new();
     let mut missing = Vec::new();
-    for planned in &plan.components {
+    for planned in model_components {
         let Some(slot) = recipe
             .dependencies
             .iter()
@@ -796,7 +816,9 @@ fn setup_readiness(
         .map(|component| component.sha256.clone());
     match diffusion_model {
         Some(model_sha256)
-            if missing.is_empty() && plan.status == DependencyPlanStatus::Complete =>
+            if missing.is_empty()
+                && loras_present
+                && plan.status == DependencyPlanStatus::Complete =>
         {
             model.readiness = GenerationReadiness::Ready;
             model.model_sha256 = Some(model_sha256.clone());
@@ -813,14 +835,14 @@ fn setup_readiness(
         }
         _ => {
             missing.sort();
+            let mut labels: Vec<_> = missing.iter().map(|slot| slot.label()).collect();
+            if !loras_present {
+                labels.push("LoRA");
+            }
             model.readiness = GenerationReadiness::NeedsFiles;
             model.message = Some(format!(
                 "Download this setup's files in Models before creating images. Missing: {}.",
-                missing
-                    .iter()
-                    .map(|slot| slot.label())
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                labels.join(", ")
             ));
             Ok((model, None))
         }
@@ -901,6 +923,8 @@ fn file_models(
                 readiness: GenerationReadiness::Ready,
                 message: None,
                 options: Some(options.clone()),
+                default_loras: Vec::new(),
+                sample_prompts: Vec::new(),
             },
             ReadyModel {
                 display_name,
@@ -1484,6 +1508,8 @@ pub(crate) mod tests_support {
                 readiness: GenerationReadiness::Ready,
                 message: None,
                 options: Some(options.clone()),
+                default_loras: Vec::new(),
+                sample_prompts: Vec::new(),
             },
             Some(ReadyModel {
                 display_name: settings_name,
@@ -2226,10 +2252,20 @@ mod tests {
                     GenerationReadiness::NeedsFiles,
                     false
                 ),
+                (
+                    "setup:stable-diffusion-1-5-stickers".to_owned(),
+                    GenerationReadiness::NeedsFiles,
+                    false
+                ),
+                (
+                    "setup:stable-diffusion-xl-pixel-art".to_owned(),
+                    GenerationReadiness::NeedsFiles,
+                    false
+                ),
                 (file_id(&fine_tune), GenerationReadiness::Ready, true),
             ]
         );
-        let json = serde_json::to_value(&models[3].0).unwrap();
+        let json = serde_json::to_value(&models[5].0).unwrap();
         assert_eq!(json["kind"], "file");
         assert_eq!(json["modelSha256"], fine_tune);
         assert_eq!(json["settings"]["kind"], "family");
@@ -2402,6 +2438,98 @@ mod tests {
             .find(|requirement| requirement.id == id)
             .unwrap();
         super::super::record_setup_component(store, &revision, requirement, stored).unwrap();
+    }
+
+    #[test]
+    fn a_lora_setup_is_ready_only_once_its_pinned_adapter_is_present() {
+        let (root, registry, store) = storage("lora-setup");
+        let bundled = bundled_recipes()
+            .unwrap()
+            .into_iter()
+            .find(|bundled| bundled.recipe.id == "stable-diffusion-1-5-stickers")
+            .unwrap();
+        let catalog = DetectionCatalog::bundled().unwrap();
+        let (model, ready) = setup_readiness(&bundled.recipe, &catalog, &registry, &store).unwrap();
+        assert_eq!(model.readiness, GenerationReadiness::NeedsFiles);
+        assert!(ready.is_none());
+        let json = serde_json::to_value(&model).unwrap();
+        assert_eq!(
+            json["defaultLoras"],
+            serde_json::json!([{
+                "sha256": "62e9399054a33d791c84c646d3033d8e8d41494bedae12c30d7ba1f782f21ce6",
+                "displayName": "StickersRedmond15Version-Stickers-Sticker.safetensors",
+                "weight": 1.0
+            }])
+        );
+        assert!(json["samplePrompts"][0]["prompt"]
+            .as_str()
+            .unwrap()
+            .starts_with("Stickers, Sticker"));
+
+        // Stand-ins replace the pinned checkpoint and adapter.
+        let checkpoint = root.join("v1-5-pruned-emaonly.safetensors");
+        fs::write(&checkpoint, b"sd15 stand-in").unwrap();
+        let stored = store.import_local_copy(&checkpoint).unwrap();
+        let adapter = root.join("stickers.safetensors");
+        fs::write(&adapter, b"adapter stand-in").unwrap();
+        let adapter_sha = dmstudio_worker::supervisor::file_sha256(&adapter).unwrap();
+        let yaml = bundled
+            .yaml
+            .replace(
+                "6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa",
+                &stored.sha256,
+            )
+            .replace(
+                "62e9399054a33d791c84c646d3033d8e8d41494bedae12c30d7ba1f782f21ce6",
+                &adapter_sha,
+            );
+        let recipe = dmstudio_resolver::parse_recipe(&yaml).unwrap();
+        let revision = registry
+            .register_recipe_revision(&recipe.id, recipe.revision, bundled.yaml, "bundled")
+            .unwrap();
+        super::super::record_setup_component(&store, &revision, &recipe.dependencies[0], &stored)
+            .unwrap();
+        let (model, ready) = setup_readiness(&recipe, &catalog, &registry, &store).unwrap();
+        assert_eq!(model.readiness, GenerationReadiness::NeedsFiles);
+        assert!(ready.is_none());
+        assert!(model
+            .message
+            .unwrap()
+            .contains("Download this setup's files"));
+
+        let register_adapter = || {
+            registry
+                .register_local_import(&dmstudio_data::LocalImportRecord {
+                    display_name: "stickers.safetensors".to_owned(),
+                    architecture: Some("stable-diffusion-1.5".to_owned()),
+                    status: "detected".to_owned(),
+                    source_path: adapter.to_str().unwrap().to_owned(),
+                    sha256: Some(adapter_sha.clone()),
+                    format: Some("safetensors".to_owned()),
+                    size_bytes: fs::metadata(&adapter).unwrap().len(),
+                    detection_json: "{}".to_owned(),
+                    relative_path: None,
+                    role: Some("lora".to_owned()),
+                    confident: false,
+                })
+                .unwrap();
+        };
+        register_adapter();
+        let (model, ready) = setup_readiness(&recipe, &catalog, &registry, &store).unwrap();
+        assert_eq!(
+            model.readiness,
+            GenerationReadiness::Ready,
+            "{:?}",
+            model.message
+        );
+        let ready = ready.unwrap();
+        assert_eq!(ready.model_sha256, stored.sha256);
+        assert!(ready.components.is_empty());
+
+        fs::remove_file(&adapter).unwrap();
+        let (model, _) = setup_readiness(&recipe, &catalog, &registry, &store).unwrap();
+        assert_eq!(model.readiness, GenerationReadiness::NeedsFiles);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

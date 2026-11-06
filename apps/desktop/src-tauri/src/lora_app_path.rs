@@ -15,7 +15,9 @@ use dmstudio_data::gallery::{self, MetadataState};
 use dmstudio_data::{
     AppDataPaths, CivitaiClient, CivitaiModelKind, ComponentStore, LocalImportRecord, Registry,
 };
-use dmstudio_resolver::{GenerationSettings, LoraDetectionOutcome, RgbImage, SourceReference};
+use dmstudio_resolver::{
+    DependencyRole, GenerationSettings, LoraDetectionOutcome, RgbImage, SourceReference,
+};
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::protocol::{SamplingOptions, WorkerLora};
 use dmstudio_worker::queue::{GenerationJob, GenerationJobStatus};
@@ -134,6 +136,10 @@ impl Harness {
                 "{} does not match the setup",
                 source.display()
             );
+            // A setup's adapter is registered like any local LoRA.
+            if requirement.role == DependencyRole::Lora {
+                continue;
+            }
             registry
                 .associate_recipe_component(
                     &revision,
@@ -865,4 +871,65 @@ fn civitai_downloads_and_eight_adapter_resident_sequence() {
     )
     .unwrap_err()
     .contains("at most eight"));
+}
+
+/// Generates a setup's first sample prompt with and without its default
+/// LoRAs at a fixed seed; `directory` holds the setup's pinned files.
+fn bundled_lora_setup(name: &str, recipe: &str, directory: &Path, size: u32) {
+    let harness = Harness::new(&format!("dms020-{name}-setup"), recipe, directory);
+    let (model, _) = generation_models(&harness.registry, &harness.store)
+        .unwrap()
+        .into_iter()
+        .find(|(model, _)| model.id == harness.model_id)
+        .unwrap();
+    let sample = model
+        .sample_prompts
+        .first()
+        .expect("setup suggests a prompt");
+    let loras: Vec<_> = model
+        .default_loras
+        .iter()
+        .map(|lora| LoraSelection {
+            sha256: lora.sha256.clone(),
+            weight: lora.weight,
+        })
+        .collect();
+    assert!(!loras.is_empty(), "setup applies a LoRA");
+    let mut settings = harness.ready.options.defaults.clone();
+    settings.width = size;
+    settings.height = size;
+    let baseline = harness.image(&format!("{name}-baseline"), &sample.prompt, &settings, None);
+    let styled = harness.image(
+        &format!("{name}-setup"),
+        &sample.prompt,
+        &settings,
+        Some(loras),
+    );
+    let effect = difference(&baseline, &styled);
+    println!("DMS020 {name} setup_lora_effect={effect:.3}");
+    assert!(effect >= 5.0);
+}
+
+#[test]
+#[ignore = "requires `make native` and the pinned SD 1.5 Stickers setup files in tmp/dms020-lora-setups/sd15-stickers"]
+fn sd15_stickers_setup_applies_its_lora_through_the_app() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    bundled_lora_setup(
+        "sd15-stickers",
+        "stable-diffusion-1-5-stickers",
+        &root.join("tmp/dms020-lora-setups/sd15-stickers"),
+        512,
+    );
+}
+
+#[test]
+#[ignore = "requires `make native` and the pinned SDXL Pixel Art setup files in tmp/dms020-lora-setups/sdxl-pixel-art"]
+fn sdxl_pixel_art_setup_applies_its_lora_through_the_app() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    bundled_lora_setup(
+        "sdxl-pixel-art",
+        "stable-diffusion-xl-pixel-art",
+        &root.join("tmp/dms020-lora-setups/sdxl-pixel-art"),
+        1024,
+    );
 }

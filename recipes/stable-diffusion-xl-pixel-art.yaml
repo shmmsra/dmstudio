@@ -1,0 +1,112 @@
+schema_version: 2
+id: stable-diffusion-xl-pixel-art
+revision: 1
+display_name: SDXL Pixel Art
+status: experimental
+architecture: stable-diffusion-xl
+resolver_compatibility:
+  min: 0.1.0
+  max: 0.1.0
+runtime_compatibility:
+  runtime: stable-diffusion-cpp
+  versions:
+    - e41fbcf455e0fbb45e08bd535b00d6cba865e921
+sources:
+  - kind: hugging_face
+    repo_id: stabilityai/stable-diffusion-xl-base-1.0
+    file: sd_xl_base_1.0.safetensors
+    revision: 462165984030d82259a11f4367a4eed129e94a7b
+    sha256: 31e35c80fc4829d14f90153f4c74cd59c90b779f6afe05a74cd6120b893f7e5b
+  - kind: hugging_face
+    repo_id: nerijs/pixel-art-xl
+    file: pixel-art-xl.safetensors
+    revision: 8bf4a4d9ea283e00a51fafda8e0539f8248ea037
+    sha256: 4234637cb80c998f41e348e6a6cb6bc20d8d038b2b0f256b6129b3b5e353eef7
+dependencies:
+  - id: sdxl-checkpoint
+    role: checkpoint
+    source:
+      kind: hugging_face
+      repo_id: stabilityai/stable-diffusion-xl-base-1.0
+      file: sd_xl_base_1.0.safetensors
+      revision: 462165984030d82259a11f4367a4eed129e94a7b
+      sha256: 31e35c80fc4829d14f90153f4c74cd59c90b779f6afe05a74cd6120b893f7e5b
+    size_bytes: 6938078334
+  - id: pixel-art-xl-lora
+    role: lora
+    default_weight: 1
+    source:
+      kind: hugging_face
+      repo_id: nerijs/pixel-art-xl
+      file: pixel-art-xl.safetensors
+      revision: 8bf4a4d9ea283e00a51fafda8e0539f8248ea037
+      sha256: 4234637cb80c998f41e348e6a6cb6bc20d8d038b2b0f256b6129b3b5e353eef7
+    size_bytes: 170543052
+provenance:
+  basis: >-
+    DMS-020 example setup: the stable-diffusion-xl base checkpoint plus the
+    Pixel Art XL LoRA at weight 1, both pinned from the Hugging Face model API
+    (commit, LFS SHA-256, and size) on 2026-11-06. Prompts should include
+    "pixel art". Defaults match the base recipe except CFG 8, the setting used
+    in a fixed-seed comparison through the app path on the macOS Metal
+    baseline, where the adapter produced crisper, game-sprite pixel art than
+    the base alone. Experimental: the adapter has no parity reference.
+  references:
+    - https://huggingface.co/nerijs/pixel-art-xl/tree/8bf4a4d9ea283e00a51fafda8e0539f8248ea037
+    - https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/tree/462165984030d82259a11f4367a4eed129e94a7b
+    - docs/research/dms-020-lora-feasibility.md
+license_hint: openrail++ (checkpoint); creativeml-openrail-m (LoRA)
+deprecation: null
+detection:
+  minimum_matches: 2
+  rules:
+    - id: sdxl-cross-attention-key-v1
+      all:
+        - kind: tensor_name_suffix
+          value: .attn2.to_k.weight
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 2048
+    - id: sdxl-cross-attention-value-v1
+      all:
+        - kind: tensor_name_suffix
+          value: .attn2.to_v.weight
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 2048
+parameters:
+  numeric:
+    steps:
+      minimum: 1
+      maximum: 100
+    cfg_scale:
+      minimum: 1
+      maximum: 20
+    width:
+      minimum: 512
+      maximum: 1536
+    height:
+      minimum: 512
+      maximum: 1536
+  categorical:
+    sampler: [euler_a, euler, heun, dpmpp2m]
+    scheduler: [normal, karras, exponential, sgm_uniform]
+generation:
+  status: verified
+  defaults:
+    sampler: euler_a
+    scheduler: normal
+    steps: 20
+    cfg_scale: 8
+    width: 1024
+    height: 1024
+    flow_shift: null
+runtime_flags: []
+validation: null
+sample_prompts:
+  - prompt: "pixel art, a cozy wizard tower on a hill at night, glowing windows"
+    negative_prompt: "blurry, 3d render"
+  - prompt: "pixel art, a red fox in a snowy forest"
+    negative_prompt: "blurry, 3d render"
+  - prompt: "pixel art, a tiny spaceship over a neon city"
+    negative_prompt: "blurry, 3d render"

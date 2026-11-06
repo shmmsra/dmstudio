@@ -23,7 +23,7 @@
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
 **Latest full-suite baseline**: The in-progress DMS-020 macOS `make check`
-passed on 2026-11-06 with **382 Rust tests and 270 UI tests**, with 26 ignored
+passed on 2026-11-06 with **387 Rust tests and 273 UI tests**, with 28 ignored
 Rust tests. The owner approved the native LoRA UX; expected-style verification
 remains open after weak SD 1.5 and SDXL results. The earlier DMS-067
 gate passed with 360 Rust and 246 UI tests, with 19 ignored Rust tests. The
@@ -45,6 +45,20 @@ was initially not repeated at the owner's request; the pre-commit gate
 subsequently passed. The owner approved the UX on 2026-11-06. Changed re-runs
 no longer need a separate checkbox, and the search choice is named **LoRAs**;
 unknown-compatibility confirmation remains.
+
+**DMS-020 style follow-up (2026-11-06)**: The UX/integration is committed in
+`82bb611`. New fixed-seed native-worker comparisons show visible line-art
+effects with the exact Anime Lineart adapter on SD 1.5 and Counterfeit V2.5,
+and a clear pixel-art effect with Pixel Art XL v1.1 on SDXL base. The owner
+prompts and checkpoint choices differ from creator guidance; this is not yet
+an isolated cause or a broad quality claim. Evidence is in the
+[research report](../research/dms-020-lora-feasibility.md#expected-style-investigation-after-owner-ux-approval).
+LoRA-aware setup recipes are implemented: pinned LoRA
+dependencies with default weights, optional sample prompts that prefill
+Create, and experimental **SD 1.5 Stickers** and **SDXL Pixel Art** setups.
+Ignored native app-path tests show visible effects for each (one seed).
+The owner confirmed both setups passed manual testing on 2026-11-06;
+individual steps were not reported.
 
 **DMS-062 investigation (owner-verified 2026-11-03; review pending)**: Five
 warm native worker requests had a 21.514 s median versus 9.337 s for the

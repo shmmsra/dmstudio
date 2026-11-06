@@ -13,6 +13,7 @@ fn recipe() -> Recipe {
             text_encoder: None,
             source: Some(source("vae.safetensors", "b")),
             size_bytes: Some(200),
+            default_weight: None,
         },
         ComponentRequirement {
             id: "diffusion".to_owned(),
@@ -20,6 +21,7 @@ fn recipe() -> Recipe {
             text_encoder: None,
             source: Some(source("model.safetensors", "a")),
             size_bytes: Some(100),
+            default_weight: None,
         },
     ];
     recipe
@@ -279,4 +281,43 @@ fn catalog_plans_mark_partially_cached_bundles_ready_and_empty_recipes_unresolve
     let plan = plan_catalog_dependencies(&empty, &[]);
     assert_eq!(plan.status, DependencyPlanStatus::NeedsResolution);
     assert!(plan.unresolved[0].contains("no required components"));
+}
+
+#[test]
+fn an_exact_digest_lora_counts_as_cached_even_though_adapter_compatibility_is_unverified() {
+    let mut recipe = recipe();
+    recipe.dependencies.push(ComponentRequirement {
+        id: "style-lora".to_owned(),
+        role: DependencyRole::Lora,
+        text_encoder: None,
+        source: Some(source("style.safetensors", "d")),
+        size_bytes: Some(50),
+        default_weight: Some(1.0),
+    });
+    let lora_sha = "d".to_owned() + &"0".repeat(63);
+    let uncertain = |sha256: &str| LocalComponent {
+        sha256: sha256.to_owned(),
+        role: DependencyRole::Lora,
+        size_bytes: Some(50),
+        source: None,
+        compatibility: LocalCompatibility::Uncertain,
+    };
+
+    let plan = plan_catalog_dependencies(&recipe, &[uncertain(&lora_sha)]);
+    let lora = plan
+        .components
+        .iter()
+        .find(|component| component.requirement_id == "style-lora")
+        .unwrap();
+    assert_eq!(lora.status, DependencyStatus::Cached);
+    assert_eq!(lora.local_sha256.as_deref(), Some(lora_sha.as_str()));
+    assert_eq!(plan.status, DependencyPlanStatus::ReadyToDownload);
+
+    let other = plan_catalog_dependencies(&recipe, &[uncertain(&"e".repeat(64))]);
+    let lora = other
+        .components
+        .iter()
+        .find(|component| component.requirement_id == "style-lora")
+        .unwrap();
+    assert_eq!(lora.status, DependencyStatus::Downloadable);
 }

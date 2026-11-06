@@ -27,6 +27,7 @@ import {
   searchHuggingFaceModels,
   setModelBookmark,
   type CatalogRecipe,
+  type RecipeSamplePrompt,
   type CivitaiExampleRerunPrefill,
   type CivitaiModel,
   type DependencyPlan,
@@ -184,8 +185,11 @@ export default function ModelSetup({
   blurMatureImages: boolean;
   showMatureCatalogResults: boolean;
   onOpenSettings: () => void;
-  /** Opens Create with a model id: `setup:<recipe-id>` or `file:<sha256>`. */
-  onCreate: (modelId: string) => void;
+  /**
+   * Opens Create with a model id: `setup:<recipe-id>` or `file:<sha256>`,
+   * optionally prefilled with one of the setup's sample prompts.
+   */
+  onCreate: (modelId: string, sample?: RecipeSamplePrompt) => void;
   onRerunExample: (prefill: CivitaiExampleRerunPrefill) => void;
 }) {
   const [mode, setMode] = useState<Mode>("library");
@@ -1374,7 +1378,9 @@ export default function ModelSetup({
             imports={imports}
             key={selectedRecipe.id}
             onClose={() => setSelection(null)}
-            onCreate={() => onCreate(`setup:${selectedRecipe.id}`)}
+            onCreate={(sample) =>
+              onCreate(`setup:${selectedRecipe.id}`, sample)
+            }
             onOpenFile={(sourcePath) =>
               setSelection({ kind: "file", sourcePath })
             }

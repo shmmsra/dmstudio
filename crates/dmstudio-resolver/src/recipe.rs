@@ -7,6 +7,12 @@ use std::fmt;
 const RECIPE_SCHEMA_VERSION: u32 = 2;
 const VALID_RESOLVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) const RESOLVER_INCOMPATIBLE: &str = "recipe is incompatible with this resolver version";
+/// The most LoRA adapters one generation may apply (DMS-020).
+pub const MAX_RECIPE_LORAS: usize = 8;
+/// The adapter weight range Create accepts (DMS-020).
+pub const LORA_WEIGHT_RANGE: (f32, f32) = (-2.0, 2.0);
+const MAX_SAMPLE_PROMPTS: usize = 4;
+const MAX_SAMPLE_PROMPT_CHARS: usize = 2_000;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,6 +35,17 @@ pub struct Recipe {
     pub generation: GenerationProfile,
     pub runtime_flags: Vec<RuntimeFlag>,
     pub validation: Option<ValidationEvidence>,
+    /// Example prompts that show what the setup is for; optional.
+    #[serde(default)]
+    pub sample_prompts: Vec<SamplePrompt>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SamplePrompt {
+    pub prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub negative_prompt: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +99,10 @@ pub struct ComponentRequirement {
     pub text_encoder: Option<TextEncoderKind>,
     pub source: Option<SourceReference>,
     pub size_bytes: Option<u64>,
+    /// The weight Create starts a `lora` dependency at; required for that
+    /// role and absent for others (DMS-020).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_weight: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -91,6 +112,8 @@ pub enum DependencyRole {
     DiffusionModel,
     TextEncoder,
     Vae,
+    /// A SafeTensors LoRA adapter applied to the setup's model at generation.
+    Lora,
 }
 
 impl DependencyRole {
@@ -100,13 +123,15 @@ impl DependencyRole {
             Self::DiffusionModel => "diffusion-model",
             Self::TextEncoder => "text-encoder",
             Self::Vae => "vae",
+            Self::Lora => "lora",
         }
     }
 }
 
 impl ComponentRequirement {
-    /// The runtime slot this file loads into; `None` only for a text encoder
-    /// without a kind, which validation rejects.
+    /// The runtime slot this file loads into; `None` for a LoRA, which applies
+    /// to the loaded model, and for a text encoder without a kind, which
+    /// validation rejects.
     pub fn slot(&self) -> Option<ModelSlot> {
         match (self.role, self.text_encoder) {
             (DependencyRole::Checkpoint, None) => Some(ModelSlot::Checkpoint),
@@ -352,6 +377,7 @@ fn validate(recipe: &Recipe) -> Result<(), RecipeError> {
     validate_sources(&recipe.sources)?;
     validate_dependencies(&recipe.dependencies)?;
     validate_composition(&recipe.dependencies)?;
+    validate_sample_prompts(&recipe.sample_prompts)?;
     validate_provenance(&recipe.provenance)?;
     if recipe
         .license_hint
@@ -525,6 +551,53 @@ fn validate_dependencies(dependencies: &[ComponentRequirement]) -> Result<(), Re
                 "text-encoder dependencies, and only they, must name their text encoder",
             );
         }
+        if (dependency.role == DependencyRole::Lora) != dependency.default_weight.is_some() {
+            return invalid("LoRA dependencies, and only they, must declare a default weight");
+        }
+        if dependency.role == DependencyRole::Lora {
+            validate_lora_dependency(dependency)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_lora_dependency(dependency: &ComponentRequirement) -> Result<(), RecipeError> {
+    let (minimum, maximum) = LORA_WEIGHT_RANGE;
+    if dependency
+        .default_weight
+        .is_none_or(|weight| !weight.is_finite() || !(minimum..=maximum).contains(&weight))
+    {
+        return invalid("LoRA default weights must be between -2 and 2");
+    }
+    let pinned_safetensors = matches!(
+        &dependency.source,
+        Some(SourceReference::HuggingFace {
+            file,
+            revision: Some(_),
+            sha256: Some(_),
+            ..
+        }) if file.to_ascii_lowercase().ends_with(".safetensors")
+    );
+    if !pinned_safetensors {
+        return invalid("LoRA dependencies must pin a SafeTensors file by revision and SHA-256");
+    }
+    Ok(())
+}
+
+fn validate_sample_prompts(prompts: &[SamplePrompt]) -> Result<(), RecipeError> {
+    if prompts.len() > MAX_SAMPLE_PROMPTS {
+        return invalid("a recipe may declare at most four sample prompts");
+    }
+    let usable =
+        |text: &str| !text.trim().is_empty() && text.chars().count() <= MAX_SAMPLE_PROMPT_CHARS;
+    if prompts.iter().any(|sample| {
+        !usable(&sample.prompt)
+            || sample
+                .negative_prompt
+                .as_deref()
+                .is_some_and(|text| !usable(text))
+    }) {
+        return invalid("sample prompts must be non-empty and at most 2000 characters");
     }
     Ok(())
 }
@@ -533,6 +606,16 @@ fn validate_dependencies(dependencies: &[ComponentRequirement]) -> Result<(), Re
 /// one file per runtime slot. Which slots a family needs is family-card data
 /// (`required_components`), not code.
 fn validate_composition(dependencies: &[ComponentRequirement]) -> Result<(), RecipeError> {
+    let loras = dependencies
+        .iter()
+        .filter(|dependency| dependency.role == DependencyRole::Lora)
+        .count();
+    if loras > MAX_RECIPE_LORAS {
+        return invalid("a recipe may declare at most eight LoRA dependencies");
+    }
+    if loras > 0 && loras == dependencies.len() {
+        return invalid("LoRA dependencies need a model to apply to");
+    }
     let slots = dependencies
         .iter()
         .filter_map(ComponentRequirement::slot)

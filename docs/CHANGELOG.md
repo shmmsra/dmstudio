@@ -6,6 +6,40 @@
 
 ---
 
+## 2026-11-06 — DMS-020 expected-style investigation and recipe follow-up
+
+The owner approved committing the LoRA integration and compact UX in
+`82bb611`, while keeping output-quality investigation open. Six controlled
+native-worker outputs show visible line-art changes for Anime Lineart v3 on
+SD 1.5 and Counterfeit V2.5, and a clear pixel-art effect for Pixel Art XL
+v1.1 on SDXL base. All use already-downloaded files; no live registry data
+was modified. The creator guidance and saved owner prompts/checkpoints differ,
+but these comparisons do not isolate every cause or establish broad support.
+Exact requests, observations, and limitations are in the
+[research report](research/dms-020-lora-feasibility.md#expected-style-investigation-after-owner-ux-approval).
+
+The owner chose actual setup/recipe enhancement rather than Gallery-only
+examples and approved the plan. Recipes can now declare up to eight pinned
+Hugging Face SafeTensors LoRA dependencies with default weights (-2 to 2) and
+up to four optional sample prompts. Two experimental bundled setups were
+added: **SD 1.5 Stickers** (Stickers Redmond) and **SDXL Pixel Art** (Pixel
+Art XL v1.1, CFG 8). Setup details list the included LoRA; downloading a
+setup fetches and checksums its adapter; readiness requires it. Clicking a
+sample prompt opens Create with the setup, prompt, negative prompt, and
+default LoRA prefilled, without generating. Switching models swaps untouched
+setup defaults in or out and keeps user-edited selections. LoRA setups are
+excluded from file-family detection rules.
+
+**Why**: Creator-recommended trigger words and base models can affect results;
+a matching family alone does not guarantee the desired style. Ignored native
+app-path tests generated each setup's first
+sample prompt (seed 42) with and without its LoRA: mean absolute pixel
+differences 77.4 (stickers) and 26.8 (pixel art), with visible die-cut sticker
+and pixel-grid styling. The owner confirmed both setups passed manual testing;
+individual steps were not reported. One seed per automated test is not a
+quality or universal compatibility claim. The first-release boundary remains
+unchanged.
+
 ## 2026-11-06 — DMS-020 LoRA integration in progress
 
 **What changed**: Implemented local and separate CivitAI SafeTensors LoRA

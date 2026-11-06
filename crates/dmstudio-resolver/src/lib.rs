@@ -43,8 +43,8 @@ pub use recipe::{
     Deprecation, DetectionPredicate, DetectionRule, DetectionSpec, GenerationDefaults,
     GenerationProfile, GenerationStatus, ModelSlot, NumericParameter, NumericRange,
     ParameterConstraints, Provenance, Recipe, RecipeError, RecipeStatus, Runtime,
-    RuntimeCompatibility, RuntimeFlag, SourceReference, TextEncoderKind, ValidationEvidence,
-    VersionRange,
+    RuntimeCompatibility, RuntimeFlag, SamplePrompt, SourceReference, TextEncoderKind,
+    ValidationEvidence, VersionRange, LORA_WEIGHT_RANGE, MAX_RECIPE_LORAS,
 };
 pub use recipe_lock::{
     check_bundled_data, parse_recipe_lock, BundledData, BundledKind, RecipeLock, RecipeLockEntry,

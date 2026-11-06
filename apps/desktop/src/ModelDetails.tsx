@@ -36,6 +36,7 @@ import {
   type LocalImport,
   type ModelBookmark,
   type ModelBookmarksResponse,
+  type RecipeSamplePrompt,
   type RemoteFileCompatibility,
 } from "./core";
 import {
@@ -85,6 +86,7 @@ const roleLabels: Record<DependencyRole, string> = {
   "diffusion-model": "Diffusion model",
   "text-encoder": "Text encoder",
   vae: "VAE",
+  lora: "LoRA adapter",
 };
 
 const statusLabels: Record<DependencyStatus, string> = {
@@ -200,7 +202,8 @@ export function RecipeSetup({
   onRefreshPlan: () => void;
   onQueued: (job: DownloadJob) => void;
   onClose: () => void;
-  onCreate: () => void;
+  /** Opens Create; a sample prompt is prefilled without starting a run. */
+  onCreate: (sample?: RecipeSamplePrompt) => void;
   onOpenFile: (sourcePath: string) => void;
 }) {
   const [confirmed, setConfirmed] = useState(false);
@@ -266,6 +269,14 @@ export function RecipeSetup({
           <dt>License</dt>
           <dd>{recipe.licenseHint ?? "Not declared"}</dd>
         </div>
+        {(recipe.loras ?? []).map((lora) => (
+          <div key={lora.sha256}>
+            <dt>Included LoRA</dt>
+            <dd>
+              {lora.displayName} at weight {lora.weight}
+            </dd>
+          </div>
+        ))}
       </dl>
       <p className="muted-copy">
         Review the license and its use restrictions before downloading. Once its
@@ -274,10 +285,42 @@ export function RecipeSetup({
       {estimate && <FitEstimateSummary estimate={estimate} />}
       {plan?.status === "complete" && (
         <div className="detail-actions">
-          <button className="button-primary" onClick={onCreate} type="button">
+          <button
+            className="button-primary"
+            onClick={() => onCreate()}
+            type="button"
+          >
             Create with this model <span aria-hidden="true">→</span>
           </button>
         </div>
+      )}
+      {(recipe.samplePrompts?.length ?? 0) > 0 && (
+        <section aria-label="Sample prompts" className="sample-prompts">
+          <h3>Sample prompts</h3>
+          <p className="muted-copy">
+            {plan?.status === "complete"
+              ? "Open one in Create to try this setup. Nothing runs until you choose Create."
+              : "These include the words this setup's LoRA was trained on. They open in Create once its files are on this device."}
+          </p>
+          <ul>
+            {recipe.samplePrompts?.map((sample) => (
+              <li key={sample.prompt}>
+                {plan?.status === "complete" ? (
+                  <button
+                    aria-label={`Use in Create: ${sample.prompt}`}
+                    className="sample-prompt-button"
+                    onClick={() => onCreate(sample)}
+                    type="button"
+                  >
+                    {sample.prompt}
+                  </button>
+                ) : (
+                  <span>{sample.prompt}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       <section aria-label="Required files" className="dependency-plan">

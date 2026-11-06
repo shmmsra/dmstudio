@@ -1645,6 +1645,14 @@ The owner approved committing the UX and integration on 2026-11-06. DMS-020
 remains in progress: advertised-style results need investigation, including
 `animeoutlineV4_16` with SD 1.5. Numeric image differences alone do not prove
 the expected style. The owner requested two reproducible LoRA example setups.
+The integration is committed in `82bb611`. Subsequent native-worker
+comparisons show visible line-art and pixel-art effects with the exact
+downloaded adapters; see the research report. The owner selected extending
+setup recipes to include LoRA dependencies/default weights and optional sample
+prompts clickable from setup cards into Create. The approved plan is
+implemented with two experimental setups, SD 1.5 Stickers and SDXL Pixel Art.
+The owner confirmed both setups passed manual testing; individual steps were
+not reported.
 
 #### DMS-063 · P3 · OPEN · Image-to-image generation
 

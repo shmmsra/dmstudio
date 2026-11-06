@@ -56,6 +56,18 @@
       "sha256": "64b9d58577a197edaa9f3df56be9b29dd079c76b111928e127b1932e272d53f5"
     },
     {
+      "kind": "recipe",
+      "id": "stable-diffusion-1-5-stickers",
+      "revision": 1,
+      "sha256": "ccd59bf168f2ceb8334d29f60b52c4ab0528aba22e26cde199d3451b94d52b1f"
+    },
+    {
+      "kind": "recipe",
+      "id": "stable-diffusion-xl-pixel-art",
+      "revision": 1,
+      "sha256": "9d834cbbbff1ed8f78815d9b7013d7eb142864e2379ba8f7529c876e2409e826"
+    },
+    {
       "kind": "family",
       "id": "flux-1",
       "revision": 2,

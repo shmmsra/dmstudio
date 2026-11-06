@@ -262,6 +262,37 @@ job poisons the next job, an example auto-selects an adapter, an invalid file
 downloads, the app crashes, or the measurements fail the stated thresholds.
 Keep the evidence and report the exact step and visible error.
 
+### LoRA setups (SD 1.5 Stickers, SDXL Pixel Art)
+
+1. In Models, open **SD 1.5 Stickers**. Confirm **Included LoRA** shows the
+   adapter at weight 1, **Required files** lists a checkpoint and a
+   **LoRA adapter**, and sample prompts are listed (not clickable) until all
+   files are stored. Download if needed (about 4.3 GB + 38 MB; the
+   checkpoint is reused if already stored).
+2. Once **All required files are stored on this device**, select a sample
+   prompt. Expected: Create opens with the setup selected, prompt and negative
+   prompt filled, and the Stickers adapter added at weight 1. Nothing starts
+   until you select **Generate**.
+3. Generate with seed 42, then remove the adapter with X and generate again.
+   Expected: the LoRA image has a clear die-cut sticker look; the base-only
+   image does not.
+4. Switch to plain **Stable Diffusion 1.5**. Expected: the untouched setup
+   adapter is removed. Switch back: it returns. Change its weight, then switch
+   models: the edited selection is kept.
+5. Repeat steps 1–3 with **SDXL Pixel Art** (about 6.9 GB + 171 MB; CFG 8).
+   Expected: a coarser, cleaner pixel grid with the LoRA.
+
+Automated equivalent (ignored; native only), from `apps/desktop/src-tauri`
+after `cargo build -p dmstudio-inference-worker`, with the base and adapter
+files linked in `tmp/dms020-lora-setups/sd15-stickers/` and
+`tmp/dms020-lora-setups/sdxl-pixel-art/`:
+
+```sh
+DMS_TEST_RUN_ID=setups-$(date +%s) cargo test -q --lib setup_applies_its_lora -- --ignored --nocapture --test-threads=1
+```
+
+Pass: both tests report `setup_lora_effect` of at least 5.
+
 ---
 
 ## Product foundation smoke test

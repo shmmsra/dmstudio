@@ -1,0 +1,112 @@
+schema_version: 2
+id: stable-diffusion-1-5-stickers
+revision: 1
+display_name: SD 1.5 Stickers
+status: experimental
+architecture: stable-diffusion-1.5
+resolver_compatibility:
+  min: 0.1.0
+  max: 0.1.0
+runtime_compatibility:
+  runtime: stable-diffusion-cpp
+  versions:
+    - e41fbcf455e0fbb45e08bd535b00d6cba865e921
+sources:
+  - kind: hugging_face
+    repo_id: stable-diffusion-v1-5/stable-diffusion-v1-5
+    file: v1-5-pruned-emaonly.safetensors
+    revision: 451f4fe16113bff5a5d2269ed5ad43b0592e9a14
+    sha256: 6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa
+  - kind: hugging_face
+    repo_id: artificialguybr/stickers-redmond-1-5-version-stickers-lora-for-sd-1-5
+    file: StickersRedmond15Version-Stickers-Sticker.safetensors
+    revision: a44a140772de3116f8d1625de51ffb15c182d34d
+    sha256: 62e9399054a33d791c84c646d3033d8e8d41494bedae12c30d7ba1f782f21ce6
+dependencies:
+  - id: sd15-checkpoint
+    role: checkpoint
+    source:
+      kind: hugging_face
+      repo_id: stable-diffusion-v1-5/stable-diffusion-v1-5
+      file: v1-5-pruned-emaonly.safetensors
+      revision: 451f4fe16113bff5a5d2269ed5ad43b0592e9a14
+      sha256: 6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa
+    size_bytes: 4265146304
+  - id: stickers-redmond-lora
+    role: lora
+    default_weight: 1
+    source:
+      kind: hugging_face
+      repo_id: artificialguybr/stickers-redmond-1-5-version-stickers-lora-for-sd-1-5
+      file: StickersRedmond15Version-Stickers-Sticker.safetensors
+      revision: a44a140772de3116f8d1625de51ffb15c182d34d
+      sha256: 62e9399054a33d791c84c646d3033d8e8d41494bedae12c30d7ba1f782f21ce6
+    size_bytes: 37862512
+provenance:
+  basis: >-
+    DMS-020 example setup: the stable-diffusion-1-5 checkpoint plus the
+    Stickers Redmond LoRA at weight 1, both pinned from the Hugging Face model
+    API (commit, LFS SHA-256, and size) on 2026-11-06. The adapter's trigger
+    words are "Stickers, Sticker"; its sample prompts start with them. A
+    fixed-seed comparison through the app path on the macOS Metal baseline
+    turned plain renders into die-cut stickers with white outlines at the
+    base recipe's defaults. Experimental: the adapter has no parity reference.
+  references:
+    - https://huggingface.co/artificialguybr/stickers-redmond-1-5-version-stickers-lora-for-sd-1-5/tree/a44a140772de3116f8d1625de51ffb15c182d34d
+    - https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/tree/451f4fe16113bff5a5d2269ed5ad43b0592e9a14
+    - docs/research/dms-020-lora-feasibility.md
+license_hint: creativeml-openrail-m (checkpoint); LoRA uses the creator's own license, check it before use
+deprecation: null
+detection:
+  minimum_matches: 2
+  rules:
+    - id: sd15-cross-attention-key-v1
+      all:
+        - kind: tensor_name_suffix
+          value: .attn2.to_k.weight
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 768
+    - id: sd15-cross-attention-value-v1
+      all:
+        - kind: tensor_name_suffix
+          value: .attn2.to_v.weight
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 768
+parameters:
+  numeric:
+    steps:
+      minimum: 1
+      maximum: 100
+    cfg_scale:
+      minimum: 1
+      maximum: 20
+    width:
+      minimum: 256
+      maximum: 1024
+    height:
+      minimum: 256
+      maximum: 1024
+  categorical:
+    sampler: [euler_a, euler, heun, dpmpp2m]
+    scheduler: [normal, karras, exponential, sgm_uniform]
+generation:
+  status: verified
+  defaults:
+    sampler: euler_a
+    scheduler: normal
+    steps: 20
+    cfg_scale: 7
+    width: 512
+    height: 512
+    flow_shift: null
+runtime_flags: []
+validation: null
+sample_prompts:
+  - prompt: "Stickers, Sticker, a happy corgi astronaut"
+    negative_prompt: "blurry, low quality"
+  - prompt: "Stickers, Sticker, a cup of coffee with a smiling face"
+    negative_prompt: "blurry, low quality"
+  - prompt: "Stickers, Sticker, a cute cactus wearing sunglasses"
+    negative_prompt: "blurry, low quality"

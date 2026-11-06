@@ -207,6 +207,16 @@ fn plan_component(
         );
     }
     if let Some(component) = uncertain.first() {
+        // An adapter's family fit is never verified, but a pinned digest proves
+        // it is the exact file the recipe ships (DMS-020).
+        if requirement.role == DependencyRole::Lora && requirement_pins_sha256(requirement) {
+            return planned(
+                requirement,
+                DependencyStatus::Cached,
+                Some(component.sha256.clone()),
+                "A locally stored adapter has the declared digest.",
+            );
+        }
         return planned(
             requirement,
             DependencyStatus::Uncertain,
@@ -230,6 +240,16 @@ fn plan_component(
         DependencyStatus::Unresolved,
         None,
         "No compatible local component or supported source is declared.",
+    )
+}
+
+fn requirement_pins_sha256(requirement: &ComponentRequirement) -> bool {
+    matches!(
+        &requirement.source,
+        Some(crate::SourceReference::HuggingFace {
+            sha256: Some(_),
+            ..
+        })
     )
 }
 

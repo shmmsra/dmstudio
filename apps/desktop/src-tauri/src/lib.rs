@@ -10,9 +10,10 @@ use dmstudio_resolver::{
     detect_gguf_header_with, detect_lora_safetensors_header, detect_safetensors_header_with,
     estimate_fit, file_usability, parse_measured_profiles, parse_model_family, parse_recipe,
     plan_catalog_dependencies, plan_dependencies, Architecture, ComponentRole, Confidence,
-    DependencyPlan, DependencyPlanStatus, DependencyStatus, DetectionOutcome, DetectionProfile,
-    FileUsability, FitProfile, FitQuery, FitResult, LocalCompatibility, LocalComponent,
-    LoraDetection, LoraDetectionOutcome, ModelFamily, Recipe, RecipeStatus, SourceReference,
+    DependencyPlan, DependencyPlanStatus, DependencyRole, DependencyStatus, DetectionOutcome,
+    DetectionProfile, FileUsability, FitProfile, FitQuery, FitResult, LocalCompatibility,
+    LocalComponent, LoraDetection, LoraDetectionOutcome, ModelFamily, Recipe, RecipeStatus,
+    SourceReference,
 };
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::supervisor::{file_sha256, WorkerConfig, WorkerSupervisor};
@@ -50,6 +51,8 @@ const BUNDLED_RECIPES: &[&str] = &[
     include_str!("../../../../recipes/stable-diffusion-1-5.yaml"),
     include_str!("../../../../recipes/stable-diffusion-xl.yaml"),
     include_str!("../../../../recipes/flux-1-schnell.yaml"),
+    include_str!("../../../../recipes/stable-diffusion-1-5-stickers.yaml"),
+    include_str!("../../../../recipes/stable-diffusion-xl-pixel-art.yaml"),
 ];
 
 /// Per-family generation settings cards compiled into the app (DMS-043),
@@ -207,6 +210,59 @@ struct CatalogRecipe {
     status: RecipeStatus,
     architecture: Architecture,
     license_hint: Option<String>,
+    loras: Vec<RecipeLora>,
+    sample_prompts: Vec<RecipeSamplePrompt>,
+}
+
+/// A LoRA a setup ships and applies by default (DMS-020).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RecipeLora {
+    pub(crate) sha256: String,
+    pub(crate) display_name: String,
+    pub(crate) weight: f32,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RecipeSamplePrompt {
+    pub(crate) prompt: String,
+    pub(crate) negative_prompt: Option<String>,
+}
+
+/// The pinned LoRAs a recipe applies by default, in declaration order.
+pub(crate) fn recipe_loras(recipe: &Recipe) -> Vec<RecipeLora> {
+    recipe
+        .dependencies
+        .iter()
+        .filter(|dependency| dependency.role == DependencyRole::Lora)
+        .filter_map(|dependency| {
+            let Some(SourceReference::HuggingFace {
+                file,
+                sha256: Some(sha256),
+                ..
+            }) = &dependency.source
+            else {
+                return None;
+            };
+            Some(RecipeLora {
+                sha256: sha256.to_ascii_lowercase(),
+                display_name: file.rsplit('/').next().unwrap_or(file).to_owned(),
+                weight: dependency.default_weight?,
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn recipe_sample_prompts(recipe: &Recipe) -> Vec<RecipeSamplePrompt> {
+    recipe
+        .sample_prompts
+        .iter()
+        .map(|sample| RecipeSamplePrompt {
+            prompt: sample.prompt.clone(),
+            negative_prompt: sample.negative_prompt.clone(),
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -982,8 +1038,16 @@ impl DetectionCatalog {
     }
 
     fn profiles(&self) -> Vec<DetectionProfile<'_>> {
+        // A setup that adds LoRAs reuses its base model's detection rules;
+        // only the base recipe should describe what a file is (DMS-020).
         self.recipes
             .iter()
+            .filter(|recipe| {
+                !recipe
+                    .dependencies
+                    .iter()
+                    .any(|dependency| dependency.role == DependencyRole::Lora)
+            })
             .map(Recipe::detection_profile)
             .chain(self.families.iter().map(ModelFamily::detection_profile))
             .collect()
@@ -1160,6 +1224,8 @@ fn list_catalog_recipes() -> Result<CatalogRecipesResponse, String> {
         recipes: bundled_recipes()?
             .into_iter()
             .map(|bundled| CatalogRecipe {
+                loras: recipe_loras(&bundled.recipe),
+                sample_prompts: recipe_sample_prompts(&bundled.recipe),
                 id: bundled.recipe.id,
                 revision: bundled.recipe.revision,
                 display_name: bundled.recipe.display_name,
@@ -3082,7 +3148,7 @@ fn local_components(records: Vec<RegisteredComponent>) -> Result<Vec<LocalCompon
             "diffusion-model" => dmstudio_resolver::DependencyRole::DiffusionModel,
             "text-encoder" => dmstudio_resolver::DependencyRole::TextEncoder,
             "vae" => dmstudio_resolver::DependencyRole::Vae,
-            "lora" => continue,
+            "lora" => dmstudio_resolver::DependencyRole::Lora,
             _ => return Err(format!("Unsupported local component role: {role}")),
         };
         let compatibility = match record.compatibility_status.as_deref() {
@@ -3197,7 +3263,19 @@ fn download_planned_components(
         let stored = session
             .download(&spec, cancellation.clone(), &mut report_progress)
             .map_err(|error| format!("{}: {error}", requirement.id))?;
-        record_setup_component(session.store, &recipe_revision, requirement, &stored)?;
+        if requirement.role == DependencyRole::Lora {
+            // Recipe associations cover model slots only; an adapter is
+            // registered like any downloaded LoRA so Create can apply it.
+            register_downloaded_file(
+                registry,
+                session.store,
+                &stored,
+                file,
+                &DetectionCatalog::bundled()?,
+            )?;
+        } else {
+            record_setup_component(session.store, &recipe_revision, requirement, &stored)?;
+        }
         registry
             .bookmark_downloaded_model(
                 &ModelBookmark {
@@ -3587,7 +3665,7 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn setup_dependency_inventory_ignores_adapters_but_rejects_unknown_roles() {
+    fn setup_dependency_inventory_includes_adapters_but_rejects_unknown_roles() {
         let record = |role: &str| dmstudio_data::RegisteredComponent {
             sha256: "a".repeat(64),
             format: Some("safetensors".to_owned()),
@@ -3602,8 +3680,8 @@ mod tests {
         };
         let components =
             super::local_components(vec![record("checkpoint"), record("lora")]).unwrap();
-        assert_eq!(components.len(), 1);
-        assert_eq!(components[0].role, DependencyRole::Checkpoint);
+        let roles: Vec<_> = components.iter().map(|component| component.role).collect();
+        assert_eq!(roles, [DependencyRole::Checkpoint, DependencyRole::Lora]);
         assert!(super::local_components(vec![record("unknown")]).is_err());
     }
 
@@ -4123,6 +4201,44 @@ mod tests {
     }
 
     #[test]
+    fn lora_setups_list_their_adapters_and_prompts_without_adding_detection_rules() {
+        let recipes = super::list_catalog_recipes().unwrap().recipes;
+        let pixel = recipes
+            .iter()
+            .find(|recipe| recipe.id == "stable-diffusion-xl-pixel-art")
+            .unwrap();
+        assert_eq!(
+            pixel.loras,
+            [super::RecipeLora {
+                sha256: "4234637cb80c998f41e348e6a6cb6bc20d8d038b2b0f256b6129b3b5e353eef7"
+                    .to_owned(),
+                display_name: "pixel-art-xl.safetensors".to_owned(),
+                weight: 1.0,
+            }]
+        );
+        assert!(pixel
+            .sample_prompts
+            .iter()
+            .all(|sample| sample.prompt.starts_with("pixel art")));
+        let base = recipes
+            .iter()
+            .find(|recipe| recipe.id == "stable-diffusion-xl")
+            .unwrap();
+        assert!(base.loras.is_empty() && base.sample_prompts.is_empty());
+
+        let catalog = super::DetectionCatalog::bundled().unwrap();
+        let profile_ids: Vec<_> = catalog
+            .profiles()
+            .iter()
+            .map(|profile| profile.id.to_owned())
+            .collect();
+        assert!(profile_ids.iter().any(|id| id == "stable-diffusion-xl"));
+        assert!(!profile_ids.iter().any(
+            |id| id == "stable-diffusion-xl-pixel-art" || id == "stable-diffusion-1-5-stickers"
+        ));
+    }
+
+    #[test]
     fn bundled_recipes_and_family_cards_match_the_recipe_lock() {
         let lock = dmstudio_resolver::parse_recipe_lock(include_str!(
             "../../../../recipes/index.lock.json"
@@ -4226,6 +4342,7 @@ mod tests {
                     sha256: sha256.map(str::to_owned),
                 }),
                 size_bytes: None,
+                default_weight: None,
             }
         };
         let cases = [

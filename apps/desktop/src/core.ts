@@ -138,13 +138,14 @@ export interface FitEstimate {
 }
 
 export type DependencyRole =
-  "checkpoint" | "diffusion-model" | "text-encoder" | "vae";
+  "checkpoint" | "diffusion-model" | "text-encoder" | "vae" | "lora";
 
 const DEPENDENCY_ROLES: DependencyRole[] = [
   "checkpoint",
   "diffusion-model",
   "text-encoder",
   "vae",
+  "lora",
 ];
 export type DependencyStatus =
   "cached" | "downloadable" | "uncertain" | "ambiguous" | "unresolved";
@@ -184,6 +185,52 @@ export interface CatalogRecipe {
   status: "experimental" | "stable" | "deprecated";
   architecture: string;
   licenseHint: string | null;
+  /** LoRAs the setup ships and applies by default (DMS-020). */
+  loras?: RecipeLora[];
+  samplePrompts?: RecipeSamplePrompt[];
+}
+
+export interface RecipeLora {
+  sha256: string;
+  displayName: string;
+  weight: number;
+}
+
+export interface RecipeSamplePrompt {
+  prompt: string;
+  negativePrompt: string | null;
+}
+
+function isRecipeLoras(value: unknown): value is RecipeLora[] | undefined {
+  return (
+    value === undefined ||
+    (Array.isArray(value) &&
+      value.every(
+        (lora) =>
+          isRecord(lora) &&
+          typeof lora.sha256 === "string" &&
+          /^[a-f0-9]{64}$/i.test(lora.sha256) &&
+          typeof lora.displayName === "string" &&
+          typeof lora.weight === "number" &&
+          Number.isFinite(lora.weight),
+      ))
+  );
+}
+
+function isRecipeSamplePrompts(
+  value: unknown,
+): value is RecipeSamplePrompt[] | undefined {
+  return (
+    value === undefined ||
+    (Array.isArray(value) &&
+      value.every(
+        (sample) =>
+          isRecord(sample) &&
+          typeof sample.prompt === "string" &&
+          (sample.negativePrompt === null ||
+            typeof sample.negativePrompt === "string"),
+      ))
+  );
 }
 
 export interface CatalogRecipesResponse {
@@ -755,7 +802,10 @@ function isCatalogRecipesResponse(
           String(recipe.status),
         ) &&
         typeof recipe.architecture === "string" &&
-        (recipe.licenseHint === null || typeof recipe.licenseHint === "string"),
+        (recipe.licenseHint === null ||
+          typeof recipe.licenseHint === "string") &&
+        isRecipeLoras(recipe.loras) &&
+        isRecipeSamplePrompts(recipe.samplePrompts),
     )
   );
 }
@@ -1899,6 +1949,9 @@ export interface GenerationModel {
   readiness: "ready" | "needs_files" | "unavailable";
   message: string | null;
   options: GenerationOptions | null;
+  /** LoRAs a setup applies by default; Create starts with them. */
+  defaultLoras?: RecipeLora[];
+  samplePrompts?: RecipeSamplePrompt[];
 }
 
 export interface CivitaiExampleRerunPrefill {
@@ -2441,7 +2494,9 @@ function isGenerationOptionsResponse(
           model.readiness as string,
         ) &&
         isOptionalString(model.message) &&
-        (model.options === null || isGenerationOptions(model.options)),
+        (model.options === null || isGenerationOptions(model.options)) &&
+        isRecipeLoras(model.defaultLoras) &&
+        isRecipeSamplePrompts(model.samplePrompts),
     )
   );
 }

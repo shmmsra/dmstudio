@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { readFileSync } from "node:fs";
-import Create, { jobStatusLabel } from "./Create";
+import Create, { jobStatusLabel, setupLoras, switchedLoras } from "./Create";
 import {
   isGenerationJob,
   type CivitaiExampleRerunPrefill,
@@ -364,6 +364,74 @@ describe("Create", () => {
       adapters.remove();
       style.remove();
     }
+  });
+
+  it("swaps a setup's default LoRAs in and out unless the user edited them", () => {
+    const sticker = { sha256: "e".repeat(64), displayName: "s", weight: 1 };
+    const stickers = { defaultLoras: [sticker] };
+    const plain = { defaultLoras: [] };
+    expect(setupLoras(stickers)).toEqual([
+      { sha256: sticker.sha256, weight: 1 },
+    ]);
+    expect(setupLoras(plain)).toBeNull();
+    expect(switchedLoras(null, plain, stickers)).toEqual([
+      { sha256: sticker.sha256, weight: 1 },
+    ]);
+    expect(
+      switchedLoras([{ sha256: sticker.sha256, weight: 1 }], stickers, plain),
+    ).toBeNull();
+    const edited = [{ sha256: sticker.sha256, weight: 0.4 }];
+    expect(switchedLoras(edited, stickers, plain)).toBe(edited);
+  });
+
+  it("opens a setup's sample prompt with its default LoRA without generating", async () => {
+    const adapter = {
+      sha256: "e".repeat(64),
+      displayName: "Stickers.safetensors",
+      family: "stable-diffusion-1.5",
+      sizeBytes: 123,
+      available: true,
+    };
+    mockCore(
+      {},
+      {
+        ...optionsResponse(),
+        models: [
+          {
+            ...setupModel("ready"),
+            components: [],
+            defaultLoras: [
+              { sha256: adapter.sha256, displayName: "Stickers", weight: 1 },
+            ],
+          },
+        ],
+        loras: [adapter],
+      },
+    );
+    render(
+      <Create
+        active
+        onOpenModels={vi.fn()}
+        preferredModelId="setup:stable-diffusion-1-5"
+        samplePrompt={{
+          modelId: "setup:stable-diffusion-1-5",
+          prompt: "Stickers, a fox",
+          negativePrompt: "blurry",
+          nonce: 1,
+        }}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByLabelText("Prompt")).toHaveValue("Stickers, a fox");
+      expect(screen.getByLabelText("Negative prompt")).toHaveValue("blurry");
+      expect(
+        screen.getByLabelText("Weight for Stickers.safetensors"),
+      ).toHaveValue(1);
+    });
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "enqueue_generation",
+      expect.anything(),
+    );
   });
 
   it("requires renewed confirmation when an unknown LoRA's weight changes", async () => {

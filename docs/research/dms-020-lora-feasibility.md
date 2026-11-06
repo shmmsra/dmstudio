@@ -265,9 +265,10 @@ outstanding even when an automated check succeeds.
    when the relevant model or adapter changes. Creator declarations are not
    compatibility verification.
 5. Preserve exact adapter identities and weights in output metadata and
-   re-runs. If an adapter is missing or changed, allow replacement or removal
-   only after explicit confirmation, with the change disclosed and the actual
-   resulting adapter list recorded. Never silently omit or replace an adapter.
+   re-runs. If an adapter is missing or changed, retain a visible blocked row
+   until the user resolves or removes it, and record the actual resulting
+   adapter list. The owner-approved UX no longer asks for a separate
+   change-confirmation checkbox. Never silently omit or replace an adapter.
 6. Exercise a real eligible CivitAI LoRA discovery, inspection, verified
    download, and generation, without relaxing the existing version/file/hash
    pinning, scan, format, mature-content, permission, and credential rules.
@@ -275,6 +276,108 @@ outstanding even when an automated check succeeds.
 7. Preserve no-LoRA behavior, document the supported matrix and limitations in
    offline Help and the manual runbook, and obtain the required native human
    verification and an identified test owner before advertising support.
+
+## Expected-style investigation after owner UX approval
+
+The owner approved the UX and implementation commit `82bb611` on 2026-11-06,
+but reported weak advertised-style results. Read-only inspection of saved
+generation metadata identified these relevant differences:
+
+- The exact `animeoutlineV4_16.safetensors` hash matches CivitAI model
+  `16014`, version `28907`, file `23894`. The
+  [creator's card](https://civitai.com/models/16014) recommends Anything V4.5,
+  Orangemix VAE, weight 1, DPM++ 2M Karras, 20 steps, and CFG 7. The version
+  lists `lineart, monochrome` as trained words. The saved owner prompt asks
+  for a realistic garden and does not include those words; its negative
+  prompt includes `sketch`. The saved base checkpoints are vanilla SD 1.5
+  and AbsoluteReality, not the creator's recommended checkpoint.
+- The exact Pixel Art XL v1.1 hash matches CivitAI model `120096`, version
+  `135931`, file `99321`. The
+  [creator's card](https://civitai.com/models/120096) explicitly says no
+  trigger keyword is required, recommends no refiner, and describes optional
+  nearest-neighbor downscaling by eight for pixel-perfect output. Its sample
+  workflow uses SDXL base 1.0, weight 1, 20 steps, CFG 8, Euler ancestral,
+  and negative terms including `realistic` and `3d render`. One saved owner
+  run instead positively emphasizes photorealism and negatively weights
+  illustration/cartoon/anime. Another uses only `cute puppy` at weight 2.
+  Lack of a mandatory pixel-art trigger is **not** an explanation here.
+
+These are plausible contributors, not isolated causal proofs. A family
+match does not mean every fine-tuned checkpoint has the same style response,
+and raising the weight to 2 is not a general quality fix.
+
+### Controlled native worker comparisons
+
+Six new images were generated through the existing product worker and
+patched bridge, bypassing desktop queue, Tauri IPC, React, and the Gallery
+writer. Each pair holds prompt, negative prompt, seed 42, dimensions, and
+sampling fixed; only the selected adapter's weight changes from 0 to 1.
+Weight 0 is an adapter-loaded control, not a separately measured no-adapter
+job. No files were downloaded and no live registry records were modified.
+
+| Exact base / adapter | Settings | Mean absolute RGB difference | Visual observation |
+| --- | --- | ---: | --- |
+| SD 1.5 / Anime Lineart v3 | 512x512, 20 steps, CFG 7, DPM++ 2M Karras | 58.120 | Both images reflect the line-art prompt; the adapter output has cleaner, lighter lines and more white space. |
+| Counterfeit V2.5 / Anime Lineart v3 | Same prompt and settings as above | 61.167 | The darker shaded drawing becomes a cleaner, lighter outline drawing. This is not the creator's Anything V4.5 reference. |
+| SDXL base 1.0 / Pixel Art XL v1.1 | 1024x1024, 20 steps, CFG 8, Euler A / discrete | 53.905 | A flat vector-like corgi becomes visibly blocky pixel art, without a trigger token or postprocessing. |
+
+The line-art prompt is `lineart, monochrome, a small cottage beside a winding
+garden path, trees and flowers, clean ink drawing, white background`.
+Its negative prompt is `photograph, photorealistic, color, blurry, text,
+watermark`. The pixel-art prompt is `a cheerful corgi sitting beside a red
+flower pot, flat shading, minimalist, simple background`; its negative prompt
+is `text, watermark, blurry, deformed, depth of field, realistic, 3d render,
+outline`.
+
+The base/adapter hashes are recorded in the local manifest; the SD 1.5 and
+SDXL bases match the bundled recipes. Counterfeit V2.5 has SHA-256
+`71e703a0fca0e284dd9868bca3ce63c64084db1f0d68835f0a31e1f4e5b7cca6`.
+The bridge SHA-256 is
+`cdff5734f6808e4031901fbc33175d449d6e093c9791a644a21d2244001db4be`,
+matching the saved owner outputs. Native logs report 216/216 plus 576/576
+applied tensors for each line-art run and 2166/2166 for each pixel-art run,
+with no skipped/incompatible-adapter warnings. These are runtime reports,
+not independent proof of tensor semantics.
+
+Images, the comparison sheet, exact requests, timings, image statistics, and
+native logs are retained under
+`tmp/dms020-style-investigation-20261106/`. Visual inspection establishes a
+useful style response for these exact examples, not advertised-image parity,
+multi-seed quality, or universal adapter compatibility.
+
+### Requested next step: LoRA-aware setup recipes
+
+The owner chose actual setup/recipe enhancement rather than Gallery-only
+examples. In the current app, a setup is the UI presentation of a bundled,
+versioned recipe. Before this follow-up, recipes declared base components and
+generation defaults, but neither LoRA dependencies/default weights nor sample
+prompts.
+The owner wants models and default parameters to remain the recipe's core;
+optional sample prompts should be shown on setup cards and open Create with
+the setup selected, without generating automatically.
+
+**Implemented after owner approval.** Recipes may declare up to eight `lora`
+dependencies, each pinned to a Hugging Face revision and SHA-256, with a
+`.safetensors` file and a finite `default_weight` in -2..2, plus up to four
+sample prompts. CivitAI-pinned recipe sources are not supported. The bundled
+examples are:
+
+| Setup | Base | LoRA (pinned) | Default |
+| --- | --- | --- | --- |
+| SD 1.5 Stickers | SD 1.5 recipe checkpoint | `artificialguybr/stickers-redmond-1-5-version-stickers-lora-for-sd-1-5` @ `a44a1407`, SHA-256 `62e93990…`, license `other` | weight 1, prompts start with `Stickers, Sticker,` |
+| SDXL Pixel Art | SDXL base recipe checkpoint | `nerijs/pixel-art-xl` @ `8bf4a4d9`, SHA-256 `4234637c…`, `creativeml-openrail-m` | weight 1, CFG 8, prompts start with `pixel art,` |
+
+The line-art pair was not used: its creator recommends a different base
+(Anything V4.5). Ignored app-path tests (`sd15_stickers_setup_applies_its_lora_through_the_app`,
+`sdxl_pixel_art_setup_applies_its_lora_through_the_app`) generate the first
+sample prompt at seed 42 with and without the setup's default LoRA. Mean
+absolute pixel differences were 77.433 and 26.816; SD 1.5 took 14.5 s / 34.3 s
+and SDXL 60.4 s / 172.2 s (baseline / LoRA) with about 5.1 GB and 8.2 GB
+sampled peak footprint. Visual inspection shows a die-cut sticker outline and a
+coarser pixel grid. The sheet is in `tmp/dms020-lora-setups/evidence/`. One
+seed per setup does not establish quality or universal compatibility.
+The owner confirmed both setups passed manual testing; individual steps were
+not reported.
 
 ## Reproducing the pairwise comparison
 

@@ -1,4 +1,6 @@
-use dmstudio_resolver::{parse_recipe, Architecture, ModelSlot, RecipeStatus, TextEncoderKind};
+use dmstudio_resolver::{
+    parse_recipe, Architecture, DependencyRole, ModelSlot, RecipeStatus, TextEncoderKind,
+};
 
 #[test]
 fn parses_experimental_recipes_for_the_initial_candidate_architectures() {
@@ -216,5 +218,100 @@ fn text_encoder_kinds_are_required_for_text_encoders_and_unique_per_slot() {
         complete.replace("role: vae", "role: checkpoint"),
     ] {
         assert!(parse_recipe(&template.replace("dependencies: []\n", &invalid)).is_err());
+    }
+}
+
+fn checkpoint_with_lora(lora_extra: &str) -> String {
+    format!(
+        "dependencies:\n  - id: checkpoint\n    role: checkpoint\n    source:\n      kind: hugging_face\n      repo_id: owner/model\n      file: model.safetensors\n      revision: 0123456789abcdef0123456789abcdef01234567\n      sha256: null\n    size_bytes: 4096\n  - id: style-lora\n    role: lora\n{lora_extra}    source:\n      kind: hugging_face\n      repo_id: owner/style\n      file: style.safetensors\n      revision: 0123456789abcdef0123456789abcdef01234567\n      sha256: {}\n    size_bytes: 2048\n",
+        "a".repeat(64)
+    )
+}
+
+#[test]
+fn lora_dependencies_need_pinned_safetensors_sources_and_bounded_default_weights() {
+    let template = include_str!("fixtures/recipes/sdxl.yaml");
+    let valid = checkpoint_with_lora("    default_weight: 0.8\n");
+    let recipe = parse_recipe(&template.replace("dependencies: []\n", &valid)).unwrap();
+    let lora = &recipe.dependencies[1];
+    assert_eq!(lora.role, DependencyRole::Lora);
+    assert_eq!(lora.role.as_str(), "lora");
+    assert_eq!(lora.default_weight, Some(0.8));
+    assert_eq!(lora.slot(), None, "a LoRA applies to a model, not a slot");
+    assert_eq!(recipe.dependencies[0].default_weight, None);
+
+    for invalid in [
+        checkpoint_with_lora(""),
+        checkpoint_with_lora("    default_weight: 2.5\n"),
+        checkpoint_with_lora("    default_weight: -2.1\n"),
+        checkpoint_with_lora("    default_weight: .nan\n"),
+        valid.replace(&format!("sha256: {}", "a".repeat(64)), "sha256: null"),
+        valid.replace(
+            "file: style.safetensors\n      revision: 0123456789abcdef0123456789abcdef01234567",
+            "file: style.safetensors\n      revision: null",
+        ),
+        valid.replace("style.safetensors", "style.ckpt"),
+        valid.replace(
+            "    size_bytes: 4096\n",
+            "    size_bytes: 4096\n    default_weight: 1.0\n",
+        ),
+    ] {
+        assert!(
+            parse_recipe(&template.replace("dependencies: []\n", &invalid)).is_err(),
+            "{invalid}"
+        );
+    }
+
+    let only_lora = valid[valid.find("  - id: style-lora").unwrap()..].to_owned();
+    assert!(
+        parse_recipe(
+            &template.replace("dependencies: []\n", &format!("dependencies:\n{only_lora}"))
+        )
+        .is_err(),
+        "a LoRA needs a model to apply to"
+    );
+    let nine = (0..9)
+        .map(|index| {
+            only_lora
+                .replace("style-lora", &format!("style-lora-{index}"))
+                .replace("default_weight: 0.8", "default_weight: 0.5")
+        })
+        .collect::<String>();
+    let base = &valid[..valid.find("  - id: style-lora").unwrap()];
+    assert!(
+        parse_recipe(&template.replace("dependencies: []\n", &format!("{base}{nine}"))).is_err(),
+        "at most eight LoRAs"
+    );
+}
+
+#[test]
+fn sample_prompts_are_optional_bounded_and_non_empty() {
+    let template = include_str!("fixtures/recipes/sdxl.yaml");
+    assert!(parse_recipe(template).unwrap().sample_prompts.is_empty());
+
+    let prompts = "sample_prompts:\n  - prompt: pixel art, a fox\n    negative_prompt: blurry\n  - prompt: pixel art, a tower\n";
+    let recipe = parse_recipe(&format!("{template}{prompts}")).unwrap();
+    assert_eq!(recipe.sample_prompts.len(), 2);
+    assert_eq!(recipe.sample_prompts[0].prompt, "pixel art, a fox");
+    assert_eq!(
+        recipe.sample_prompts[0].negative_prompt.as_deref(),
+        Some("blurry")
+    );
+    assert_eq!(recipe.sample_prompts[1].negative_prompt, None);
+
+    let five = (0..5)
+        .map(|index| format!("  - prompt: prompt {index}\n"))
+        .collect::<String>();
+    for invalid in [
+        "sample_prompts:\n  - prompt: \"  \"\n".to_owned(),
+        "sample_prompts:\n  - prompt: ok\n    negative_prompt: \"\"\n".to_owned(),
+        format!("sample_prompts:\n  - prompt: {}\n", "x".repeat(2_001)),
+        format!("sample_prompts:\n{five}"),
+        "sample_prompts:\n  - prompt: ok\n    seed: 1\n".to_owned(),
+    ] {
+        assert!(
+            parse_recipe(&format!("{template}{invalid}")).is_err(),
+            "{invalid}"
+        );
     }
 }
