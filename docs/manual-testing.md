@@ -4228,6 +4228,175 @@ failure. The matched sd.cpp SDXL load attempts currently fail model detection;
 do not treat that failure as a successful comparison or silently switch model,
 backend, or inference language.
 
+## DMS-063 image-to-image generation (native macOS)
+
+**Status**: The implementation and representative native app-path tests are
+complete for standard SD 1.5, SDXL, and FLUX.1 models on macOS/Metal, without
+LoRAs. Eligibility is family-gated, not tied to exact checkpoint hashes; only
+the representative checkpoints below have been individually validated. The
+owner's complete desktop walkthrough is pending.
+
+**Test command(s)**:
+
+Run each app-path integration test with a fresh run ID. These tests exercise
+Create validation, the job queue, worker, native bridge, PNG metadata, and the
+Gallery listing. Prepare all three model fixtures first:
+
+```sh
+set -eu
+cd /Volumes/Data/Work/github/shmmsra/dmstudio
+export DMS_SD_MODEL="${DMS_SD_MODEL:-$PWD/tmp/dms021-sd15.safetensors}"
+export DMS_SDXL_MODEL="${DMS_SDXL_MODEL:-$PWD/tmp/dms039/sd_xl_base_1.0.safetensors}"
+export DMS_FLUX_DIR="${DMS_FLUX_DIR:-$PWD/tmp/dms040}"
+export DMS_TEST_RUN_ID="dms063-owner-$(date +%Y%m%d-%H%M%S)-$$"
+printf '%s  %s\n' \
+  6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa \
+  "$DMS_SD_MODEL" | shasum -a 256 -c -
+printf '%s  %s\n' \
+  31e35c80fc4829d14f90153f4c74cd59c90b779f6afe05a74cd6120b893f7e5b \
+  "$DMS_SDXL_MODEL" | shasum -a 256 -c -
+printf '%s  %s\n' \
+  10d677a8811fc8dffc00ff7ffde9ed0fbc802d0e3856905f2adbb5b86affb7b7 \
+  recipes/parity/stable-diffusion-1-5/defaults-portrait.png | shasum -a 256 -c -
+test -d "$DMS_FLUX_DIR"
+make native
+DMS_TEST_RUN_ID="${DMS_TEST_RUN_ID}-sd15" cargo test -p dmstudio --lib \
+  image_to_image_app_path::opaque_png_generates_with_image_strength_through_the_app \
+  -- --ignored --exact --nocapture
+DMS_TEST_RUN_ID="${DMS_TEST_RUN_ID}-sdxl" DMS_SDXL_MODEL="$DMS_SDXL_MODEL" \
+  cargo test -p dmstudio --lib \
+  sdxl_app_path::the_sdxl_setup_generates_at_its_presets_through_the_app \
+  -- --ignored --exact --nocapture
+DMS_TEST_RUN_ID="${DMS_TEST_RUN_ID}-flux" DMS_FLUX_DIR="$DMS_FLUX_DIR" \
+  cargo test -p dmstudio --lib \
+  flux_app_path::the_flux_setup_generates_at_its_presets_through_the_app \
+  -- --ignored --exact --nocapture
+```
+
+The SDXL fixture can be provisioned by following the DMS-039 model-download
+steps; its expected SHA-256 is shown above. Provision the four pinned FLUX.1
+Schnell files using the DMS-040 steps; keep them together in `DMS_FLUX_DIR`.
+The tests create isolated data under `tmp/` and preserve their logs and outputs.
+
+For the desktop walkthrough, start the native app after `make native`:
+
+```sh
+npm run tauri dev
+```
+
+**Setup**: Use the native M3 Max/macOS device with Metal. Keep at least 15 GiB
+free before running the SDXL integration test; its isolated app data duplicates
+the 6.9 GB checkpoint temporarily. The FLUX.1 Schnell test requires roughly
+23 GB of pinned model files in `DMS_FLUX_DIR` and sufficient unified memory.
+The source fixture is the committed opaque RGB image
+`recipes/parity/stable-diffusion-1-5/defaults-portrait.png`. Supported models
+must be recognized as standard SD 1.5, SDXL, or FLUX.1 architectures and have
+no default or explicitly selected LoRAs. Other families, specialized variants
+reported under other architecture IDs, non-macOS platforms, and inpainting are
+not supported. A specialized variant reported as one of the supported family
+IDs can pass the gate but is not individually tested. A family match does not
+mean every checkpoint has been validated or will produce good results.
+
+**What to observe**:
+
+1. In Create, select one ready, no-LoRA model from each family: standard SD
+   1.5, SDXL, and FLUX.1. Image-to-image controls must be available for these
+   setups; unsupported families or LoRA setups must explain why the feature is
+   disabled. Choose `defaults-portrait.png`; its preview and dimensions appear.
+   The strength control accepts 0.05 through 1.00. Transparent PNGs, encoded
+   files over 16 MiB, and images over 16 megapixels must fail clearly; fully
+   opaque alpha PNGs and grayscale PNGs are allowed.
+2. With the same prompt, seed, and settings, generate at strength 0.25 and
+   again at 0.75 for each family. Both jobs must complete and respond to the
+   source and strength. On the fixed native test fixture, the lower strength
+   had higher source luma SSIM for each representative checkpoint; this is not
+   a general quality or prompt-accuracy measure. Remove the source and verify
+   text-to-image still works.
+3. Re-select a source, generate, then re-run that saved image from Gallery; its
+   source preview and strength must be restored. Saved PNG metadata must record
+   source checksum and strength without storing the source path or raw bytes.
+   The Gallery tab must load the image-to-image result without an
+   adapter-metadata/index error.
+   The right-side details must show “Reference image: Used · strength …” but no
+   source thumbnail. For text-to-image outputs, details must say “Reference
+   image: Not used.” Open View larger; its info area must show a compact preview
+   of the retained local source. If that source is unavailable, keep the “Used”
+   fact and show that the preview is unavailable in the dialog.
+   Resize the window: Model and Reference image should share a row when space
+   permits and wrap on narrower panes; Prompt stays on its own full-width row.
+   Re-run an image with a retained source: once model options are available, the
+   form must show prompt/settings/seed and strength without waiting for the
+   source preview or saved-settings check. Any pending settings check is inline;
+   source loading stays in its own area. Generate remains disabled until required
+   checks pass. Edit the prompt, seed, model, or strength while preparation is
+   pending; late responses must not overwrite those edits or a newer selection.
+   If the retained source is missing or changed, Create must keep the prompt,
+   source selection and strength with a local source error, and disable Generate
+   rather than silently falling back to text-to-image. Replace the source to
+   recover, or explicitly remove it to choose text-to-image. Also check that a
+   failed saved-settings check leaves the form visible with Try again, and that
+   New Session discards the old handoff without a late response restoring it.
+   Remove the source from Create,
+   then delete the final output that references it and sync Gallery; the
+   now-unreferenced retained source must be pruned.
+4. Confirm LoRA controls cannot be used with image-to-image. Open Help →
+   Image-to-image and confirm the family/platform scope, PNG and size limits,
+   strength behavior, SSIM explanation, LoRA restriction, and source-retention
+   limits are disclosed.
+
+**Owner follow-up result (2026-11-07)**: The owner confirmed the flowing Gallery
+facts and progressive re-run walkthrough passed, including localized source
+loading/errors, preserved edits, and explicit replacement/removal for an
+unavailable source. This confirms the UI follow-up only, not the complete
+three-family generation walkthrough below.
+
+**Compact Create controls follow-up (native confirmation pending)**:
+
+- **Test command**: `npm run tauri -- dev` from the repository root, or use the
+  already-running native development app after its frontend reload.
+- **Setup**: Choose a ready model and a valid opaque portrait or landscape PNG.
+- **Observe**: The descriptor reads `Model family: ...` using the actual
+  architecture label. PNG guidance is absent from the permanent form copy;
+  hover, tab to, or click the info icon beside Image-to-image to open it, and
+  press Escape to dismiss it. LoRA guidance retains the same interaction.
+  PNG guidance uses the available panel width up to 300px, rather than a thin
+  legend-width column; narrow panels must still contain the overlay.
+  The right-side source rendition is at most 200px high and preserves its
+  aspect ratio. The X is hidden until hovering the source area or focusing its
+  removal button by keyboard; it remains visible on devices without hover.
+  The X is in its top-right corner, also during loading/errors;
+  activate it by mouse or keyboard to remove the source and strength controls.
+  The center/result preview must retain its previous sizing.
+- **Pass**: All observations above hold; removal remains explicit, and pending
+  or failed source validation still blocks Generate until removal/replacement.
+- **Fail**: Persistent guidance copy consumes form space, the overlay cannot
+  be reached/dismissed by keyboard, a distorted/oversized source appears, X
+  becomes unavailable during an error, stays visible without hover/focus on a
+  mouse device, guidance stays unnecessarily narrow or escapes the panel, or
+  the center/result preview shrinks.
+
+The owner requested no test-suite rerun during this compact-control follow-up.
+The owner later responded "lgtm" to the screenshot-led hover/overlay refinement;
+individual checklist steps were not separately reported. The complete
+three-family generation walkthrough remains pending. The subsequent
+pre-commit `make check` passed with 398 Rust and 307 UI tests; 29 Rust tests
+were ignored.
+
+**Pass criteria**: All three app-path tests complete at strengths 0.25 and
+0.75 and with a text-only baseline; each responds to source and strength and
+preserves Gallery metadata. The owner confirms the complete desktop walkthrough
+on the native Mac across all three model families. Record any missing or
+skipped manual steps as pending, not passed. Record poor output quality as
+checkpoint-specific feedback, not as evidence that all checkpoints work or
+fail.
+
+**Fail indicators**: A source image or strength is ignored, the worker accepts
+unsupported or transparent inputs, an unsupported model/LoRA is allowed,
+Gallery silently drops the source on re-run, a changed/missing source becomes
+a text-only job, or text-to-image behavior regresses. Do not infer Windows,
+Linux, untested architecture families, or per-checkpoint quality from these
+representative tests.
+
 ---
 
 _Add new sections below this line as features land. Group by feature area (e.g. CLI, API, UI, integrations)._

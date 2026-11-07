@@ -5,6 +5,9 @@ use std::io::{self, Read, Write};
 pub const PROTOCOL_VERSION: &str = "1.0";
 pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
 pub const LORA_CAPABILITY: &str = "lora_v1";
+pub const IMAGE_TO_IMAGE_CAPABILITY: &str = "image_to_image_v1";
+pub const MAX_SOURCE_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_SOURCE_IMAGE_PIXELS: u64 = 16 * 1024 * 1024;
 pub const MAX_LORAS: usize = 8;
 
 /// Sampling methods the worker accepts; names match the pinned runtime.
@@ -116,6 +119,35 @@ pub struct WorkerLora {
     pub weight: f32,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerImageInput {
+    pub path: String,
+    pub sha256: String,
+    pub strength: f32,
+}
+
+pub fn validate_image_to_image(image: &WorkerImageInput) -> Result<(), &'static str> {
+    if image.sha256.len() != 64 || !image.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("the source image requires a valid SHA-256 checksum");
+    }
+    if image.path.is_empty() || image.path.contains('\0') {
+        return Err("the source image path is invalid");
+    }
+    let expected_name = format!("{}.png", image.sha256);
+    if !std::path::Path::new(&image.path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case(&expected_name))
+    {
+        return Err("the source image must use its content-addressed PNG name");
+    }
+    if !image.strength.is_finite() || !(0.05..=1.0).contains(&image.strength) {
+        return Err("source image strength must be from 0.05 to 1.0");
+    }
+    Ok(())
+}
+
 pub fn validate_loras(loras: &[WorkerLora]) -> Result<(), &'static str> {
     if loras.is_empty() || loras.len() > MAX_LORAS {
         return Err("select between one and eight LoRA adapters");
@@ -216,6 +248,12 @@ pub enum WorkerCommand {
     GenerateWithLoras {
         generation: Box<WorkerCommand>,
         loras: Vec<WorkerLora>,
+    },
+    /// A separate command prevents an older worker from silently ignoring the
+    /// source image and strength.
+    GenerateWithImage {
+        generation: Box<WorkerCommand>,
+        image: WorkerImageInput,
     },
     Shutdown,
 }

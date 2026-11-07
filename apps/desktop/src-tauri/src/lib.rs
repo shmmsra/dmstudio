@@ -34,6 +34,8 @@ mod flux_app_path;
 mod gallery;
 mod generation;
 mod hardware;
+#[cfg(test)]
+mod image_to_image_app_path;
 mod logging;
 #[cfg(all(test, target_os = "macos"))]
 mod lora_app_path;
@@ -3624,6 +3626,9 @@ pub fn run() {
             get_dependency_plan,
             confirm_dependency_download,
             generation::get_generation_options,
+            generation::pick_generation_source_image,
+            generation::get_generation_source_image,
+            generation::release_generation_source_image,
             generation::enqueue_generation,
             generation::list_generation_jobs,
             generation::cancel_generation,

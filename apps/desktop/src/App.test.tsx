@@ -1657,6 +1657,7 @@ describe("application shell", () => {
               weightBytes: 4265146304,
               readiness: "ready",
               message: null,
+              imageToImageSupport: { supported: false, reason: null },
               options: {
                 defaults: {
                   width: 512,
@@ -4100,6 +4101,7 @@ describe("application shell", () => {
               weightBytes: 4265146304,
               readiness: "ready",
               message: null,
+              imageToImageSupport: { supported: false, reason: null },
               options,
             },
             {
@@ -4117,6 +4119,7 @@ describe("application shell", () => {
               weightBytes: 1200,
               readiness: "ready",
               message: null,
+              imageToImageSupport: { supported: false, reason: null },
               options,
             },
           ],
@@ -4152,9 +4155,7 @@ describe("application shell", () => {
     const model = await screen.findByLabelText("Model");
     await waitFor(() => expect(model).toHaveValue(`file:${"c".repeat(64)}`));
     expect(
-      await screen.findByText(
-        "Settings profile: Stable Diffusion 1.5 (revision 1).",
-      ),
+      await screen.findByText("Model family: Stable Diffusion 1.5"),
     ).toBeVisible();
   });
 
@@ -4261,6 +4262,7 @@ describe("application shell", () => {
               weightBytes: 4265146304,
               readiness: "ready",
               message: null,
+              imageToImageSupport: { supported: false, reason: null },
               options: {
                 defaults: {
                   width: 512,
@@ -4346,6 +4348,7 @@ describe("application shell", () => {
               weightBytes: 4265146304,
               readiness: "ready",
               message: null,
+              imageToImageSupport: { supported: false, reason: null },
               defaultLoras: [lora],
               options: {
                 defaults: {
@@ -4676,6 +4679,7 @@ describe("application shell", () => {
     let modelReady = true;
     let fallbackReady = false;
     let checkBlocked = false;
+    let checkDelay: Promise<void> | null = null;
     const fallbackModelId = `file:${"b".repeat(64)}`;
     const settings = {
       width: 512,
@@ -4737,6 +4741,7 @@ describe("application shell", () => {
         case "get_gallery_image":
           return new Uint8Array([137, 80, 78, 71]).buffer;
         case "check_gallery_rerun":
+          if (checkDelay) await checkDelay;
           if (checkBlocked) {
             return {
               apiVersion: "1.0",
@@ -4816,6 +4821,7 @@ describe("application shell", () => {
             weightBytes: 4265146304,
             readiness: modelReady ? "ready" : "needs_files",
             message: null,
+            imageToImageSupport: { supported: false, reason: null },
             options: {
               defaults: settings,
               presets: [{ label: "Square", width: 512, height: 512 }],
@@ -4881,7 +4887,22 @@ describe("application shell", () => {
     await waitFor(() => expect(rerun).toBeEnabled());
 
     checkBlocked = true;
+    const delay = deferred<void>();
+    checkDelay = delay.promise;
     fireEvent.click(rerun);
+    expect(await screen.findByLabelText("Prompt")).toHaveValue(
+      "a red paper kite",
+    );
+    expect(screen.getByLabelText("Seed")).toHaveValue("99");
+    expect(
+      screen.getByText("Checking the saved image and available models…"),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    await act(async () => {
+      delay.resolve();
+      await delay.promise;
+    });
+    checkDelay = null;
     expect(
       await screen.findByText("The image could not be rechecked."),
     ).toBeVisible();

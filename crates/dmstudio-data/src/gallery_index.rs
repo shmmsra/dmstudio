@@ -130,10 +130,11 @@ fn read_index(connection: &Connection, recovering: bool) -> Result<Vec<GalleryIm
             == (MetadataState::Unsupported {
                 version: Some(u64::from(gallery::LORA_METADATA_VERSION)),
             });
-        let unexpected_v2 = matches!(
+        let unexpected_companion = matches!(
             &legacy,
-            MetadataState::Recorded { metadata } if metadata.version != gallery::METADATA_VERSION
-                || !gallery::valid_metadata(metadata)
+            MetadataState::Recorded { metadata }
+                if metadata.version == gallery::LORA_METADATA_VERSION
+                    || !gallery::valid_metadata(metadata)
         );
         let metadata = if sentinel {
             let full = companion_json.as_deref().and_then(|json| {
@@ -160,7 +161,7 @@ fn read_index(connection: &Connection, recovering: bool) -> Result<Vec<GalleryIm
                 ));
             }
             full.expect("companion was checked")
-        } else if companion_json.is_some() || unexpected_v2 {
+        } else if companion_json.is_some() || unexpected_companion {
             if recovering {
                 continue;
             }
@@ -489,6 +490,89 @@ mod tests {
     }
 
     #[test]
+    fn image_to_image_v3_metadata_is_read_directly_from_the_index() {
+        let (outputs, registry) = fixture("image-to-image-v3");
+        registry.list_gallery_index(&outputs).unwrap();
+        let metadata = gallery::GenerationMetadata {
+            content_rating: gallery::ContentRating::Unknown,
+            schema: gallery::METADATA_SCHEMA.to_owned(),
+            version: gallery::IMAGE_TO_IMAGE_METADATA_VERSION,
+            app: gallery::AppInfo {
+                name: "DM Studio".to_owned(),
+                version: "0.1.0".to_owned(),
+            },
+            created_at_unix_ms: 123,
+            job_id: "job-image-to-image".to_owned(),
+            model: gallery::ModelInfo {
+                display_name: "Model".to_owned(),
+                architecture: "stable-diffusion-1.5".to_owned(),
+                components: vec![gallery::ComponentInfo {
+                    role: "checkpoint".to_owned(),
+                    sha256: "a".repeat(64),
+                }],
+            },
+            settings: gallery::SettingsInfo {
+                kind: "family".to_owned(),
+                id: "stable-diffusion-1-5".to_owned(),
+                revision: 1,
+            },
+            prompt: "test".to_owned(),
+            negative_prompt: String::new(),
+            width: 1,
+            height: 1,
+            steps: 1,
+            cfg_scale: 1.0,
+            sampler: "euler".to_owned(),
+            scheduler: "discrete".to_owned(),
+            seed: 1,
+            runtime: gallery::RuntimeInfo {
+                name: "stable-diffusion.cpp".to_owned(),
+                version: "pinned".to_owned(),
+                backend: "metal".to_owned(),
+                bridge_sha256: None,
+            },
+            loras: None,
+            image_to_image: Some(gallery::ImageToImageInfo {
+                source_sha256: "b".repeat(64),
+                strength: 0.75,
+            }),
+        };
+        registry
+            .publish_gallery_output(&outputs, "image-to-image.png", || {
+                gallery::save_png(
+                    &outputs.join("image-to-image.png"),
+                    1,
+                    1,
+                    &[1, 2, 3],
+                    Some(&metadata),
+                )
+            })
+            .unwrap();
+
+        let images = registry.list_gallery_index(&outputs).unwrap();
+        assert_eq!(
+            images[0].metadata,
+            gallery::MetadataState::Recorded {
+                metadata: Box::new(metadata.clone()),
+            }
+        );
+        let companion_count: i64 = registry
+            .connection()
+            .unwrap()
+            .query_row("SELECT count(*) FROM gallery_lora_metadata", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(companion_count, 0);
+        assert_eq!(
+            registry.sync_gallery_index(&outputs).unwrap()[0].metadata,
+            gallery::MetadataState::Recorded {
+                metadata: Box::new(metadata),
+            }
+        );
+    }
+
+    #[test]
     fn synchronization_waits_for_publication_and_does_not_lose_new_outputs() {
         let (outputs, registry) = fixture("concurrent-sync");
         registry.list_gallery_index(&outputs).unwrap();
@@ -559,6 +643,7 @@ mod tests {
                 bridge_sha256: None,
             },
             loras: None,
+            image_to_image: None,
         };
         gallery::save_png(
             &outputs.join("recorded.png"),

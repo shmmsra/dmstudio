@@ -73,6 +73,7 @@ const setupModel = (readiness: string) => ({
     readiness === "ready"
       ? null
       : "Download this setup's files in Models before creating images.",
+  imageToImageSupport: { supported: true, reason: null },
   options: sd15Options,
 });
 
@@ -87,6 +88,10 @@ const fileModel = {
   weightBytes: 2_132_625_894,
   readiness: "ready",
   message: null,
+  imageToImageSupport: {
+    supported: false,
+    reason: "Image-to-image is enabled only for supported model families.",
+  },
   options: sd15Options,
 };
 
@@ -101,6 +106,10 @@ const fluxModel = {
   weightBytes: 23_171_010_812,
   readiness: "ready",
   message: null,
+  imageToImageSupport: {
+    supported: false,
+    reason: "Image-to-image is enabled only for supported model families.",
+  },
   options: {
     defaults: {
       width: 1024,
@@ -180,10 +189,12 @@ function emit(payload: GenerationJob) {
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((settle) => {
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((settle, fail) => {
     resolve = settle;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 function sequencedJob(
@@ -227,6 +238,7 @@ function mockCore(
         return { apiVersion: "1.0", job: job() };
       case "get_generation_image":
       case "get_gallery_image":
+      case "get_generation_source_image":
         return pngBytes.buffer;
       case "get_gallery_image_details":
         return {
@@ -313,10 +325,579 @@ async function openNotes() {
 }
 
 describe("Create", () => {
+  const imageRerun = {
+    nonce: 1,
+    imageName: "saved.png",
+    modelId: setupModel("ready").id,
+    prompt: "a lighthouse at night",
+    negativePrompt: "blurry",
+    settings: {
+      ...sd15Options.defaults,
+      sampler: "euler_a" as const,
+      scheduler: "normal" as const,
+    },
+    seed: 42,
+    imageToImage: { sourceSha256: "f".repeat(64), strength: 0.65 },
+  };
+  const imageCheck = {
+    apiVersion: "1.0",
+    name: imageRerun.imageName,
+    status: "ready",
+    differences: [],
+    request: imageRerun,
+  };
+
+  it("renders the saved form and reference while the re-run check is pending, preserving edits", async () => {
+    const check = deferred<unknown>();
+    const source = deferred<unknown>();
+    mockCore({
+      check_gallery_rerun: () => check.promise,
+      get_generation_source_image: () => source.promise,
+    });
+    render(
+      <Create
+        active
+        preferredModelId={null}
+        onOpenModels={vi.fn()}
+        rerun={imageRerun}
+      />,
+    );
+    expect(await screen.findByLabelText("Prompt")).toHaveValue(
+      imageRerun.prompt,
+    );
+    expect(screen.getByLabelText("Negative prompt")).toHaveValue("blurry");
+    expect(screen.getByLabelText("Seed")).toHaveValue("42");
+    expect(screen.getByLabelText(/Denoising strength/)).toHaveValue("0.65");
+    expect(screen.getByText("Loading source PNG…")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Prompt"), {
+      target: { value: "my edited prompt" },
+    });
+    fireEvent.change(screen.getByLabelText("Seed"), {
+      target: { value: "99" },
+    });
+    fireEvent.change(screen.getByLabelText(/Denoising strength/), {
+      target: { value: "0.4" },
+    });
+    await act(async () => {
+      source.resolve(pngBytes.buffer);
+      await source.promise;
+    });
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    await act(async () => {
+      check.resolve(imageCheck);
+      await check.promise;
+    });
+    expect(screen.getByLabelText("Prompt")).toHaveValue("my edited prompt");
+    expect(screen.getByLabelText("Seed")).toHaveValue("99");
+    expect(screen.getByLabelText(/Denoising strength/)).toHaveValue("0.4");
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+  });
+
+  it("keeps Generate disabled until the reference validates without hiding the form", async () => {
+    const source = deferred<unknown>();
+    mockCore({
+      check_gallery_rerun: () => imageCheck,
+      get_generation_source_image: () => source.promise,
+    });
+    render(
+      <Create
+        active
+        preferredModelId={null}
+        onOpenModels={vi.fn()}
+        rerun={imageRerun}
+      />,
+    );
+    expect(await screen.findByLabelText("Prompt")).toHaveValue(
+      imageRerun.prompt,
+    );
+    expect(screen.getByText("Loading source PNG…")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    await act(async () => {
+      source.resolve(pngBytes.buffer);
+      await source.promise;
+    });
+    expect(
+      await screen.findByAltText("Source image for generation"),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+    fireEvent.error(screen.getByAltText("Source image for generation"));
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    expect(screen.getByLabelText(/Denoising strength/)).toHaveValue("0.65");
+  });
+
+  it("preserves a different model, settings, and explicit source removal while checking", async () => {
+    const check = deferred<unknown>();
+    mockCore(
+      {
+        check_gallery_rerun: () => check.promise,
+        release_generation_source_image: () => undefined,
+      },
+      optionsResponse({ files: [fileModel] }),
+    );
+    render(
+      <Create
+        active
+        preferredModelId={null}
+        onOpenModels={vi.fn()}
+        rerun={imageRerun}
+      />,
+    );
+    await screen.findByLabelText("Prompt");
+    fireEvent.change(screen.getByLabelText("Model"), {
+      target: { value: fileModel.id },
+    });
+    fireEvent.change(screen.getByLabelText("Steps"), {
+      target: { value: "32" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Remove source PNG" }));
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    await act(async () => {
+      check.resolve(imageCheck);
+      await check.promise;
+    });
+    expect(screen.getByLabelText("Model")).toHaveValue(fileModel.id);
+    expect(screen.getByLabelText("Steps")).toHaveValue(32);
+    expect(screen.queryByLabelText(/Denoising strength/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+  });
+
+  it("retains the form without a premature error while a replacement model is checked", async () => {
+    const check = deferred<unknown>();
+    mockCore(
+      {
+        check_gallery_rerun: () => check.promise,
+      },
+      optionsResponse({
+        readiness: "needs_files",
+        files: [
+          {
+            ...fluxModel,
+            imageToImageSupport: { supported: true, reason: null },
+          },
+        ],
+      }),
+    );
+    render(
+      <Create
+        active
+        preferredModelId={null}
+        onOpenModels={vi.fn()}
+        rerun={imageRerun}
+      />,
+    );
+    expect(await screen.findByLabelText("Prompt")).toHaveValue(
+      imageRerun.prompt,
+    );
+    expect(screen.queryByText(/Models changed while this image/)).toBeNull();
+    expect(
+      screen.queryByText(/Saved settings could not be verified/),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    await act(async () => {
+      check.resolve({
+        ...imageCheck,
+        status: "changed",
+        request: {
+          ...imageRerun,
+          modelId: fluxModel.id,
+          negativePrompt: "",
+          settings: {
+            ...fluxModel.options.defaults,
+            sampler: "euler",
+            scheduler: "normal",
+          },
+        },
+      });
+      await check.promise;
+    });
+    expect(screen.getByLabelText("Model")).toHaveValue(fluxModel.id);
+    expect(screen.getByLabelText("Steps")).toHaveValue(4);
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+  });
+
+  it("can replace a failed reference with the same restored PNG", async () => {
+    let restored = false;
+    mockCore({
+      check_gallery_rerun: () => imageCheck,
+      get_generation_source_image: () => {
+        if (!restored)
+          throw new Error("The retained source PNG is no longer available.");
+        return pngBytes.buffer;
+      },
+      pick_generation_source_image: () => ({
+        sha256: imageRerun.imageToImage.sourceSha256,
+        name: "restored.png",
+        width: 512,
+        height: 512,
+        sizeBytes: 123,
+      }),
+    });
+    render(
+      <Create
+        active
+        preferredModelId={null}
+        onOpenModels={vi.fn()}
+        rerun={imageRerun}
+      />,
+    );
+    await screen.findByText("The retained source PNG is no longer available.");
+    restored = true;
+    fireEvent.click(screen.getByRole("button", { name: "Choose source PNG" }));
+    expect(
+      await screen.findByAltText("Source image for generation"),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+  });
+
+  it("revalidates the same source for a new Gallery handoff", async () => {
+    let missing = false;
+    mockCore({
+      check_gallery_rerun: () => imageCheck,
+      get_generation_source_image: () => {
+        if (missing)
+          throw new Error("The retained source PNG is no longer available.");
+        return pngBytes.buffer;
+      },
+    });
+    const props = {
+      active: true,
+      preferredModelId: null,
+      onOpenModels: vi.fn(),
+    };
+    const view = render(<Create {...props} rerun={imageRerun} />);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
+    );
+    missing = true;
+    view.rerender(<Create {...props} rerun={{ ...imageRerun, nonce: 2 }} />);
+    expect(
+      await screen.findByText(
+        "The retained source PNG is no longer available.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByLabelText(/Denoising strength/)).toHaveValue("0.65");
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+  });
+
+  it("keeps the form and edits on check failure and retry", async () => {
+    let failed = true;
+    mockCore({
+      check_gallery_rerun: () => {
+        if (failed) throw new Error("Saved metadata is busy.");
+        return imageCheck;
+      },
+    });
+    render(
+      <Create
+        active
+        preferredModelId={null}
+        onOpenModels={vi.fn()}
+        rerun={imageRerun}
+      />,
+    );
+    expect(await screen.findByText("Saved metadata is busy.")).toBeVisible();
+    expect(screen.getByLabelText("Prompt")).toHaveValue(imageRerun.prompt);
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Prompt"), {
+      target: { value: "edited after failure" },
+    });
+    failed = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
+    );
+    expect(screen.getByLabelText("Prompt")).toHaveValue("edited after failure");
+  });
+
+  it("does not apply a failed old check to a new session", async () => {
+    const check = deferred<unknown>();
+    mockCore({
+      check_gallery_rerun: () => check.promise,
+      release_generation_source_image: () => undefined,
+    });
+    render(
+      <Create
+        active
+        preferredModelId={null}
+        onOpenModels={vi.fn()}
+        rerun={imageRerun}
+      />,
+    );
+    await screen.findByLabelText("Prompt");
+    fireEvent.click(screen.getByRole("button", { name: "+ New Session" }));
+    fireEvent.change(screen.getByLabelText("Prompt"), {
+      target: { value: "a fresh request" },
+    });
+    await act(async () => {
+      check.reject(new Error("Old metadata failed."));
+      await check.promise.catch(() => undefined);
+    });
+    expect(screen.queryByText("Old metadata failed.")).toBeNull();
+    expect(screen.getByLabelText("Prompt")).toHaveValue("a fresh request");
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+  });
+
+  it("keeps a missing reference and settings visible until explicitly removed", async () => {
+    mockCore({
+      check_gallery_rerun: () => imageCheck,
+      get_generation_source_image: () => {
+        throw new Error("The retained source PNG is no longer available.");
+      },
+      release_generation_source_image: () => undefined,
+    });
+    render(
+      <Create
+        active
+        preferredModelId={null}
+        onOpenModels={vi.fn()}
+        rerun={imageRerun}
+      />,
+    );
+    expect(
+      await screen.findByText(
+        "The retained source PNG is no longer available.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByLabelText("Prompt")).toHaveValue(imageRerun.prompt);
+    expect(screen.getByLabelText(/Denoising strength/)).toHaveValue("0.65");
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Prompt"), {
+      target: { value: "changed prompt" },
+    });
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "enqueue_generation",
+      expect.anything(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Remove source PNG" }));
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("enqueue_generation", {
+        input: {
+          modelId: imageRerun.modelId,
+          prompt: "changed prompt",
+          negativePrompt: "blurry",
+          settings: imageRerun.settings,
+          seed: 42,
+        },
+      }),
+    );
+  });
+
+  it("ignores a late reference response after the source is removed", async () => {
+    const source = deferred<unknown>();
+    mockCore({
+      check_gallery_rerun: () => imageCheck,
+      get_generation_source_image: () => source.promise,
+      release_generation_source_image: () => undefined,
+    });
+    render(
+      <Create
+        active
+        preferredModelId={null}
+        onOpenModels={vi.fn()}
+        rerun={imageRerun}
+      />,
+    );
+    await screen.findByText("Loading source PNG…");
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Checking the saved image and available models…"),
+      ).toBeNull(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Remove source PNG" }));
+    await act(async () => {
+      source.resolve(pngBytes.buffer);
+      await source.promise;
+    });
+    expect(screen.queryByAltText("Source image for generation")).toBeNull();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+  });
+
+  it("uses a selected opaque PNG and denoising strength when generating", async () => {
+    const source = {
+      sha256: "f".repeat(64),
+      name: "source.png",
+      width: 512,
+      height: 512,
+      sizeBytes: 123,
+    };
+    mockCore({
+      pick_generation_source_image: () => source,
+    });
+    renderCreate();
+    fireEvent.change(await screen.findByLabelText("Prompt"), {
+      target: { value: "a red paper kite" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Choose source PNG" }));
+    expect(
+      await screen.findByAltText(/source image for generation/i),
+    ).toBeVisible();
+    const remove = screen.getByRole("button", { name: "Remove source PNG" });
+    expect(remove.querySelector("svg")).not.toBeNull();
+    expect(remove).toHaveTextContent("");
+    expect(remove.parentElement).toHaveClass("create-source-preview");
+    expect(screen.getByText(/source\.png.*512 × 512/i)).toBeVisible();
+    fireEvent.change(screen.getByLabelText(/Denoising strength/), {
+      target: { value: "0.6" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "enqueue_generation",
+        expect.objectContaining({
+          input: expect.objectContaining({
+            imageToImage: {
+              sourceSha256: source.sha256,
+              strength: 0.6,
+            },
+          }),
+        }),
+      ),
+    );
+  });
+
+  it("keeps text-to-image available for unverified models", async () => {
+    mockCore({}, optionsResponse({ files: [fileModel] }));
+    renderCreate();
+    fireEvent.change(await screen.findByLabelText("Prompt"), {
+      target: { value: "a red paper kite" },
+    });
+    fireEvent.change(screen.getByLabelText("Model"), {
+      target: { value: fileModel.id },
+    });
+    expect(
+      screen.getByRole("button", { name: "Choose source PNG" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByText(/enabled only for supported model families/i),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+  });
+
+  it("keeps source PNG guidance in an accessible info overlay", async () => {
+    mockCore();
+    renderCreate();
+    const info = await screen.findByRole("button", {
+      name: "About source PNGs",
+    });
+    expect(screen.queryByText(/Start from an opaque PNG/)).toBeNull();
+    fireEvent.mouseEnter(info.parentElement!);
+    expect(
+      screen.getByRole("region", { name: "Source PNG guidance" }),
+    ).toHaveTextContent(
+      /center-cropped and resized.*Transparent PNGs are not supported/,
+    );
+    fireEvent.mouseLeave(info.parentElement!);
+    expect(
+      screen.queryByRole("region", { name: "Source PNG guidance" }),
+    ).toBeNull();
+    fireEvent.focus(info);
+    expect(info).toHaveAttribute("aria-expanded", "true");
+    fireEvent.keyDown(info, { key: "Escape" });
+    expect(info).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(info);
+    expect(
+      screen.getByRole("region", { name: "Source PNG guidance" }),
+    ).toBeVisible();
+  });
+
+  it("describes the model family rather than the settings profile", async () => {
+    mockCore({
+      get_generation_options: () => ({
+        ...optionsResponse(),
+        models: [
+          { ...setupModel("ready"), settingsName: "A recipe profile" },
+          fluxModel,
+        ],
+      }),
+    });
+    renderCreate();
+    expect(
+      await screen.findByText("Model family: Stable Diffusion 1.5"),
+    ).toBeVisible();
+    expect(screen.queryByText(/Settings profile:/)).toBeNull();
+    expect(screen.queryByText(/A recipe profile/)).toBeNull();
+    fireEvent.change(screen.getByLabelText("Model"), {
+      target: { value: fluxModel.id },
+    });
+    expect(screen.getByText("Model family: FLUX.1")).toBeVisible();
+  });
+
+  it("caps only the controls source preview and positions its removal overlay", () => {
+    const style = document.createElement("style");
+    style.textContent = readFileSync("src/styles.css", "utf8");
+    const source = document.createElement("div");
+    source.className = "create-source-preview";
+    const frame = document.createElement("div");
+    frame.className = "create-image-frame";
+    const image = document.createElement("img");
+    image.className = "create-image";
+    frame.append(image);
+    const remove = document.createElement("button");
+    remove.className = "create-source-remove";
+    source.append(frame, remove);
+    const result = document.createElement("div");
+    result.className = "create-result-preview";
+    const resultFrame = frame.cloneNode(true) as HTMLDivElement;
+    result.append(resultFrame);
+    document.head.append(style);
+    document.body.append(source, result);
+    try {
+      expect(getComputedStyle(image).maxHeight).toBe("200px");
+      expect(getComputedStyle(image).objectFit).toBe("contain");
+      expect(getComputedStyle(remove).position).toBe("absolute");
+      expect(getComputedStyle(remove).top).toBe("6px");
+      expect(getComputedStyle(remove).right).toBe("6px");
+      expect(getComputedStyle(remove).opacity).toBe("0");
+      expect(getComputedStyle(remove).pointerEvents).toBe("none");
+      expect(style.textContent).toContain(
+        ".create-source-preview:hover .create-source-remove",
+      );
+      expect(style.textContent).toContain(
+        ".create-source-preview:focus-within .create-source-remove",
+      );
+      expect(
+        getComputedStyle(resultFrame.querySelector("img")!).maxHeight,
+      ).toBe("none");
+    } finally {
+      source.remove();
+      result.remove();
+      style.remove();
+    }
+  });
+
+  it("sizes source guidance against the panel rather than its narrow legend", () => {
+    const style = document.createElement("style");
+    style.textContent = readFileSync("src/styles.css", "utf8");
+    const panel = document.createElement("fieldset");
+    panel.className = "create-image-to-image";
+    const legend = document.createElement("legend");
+    const overlay = document.createElement("span");
+    overlay.className = "create-info-overlay";
+    legend.append(overlay);
+    panel.append(legend);
+    document.head.append(style);
+    document.body.append(panel);
+    try {
+      expect(getComputedStyle(panel).position).toBe("relative");
+      expect(getComputedStyle(legend).position).toBe("static");
+      expect(getComputedStyle(overlay).width).toBe("auto");
+      expect(getComputedStyle(overlay).maxWidth).toBe("300px");
+      expect(getComputedStyle(overlay).left).toBe("12px");
+      expect(getComputedStyle(overlay).right).toBe("12px");
+    } finally {
+      panel.remove();
+      style.remove();
+    }
+  });
+
   it("keeps optional LoRA controls inside the collapsed Advanced section", async () => {
     mockCore();
     renderCreate();
-    await screen.findByText(/Settings profile:/);
+    await screen.findByText(/Model family:/);
     const advanced = screen.getByText("Advanced").closest("details")!;
     const adapters = screen
       .getByText(/LoRA adapters \(up to 8\)/)
@@ -1888,9 +2469,7 @@ describe("Create", () => {
       "setup:stable-diffusion-1-5",
     );
     expect(
-      await screen.findByText(
-        "Settings profile: Stable Diffusion 1.5 (revision 2).",
-      ),
+      await screen.findByText("Model family: Stable Diffusion 1.5"),
     ).toBeVisible();
     expect(await screen.findByRole("radio", { name: /Square/ })).toBeChecked();
     const advanced = screen.getByText("Advanced").closest("details")!;
@@ -2377,9 +2956,7 @@ describe("Create", () => {
       ).getByRole("option", { name: "realisticVision.safetensors" }),
     ).toBeInTheDocument();
     expect(
-      await screen.findByText(
-        "Settings profile: Stable Diffusion 1.5 (revision 1).",
-      ),
+      await screen.findByText("Model family: Stable Diffusion 1.5"),
     ).toBeVisible();
     expect(await screen.findByRole("radio", { name: /Square/ })).toBeChecked();
     fireEvent.change(screen.getByLabelText("Prompt"), {
@@ -2931,7 +3508,9 @@ describe("Create", () => {
       />,
     );
     expect(await screen.findByText(/No model is ready/)).toBeVisible();
-    expect(screen.getByLabelText("Prompt")).toHaveValue("");
+    expect(screen.getByLabelText("Prompt")).toHaveValue(
+      "a lighthouse at night",
+    );
     expect(
       screen.queryByText(/Settings loaded from a saved image/),
     ).not.toBeInTheDocument();

@@ -7,8 +7,8 @@ use super::{
     API_VERSION,
 };
 use dmstudio_data::gallery::{
-    self, AppInfo, ComponentInfo, GenerationMetadata, LoraInfo, ModelInfo, RuntimeInfo,
-    SettingsInfo,
+    self, AppInfo, ComponentInfo, GenerationMetadata, ImageToImageInfo, LoraInfo, ModelInfo,
+    RuntimeInfo, SettingsInfo,
 };
 use dmstudio_data::{ComponentStore, Registry};
 use dmstudio_resolver::{
@@ -19,11 +19,12 @@ use dmstudio_resolver::{
 };
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::protocol::{
-    ComponentSlot, ModelComponent, Sampler, SamplingOptions, Scheduler, WorkerLora, MAX_LORAS,
+    ComponentSlot, ModelComponent, Sampler, SamplingOptions, Scheduler, WorkerImageInput,
+    WorkerLora, MAX_LORAS, MAX_SOURCE_IMAGE_BYTES, MAX_SOURCE_IMAGE_PIXELS,
 };
 use dmstudio_worker::queue::{
-    GenerationExecutor, GenerationJob, GenerationQueue, GenerationSpec, SettingsKind,
-    SettingsSource, SpecComponent, SpecLora,
+    GenerationExecutor, GenerationJob, GenerationQueue, GenerationSpec, ImageToImageSpec,
+    SettingsKind, SettingsSource, SpecComponent, SpecLora,
 };
 use dmstudio_worker::supervisor::{
     file_sha256, GenerationRequest, GenerationUpdate, WorkerError, WorkerSupervisor,
@@ -34,14 +35,20 @@ use std::collections::hash_map::RandomState;
 use std::collections::HashSet;
 use std::fs;
 use std::hash::{BuildHasher, Hasher};
+use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::State;
+use tauri::{AppHandle, State};
 
 pub const GENERATION_QUEUE_EVENT: &str = "generation-queue-changed";
 const MAX_PROMPT_CHARS: usize = 2_000;
+#[cfg(test)]
+pub(super) const VALIDATED_IMAGE_TO_IMAGE_MODEL_SHA256: &str =
+    "6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa";
+const IMAGE_TO_IMAGE_UNVERIFIED_REASON: &str =
+    "Image-to-image is enabled only for supported model families on macOS with Metal and without LoRAs. Text-to-image remains available.";
 /// Seeds are limited to 32 bits so they round-trip exactly through JavaScript.
 pub(crate) const MAX_SEED: u64 = u32::MAX as u64;
 const APP_NAME: &str = "DM Studio";
@@ -52,6 +59,8 @@ pub struct GenerationPaths {
     pub work_dir: PathBuf,
     /// Saved PNG outputs.
     pub outputs_dir: PathBuf,
+    /// Opaque, content-addressed PNG sources retained for re-runs.
+    pub source_images_dir: PathBuf,
 }
 
 impl GenerationPaths {
@@ -59,12 +68,15 @@ impl GenerationPaths {
         let paths = Self {
             work_dir: cache_dir.join("generation"),
             outputs_dir: data_dir.join("outputs"),
+            source_images_dir: data_dir.join("generation-sources"),
         };
         if paths.work_dir.exists() {
             fs::remove_dir_all(&paths.work_dir)?;
         }
         fs::create_dir_all(&paths.work_dir)?;
         fs::create_dir_all(&paths.outputs_dir)?;
+        fs::create_dir_all(&paths.source_images_dir)?;
+        prune_orphaned_source_images(&paths, &HashSet::new()).map_err(std::io::Error::other)?;
         Ok(paths)
     }
 
@@ -130,6 +142,7 @@ pub struct GenerationState {
     pub queue: GenerationQueue,
     pub paths: GenerationPaths,
     pub runtime: Arc<RuntimeIdentity>,
+    selected_source_images: Mutex<HashSet<String>>,
 }
 
 impl GenerationState {
@@ -155,6 +168,7 @@ impl GenerationState {
             queue,
             paths,
             runtime,
+            selected_source_images: Mutex::new(HashSet::new()),
         }
     }
 }
@@ -196,10 +210,37 @@ impl GenerationExecutor for DesktopExecutor {
             }
             let content_rating = job_content_rating(&self.registry, &job.spec)
                 .map_err(WorkerError::Configuration)?;
+            let image = job
+                .spec
+                .image_to_image
+                .as_ref()
+                .map(|image| {
+                    let path = self
+                        .paths
+                        .source_images_dir
+                        .join(format!("{}.png", image.source_sha256));
+                    let unchanged = file_sha256(&path)
+                        .is_ok_and(|actual| actual.eq_ignore_ascii_case(&image.source_sha256));
+                    if !unchanged {
+                        return Err(WorkerError::JobFailed {
+                            code: "source_image_changed".to_owned(),
+                            message: "The selected source PNG is missing or changed.".to_owned(),
+                        });
+                    }
+                    Ok(WorkerImageInput {
+                        path: path.to_string_lossy().into_owned(),
+                        sha256: image.source_sha256.clone(),
+                        strength: image.strength,
+                    })
+                })
+                .transpose()?;
             let raw_output = self.paths.raw_output(&job.id);
             let preview = self.paths.preview(&job.id);
             let request = generation_request(job, files, &raw_output, &preview);
-            let generated = if loras.is_empty() {
+            let generated = if let Some(image) = &image {
+                self.supervisor
+                    .generate_with_image(&request, image, cancelled, on_update)
+            } else if loras.is_empty() {
                 self.supervisor
                     .generate_with_updates(&request, cancelled, on_update)
             } else {
@@ -273,7 +314,9 @@ fn output_metadata(
     GenerationMetadata {
         content_rating: gallery::ContentRating::Unknown,
         schema: gallery::METADATA_SCHEMA.to_owned(),
-        version: if spec.loras.is_some() {
+        version: if spec.image_to_image.is_some() {
+            gallery::IMAGE_TO_IMAGE_METADATA_VERSION
+        } else if spec.loras.is_some() {
             gallery::LORA_METADATA_VERSION
         } else {
             gallery::METADATA_VERSION
@@ -311,6 +354,10 @@ fn output_metadata(
         scheduler: job_scheduler_name(spec.scheduler).to_owned(),
         seed: spec.seed,
         runtime,
+        image_to_image: spec.image_to_image.as_ref().map(|image| ImageToImageInfo {
+            source_sha256: image.source_sha256.clone(),
+            strength: image.strength,
+        }),
         loras: spec.loras.as_ref().map(|loras| {
             loras
                 .iter()
@@ -541,6 +588,42 @@ pub enum GenerationModelKind {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ImageToImageSupport {
+    supported: bool,
+    reason: Option<String>,
+}
+
+fn image_to_image_support(model: &GenerationModel, metal_on_macos: bool) -> ImageToImageSupport {
+    let supported = metal_on_macos
+        && image_to_image_architecture_supported(&model.architecture)
+        && model.default_loras.is_empty();
+    ImageToImageSupport {
+        supported,
+        reason: (!supported).then(|| IMAGE_TO_IMAGE_UNVERIFIED_REASON.to_owned()),
+    }
+}
+
+fn validate_image_to_image_default_loras(
+    model: &GenerationModel,
+    has_source_image: bool,
+) -> Result<(), String> {
+    if has_source_image && !model.default_loras.is_empty() {
+        return Err(
+            "Image-to-image cannot be used with a setup that includes default LoRAs.".to_owned(),
+        );
+    }
+    Ok(())
+}
+
+fn image_to_image_architecture_supported(architecture: &str) -> bool {
+    matches!(
+        architecture,
+        "stable-diffusion-1.5" | "stable-diffusion-xl" | "flux.1"
+    )
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GenerationModel {
     /// `setup:<recipe-id>` or `file:<sha256>`.
     pub(crate) id: String,
@@ -559,6 +642,7 @@ pub struct GenerationModel {
     readiness: GenerationReadiness,
     message: Option<String>,
     options: Option<GenerationOptions>,
+    image_to_image_support: ImageToImageSupport,
     /// LoRAs a setup applies by default; Create starts with them (DMS-020).
     pub(crate) default_loras: Vec<RecipeLora>,
     /// Example prompts a setup suggests.
@@ -618,9 +702,357 @@ pub struct GenerationInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) loras: Option<Vec<LoraSelection>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) image_to_image: Option<ImageToImageSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) lora_confirmation: Option<LoraConfirmation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) lora_rerun: Option<LoraRerun>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerationSourceImageResponse {
+    sha256: String,
+    name: String,
+    width: u32,
+    height: u32,
+    size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SourceImageDimensions {
+    width: u32,
+    height: u32,
+}
+
+fn validate_image_to_image_spec(image: &ImageToImageSpec) -> Result<(), String> {
+    if image.source_sha256.len() != 64
+        || !image
+            .source_sha256
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err("The source PNG identity is invalid. Select the image again.".to_owned());
+    }
+    if !image.strength.is_finite() || !(0.05..=1.0).contains(&image.strength) {
+        return Err("Denoising strength must be from 0.05 to 1.00.".to_owned());
+    }
+    Ok(())
+}
+
+fn validate_source_png_bytes(bytes: &[u8]) -> Result<SourceImageDimensions, String> {
+    let invalid = || "Choose an opaque PNG no larger than 16 MiB and 16 megapixels.".to_owned();
+    if bytes.is_empty() || bytes.len() > MAX_SOURCE_IMAGE_BYTES {
+        return Err(invalid());
+    }
+    let mut decoder = png::Decoder::new(Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().map_err(|_| invalid())?;
+    let (width, height) = (reader.info().width, reader.info().height);
+    let pixel_count = u64::from(width)
+        .checked_mul(u64::from(height))
+        .filter(|count| *count > 0 && *count <= MAX_SOURCE_IMAGE_PIXELS)
+        .ok_or_else(invalid)?;
+    let pixel_count = usize::try_from(pixel_count).map_err(|_| invalid())?;
+    let decoded = reader.output_buffer_size().ok_or_else(invalid)?;
+    if decoded > pixel_count.checked_mul(4).ok_or_else(invalid)? {
+        return Err(invalid());
+    }
+    let mut pixels = vec![0; decoded];
+    let frame = reader.next_frame(&mut pixels).map_err(|_| invalid())?;
+    let pixels = &pixels[..frame.buffer_size()];
+    let valid = match frame.color_type {
+        png::ColorType::Rgb => pixels.len() == pixel_count * 3,
+        png::ColorType::Rgba => {
+            pixels.len() == pixel_count * 4 && pixels.chunks_exact(4).all(|pixel| pixel[3] == 255)
+        }
+        png::ColorType::Grayscale => pixels.len() == pixel_count,
+        png::ColorType::GrayscaleAlpha => {
+            pixels.len() == pixel_count * 2 && pixels.chunks_exact(2).all(|pixel| pixel[1] == 255)
+        }
+        _ => false,
+    };
+    if !valid {
+        return Err(invalid());
+    }
+    Ok(SourceImageDimensions {
+        width: frame.width,
+        height: frame.height,
+    })
+}
+
+pub(crate) fn source_image_path(paths: &GenerationPaths, sha256: &str) -> Result<PathBuf, String> {
+    if sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("The source PNG identity is invalid.".to_owned());
+    }
+    Ok(paths.source_images_dir.join(format!("{sha256}.png")))
+}
+
+pub(crate) fn validate_retained_source_image(
+    paths: &GenerationPaths,
+    sha256: &str,
+) -> Result<(), String> {
+    read_retained_source_image(paths, sha256)
+        .map(|_| ())
+        .map_err(|_| "The retained source PNG is missing or changed. Select it again.".to_owned())
+}
+
+fn read_retained_source_image(paths: &GenerationPaths, sha256: &str) -> Result<Vec<u8>, String> {
+    let path = source_image_path(paths, sha256)?;
+    let unavailable = || "The retained source PNG is no longer available.".to_owned();
+    let mut bytes = Vec::new();
+    fs::File::open(&path)
+        .map_err(|_| unavailable())?
+        .take((MAX_SOURCE_IMAGE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| unavailable())?;
+    if bytes.len() > MAX_SOURCE_IMAGE_BYTES
+        || !file_sha256(&path).is_ok_and(|actual| actual.eq_ignore_ascii_case(sha256))
+        || validate_source_png_bytes(&bytes).is_err()
+    {
+        return Err("The retained source PNG is missing, changed, or invalid.".to_owned());
+    }
+    Ok(bytes)
+}
+
+#[tauri::command]
+pub async fn pick_generation_source_image(
+    app: AppHandle,
+    generation: State<'_, GenerationState>,
+) -> Result<Option<GenerationSourceImageResponse>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let paths = generation.paths.clone();
+    let selected = tauri::async_runtime::spawn_blocking(move || {
+        let picked = app
+            .dialog()
+            .file()
+            .set_title("Choose a source PNG")
+            .add_filter("PNG images", &["png"])
+            .blocking_pick_file();
+        let Some(picked) = picked else {
+            return Ok(None);
+        };
+        let path = picked
+            .into_path()
+            .map_err(|error| format!("Cannot use the selected source PNG: {error}"))?;
+        store_source_image(&paths, &path).map(Some)
+    })
+    .await
+    .map_err(|error| format!("Source image picker task failed: {error}"))??;
+    if let Some(source) = &selected {
+        generation
+            .selected_source_images
+            .lock()
+            .map_err(|_| "Source image selection state is unavailable.".to_owned())?
+            .insert(source.sha256.clone());
+    }
+    Ok(selected)
+}
+
+#[tauri::command]
+pub async fn get_generation_source_image(
+    sha256: String,
+    generation: State<'_, GenerationState>,
+) -> Result<tauri::ipc::Response, String> {
+    let paths = generation.paths.clone();
+    let expected_sha256 = sha256.clone();
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        read_retained_source_image(&paths, &expected_sha256)
+    })
+    .await
+    .map_err(|error| format!("Source image preview task failed: {error}"))??;
+    generation
+        .selected_source_images
+        .lock()
+        .map_err(|_| "Source image selection state is unavailable.".to_owned())?
+        .insert(sha256);
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+pub fn release_generation_source_image(
+    sha256: String,
+    generation: State<'_, GenerationState>,
+) -> Result<(), String> {
+    let path = source_image_path(&generation.paths, &sha256)?;
+    let mut selected = generation
+        .selected_source_images
+        .lock()
+        .map_err(|_| "Source image selection state is unavailable.".to_owned())?;
+    selected.remove(&sha256);
+    if source_is_referenced(&generation.paths.outputs_dir, &sha256)?
+        || generation.queue.list().iter().any(|job| {
+            job.status != dmstudio_worker::queue::GenerationJobStatus::Completed
+                && job
+                    .spec
+                    .image_to_image
+                    .as_ref()
+                    .is_some_and(|image| image.source_sha256.eq_ignore_ascii_case(&sha256))
+        })
+    {
+        return Ok(());
+    }
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!(
+            "Cannot remove the unreferenced source PNG: {error}"
+        )),
+    }
+}
+
+fn source_is_referenced(outputs_dir: &Path, sha256: &str) -> Result<bool, String> {
+    for entry in fs::read_dir(outputs_dir).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        if !entry.file_type().is_ok_and(|file_type| file_type.is_file())
+            || !entry
+                .path()
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
+        {
+            continue;
+        }
+        let (_, metadata_state) = gallery::read_png_metadata(&entry.path())
+            .map_err(|error| format!("Cannot inspect output metadata: {error}"))?;
+        let metadata = match metadata_state {
+            gallery::MetadataState::Recorded { metadata } => metadata,
+            gallery::MetadataState::Missing => continue,
+            gallery::MetadataState::Unsupported { .. }
+            | gallery::MetadataState::Malformed
+            | gallery::MetadataState::Unreadable => return Ok(true),
+        };
+        if metadata
+            .image_to_image
+            .as_ref()
+            .is_some_and(|image| image.source_sha256.eq_ignore_ascii_case(sha256))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn prune_orphaned_source_images(
+    paths: &GenerationPaths,
+    protected_hashes: &HashSet<String>,
+) -> Result<(), String> {
+    for entry in fs::read_dir(&paths.source_images_dir)
+        .map_err(|error| format!("Cannot inspect retained source PNGs: {error}"))?
+    {
+        let entry =
+            entry.map_err(|error| format!("Cannot inspect retained source PNGs: {error}"))?;
+        if !entry.file_type().is_ok_and(|file_type| file_type.is_file())
+            || !entry
+                .path()
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
+        {
+            continue;
+        }
+        let source_path = entry.path();
+        let Some(sha256) = source_path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        if sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            continue;
+        }
+        if protected_hashes
+            .iter()
+            .any(|protected| protected.eq_ignore_ascii_case(sha256))
+            || source_is_referenced(&paths.outputs_dir, sha256)?
+        {
+            continue;
+        }
+        fs::remove_file(entry.path())
+            .map_err(|error| format!("Cannot remove an unreferenced source PNG: {error}"))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn prune_generation_source_images(generation: &GenerationState) -> Result<(), String> {
+    let mut protected = generation
+        .selected_source_images
+        .lock()
+        .map_err(|_| "Source image selection state is unavailable.".to_owned())?
+        .clone();
+    protected.extend(
+        generation
+            .queue
+            .list()
+            .into_iter()
+            .filter(|job| job.status != dmstudio_worker::queue::GenerationJobStatus::Completed)
+            .filter_map(|job| job.spec.image_to_image.map(|image| image.source_sha256)),
+    );
+    prune_orphaned_source_images(&generation.paths, &protected)
+}
+
+fn store_source_image(
+    paths: &GenerationPaths,
+    source_path: &Path,
+) -> Result<GenerationSourceImageResponse, String> {
+    let source_file = fs::symlink_metadata(source_path)
+        .map_err(|_| "The selected source PNG could not be opened.".to_owned())?;
+    if !source_file.file_type().is_file() || source_file.len() > MAX_SOURCE_IMAGE_BYTES as u64 {
+        return Err("Choose an opaque PNG no larger than 16 MiB and 16 megapixels.".to_owned());
+    }
+    let bytes = fs::read(source_path)
+        .map_err(|_| "The selected source PNG could not be opened.".to_owned())?;
+    let dimensions = validate_source_png_bytes(&bytes)?;
+    let temporary = paths.source_images_dir.join(format!(
+        ".source-{}-{}.partial",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or_default()
+    ));
+    let result = (|| {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+            .map_err(|error| format!("Cannot stage the selected source PNG: {error}"))?;
+        use std::io::Write;
+        file.write_all(&bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|error| format!("Cannot stage the selected source PNG: {error}"))?;
+        drop(file);
+        let sha256 = file_sha256(&temporary)
+            .map_err(|error| format!("Cannot identify the selected source PNG: {error}"))?;
+        let destination = source_image_path(paths, &sha256)?;
+        if destination.exists() {
+            let unchanged =
+                file_sha256(&destination).is_ok_and(|actual| actual.eq_ignore_ascii_case(&sha256));
+            if !unchanged {
+                return Err(
+                    "A retained source PNG is damaged; remove it from Gallery and select it again."
+                        .to_owned(),
+                );
+            }
+            fs::remove_file(&temporary)
+                .map_err(|error| format!("Cannot clean up the staged source PNG: {error}"))?;
+        } else {
+            fs::rename(&temporary, &destination)
+                .map_err(|error| format!("Cannot retain the selected source PNG: {error}"))?;
+        }
+        let name = source_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| name.chars().count() <= 255)
+            .unwrap_or("Selected PNG")
+            .to_owned();
+        Ok(GenerationSourceImageResponse {
+            sha256,
+            name,
+            width: dimensions.width,
+            height: dimensions.height,
+            size_bytes: bytes.len() as u64,
+        })
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -662,6 +1094,7 @@ pub enum GenerationImageKind {
 }
 
 /// A ready model resolved to its files and settings.
+#[derive(Clone)]
 pub(crate) struct ReadyModel {
     display_name: String,
     architecture: String,
@@ -705,6 +1138,10 @@ fn setup_readiness(
         readiness: GenerationReadiness::Unavailable,
         message: None,
         options: None,
+        image_to_image_support: ImageToImageSupport {
+            supported: false,
+            reason: Some(IMAGE_TO_IMAGE_UNVERIFIED_REASON.to_owned()),
+        },
         default_loras: recipe_loras(recipe),
         sample_prompts: recipe_sample_prompts(recipe),
     };
@@ -923,6 +1360,10 @@ fn file_models(
                 readiness: GenerationReadiness::Ready,
                 message: None,
                 options: Some(options.clone()),
+                image_to_image_support: ImageToImageSupport {
+                    supported: false,
+                    reason: Some(IMAGE_TO_IMAGE_UNVERIFIED_REASON.to_owned()),
+                },
                 default_loras: Vec::new(),
                 sample_prompts: Vec::new(),
             },
@@ -1025,13 +1466,19 @@ pub fn get_generation_options(
     storage: State<'_, StorageState>,
     worker: State<'_, WorkerSupervisor>,
 ) -> Result<GenerationOptionsResponse, String> {
+    let metal_on_macos =
+        cfg!(target_os = "macos") && matches!(Backend::for_current_platform(), Ok(Backend::Metal));
+    let mut models = generation_models(&storage.registry, &storage.component_store)?
+        .into_iter()
+        .map(|(model, _)| model)
+        .collect::<Vec<_>>();
+    for model in &mut models {
+        model.image_to_image_support = image_to_image_support(model, metal_on_macos);
+    }
     Ok(GenerationOptionsResponse {
         api_version: API_VERSION,
         runtime: runtime_status(&worker),
-        models: generation_models(&storage.registry, &storage.component_store)?
-            .into_iter()
-            .map(|(model, _)| model)
-            .collect(),
+        models,
         loras: generation_loras(&storage.registry, &storage.component_store)?,
     })
 }
@@ -1086,6 +1533,18 @@ pub(crate) fn generation_spec(
     if seed > MAX_SEED {
         return Err(format!("Seed must be from 0 to {MAX_SEED}."));
     }
+    if let Some(image) = &input.image_to_image {
+        validate_image_to_image_spec(image)?;
+        if !cfg!(target_os = "macos")
+            || !matches!(Backend::for_current_platform(), Ok(Backend::Metal))
+            || !image_to_image_architecture_supported(&ready.architecture)
+        {
+            return Err(IMAGE_TO_IMAGE_UNVERIFIED_REASON.to_owned());
+        }
+        if input.loras.as_ref().is_some_and(|loras| !loras.is_empty()) {
+            return Err("Image-to-image cannot be combined with LoRA adapters in this release. Remove the source image or remove the LoRAs.".to_owned());
+        }
+    }
     validate_generation_settings(&ready.options, &input.settings)
         .map_err(|error| error.to_string())?;
     let settings = input.settings;
@@ -1096,6 +1555,7 @@ pub(crate) fn generation_spec(
         model_sha256: ready.model_sha256.clone(),
         components: ready.components.clone(),
         loras: None,
+        image_to_image: input.image_to_image,
         prompt: prompt.to_owned(),
         negative_prompt: input.negative_prompt.trim().to_owned(),
         width: settings.width,
@@ -1270,6 +1730,9 @@ pub fn enqueue_generation(
     worker: State<'_, WorkerSupervisor>,
     generation: State<'_, GenerationState>,
 ) -> Result<GenerationJobResponse, String> {
+    if let Some(image) = &input.image_to_image {
+        validate_retained_source_image(&generation.paths, &image.source_sha256)?;
+    }
     let recorded = input
         .lora_rerun
         .as_ref()
@@ -1335,8 +1798,10 @@ fn enqueue_job_with_recorded_loras(
     let ready = ready.ok_or_else(|| {
         model
             .message
+            .clone()
             .unwrap_or_else(|| "This model isn't ready to generate.".to_owned())
     })?;
+    validate_image_to_image_default_loras(&model, input.image_to_image.is_some())?;
     let seed = input.seed.unwrap_or_else(random_seed);
     validate_lora_rerun(&input, &ready, recorded)?;
     let loras = resolve_lora_selections(&input, &ready, &generation_loras(registry, store)?)?;
@@ -1508,6 +1973,10 @@ pub(crate) mod tests_support {
                 readiness: GenerationReadiness::Ready,
                 message: None,
                 options: Some(options.clone()),
+                image_to_image_support: ImageToImageSupport {
+                    supported: false,
+                    reason: Some(IMAGE_TO_IMAGE_UNVERIFIED_REASON.to_owned()),
+                },
                 default_loras: Vec::new(),
                 sample_prompts: Vec::new(),
             },
@@ -1739,9 +2208,192 @@ mod tests {
             settings: ready_sd15().options.defaults,
             seed: None,
             loras: None,
+            image_to_image: None,
             lora_confirmation: None,
             lora_rerun: None,
         }
+    }
+
+    #[test]
+    fn image_to_image_accepts_standard_family_checkpoints_without_loras() {
+        let mut ready = ready_sd15();
+        ready.model_sha256 = "d".repeat(64);
+        let mut request = input("kite");
+        request.image_to_image = Some(ImageToImageSpec {
+            source_sha256: "f".repeat(64),
+            strength: 0.75,
+        });
+        assert!(generation_spec(request.clone(), &ready, 9)
+            .unwrap()
+            .image_to_image
+            .is_some());
+
+        let mut unsupported = ready.clone();
+        unsupported.architecture = "unsupported-family".to_owned();
+        assert!(generation_spec(request.clone(), &unsupported, 9).is_err());
+        let mut flux = ready.clone();
+        flux.architecture = "flux.1".to_owned();
+        flux.components.push(SpecComponent {
+            slot: ComponentSlot::Vae,
+            sha256: "c".repeat(64),
+        });
+        assert!(generation_spec(request.clone(), &flux, 9).is_ok());
+
+        request.loras = Some(vec![LoraSelection {
+            sha256: "b".repeat(64),
+            weight: 1.0,
+        }]);
+        assert!(generation_spec(request, &ready, 9).is_err());
+    }
+
+    #[test]
+    fn image_to_image_ui_support_is_family_gated_and_excludes_default_loras() {
+        let mut model = tests_support::ready_setup_models("d").remove(0).0;
+        model.model_sha256 = Some("e".repeat(64));
+        assert!(image_to_image_support(&model, true).supported);
+
+        model.architecture = "flux.1".to_owned();
+        model.components.push(SpecComponent {
+            slot: ComponentSlot::Vae,
+            sha256: "f".repeat(64),
+        });
+        assert!(image_to_image_support(&model, true).supported);
+
+        model.architecture = "stable-diffusion-xl".to_owned();
+        assert!(image_to_image_support(&model, true).supported);
+        model.architecture = "stable-diffusion-1.5".to_owned();
+        assert!(!image_to_image_support(&model, false).supported);
+        model.default_loras.push(RecipeLora {
+            sha256: "a".repeat(64),
+            display_name: "default.safetensors".to_owned(),
+            weight: 1.0,
+        });
+        assert!(!image_to_image_support(&model, true).supported);
+        assert!(validate_image_to_image_default_loras(&model, true).is_err());
+        assert!(validate_image_to_image_default_loras(&model, false).is_ok());
+    }
+
+    #[test]
+    fn source_png_validation_accepts_opaque_rgb_and_rejects_transparency_and_oversize() {
+        fn png(color: png::ColorType, data: &[u8]) -> Vec<u8> {
+            let mut bytes = Vec::new();
+            {
+                let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+                encoder.set_color(color);
+                encoder.set_depth(png::BitDepth::Eight);
+                encoder
+                    .write_header()
+                    .unwrap()
+                    .write_image_data(data)
+                    .unwrap();
+            }
+            bytes
+        }
+
+        let rgb = validate_source_png_bytes(&png(png::ColorType::Rgb, &[1, 2, 3])).unwrap();
+        assert_eq!((rgb.width, rgb.height), (1, 1));
+        assert!(validate_source_png_bytes(&png(png::ColorType::Rgba, &[1, 2, 3, 255])).is_ok());
+        assert!(validate_source_png_bytes(&png(png::ColorType::Rgba, &[1, 2, 3, 254])).is_err());
+        assert!(validate_source_png_bytes(&vec![0; MAX_SOURCE_IMAGE_BYTES + 1]).is_err());
+    }
+
+    #[test]
+    fn source_png_staging_is_content_addressed_and_deduplicated() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tmp/dms063-desktop-tests")
+            .join(format!(
+                "source-stage-{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+        let paths = GenerationPaths::create(&root.join("data"), &root.join("cache")).unwrap();
+        let source = root.join("source.png");
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(&[1, 2, 3])
+                .unwrap();
+        }
+        fs::write(&source, &bytes).unwrap();
+
+        let first = store_source_image(&paths, &source).unwrap();
+        let retained = source_image_path(&paths, &first.sha256).unwrap();
+        assert_eq!(fs::read(&retained).unwrap(), bytes);
+        assert_eq!(first.size_bytes, bytes.len() as u64);
+
+        let second = store_source_image(&paths, &source).unwrap();
+        assert_eq!(second.sha256, first.sha256);
+        assert_eq!(
+            read_retained_source_image(&paths, &first.sha256).unwrap(),
+            bytes
+        );
+        assert!(validate_retained_source_image(&paths, &first.sha256).is_ok());
+        assert_eq!(
+            fs::read_dir(&paths.source_images_dir).unwrap().count(),
+            1,
+            "duplicate selection must not leave a staged temporary file"
+        );
+        fs::write(&retained, b"changed PNG").unwrap();
+        assert!(read_retained_source_image(&paths, &first.sha256).is_err());
+        assert!(validate_retained_source_image(&paths, &first.sha256).is_err());
+        let invalid_sha256 = file_sha256(&retained).unwrap();
+        let invalid_path = source_image_path(&paths, &invalid_sha256).unwrap();
+        fs::copy(&retained, &invalid_path).unwrap();
+        assert!(
+            read_retained_source_image(&paths, &invalid_sha256).is_err(),
+            "a matching hash must not bypass PNG validation"
+        );
+        fs::write(&retained, vec![0; MAX_SOURCE_IMAGE_BYTES + 1]).unwrap();
+        assert!(read_retained_source_image(&paths, &first.sha256).is_err());
+        fs::remove_file(&retained).unwrap();
+        assert!(read_retained_source_image(&paths, &first.sha256)
+            .unwrap_err()
+            .contains("no longer available"));
+        assert!(validate_retained_source_image(&paths, &first.sha256).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn source_image_pruning_preserves_protected_and_unreadable_output_sources() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tmp/dms063-desktop-tests")
+            .join(format!(
+                "source-prune-{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+        let paths = GenerationPaths::create(&root.join("data"), &root.join("cache")).unwrap();
+        let sha256 = "a".repeat(64);
+        let source = paths.source_images_dir.join(format!("{sha256}.png"));
+        fs::write(&source, b"source").unwrap();
+
+        let protected = [sha256.clone()].into_iter().collect();
+        prune_orphaned_source_images(&paths, &protected).unwrap();
+        assert!(source.exists());
+
+        let unreadable_output = paths.outputs_dir.join("unreadable.png");
+        fs::write(&unreadable_output, b"not a PNG").unwrap();
+        prune_orphaned_source_images(&paths, &HashSet::new()).unwrap();
+        assert!(
+            source.exists(),
+            "unknown output metadata must retain sources"
+        );
+
+        fs::remove_file(unreadable_output).unwrap();
+        prune_orphaned_source_images(&paths, &HashSet::new()).unwrap();
+        assert!(!source.exists(), "unreferenced source can be pruned");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -2189,6 +2841,7 @@ mod tests {
                 settings: ready.options.defaults.clone(),
                 seed: None,
                 loras: None,
+                image_to_image: None,
                 lora_confirmation: None,
                 lora_rerun: None,
             },
@@ -2351,6 +3004,7 @@ mod tests {
                 settings: portrait.clone(),
                 seed: Some(1),
                 loras: None,
+                image_to_image: None,
                 lora_confirmation: None,
                 lora_rerun: None,
             },
@@ -2640,6 +3294,7 @@ mod tests {
                 settings: ready.options.defaults.clone(),
                 seed: Some(1),
                 loras: None,
+                image_to_image: None,
                 lora_confirmation: None,
                 lora_rerun: None,
             },

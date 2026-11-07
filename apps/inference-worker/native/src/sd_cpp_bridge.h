@@ -33,6 +33,10 @@ typedef struct dms_sd_generation_params {
     int steps;
     float cfg_scale;
     long long seed;
+    const uint8_t* init_image_data;
+    int init_image_width;
+    int init_image_height;
+    float strength;
 } dms_sd_generation_params;
 
 /* One file to load into a runtime slot: "model" (a full checkpoint), or

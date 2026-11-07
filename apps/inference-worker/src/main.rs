@@ -1,9 +1,10 @@
 use dmstudio_resolver::{detect_lora_safetensors_header, LoraDetectionOutcome};
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::protocol::{
-    read_frame, validate_loras, validate_model_files, write_frame, ComponentSlot, ModelComponent,
-    SamplingOptions, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerLora, WorkerRequest,
-    LORA_CAPABILITY, PROTOCOL_VERSION,
+    read_frame, validate_image_to_image, validate_loras, validate_model_files, write_frame,
+    ComponentSlot, ModelComponent, SamplingOptions, WorkerCommand, WorkerEvent, WorkerEventKind,
+    WorkerImageInput, WorkerLora, WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY, LORA_CAPABILITY,
+    MAX_SOURCE_IMAGE_BYTES, MAX_SOURCE_IMAGE_PIXELS, PROTOCOL_VERSION,
 };
 use dmstudio_worker::supervisor::{file_sha256, FlashAttentionMode, FLASH_ATTENTION_ENV};
 use libloading::Library;
@@ -49,6 +50,10 @@ struct NativeGenerationParams {
     steps: i32,
     cfg_scale: f32,
     seed: i64,
+    init_image_data: *const u8,
+    init_image_width: i32,
+    init_image_height: i32,
+    strength: f32,
 }
 type Generate = unsafe extern "C" fn(
     *mut c_void,
@@ -184,6 +189,72 @@ struct GenerationInput {
     sampling: SamplingOptions,
     preview_path: Option<String>,
     loras: Vec<WorkerLora>,
+    image: Option<WorkerImageInput>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct SourceImage {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+}
+
+fn decode_source_image(source: &WorkerImageInput) -> Result<SourceImage, String> {
+    let path = std::path::Path::new(&source.path);
+    let changed =
+        || "source_image_changed:the source PNG is missing, changed, or invalid".to_owned();
+    let metadata = std::fs::metadata(path).map_err(|_| changed())?;
+    if !metadata.is_file() || metadata.len() > MAX_SOURCE_IMAGE_BYTES as u64 {
+        return Err(changed());
+    }
+    if !file_sha256(path).is_ok_and(|actual| actual.eq_ignore_ascii_case(&source.sha256)) {
+        return Err(changed());
+    }
+
+    let file = std::fs::File::open(path).map_err(|_| changed())?;
+    let mut decoder = png::Decoder::new(BufReader::new(file));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().map_err(|_| changed())?;
+    let (width, height) = (reader.info().width, reader.info().height);
+    let pixel_count = u64::from(width)
+        .checked_mul(u64::from(height))
+        .filter(|count| *count > 0 && *count <= MAX_SOURCE_IMAGE_PIXELS)
+        .ok_or_else(changed)?;
+    let pixel_count = usize::try_from(pixel_count).map_err(|_| changed())?;
+    let rgb_bytes = pixel_count.checked_mul(3).ok_or_else(changed)?;
+    let mut decoded = vec![0; reader.output_buffer_size().ok_or_else(changed)?];
+    let frame = reader.next_frame(&mut decoded).map_err(|_| changed())?;
+    let bytes = &decoded[..frame.buffer_size()];
+    let pixels = match frame.color_type {
+        png::ColorType::Rgb if bytes.len() == rgb_bytes => bytes.to_vec(),
+        png::ColorType::Rgba
+            if bytes.len() == pixel_count * 4
+                && bytes.chunks_exact(4).all(|pixel| pixel[3] == 255) =>
+        {
+            bytes
+                .chunks_exact(4)
+                .flat_map(|pixel| pixel[..3].iter().copied())
+                .collect()
+        }
+        png::ColorType::Grayscale if bytes.len() == pixel_count => {
+            bytes.iter().flat_map(|value| [*value; 3]).collect()
+        }
+        png::ColorType::GrayscaleAlpha
+            if bytes.len() == pixel_count * 2
+                && bytes.chunks_exact(2).all(|pixel| pixel[1] == 255) =>
+        {
+            bytes
+                .chunks_exact(2)
+                .flat_map(|pixel| [pixel[0]; 3])
+                .collect()
+        }
+        _ => return Err(changed()),
+    };
+    Ok(SourceImage {
+        width: frame.width,
+        height: frame.height,
+        pixels,
+    })
 }
 
 fn verify_lora_file(lora: &WorkerLora) -> Result<(), String> {
@@ -385,6 +456,11 @@ fn handle_generate(
     for lora in &generation.loras {
         verify_lora_file(lora)?;
     }
+    let source_image = generation
+        .image
+        .as_ref()
+        .map(decode_source_image)
+        .transpose()?;
     if loaded.as_ref().is_some_and(|model| {
         model.files != generation.files
             || model.backend != backend
@@ -445,6 +521,15 @@ fn handle_generate(
         steps: i32::try_from(generation.steps).map_err(|error| error.to_string())?,
         cfg_scale: generation.sampling.cfg_scale.unwrap_or(-1.0),
         seed: generation.seed,
+        init_image_data: source_image
+            .as_ref()
+            .map_or(std::ptr::null(), |image| image.pixels.as_ptr()),
+        init_image_width: source_image.as_ref().map_or(0, |image| image.width as i32),
+        init_image_height: source_image.as_ref().map_or(0, |image| image.height as i32),
+        strength: generation
+            .image
+            .as_ref()
+            .map_or(-1.0, |image| image.strength),
     };
     let mut error = vec![0 as c_char; 2048];
     let progress_sink = ProgressSink {
@@ -560,7 +645,10 @@ fn run() -> Result<(), String> {
         0,
         WorkerEventKind::Ready {
             backend: backend.as_str().to_owned(),
-            capabilities: vec![LORA_CAPABILITY.to_owned()],
+            capabilities: vec![
+                LORA_CAPABILITY.to_owned(),
+                IMAGE_TO_IMAGE_CAPABILITY.to_owned(),
+            ],
         },
     )?;
     let stdin = io::stdin();
@@ -575,7 +663,7 @@ fn run() -> Result<(), String> {
                 request.protocol_version
             ));
         }
-        let (command, loras) = match request.command {
+        let (command, loras, image) = match request.command {
             WorkerCommand::GenerateWithLoras { generation, loras } => {
                 if !matches!(generation.as_ref(), WorkerCommand::Generate { .. }) {
                     return Err("LoRA command must contain one generation request".to_owned());
@@ -595,9 +683,27 @@ fn run() -> Result<(), String> {
                     )?;
                     continue;
                 }
-                (*generation, loras)
+                (*generation, loras, None)
             }
-            command => (command, Vec::new()),
+            WorkerCommand::GenerateWithImage { generation, image } => {
+                let WorkerCommand::Generate { job_id, .. } = generation.as_ref() else {
+                    return Err("image command must contain one generation request".to_owned());
+                };
+                if let Err(message) = validate_image_to_image(&image) {
+                    emit(
+                        &output,
+                        request.request_id,
+                        WorkerEventKind::Failed {
+                            job_id: job_id.clone(),
+                            code: "invalid_request".to_owned(),
+                            message: message.to_owned(),
+                        },
+                    )?;
+                    continue;
+                }
+                (*generation, Vec::new(), Some(image))
+            }
+            command => (command, Vec::new(), None),
         };
         match command {
             WorkerCommand::Generate {
@@ -661,6 +767,7 @@ fn run() -> Result<(), String> {
                     sampling,
                     preview_path,
                     loras,
+                    image,
                 };
                 if let Err(message) =
                     handle_generate(generation, backend, flash_attention, &mut loaded, &output)
@@ -685,6 +792,9 @@ fn run() -> Result<(), String> {
             WorkerCommand::GenerateWithLoras { .. } => {
                 return Err("nested LoRA commands are unsupported".to_owned());
             }
+            WorkerCommand::GenerateWithImage { .. } => {
+                return Err("nested image-to-image commands are unsupported".to_owned());
+            }
         }
     }
 }
@@ -697,6 +807,7 @@ fn failure_code(message: &str) -> (&'static str, &str) {
         "model_load_failed",
         "bridge_incompatible",
         "lora_failed",
+        "source_image_changed",
     ] {
         if let Some(detail) = message
             .strip_prefix(code)
@@ -717,10 +828,71 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{failure_code, verify_lora_file, ModelFiles};
-    use dmstudio_worker::protocol::{ComponentSlot, ModelComponent, WorkerLora};
+    use super::{decode_source_image, failure_code, verify_lora_file, ModelFiles, SourceImage};
+    use dmstudio_worker::protocol::{ComponentSlot, ModelComponent, WorkerImageInput, WorkerLora};
     use dmstudio_worker::supervisor::file_sha256;
     use std::ffi::CStr;
+
+    fn source_png(color: png::ColorType, pixels: &[u8]) -> WorkerImageInput {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tmp/dms063-worker-tests");
+        std::fs::create_dir_all(&root).unwrap();
+        let temporary = root.join(format!("source-{}.partial", std::process::id()));
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+            encoder.set_color(color);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(pixels)
+                .unwrap();
+        }
+        std::fs::write(&temporary, bytes).unwrap();
+        let sha256 = file_sha256(&temporary).unwrap();
+        let path = root.join(format!("{sha256}.png"));
+        std::fs::rename(temporary, &path).unwrap();
+        WorkerImageInput {
+            path: path.to_string_lossy().into_owned(),
+            sha256,
+            strength: 0.5,
+        }
+    }
+
+    #[test]
+    fn decodes_only_opaque_content_addressed_source_pngs() {
+        let rgb = source_png(png::ColorType::Rgb, &[1, 2, 3]);
+        assert_eq!(
+            decode_source_image(&rgb).unwrap(),
+            SourceImage {
+                width: 1,
+                height: 1,
+                pixels: vec![1, 2, 3],
+            }
+        );
+        let grayscale = source_png(png::ColorType::Grayscale, &[7]);
+        assert_eq!(decode_source_image(&grayscale).unwrap().pixels, [7, 7, 7]);
+        let opaque_alpha = source_png(png::ColorType::Rgba, &[4, 5, 6, 255]);
+        assert_eq!(
+            decode_source_image(&opaque_alpha).unwrap().pixels,
+            [4, 5, 6]
+        );
+
+        let transparent = source_png(png::ColorType::Rgba, &[4, 5, 6, 254]);
+        assert!(decode_source_image(&transparent)
+            .unwrap_err()
+            .contains("source_image_changed"));
+
+        let changed = source_png(png::ColorType::Rgb, &[9, 8, 7]);
+        std::fs::write(&changed.path, b"changed").unwrap();
+        assert!(decode_source_image(&changed)
+            .unwrap_err()
+            .contains("source_image_changed"));
+        for source in [rgb, grayscale, opaque_alpha, transparent, changed] {
+            std::fs::remove_file(source.path).unwrap();
+        }
+    }
 
     fn component(slot: ComponentSlot, path: &str) -> ModelComponent {
         ModelComponent {

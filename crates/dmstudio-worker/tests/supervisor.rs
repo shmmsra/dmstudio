@@ -4,7 +4,7 @@ use dmstudio_resolver::{
 };
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::protocol::{
-    ComponentSlot, ModelComponent, Sampler, SamplingOptions, WorkerLora,
+    ComponentSlot, ModelComponent, Sampler, SamplingOptions, WorkerImageInput, WorkerLora,
 };
 use dmstudio_worker::supervisor::{
     GenerationRequest, GenerationUpdate, WorkerConfig, WorkerError, WorkerSupervisor,
@@ -149,6 +149,68 @@ fn lora_jobs_require_worker_capability_and_do_not_use_measured_profiles() {
         ),
         Err(WorkerError::Configuration(message)) if message.contains("LoRA")
     ));
+}
+
+#[test]
+fn image_jobs_require_worker_capability_and_send_the_source_identity() {
+    let image = WorkerImageInput {
+        path: format!("/images/{}.png", "a".repeat(64)),
+        sha256: "a".repeat(64),
+        strength: 0.5,
+    };
+    let log = test_marker();
+    let mut configuration = config("legacy-no-image", None);
+    configuration.environment.push((
+        OsString::from("DMS_FAKE_WORKER_REQUEST_LOG"),
+        log.clone().into_os_string(),
+    ));
+    let supervisor = WorkerSupervisor::new(configuration);
+    let error = supervisor
+        .generate_with_image(&request(), &image, &AtomicBool::new(false), |_| {})
+        .unwrap_err();
+    assert!(
+        matches!(&error, WorkerError::Protocol(message) if message.contains("image-to-image")),
+        "unexpected error: {error:?}"
+    );
+    assert!(
+        !log.exists(),
+        "an old worker must never receive the image request"
+    );
+
+    let log = test_marker();
+    let mut configuration = config("normal", None);
+    configuration.environment.push((
+        OsString::from("DMS_FAKE_WORKER_REQUEST_LOG"),
+        log.clone().into_os_string(),
+    ));
+    WorkerSupervisor::new(configuration)
+        .generate_with_image(&request(), &image, &AtomicBool::new(false), |_| {})
+        .unwrap();
+    let logged = std::fs::read_to_string(log).unwrap();
+    assert!(logged.contains("\"generate_with_image\""));
+    assert!(logged.contains(&image.sha256));
+    assert!(logged.contains("\"strength\":0.5"));
+
+    let log = test_marker();
+    let mut configuration = config("normal", None);
+    configuration.environment.push((
+        OsString::from("DMS_FAKE_WORKER_REQUEST_LOG"),
+        log.clone().into_os_string(),
+    ));
+    WorkerSupervisor::new(configuration)
+        .generate_with_image(
+            &component_request(),
+            &image,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+    let logged: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(log).unwrap()).unwrap();
+    assert_eq!(
+        logged["generation"]["components"].as_array().unwrap().len(),
+        4
+    );
 }
 
 #[cfg(target_os = "windows")]

@@ -245,6 +245,7 @@ fn stable_setups_match_their_parity_references_through_the_app() {
                     },
                     seed: Some(u64::from(case.seed)),
                     loras: None,
+                    image_to_image: None,
                     lora_confirmation: None,
                     lora_rerun: None,
                 },

@@ -17,6 +17,7 @@ pub const PARAMETERS_KEYWORD: &str = "parameters";
 pub const METADATA_SCHEMA: &str = "dmstudio.generation";
 pub const METADATA_VERSION: u32 = 1;
 pub const LORA_METADATA_VERSION: u32 = 2;
+pub const IMAGE_TO_IMAGE_METADATA_VERSION: u32 = 3;
 pub const MAX_LORAS: usize = 8;
 const MAX_OUTPUT_NAME_CHARS: usize = 128;
 
@@ -71,6 +72,13 @@ pub struct LoraInfo {
     pub weight: f32,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageToImageInfo {
+    pub source_sha256: String,
+    pub strength: f32,
+}
+
 /// Everything needed to understand and repeat a generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -115,15 +123,18 @@ pub struct GenerationMetadata {
     /// Present in v2, including an empty list when a re-run removes adapters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loras: Option<Vec<LoraInfo>>,
+    /// Present in v3 when the image was generated from a retained PNG source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_to_image: Option<ImageToImageInfo>,
 }
 
 pub(crate) fn valid_metadata(metadata: &GenerationMetadata) -> bool {
     if metadata.schema != METADATA_SCHEMA {
         return false;
     }
-    match (metadata.version, &metadata.loras) {
-        (METADATA_VERSION, None) => true,
-        (LORA_METADATA_VERSION, Some(loras)) if loras.len() <= MAX_LORAS => {
+    match (metadata.version, &metadata.loras, &metadata.image_to_image) {
+        (METADATA_VERSION, None, None) => true,
+        (LORA_METADATA_VERSION, Some(loras), None) if loras.len() <= MAX_LORAS => {
             let mut hashes = std::collections::BTreeSet::new();
             loras.iter().all(|lora| {
                 !lora.display_name.trim().is_empty()
@@ -134,6 +145,15 @@ pub(crate) fn valid_metadata(metadata: &GenerationMetadata) -> bool {
                     && lora.weight.is_finite()
                     && (-2.0..=2.0).contains(&lora.weight)
             })
+        }
+        (IMAGE_TO_IMAGE_METADATA_VERSION, None, Some(image_to_image)) => {
+            image_to_image.source_sha256.len() == 64
+                && image_to_image
+                    .source_sha256
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit())
+                && image_to_image.strength.is_finite()
+                && (0.05..=1.0).contains(&image_to_image.strength)
         }
         _ => false,
     }
@@ -360,7 +380,7 @@ fn parse_metadata(text: &str) -> MetadataState {
     let Ok(probe) = serde_json::from_str::<Probe>(text) else {
         return MetadataState::Malformed;
     };
-    if probe.schema.as_deref() != Some(METADATA_SCHEMA) || !matches!(probe.version, Some(1 | 2)) {
+    if probe.schema.as_deref() != Some(METADATA_SCHEMA) || !matches!(probe.version, Some(1..=3)) {
         return MetadataState::Unsupported {
             version: probe.version,
         };
@@ -571,6 +591,7 @@ mod tests {
                 bridge_sha256: Some("cd".repeat(32)),
             },
             loras: None,
+            image_to_image: None,
         }
     }
 
@@ -766,6 +787,39 @@ mod tests {
     }
 
     #[test]
+    fn image_to_image_metadata_round_trips_only_valid_source_identity_and_strength() {
+        let mut metadata = sample_metadata();
+        metadata.version = IMAGE_TO_IMAGE_METADATA_VERSION;
+        metadata.image_to_image = Some(ImageToImageInfo {
+            source_sha256: "ab".repeat(32),
+            strength: 0.75,
+        });
+        let root = temp_dir("image-to-image-metadata");
+        let path = root.join("generated.png");
+        save_png(&path, 4, 3, &pixels(), Some(&metadata)).unwrap();
+        assert_eq!(
+            read_png_metadata(&path).unwrap().1,
+            MetadataState::Recorded {
+                metadata: Box::new(metadata.clone())
+            }
+        );
+
+        for (sha256, strength) in [
+            ("not-a-hash".to_owned(), 0.75),
+            ("ab".repeat(32), 0.049),
+            ("ab".repeat(32), 1.01),
+            ("ab".repeat(32), f32::NAN),
+        ] {
+            metadata.image_to_image = Some(ImageToImageInfo {
+                source_sha256: sha256,
+                strength,
+            });
+            assert!(!valid_metadata(&metadata));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn writes_an_automatic1111_summary_as_latin1_text_when_possible() {
         let mut metadata = sample_metadata();
         metadata.prompt = "a red kite".to_owned();
@@ -818,10 +872,10 @@ mod tests {
             read_png_metadata(&path).unwrap().1
         };
         let mut newer = serde_json::to_value(sample_metadata()).unwrap();
-        newer["version"] = 3.into();
+        newer["version"] = 4.into();
         assert_eq!(
             write_chunk("newer.png", &newer.to_string()),
-            MetadataState::Unsupported { version: Some(3) }
+            MetadataState::Unsupported { version: Some(4) }
         );
         assert_eq!(
             write_chunk("other.png", r#"{"schema":"other","version":1}"#),

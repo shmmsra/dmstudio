@@ -49,6 +49,13 @@ pub struct SpecLora {
     pub weight: f32,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageToImageSpec {
+    pub source_sha256: String,
+    pub strength: f32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerationSpec {
@@ -65,6 +72,8 @@ pub struct GenerationSpec {
     /// `None` is a legacy no-adapter job; `Some([])` records explicit removal.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub loras: Option<Vec<SpecLora>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_to_image: Option<ImageToImageSpec>,
     pub prompt: String,
     pub negative_prompt: String,
     pub width: u32,
@@ -132,6 +141,11 @@ impl GenerationFailure {
                 "lora_failed",
                 "The image engine couldn't apply the selected LoRA adapters.",
                 "Check that every selected adapter is unchanged and compatible with the model, then retry.",
+            ),
+            WorkerError::JobFailed { code, .. } if code == "source_image_changed" => (
+                "source_image_changed",
+                "The source PNG is missing, changed, or no longer valid.",
+                "Choose the PNG again in Create, then retry the image-to-image job.",
             ),
             WorkerError::JobFailed { .. } => (
                 "generation_failed",

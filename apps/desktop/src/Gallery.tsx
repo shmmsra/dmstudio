@@ -10,6 +10,7 @@ import {
   checkGalleryRerun,
   deleteGalleryImage,
   getGalleryImage,
+  getGenerationSourceImage,
   galleryContentRating,
   listGalleryImages,
   syncGalleryImages,
@@ -203,6 +204,49 @@ const componentChecksumLabels: Record<string, string> = {
   vae: "VAE checksum",
 };
 
+function ReferenceImagePreview({ sourceSha256 }: { sourceSha256: string }) {
+  const [preview, setPreview] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    void getGenerationSourceImage(sourceSha256)
+      .then((source) => {
+        if (active) setPreview(source);
+      })
+      .catch((failure: unknown) => {
+        if (active) setError(errorMessage(failure));
+      });
+    return () => {
+      active = false;
+    };
+  }, [sourceSha256]);
+
+  if (error) {
+    return (
+      <small className="gallery-reference-preview-status" role="status">
+        Preview unavailable: {error}
+      </small>
+    );
+  }
+  if (!preview) {
+    return (
+      <small className="gallery-reference-preview-status" role="status">
+        Loading reference image preview…
+      </small>
+    );
+  }
+  return (
+    <img
+      alt="Reference image used for this generation"
+      className="gallery-reference-preview"
+      onError={() =>
+        setError("The retained source PNG could not be displayed.")
+      }
+      src={preview}
+    />
+  );
+}
+
 function MetadataFacts({
   metadata,
   image,
@@ -258,6 +302,17 @@ function MetadataFacts({
                     )
                     .join(", ")}
             </dd>
+          </div>
+        )}
+        {metadata.imageToImage ? (
+          <div>
+            <dt>Reference image</dt>
+            <dd>Used · strength {metadata.imageToImage.strength.toFixed(2)}</dd>
+          </div>
+        ) : (
+          <div>
+            <dt>Reference image</dt>
+            <dd>Not used</dd>
           </div>
         )}
         <div>
@@ -601,6 +656,20 @@ function ImageDetails({
           {image.metadata.state === "recorded" ? (
             <>
               <MetadataFacts image={image} metadata={image.metadata.metadata} />
+              {image.metadata.metadata.imageToImage && (
+                <section
+                  aria-label="Reference image preview"
+                  className="gallery-reference-preview-area"
+                >
+                  <p className="muted-copy">Reference image</p>
+                  <ReferenceImagePreview
+                    key={image.metadata.metadata.imageToImage.sourceSha256}
+                    sourceSha256={
+                      image.metadata.metadata.imageToImage.sourceSha256
+                    }
+                  />
+                </section>
+              )}
               <div className="detail-actions">
                 <button
                   className="button-primary"

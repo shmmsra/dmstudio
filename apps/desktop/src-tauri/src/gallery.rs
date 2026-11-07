@@ -29,7 +29,7 @@ pub struct GalleryImagesResponse {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RerunStatus {
-    /// Everything this image used is available unchanged.
+    /// Model/settings match. A retained image source is checked separately.
     Ready,
     /// Re-run is possible; `differences` explains what is not the same.
     Changed,
@@ -363,6 +363,12 @@ fn rerun_check(
                 })
                 .collect()
         }),
+        image_to_image: metadata.image_to_image.as_ref().map(|image| {
+            dmstudio_worker::queue::ImageToImageSpec {
+                source_sha256: image.source_sha256.clone(),
+                strength: image.strength,
+            }
+        }),
         lora_confirmation: None,
         lora_rerun: None,
     };
@@ -443,6 +449,7 @@ pub async fn sync_gallery_images(
     })
     .await
     .map_err(|error| format!("Gallery synchronization task failed: {error}"))??;
+    super::generation::prune_generation_source_images(&generation)?;
     Ok(GalleryImagesResponse {
         api_version: API_VERSION,
         images,
@@ -617,14 +624,16 @@ pub async fn delete_gallery_image(
             .map_err(|error| error.to_string())
     })
     .await
-    .map_err(|error| format!("Image deletion task failed: {error}"))?
+    .map_err(|error| format!("Image deletion task failed: {error}"))??;
+    super::generation::prune_generation_source_images(&generation)?;
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::generation::GenerationModelKind;
-    use dmstudio_data::gallery::{AppInfo, ModelInfo, SettingsInfo};
+    use dmstudio_data::gallery::{AppInfo, ImageToImageInfo, ModelInfo, SettingsInfo};
     use dmstudio_worker::protocol::ComponentSlot;
     use dmstudio_worker::queue::SpecComponent;
 
@@ -674,6 +683,7 @@ mod tests {
             seed: 1234,
             runtime: runtime(),
             loras: None,
+            image_to_image: None,
         }
     }
 
@@ -715,6 +725,22 @@ mod tests {
         assert_eq!(json["modelId"], "setup:stable-diffusion-1-5");
         assert_eq!(json["settings"]["cfgScale"], 6.5);
         assert_eq!(json["settings"]["sampler"], "dpmpp2m");
+    }
+
+    #[test]
+    fn image_to_image_reruns_restore_the_retained_source_and_strength() {
+        let mut recorded = metadata();
+        recorded.version = gallery::IMAGE_TO_IMAGE_METADATA_VERSION;
+        recorded.image_to_image = Some(ImageToImageInfo {
+            source_sha256: "d".repeat(64),
+            strength: 0.65,
+        });
+        let (status, differences, request) = rerun_check(&recorded, &ready_setup(SHA), &runtime());
+        assert_eq!(status, RerunStatus::Ready);
+        assert!(differences.is_empty());
+        let image = request.unwrap().image_to_image.unwrap();
+        assert_eq!(image.source_sha256, "d".repeat(64));
+        assert_eq!(image.strength, 0.65);
     }
 
     #[test]

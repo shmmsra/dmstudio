@@ -1,21 +1,26 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import {
   cancelGeneration,
   checkGalleryRerun,
   enqueueGeneration,
   getGenerationImage,
+  getGenerationSourceImage,
   getGalleryImage,
   getGenerationOptions,
   listGenerationJobs,
   onGenerationQueueChanged,
   retryGeneration,
+  pickGenerationSourceImage,
+  releaseGenerationSourceImage,
   resolveCivitaiExampleRerun,
   type GenerationJob,
   type GenerationModel,
@@ -24,6 +29,7 @@ import {
   type GenerationSampler,
   type GenerationSchedulerOption,
   type GenerationSettings,
+  type GenerationSourceImage,
   type RerunDifference,
   type CivitaiExampleRerunPrefill,
   type GalleryRerunResponse,
@@ -41,6 +47,7 @@ import {
 import type { RerunRequest } from "./Gallery";
 import ImageContentRating from "./ImageContentRating";
 import ImageDetailDialog from "./ImageDetailDialog";
+import { architectureLabel } from "./modelLabels";
 
 /** A gallery re-run request; `nonce` distinguishes repeated requests. */
 export type CreateRerun = RerunRequest & { nonce: number };
@@ -85,6 +92,116 @@ const MAX_SEED = 4294967295;
 type RerunSourceImage =
   | { kind: "gallery"; name: string; prompt: string }
   | { kind: "civitai"; url: string; prompt: string };
+
+type SelectedSourceImage = GenerationSourceImage & { strength: number };
+
+function CreateInfo({
+  id,
+  label,
+  guidanceLabel,
+  children,
+}: {
+  id: string;
+  label: string;
+  guidanceLabel: string;
+  children: (dismiss: () => void) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span
+      className="create-info"
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={(event) => {
+        if (!event.currentTarget.contains(document.activeElement))
+          setOpen(false);
+      }}
+      onFocus={() => setOpen(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          setOpen(false);
+          event.stopPropagation();
+        }
+      }}
+    >
+      <button
+        className="create-info-button"
+        type="button"
+        aria-label={label}
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen(true)}
+      >
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 11v6M12 7h.01" />
+        </svg>
+      </button>
+      {open && (
+        <span
+          id={id}
+          className="create-info-overlay"
+          role="region"
+          aria-label={guidanceLabel}
+        >
+          {children(() => setOpen(false))}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function InputSourcePreview({
+  source,
+  onValidated,
+}: {
+  source: SelectedSourceImage;
+  onValidated: (sha256: string, ready: boolean) => void;
+}) {
+  const [loaded, setLoaded] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    void getGenerationSourceImage(source.sha256)
+      .then((image) => {
+        if (current) {
+          setLoaded(image);
+          onValidated(source.sha256, true);
+        }
+      })
+      .catch((failure: unknown) => {
+        if (current) {
+          setError(errorText(failure, "The source PNG could not be loaded."));
+          onValidated(source.sha256, false);
+        }
+      });
+    return () => {
+      current = false;
+    };
+  }, [source.sha256, onValidated]);
+  if (error)
+    return (
+      <p className="dependency-error" role="alert">
+        {error}
+      </p>
+    );
+  if (!loaded) return <p role="status">Loading source PNG…</p>;
+  return (
+    <div className="create-image-frame">
+      <img
+        className="create-image"
+        src={loaded}
+        alt="Source image for generation"
+        onError={() => {
+          setError("The source PNG could not be displayed.");
+          onValidated(source.sha256, false);
+        }}
+      />
+    </div>
+  );
+}
 
 function SourceImage({ image }: { image: RerunSourceImage }) {
   const [loaded, setLoaded] = useState<string | null>(null);
@@ -555,6 +672,7 @@ export default function Create({
     null,
   );
   const [optionsError, setOptionsError] = useState<string | null>(null);
+  const [rerunCheckError, setRerunCheckError] = useState<string | null>(null);
   const [queueError, setQueueError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [subscribedAttempt, setSubscribedAttempt] = useState<number | null>(
@@ -579,6 +697,40 @@ export default function Create({
   const [submitting, setSubmitting] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [inputSource, setInputSource] = useState<SelectedSourceImage | null>(
+    null,
+  );
+  const [pickingSource, setPickingSource] = useState(false);
+  const [sourcePreviewRevision, setSourcePreviewRevision] = useState(0);
+  const [validatedSource, setValidatedSource] = useState<{
+    sha256: string;
+    ready: boolean;
+  } | null>(null);
+  const onSourceValidated = useCallback((sha256: string, ready: boolean) => {
+    setValidatedSource({ sha256, ready });
+  }, []);
+  const inputSourceRef = useRef<SelectedSourceImage | null>(null);
+  const replaceInputSource = useCallback(
+    (source: SelectedSourceImage | null, refresh = false) => {
+      const previous = inputSourceRef.current;
+      if (previous && previous.sha256 !== source?.sha256) {
+        void releaseGenerationSourceImage(previous.sha256).catch(
+          (failure: unknown) => {
+            setFormError(
+              errorText(failure, "The unused source PNG could not be removed."),
+            );
+          },
+        );
+      }
+      inputSourceRef.current = source;
+      if (refresh || previous?.sha256 !== source?.sha256) {
+        setValidatedSource(null);
+        setSourcePreviewRevision((value) => value + 1);
+      }
+      setInputSource(source);
+    },
+    [],
+  );
   const [rerunNotice, setRerunNotice] = useState(false);
   const [rerunSource, setRerunSource] = useState<
     "gallery" | "civitai" | "history" | null
@@ -592,7 +744,6 @@ export default function Create({
     null,
   );
   const [loraRerun, setLoraRerun] = useState<LoraRerun | null>(null);
-  const [loraInfoOpen, setLoraInfoOpen] = useState(false);
   const [compatibilityApproval, setCompatibilityApproval] = useState("");
   const exampleSource = useRef<CivitaiExampleRerunPrefill | null>(null);
   const exampleTarget = useRef<GenerationModel | null>(null);
@@ -616,6 +767,7 @@ export default function Create({
       setModelId(mapped.modelId);
       setSettings(mapped.settings);
       if (!preserveText) {
+        replaceInputSource(null);
         setSelectedLoras(null);
         setLoraRerun(null);
         setPrompt(mapped.prompt);
@@ -636,7 +788,7 @@ export default function Create({
       setRerunSource("civitai");
       setRerunNotice(true);
     },
-    [],
+    [replaceInputSource],
   );
   const [checkedRerun, setCheckedRerun] = useState<number | null>(null);
   const [checkedExamplePrefill, setCheckedExamplePrefill] = useState<
@@ -644,8 +796,26 @@ export default function Create({
   >(null);
   const advancedRef = useRef<HTMLDetailsElement>(null);
   const appliedRerun = useRef<number | null>(null);
+  const prefilledRerun = useRef<number | null>(null);
   const appliedExamplePrefill = useRef<number | null>(null);
   const appliedPreference = useRef<string | null>(null);
+  const formDraft = {
+    modelId,
+    prompt,
+    negativePrompt,
+    settings,
+    randomSeed,
+    seed,
+    selectedLoras,
+    inputSource,
+  };
+  const draftRef = useRef<typeof formDraft & { nonce: number | null }>({
+    ...formDraft,
+    nonce: null,
+  });
+  useLayoutEffect(() => {
+    draftRef.current = { ...formDraft, nonce: prefilledRerun.current };
+  });
   const applySavedRerun = useCallback(
     (
       request: GalleryRerunResponse["request"],
@@ -653,16 +823,92 @@ export default function Create({
       differences: RerunDifference[],
       source: "gallery" | "history",
       sourceId?: string,
+      previousRerun?: RerunRequest,
     ) => {
       exampleSource.current = null;
       exampleTarget.current = null;
       exampleSelection.current = undefined;
       setRerunSource(source);
+      const draft = draftRef.current;
+      // Only merge edits once this re-run's prefill has rendered.
+      const previous =
+        draft.nonce === prefilledRerun.current ? previousRerun : undefined;
+      const changed = <T,>(value: T, original: T) =>
+        previous !== undefined &&
+        JSON.stringify(value) !== JSON.stringify(original);
+      const selectedModelId =
+        previous && changed(draft.modelId, previous.modelId)
+          ? draft.modelId
+          : request?.modelId;
+      if (request) {
+        const editedSource =
+          previous &&
+          changed(
+            draft.inputSource
+              ? {
+                  sourceSha256: draft.inputSource.sha256,
+                  strength: draft.inputSource.strength,
+                }
+              : undefined,
+            previous.imageToImage,
+          );
+        replaceInputSource(
+          editedSource
+            ? draft.inputSource
+            : request.imageToImage
+              ? {
+                  sha256: request.imageToImage.sourceSha256,
+                  name: "Saved PNG source",
+                  width: 0,
+                  height: 0,
+                  sizeBytes: 0,
+                  strength: request.imageToImage.strength,
+                }
+              : null,
+          previousRerun === undefined,
+        );
+        setModelId(selectedModelId ?? request.modelId);
+        setSettings(
+          previous && changed(draft.settings, previous.settings)
+            ? draft.settings
+            : request.settings,
+        );
+        setPrompt(
+          previous && changed(draft.prompt, previous.prompt)
+            ? draft.prompt
+            : request.prompt,
+        );
+        setNegativePrompt(
+          previous && changed(draft.negativePrompt, previous.negativePrompt)
+            ? draft.negativePrompt
+            : request.negativePrompt,
+        );
+        const editedSeed =
+          previous &&
+          (draft.randomSeed || draft.seed !== String(previous.seed));
+        setRandomSeed(editedSeed ? draft.randomSeed : false);
+        setSeed(editedSeed ? draft.seed : String(request.seed));
+        setSelectedLoras(
+          previous && changed(draft.selectedLoras, previous.loras ?? null)
+            ? draft.selectedLoras
+            : (request.loras ?? null),
+        );
+        setLoraRerun(
+          request.loraRerun ??
+            (request.loras && source === "history" && sourceId
+              ? {
+                  source: { kind: "history", id: sourceId },
+                  recordedLoras: request.loras,
+                }
+              : null),
+        );
+        setCompatibilityApproval("");
+      }
       const target =
         request &&
         models.find(
           (candidate) =>
-            candidate.id === request.modelId &&
+            candidate.id === selectedModelId &&
             candidate.readiness === "ready" &&
             candidate.options !== null,
         );
@@ -682,23 +928,6 @@ export default function Create({
         );
         return;
       }
-      setModelId(target.id);
-      setSettings(request.settings);
-      setSelectedLoras(request.loras ?? null);
-      setLoraRerun(
-        request.loraRerun ??
-          (request.loras && source === "history" && sourceId
-            ? {
-                source: { kind: "history", id: sourceId },
-                recordedLoras: request.loras,
-              }
-            : null),
-      );
-      setCompatibilityApproval("");
-      setPrompt(request.prompt);
-      setNegativePrompt(request.negativePrompt);
-      setRandomSeed(false);
-      setSeed(String(request.seed));
       setFormError(null);
       setRerunBlocked(false);
       setUnverifiedRerun(false);
@@ -706,7 +935,7 @@ export default function Create({
       setRerunNotice(true);
       advancedRef.current?.setAttribute("open", "");
     },
-    [],
+    [replaceInputSource],
   );
   const pendingQueueChanges = useRef<Set<string> | null>(null);
   const recordJob = useCallback((job: GenerationJob) => {
@@ -758,6 +987,7 @@ export default function Create({
         : null;
     const preparationRevision = historyRequest.current;
     const interveningJobs = new Set<string>();
+    let optionsLoaded = false;
     pendingQueueChanges.current = interveningJobs;
     const load = async () => {
       const [response, jobList] = await Promise.all([
@@ -765,6 +995,16 @@ export default function Create({
         listGenerationJobs(),
       ]);
       if (!current) return;
+      optionsLoaded = true;
+      setOptionsError(null);
+      setOptions(response);
+      dispatchQueue({
+        type: "listing",
+        jobs: jobList.jobs,
+        intervening: interveningJobs,
+      });
+      if (pendingQueueChanges.current === interveningJobs)
+        pendingQueueChanges.current = null;
       if (preparationRevision === historyRequest.current) {
         setPreparingHistory(false);
         if (pendingRerun || pendingExamplePrefill) {
@@ -785,6 +1025,25 @@ export default function Create({
                 : null,
           );
         }
+        if (pendingRerun) {
+          setRerunCheckError(null);
+          setCheckedRerun(null);
+          if (prefilledRerun.current !== pendingRerun.nonce) {
+            prefilledRerun.current = pendingRerun.nonce;
+            appliedPreference.current = preferredModelId;
+            applySavedRerun(
+              pendingRerun,
+              response.models,
+              [],
+              "gallery",
+              pendingRerun.imageName,
+            );
+            setRerunNotice(false);
+            setRerunBlocked(true);
+            setUnverifiedRerun(true);
+            setFormError(null);
+          }
+        }
       }
       const check = pendingRerun
         ? await checkGalleryRerun(pendingRerun.imageName)
@@ -794,15 +1053,6 @@ export default function Create({
         throw new Error("The saved image check returned a different image.");
       }
 
-      setOptionsError(null);
-      setOptions(response);
-      dispatchQueue({
-        type: "listing",
-        jobs: jobList.jobs,
-        intervening: interveningJobs,
-      });
-      if (pendingQueueChanges.current === interveningJobs)
-        pendingQueueChanges.current = null;
       if (
         (pendingRerun || pendingExamplePrefill) &&
         preparationRevision !== historyRequest.current
@@ -853,7 +1103,7 @@ export default function Create({
         differences.unshift({
           code: "availability_changed",
           blocking: false,
-          message: `Model availability changed since Gallery. Create now uses ${target.displayName}; review the settings before generating.`,
+          message: `Model availability changed since Gallery. The refreshed check selected ${target.displayName}; review your current model and settings before generating.`,
         });
       }
       applySavedRerun(
@@ -862,13 +1112,19 @@ export default function Create({
         differences,
         "gallery",
         pendingRerun.imageName,
+        pendingRerun,
       );
     };
     void load().catch((failure: unknown) => {
-      if (!current) return;
-      setOptionsError(
-        errorText(failure, "Could not load generation settings."),
-      );
+      if (
+        !current ||
+        ((pendingRerun || pendingExamplePrefill) &&
+          preparationRevision !== historyRequest.current)
+      )
+        return;
+      const message = errorText(failure, "Could not load generation settings.");
+      if (pendingRerun && optionsLoaded) setRerunCheckError(message);
+      else setOptionsError(message);
     });
     return () => {
       current = false;
@@ -958,6 +1214,14 @@ export default function Create({
     (unknownCompatibility &&
       (!compatibilityKey || compatibilityApproval !== compatibilityKey)) ||
     (loraChanges && !loraSnapshot);
+  const imageToImageBlocked =
+    inputSource !== null &&
+    (!model?.imageToImageSupport.supported ||
+      loras.length > 0 ||
+      validatedSource?.sha256 !== inputSource.sha256 ||
+      !validatedSource.ready);
+  const checkingRerun =
+    active && rerun !== null && checkedRerun !== rerun.nonce;
   const advancedAvailable = !!model && !!settings;
   useEffect(() => {
     if (selectedLoras?.length && modelId && advancedAvailable) {
@@ -986,7 +1250,7 @@ export default function Create({
     ) ?? [];
 
   useEffect(() => {
-    if (readyModels.length === 0) return;
+    if (readyModels.length === 0 || checkingRerun) return;
     let target = readyModels.find((candidate) => candidate.id === modelId);
     let usedPreference = false;
     if (preferredModelId && preferredModelId !== appliedPreference.current) {
@@ -1047,6 +1311,7 @@ export default function Create({
     rerunNotice,
     unverifiedRerun,
     applyExample,
+    checkingRerun,
   ]);
 
   const appliedSamplePrompt = useRef<number | null>(null);
@@ -1060,6 +1325,7 @@ export default function Create({
       historyRequest.current += 1;
       setPreparingHistory(false);
       setSourceImage(null);
+      replaceInputSource(null);
       setSelectedJobId(null);
       exampleSource.current = null;
       exampleTarget.current = null;
@@ -1079,9 +1345,9 @@ export default function Create({
       setRerunBlocked(false);
       setUnverifiedRerun(false);
     }
-  }, [samplePrompt, readyModels, preferredModelId]);
+  }, [samplePrompt, readyModels, preferredModelId, replaceInputSource]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (rerunNotice) advancedRef.current?.setAttribute("open", "");
   }, [rerunNotice]);
 
@@ -1094,6 +1360,7 @@ export default function Create({
     historyRequest.current += 1;
     setPreparingHistory(false);
     setSourceImage(null);
+    replaceInputSource(null);
     appliedRerun.current = rerun?.nonce ?? appliedRerun.current;
     appliedExamplePrefill.current =
       examplePrefill?.nonce ?? appliedExamplePrefill.current;
@@ -1115,6 +1382,7 @@ export default function Create({
     setLoraRerun(null);
     setCompatibilityApproval("");
     setFormError(null);
+    setRerunCheckError(null);
     setRerunNotice(false);
     setRerunSource(null);
     setRerunDifferences([]);
@@ -1127,6 +1395,18 @@ export default function Create({
     const revision = ++historyRequest.current;
     setSelectedJobId(job.id);
     setSourceImage(null);
+    replaceInputSource(
+      job.spec.imageToImage
+        ? {
+            sha256: job.spec.imageToImage.sourceSha256,
+            name: "Saved PNG source",
+            width: 0,
+            height: 0,
+            sizeBytes: 0,
+            strength: job.spec.imageToImage.strength,
+          }
+        : null,
+    );
     setPreparingHistory(true);
     setRerunBlocked(true);
     setUnverifiedRerun(true);
@@ -1259,6 +1539,28 @@ export default function Create({
     [],
   );
 
+  const chooseInputSource = async () => {
+    const revision = historyRequest.current;
+    setPickingSource(true);
+    setFormError(null);
+    try {
+      const source = await pickGenerationSourceImage();
+      if (revision !== historyRequest.current) {
+        if (source && source.sha256 !== inputSourceRef.current?.sha256) {
+          await releaseGenerationSourceImage(source.sha256);
+        }
+        return;
+      }
+      if (source) replaceInputSource({ ...source, strength: 0.75 }, true);
+    } catch (failure: unknown) {
+      setFormError(
+        errorText(failure, "The source PNG could not be selected or released."),
+      );
+    } finally {
+      setPickingSource(false);
+    }
+  };
+
   const runAction = async (action: () => Promise<{ job: GenerationJob }>) => {
     setActionBusy(true);
     setFormError(null);
@@ -1278,9 +1580,12 @@ export default function Create({
     if (
       !model ||
       !settings ||
+      optionsError ||
+      checkingRerun ||
       rerunBlocked ||
       unverifiedRerun ||
       loraBlocked ||
+      imageToImageBlocked ||
       invalidSettings.length > 0
     )
       return;
@@ -1309,6 +1614,14 @@ export default function Create({
         negativePrompt: usesNegativePrompt ? negativePrompt : "",
         settings,
         seed: randomSeed ? null : seedValue,
+        ...(inputSource
+          ? {
+              imageToImage: {
+                sourceSha256: inputSource.sha256,
+                strength: inputSource.strength,
+              },
+            }
+          : {}),
         ...(selectedLoras !== null ? { loras: selectedLoras } : {}),
         ...(unknownCompatibility && loraSnapshot
           ? { loraConfirmation: loraSnapshot }
@@ -1338,7 +1651,7 @@ export default function Create({
     }
   };
 
-  if (queueError || optionsError) {
+  if (queueError || (optionsError && !options)) {
     return (
       <section className="create-workspace">
         <p className="dependency-error" role="alert">
@@ -1365,13 +1678,6 @@ export default function Create({
       </p>
     );
   }
-  if (active && rerun && checkedRerun !== rerun.nonce) {
-    return (
-      <p className="loading-state" role="status">
-        Checking the saved image and available models…
-      </p>
-    );
-  }
   if (
     active &&
     examplePrefill &&
@@ -1383,7 +1689,7 @@ export default function Create({
       </p>
     );
   }
-  if (readyModels.length === 0 && rerunSource !== "civitai") {
+  if (readyModels.length === 0 && rerunSource === null) {
     const waiting = options.models.find(
       (candidate) => candidate.readiness === "needs_files",
     );
@@ -1547,7 +1853,7 @@ export default function Create({
           {preparingHistory && (
             <p role="status">Checking selected generation…</p>
           )}
-          {unverifiedRerun && !preparingHistory && (
+          {unverifiedRerun && !preparingHistory && !checkingRerun && (
             <p role="status">
               Saved settings could not be verified. Select another history item
               or start a New Session before generating.
@@ -1569,6 +1875,25 @@ export default function Create({
             </div>
           )}
           <label htmlFor="create-model">Model</label>
+          {checkingRerun && !optionsError && !rerunCheckError && (
+            <p role="status">Checking the saved image and available models…</p>
+          )}
+          {(optionsError || rerunCheckError) && (
+            <div className="create-blocker" role="alert">
+              <p>{optionsError ?? rerunCheckError}</p>
+              <button
+                className="button-secondary"
+                type="button"
+                onClick={() => {
+                  setOptionsError(null);
+                  setRerunCheckError(null);
+                  setAttempt((value) => value + 1);
+                }}
+              >
+                Try again
+              </button>
+            </div>
+          )}
           <select
             disabled={readyModels.length === 0}
             aria-describedby={model ? "create-model-settings" : undefined}
@@ -1579,7 +1904,7 @@ export default function Create({
                 (candidate) => candidate.id === event.target.value,
               );
               if (next) {
-                historyRequest.current += 1;
+                if (!checkingRerun) historyRequest.current += 1;
                 setPreparingHistory(false);
                 exampleSource.current = null;
                 exampleTarget.current = null;
@@ -1624,8 +1949,7 @@ export default function Create({
           </select>
           {model && (
             <p className="muted-copy" id="create-model-settings">
-              Settings profile: {model.settingsName} (revision{" "}
-              {model.settings.revision}).
+              Model family: {architectureLabel(model.architecture)}
             </p>
           )}
           {model && invalidSettings.length > 0 && (
@@ -1653,6 +1977,88 @@ export default function Create({
               before generating.
             </p>
           )}
+
+          <fieldset className="create-image-to-image">
+            <legend>
+              Image-to-image{" "}
+              <CreateInfo
+                id="create-source-info"
+                label="About source PNGs"
+                guidanceLabel="Source PNG guidance"
+              >
+                {() => (
+                  <span>
+                    Start from an opaque PNG. The image is center-cropped and
+                    resized to the selected output dimensions. Transparent PNGs
+                    are not supported.
+                  </span>
+                )}
+              </CreateInfo>
+            </legend>
+            {model && !model.imageToImageSupport.supported && (
+              <p className="muted-copy" role="status">
+                {model.imageToImageSupport.reason}
+              </p>
+            )}
+            <button
+              className="button-secondary"
+              disabled={!model?.imageToImageSupport.supported || pickingSource}
+              onClick={() => void chooseInputSource()}
+              type="button"
+            >
+              {pickingSource ? "Choosing…" : "Choose source PNG"}
+            </button>
+            {inputSource && (
+              <div className="create-image-to-image-source">
+                <div className="create-source-preview">
+                  <InputSourcePreview
+                    key={`${inputSource.sha256}:${sourcePreviewRevision}`}
+                    source={inputSource}
+                    onValidated={onSourceValidated}
+                  />
+                  <button
+                    className="create-source-remove"
+                    onClick={() => replaceInputSource(null)}
+                    type="button"
+                    aria-label="Remove source PNG"
+                    title="Remove source PNG"
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 24 24">
+                      <path d="M6 6l12 12M6 18L18 6" />
+                    </svg>
+                  </button>
+                </div>
+                <p className="muted-copy">
+                  {inputSource.name}
+                  {inputSource.width > 0 &&
+                    ` · ${inputSource.width} × ${inputSource.height}`}
+                </p>
+                <label htmlFor="create-image-strength">
+                  Denoising strength ({inputSource.strength.toFixed(2)})
+                </label>
+                <input
+                  id="create-image-strength"
+                  type="range"
+                  min={0.05}
+                  max={1}
+                  step={0.05}
+                  value={inputSource.strength}
+                  onChange={(event) =>
+                    replaceInputSource({
+                      ...inputSource,
+                      strength: Number(event.target.value),
+                    })
+                  }
+                />
+                {inputSource && loras.length > 0 && (
+                  <p className="dependency-error" role="status">
+                    Image-to-image cannot use LoRA adapters in this release.
+                    Remove the source PNG or remove all LoRAs.
+                  </p>
+                )}
+              </div>
+            )}
+          </fieldset>
 
           <label htmlFor="create-prompt">Prompt</label>
           <textarea
@@ -1767,45 +2173,13 @@ export default function Create({
               <fieldset className="create-loras">
                 <legend>
                   LoRA adapters (up to 8){" "}
-                  <span
-                    className="create-lora-info"
-                    onMouseEnter={() => setLoraInfoOpen(true)}
-                    onMouseLeave={(event) => {
-                      if (!event.currentTarget.contains(document.activeElement))
-                        setLoraInfoOpen(false);
-                    }}
-                    onFocus={() => setLoraInfoOpen(true)}
-                    onBlur={(event) => {
-                      if (!event.currentTarget.contains(event.relatedTarget))
-                        setLoraInfoOpen(false);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "Escape") {
-                        setLoraInfoOpen(false);
-                        event.stopPropagation();
-                      }
-                    }}
+                  <CreateInfo
+                    id="create-lora-info"
+                    label="About LoRA adapters"
+                    guidanceLabel="LoRA adapter guidance"
                   >
-                    <button
-                      className="create-lora-info-button"
-                      type="button"
-                      aria-label="About LoRA adapters"
-                      aria-expanded={loraInfoOpen}
-                      aria-controls="create-lora-info"
-                      onClick={() => setLoraInfoOpen(true)}
-                    >
-                      <svg aria-hidden="true" viewBox="0 0 24 24">
-                        <circle cx="12" cy="12" r="9" />
-                        <path d="M12 11v6M12 7h.01" />
-                      </svg>
-                    </button>
-                    {loraInfoOpen && (
-                      <span
-                        id="create-lora-info"
-                        className="create-lora-info-overlay"
-                        role="region"
-                        aria-label="LoRA adapter guidance"
-                      >
+                    {(dismiss) => (
+                      <>
                         <span>
                           Add up to eight adapters. The number beside each name
                           is its strength: -2 to 2, default 1; 0 has no effect.
@@ -1819,16 +2193,16 @@ export default function Create({
                             className="link-button"
                             type="button"
                             onClick={() => {
-                              setLoraInfoOpen(false);
+                              dismiss();
                               onOpenLoraHelp();
                             }}
                           >
                             More about LoRAs in Help
                           </button>
                         )}
-                      </span>
+                      </>
                     )}
-                  </span>
+                  </CreateInfo>
                 </legend>
                 {loraInventory.length === 0 && loras.length === 0 && (
                   <p className="muted-copy">
@@ -2205,9 +2579,13 @@ export default function Create({
             disabled={
               submitting ||
               runtimeBlocked ||
+              optionsError !== null ||
+              checkingRerun ||
               rerunBlocked ||
               unverifiedRerun ||
               loraBlocked ||
+              imageToImageBlocked ||
+              !model ||
               !settings ||
               invalidSettings.length > 0
             }

@@ -6,6 +6,57 @@
 
 ---
 
+## 2026-11-07 — DMS-063 image-to-image implementation in progress
+
+The owner removed DMS-015 as a dependency of image-to-image work: first-release
+readiness is a separate release milestone, not a technical prerequisite. This
+does not change other release milestones.
+
+The owner expanded the macOS/Metal first-release matrix to standard SD 1.5,
+SDXL, and FLUX.1 models, using family-level compatibility rather than a
+per-checkpoint SHA allowlist. Source selection, worker/native plumbing, Gallery
+metadata and re-runs, compatibility reporting, Help, and automated coverage
+are implemented. Representative native app-path tests passed for all three
+families, each exercising 0.25 and 0.75 strength plus a text-only baseline.
+The fixed portrait fixture's source luma SSIM values (0.25 / 0.75) were
+0.625875 / 0.381625 for SD 1.5, 0.591733 / 0.216905 for SDXL, and
+0.551312 / 0.252807 for FLUX.1 Schnell. These are selected-fixture measurements,
+not quality scores or guarantees for other images/checkpoints. The owner
+reports a few generations appeared to work, though some looked poor; the
+complete desktop walkthrough remains pending. Help now explains denoising
+strength and SSIM. The initial desktop attempt also exposed a Gallery index
+reader error for valid v3 image-to-image metadata; the reader now accepts those
+records directly, with regression coverage for list and sync operations. After
+the owner confirmed Gallery loads, its right-side details were updated to show
+reference use and strength, while the View larger dialog's info area shows a
+preview of the retained local source when available. Model and Reference image
+now flow in the existing responsive facts grid; Prompt remains full-width.
+Gallery re-runs prefill Create once options are available, with saved-settings
+checks inline and independent loading/validation in the source area. Missing or
+broken sources keep their selection and strength visible and disable Generate
+until explicitly replaced or removed. Late checks preserve edits; enqueue still
+revalidates the retained source. Source read/hash/decode now runs off the Tauri
+command thread, rather than holding up the entire form. No measured speedup or
+dominant timing cause is claimed. The owner confirmed this native follow-up
+walkthrough passed; the complete three-family desktop walkthrough remains pending.
+The next owner-requested compact Create follow-up moves PNG guidance into the
+shared info overlay, replaces the removal row with an accessible top-right X,
+and caps only the right-side source preview at 200px without distorting it.
+The model descriptor now reads Model family using the recognized architecture
+label; actual generation settings/metadata are unchanged. Coverage and Help
+were updated without rerunning suites during the follow-up, at the owner's
+request. Individual compact-control checklist steps were not separately reported.
+The screenshot-led refinement reveals source removal only on hover or keyboard
+focus (always on non-hover devices) and sizes PNG guidance against the panel,
+up to 300px, instead of its narrow legend. Tests were not run during the
+follow-up, at the owner's request. The owner responded "lgtm" to the refinement.
+At the subsequent commit request, `make check` passed with 398 Rust and 307 UI
+tests; 29 native or environment-specific Rust tests were ignored.
+The generated PNG remains unchanged. The family decision is in
+[`ADR-034`](decisions/0034-family-gated-image-to-image.md), and the matrix,
+validation results, and limits are documented in
+[`docs/issues.md`](issues.md#dms-063--p3--in-progress-implementation-native-owner-walkthrough-pending--image-to-image-generation).
+
 ## 2026-11-06 — Close DMS-020 and DMS-077
 
 The owner closed DMS-077 after confirming the download ordering and

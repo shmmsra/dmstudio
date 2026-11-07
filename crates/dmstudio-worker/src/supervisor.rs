@@ -1,8 +1,8 @@
 use crate::backend::Backend;
 use crate::protocol::{
-    read_frame, validate_loras, validate_model_files, write_frame, ModelComponent, SamplingOptions,
-    WorkerCommand, WorkerEvent, WorkerEventKind, WorkerLora, WorkerRequest, LORA_CAPABILITY,
-    PROTOCOL_VERSION,
+    read_frame, validate_image_to_image, validate_loras, validate_model_files, write_frame,
+    ModelComponent, SamplingOptions, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerImageInput,
+    WorkerLora, WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY, LORA_CAPABILITY, PROTOCOL_VERSION,
 };
 use dmstudio_resolver::{FitQuery, ValidatedOffloadProfile};
 use sha2::{Digest, Sha256};
@@ -279,7 +279,19 @@ impl WorkerSupervisor {
         cancelled: &AtomicBool,
         mut on_update: impl FnMut(GenerationUpdate),
     ) -> Result<String, WorkerError> {
-        self.generate_internal(request, &[], cancelled, &mut on_update)
+        self.generate_internal(request, &[], None, cancelled, &mut on_update)
+    }
+
+    pub fn generate_with_image(
+        &self,
+        request: &GenerationRequest,
+        image: &WorkerImageInput,
+        cancelled: &AtomicBool,
+        mut on_update: impl FnMut(GenerationUpdate),
+    ) -> Result<String, WorkerError> {
+        validate_image_to_image(image)
+            .map_err(|error| WorkerError::Configuration(error.to_owned()))?;
+        self.generate_internal(request, &[], Some(image), cancelled, &mut on_update)
     }
 
     pub fn generate_with_loras_and_updates(
@@ -290,13 +302,14 @@ impl WorkerSupervisor {
         mut on_update: impl FnMut(GenerationUpdate),
     ) -> Result<String, WorkerError> {
         validate_loras(loras).map_err(|error| WorkerError::Configuration(error.to_owned()))?;
-        self.generate_internal(request, loras, cancelled, &mut on_update)
+        self.generate_internal(request, loras, None, cancelled, &mut on_update)
     }
 
     fn generate_internal(
         &self,
         request: &GenerationRequest,
         loras: &[WorkerLora],
+        image: Option<&WorkerImageInput>,
         cancelled: &AtomicBool,
         on_update: &mut impl FnMut(GenerationUpdate),
     ) -> Result<String, WorkerError> {
@@ -308,6 +321,16 @@ impl WorkerSupervisor {
         {
             return Err(WorkerError::Configuration(
                 "LoRA jobs cannot use measured base-model or validated offload profiles".to_owned(),
+            ));
+        }
+        if image.is_some()
+            && (!loras.is_empty()
+                || request.fit_query.workload.is_some()
+                || request.offload_retry_profile.is_some())
+        {
+            return Err(WorkerError::Configuration(
+                "image-to-image cannot use LoRAs or a measured base-model or validated offload profile"
+                    .to_owned(),
             ));
         }
         let execution_policy = self
@@ -365,15 +388,21 @@ impl WorkerSupervisor {
             .offload_retry_profile
             .as_ref()
             .is_some_and(ValidatedOffloadProfile::start_with_offload);
-        let result =
-            self.generate_attempt(request, loras, start_with_offload, cancelled, on_update);
+        let result = self.generate_attempt(
+            request,
+            loras,
+            image,
+            start_with_offload,
+            cancelled,
+            on_update,
+        );
         match result {
             Err(WorkerError::JobFailed { ref code, .. })
                 if code == "out_of_memory"
                     && request.offload_retry_profile.is_some()
                     && !start_with_offload =>
             {
-                self.generate_attempt(request, loras, true, cancelled, on_update)
+                self.generate_attempt(request, loras, image, true, cancelled, on_update)
             }
             result => result,
         }
@@ -392,6 +421,7 @@ impl WorkerSupervisor {
         &self,
         request: &GenerationRequest,
         loras: &[WorkerLora],
+        image: Option<&WorkerImageInput>,
         offload_to_cpu: bool,
         cancelled: &AtomicBool,
         on_update: &mut impl FnMut(GenerationUpdate),
@@ -435,6 +465,17 @@ impl WorkerSupervisor {
                     .to_owned(),
             ));
         }
+        if image.is_some()
+            && !process
+                .capabilities
+                .iter()
+                .any(|capability| capability == IMAGE_TO_IMAGE_CAPABILITY)
+        {
+            return Err(WorkerError::Protocol(
+                "worker does not support image-to-image jobs; rebuild or reinstall the generation runtime"
+                    .to_owned(),
+            ));
+        }
         let request_id = process.next_request_id;
         process.next_request_id = process.next_request_id.saturating_add(1);
         let generation = WorkerCommand::Generate {
@@ -451,17 +492,26 @@ impl WorkerSupervisor {
             preview_path: request.preview_path.clone(),
             components: request.components.clone(),
         };
+        let command = match (image, loras.is_empty()) {
+            (Some(image), true) => WorkerCommand::GenerateWithImage {
+                generation: Box::new(generation),
+                image: image.clone(),
+            },
+            (None, false) => WorkerCommand::GenerateWithLoras {
+                generation: Box::new(generation),
+                loras: loras.to_vec(),
+            },
+            (None, true) => generation,
+            (Some(_), false) => {
+                return Err(WorkerError::Configuration(
+                    "image-to-image cannot use LoRAs".to_owned(),
+                ));
+            }
+        };
         let protocol_request = WorkerRequest {
             protocol_version: PROTOCOL_VERSION.to_owned(),
             request_id,
-            command: if loras.is_empty() {
-                generation
-            } else {
-                WorkerCommand::GenerateWithLoras {
-                    generation: Box::new(generation),
-                    loras: loras.to_vec(),
-                }
-            },
+            command,
         };
         if let Err(error) = write_frame(&mut process.stdin, &protocol_request) {
             let diagnostics = process.failure_diagnostics();

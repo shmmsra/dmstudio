@@ -688,6 +688,9 @@ describe("Gallery", () => {
       screen.getByRole("button", { name: "Close image details" }),
     );
     const facts = within(details);
+    expect(facts.getByText("Reference image").nextSibling).toHaveTextContent(
+      "Not used",
+    );
     expect(facts.getByText("Negative prompt").nextSibling).toHaveTextContent(
       "blurry",
     );
@@ -712,6 +715,106 @@ describe("Gallery", () => {
     expect(invokeMock).toHaveBeenCalledWith("check_gallery_rerun", {
       name: "gen-2-1.png",
     });
+  });
+
+  it("shows reference use in the side pane and the thumbnail in the zoom dialog", async () => {
+    const sourceSha256 = "d".repeat(64);
+    const imageToImage: GalleryImage = {
+      ...kite,
+      metadata: {
+        state: "recorded",
+        metadata: metadata({
+          version: 3,
+          imageToImage: { sourceSha256, strength: 0.75 },
+        }),
+      },
+    };
+    mockCore([imageToImage], {
+      get_generation_source_image: () => pngBytes.buffer,
+    });
+    renderGallery();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    );
+
+    const details = within(
+      screen.getByRole("region", { name: "Image details" }),
+    );
+    expect(details.getByText("Reference image").nextSibling).toHaveTextContent(
+      "Used · strength 0.75",
+    );
+    expect(details.getByText("Reference image").parentElement).not.toHaveClass(
+      "gallery-fact-wide",
+    );
+    expect(details.getByText("Model").parentElement).not.toHaveClass(
+      "gallery-fact-wide",
+    );
+    expect(details.getByText("Prompt").parentElement).toHaveClass(
+      "gallery-fact-wide",
+    );
+    expect(
+      details.queryByRole("img", {
+        name: "Reference image used for this generation",
+      }),
+    ).toBeNull();
+    expect(invokeMock).not.toHaveBeenCalledWith("get_generation_source_image", {
+      sha256: sourceSha256,
+    });
+    fireEvent.click(
+      details.getByRole("button", { name: "Open image details" }),
+    );
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Saved image details" }),
+    );
+    expect(
+      await dialog.findByRole("img", {
+        name: "Reference image used for this generation",
+      }),
+    ).toHaveAttribute("src", expect.stringMatching(/^data:image\/png;base64,/));
+    expect(invokeMock).toHaveBeenCalledWith("get_generation_source_image", {
+      sha256: sourceSha256,
+    });
+  });
+
+  it("keeps the reference-use fact when its retained preview is unavailable", async () => {
+    const imageToImage: GalleryImage = {
+      ...kite,
+      metadata: {
+        state: "recorded",
+        metadata: metadata({
+          version: 3,
+          imageToImage: { sourceSha256: "d".repeat(64), strength: 0.25 },
+        }),
+      },
+    };
+    mockCore([imageToImage], {
+      get_generation_source_image: () => {
+        throw new Error("The retained source PNG is no longer available.");
+      },
+    });
+    renderGallery();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    );
+
+    const details = within(
+      screen.getByRole("region", { name: "Image details" }),
+    );
+    expect(details.getByText("Reference image").nextSibling).toHaveTextContent(
+      "Used · strength 0.25",
+    );
+    expect(details.queryByText(/Preview unavailable/)).toBeNull();
+    fireEvent.click(
+      details.getByRole("button", { name: "Open image details" }),
+    );
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Saved image details" }),
+    );
+    expect(
+      await dialog.findByText(
+        "Preview unavailable: The retained source PNG is no longer available.",
+      ),
+    ).toBeVisible();
   });
 
   it("shows recorded adapter names, weights, and explicit removal", async () => {

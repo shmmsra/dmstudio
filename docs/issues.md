@@ -1712,21 +1712,144 @@ The owner confirmed both setups passed manual testing; individual steps were
 not reported. The owner accepted the bounded style comparisons and the
 unverified creator-recommended VAE limitation for this ticket.
 
-#### DMS-063 · P3 · OPEN · Image-to-image generation
+#### DMS-063 · P3 · IN PROGRESS (implementation; native owner walkthrough pending) · Image-to-image generation
 
 **Generate an image using a user-selected source image**
 
 **Acceptance criteria**:
 
-- [ ] Before implementation, record feasibility evidence for at least one model, pinned runtime/backend, and hardware combination; identify a test owner and define measurable exit criteria for this ticket. Do not claim support for unverified combinations.
-- [ ] Let the user select, preview, replace, and remove a local source image and adjust a validated denoising strength. Explain supported formats and size handling, and surface missing, corrupt, unsupported, or oversized inputs.
-- [ ] Carry the bounded, validated source image and strength through Create, the versioned worker protocol, and the native bridge to the runtime. Ensure queued jobs use the selected input and settings or fail explicitly if the input changed. Preserve existing text-to-image behavior and queue progress, cancellation, retry, and error reporting.
-- [ ] Report model and setup compatibility for image-to-image separately from text-to-image; explain unsupported or uncertain combinations instead of treating all recognized models as compatible.
-- [ ] Record privacy-conscious source-image identity and generation settings for Gallery re-runs without logging raw image data. Re-run the same workflow when its input is available, and explicitly handle missing or changed inputs instead of silently falling back to text-to-image.
-- [ ] Add automated coverage and a native end-to-end test for the selected matrix, including checks that the output responds to the source image and strength, invalid inputs, re-runs, and text-to-image regressions. Update offline Help and the manual runbook.
+- [x] Before implementation, record feasibility evidence for at least one model, pinned runtime/backend, and hardware combination; identify a test owner and define measurable exit criteria for this ticket. Do not claim support for unverified combinations.
+- [x] Let the user select, preview, replace, and remove a local source image and adjust a validated denoising strength. Explain supported formats and size handling, and surface missing, corrupt, unsupported, or oversized inputs.
+- [x] Carry the bounded, validated source image and strength through Create, the versioned worker protocol, and the native bridge to the runtime. Ensure queued jobs use the selected input and settings or fail explicitly if the input changed. Preserve existing text-to-image behavior and queue progress, cancellation, retry, and error reporting.
+- [x] Report model and setup compatibility for image-to-image separately from text-to-image; explain unsupported or uncertain combinations instead of treating all recognized models as compatible.
+- [x] Record privacy-conscious source-image identity and generation settings for Gallery re-runs without logging raw image data. Re-run the same workflow when its input is available, and explicitly handle missing or changed inputs instead of silently falling back to text-to-image.
+- [x] Show in the right-side Gallery details whether a reference image was used and its strength; show a compact preview of the retained source only in the View larger dialog's info area, preserving the use indicator if the preview cannot be loaded.
+- [x] Let Gallery facts flow across available row space, keeping Prompt full-width. Prefill Create while saved settings are rechecked inline; load and validate the image-to-image source separately with local loading/errors, preserve edits, and block Generate until required checks pass or the source is explicitly replaced/removed.
+- [x] Add automated coverage and a native end-to-end test for the selected matrix, including checks that the output responds to the source image and strength, invalid inputs, re-runs, and text-to-image regressions. Update offline Help and the manual runbook.
+- [ ] Owner confirms the complete native desktop walkthrough on the M3 Max/macOS.
 
-**Dependencies**: DMS-015 and an image-to-image scope and validation decision
-recorded in this ticket.
+**First-release boundary approved by the owner**: On macOS with Metal,
+image-to-image is enabled for standard checkpoints recognized as SD 1.5, SDXL,
+or FLUX.1. Compatibility is gated by model family, not an exact weight-file
+SHA; only the representative checkpoints listed below have been individually
+validated. Input is an opaque PNG up to 16 MiB and 16 megapixels; fully opaque
+alpha and grayscale PNGs are allowed, transparent inputs are rejected, and the
+runtime center-crops/resizes to output dimensions. Strength is 0.05–1.00.
+Other model families, non-macOS platforms, LoRAs, and inpainting remain out of
+scope. A specialized variant detected as one of the supported family IDs can
+pass the gate but is not individually validated. Gallery metadata stores
+source checksum and strength, not source path or bytes; a missing or changed
+retained source blocks Generate in Create, not navigation to the prefilled form.
+The source must be explicitly replaced or removed before generating. See
+[ADR-034](decisions/0034-family-gated-image-to-image.md) for the family-gate
+decision. No technical dependency on DMS-015 remains.
+
+**Feasibility evidence and approved validation target (2026-11-07)**:
+
+- The pinned stable-diffusion.cpp runtime is commit
+  `e41fbcf455e0fbb45e08bd535b00d6cba865e921`. Its image-generation parameters
+  expose an initial image and strength, and its image pipeline preprocesses
+  and encodes the initial image. This is runtime API/source evidence, not a
+  successful DM Studio image-to-image run.
+- At feasibility-planning time, DM Studio's worker command, queued generation
+  spec, and native bridge carried text and settings only. Source selection,
+  compatibility reporting, worker protocol, queue, native bridge, output
+  metadata, Gallery re-runs, and automated coverage are now implemented.
+- The owner approved an initial validation target of SD 1.5 on macOS 26.6.2,
+  Apple M3 Max with 48 GB unified memory, using Metal, then approved expanding
+  the target to SD 1.5, SDXL, and FLUX.1 with a representative native test for
+  each family rather than a per-checkpoint hash allowlist. Test owner: Shivam
+  Mishra.
+- Owner-approved native exit check: with the fixed 512×512 `defaults-portrait.png`
+  source, prompt, and seed used below, produce valid, nonblank outputs at
+  strengths 0.25 and 0.75; the lower-strength output must exceed the
+  higher-strength output's source-image luma SSIM by at least 0.05. This
+  selected-fixture criterion is not a general guarantee for every input.
+- An agent ran a direct runtime feasibility check on the approved device using
+  the pinned Metal CLI and the patched ggml copy. The checkpoint was
+  `Comfy-Org/stable-diffusion-v1-5-archive` `v1-5-pruned-emaonly.safetensors`
+  (SHA-256 `6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa`).
+  Inputs were the committed `defaults-portrait.png` and `defaults-kite.png`
+  parity fixtures. All runs used the prompt "A red paper kite flying over
+  snowy mountains at sunset", seed 43, 512×512, 20 steps, CFG 7, Euler a,
+  discrete schedule, CPU RNG, auto-fit, batched CFG and flash attention.
+  At strengths 0.25 and 0.75, all outputs were valid and nonblank (luma mean
+  and standard deviation both above 8). Source-image luma SSIM using the
+  [ADR-022](decisions/0022-output-parity-validation.md) method was
+  0.625875 and 0.381625 for the portrait (gap 0.244250), and 0.953553 and
+  0.903074 for the kite (gap 0.050479). The kite result barely clears the
+  proposed threshold; it should not be generalized to other images.
+  Repeated kite runs produced identical RGB pixels at each strength; changing
+  the source at 0.25 changed the output by 74.342 mean absolute RGB levels
+  out of 255. Logs, images, and measurements are retained in
+  `tmp/dms063-feasibility-20261107/`. This exercises the upstream CLI, not
+  DM Studio's worker or bridge, and is not an owner app-path walkthrough or
+  a general model/platform support claim.
+- Native DM Studio app-path tests passed for all three selected families on
+  2026-11-07 using the pinned Metal bridge and committed `defaults-portrait.png`
+  fixture. Each test completed image-to-image jobs at strengths 0.25 and 0.75
+  plus a text-only baseline, checked output dimensions/nonblank pixels, and
+  confirmed source/strength response:
+  - SD 1.5 `Comfy-Org/stable-diffusion-v1-5-archive`
+    (`6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa`):
+    source luma SSIM 0.625875 at 0.25 and 0.381625 at 0.75.
+  - SDXL base 1.0 (`31e35c80fc4829d14f90153f4c74cd59c90b779f6afe05a74cd6120b893f7e5b`):
+    0.591733 and 0.216905.
+  - FLUX.1 Schnell: 0.551312 and 0.252807, using the multi-file fixture
+    recorded under `tmp/dms040`.
+    The selected portrait fixture exceeds the 0.05 lower-vs-higher-strength
+    threshold for each family; these values are not general quality scores or
+    guarantees for other images and checkpoints. Tests also cover metadata,
+    invalid inputs, re-run behavior, and the text-only baseline. They bypass
+    Tauri IPC and React, so the complete owner desktop walkthrough remains
+    pending.
+- The owner reports trying a few image-to-image generations and that they
+  appeared to work, though some results looked poor. This is partial manual
+  feedback, not confirmation of the complete walkthrough or a quality claim.
+- During the next owner walkthrough attempt, Gallery failed to load with an
+  adapter-metadata/index mismatch after an image-to-image output was saved. The
+  cause was that the index reader treated valid v3 image-to-image metadata as
+  invalid adapter metadata. The reader now accepts valid v3 records directly;
+  a regression test covers listing and sync without requiring output deletion.
+  The owner confirmed Gallery opens after the fix. Gallery details now expose
+  reference use/strength and preview the retained source locally when available;
+  the owner subsequently confirmed the flowing facts and progressive re-run
+  follow-up walkthrough. The complete three-family desktop walkthrough remains
+  pending.
+- The owner approved progressive Gallery-to-Create preparation and flowing
+  Model/Reference facts. The previous global delay preceded preview DOM loading:
+  Create awaited another saved-settings check, including source read/hash/decode.
+  The relative timing of those operations was not measured. Source validation is
+  now deferred to an asynchronous, bounded preview read, with independent
+  authoritative validation retained at enqueue. The form keeps local source
+  errors and blocks Generate rather than silently dropping the source. Regression
+  coverage includes deferred checks, edits, stale responses, missing/broken
+  sources, explicit removal, same-source replacement, and retry. The owner
+  confirmed this native follow-up walkthrough passed, including flowing facts,
+  localized preparation, preserved edits, and explicit missing-source handling.
+  The complete three-family walkthrough remains pending.
+  That follow-up's `make check` passed with 398 Rust tests and 303 UI tests; 29 native
+  or environment-specific Rust tests were ignored, not rerun or newly passed.
+- The owner subsequently approved compact Create controls: PNG guidance moves
+  to the shared hover/focus/click info overlay, source removal is a top-right
+  accessible X (also during loading/errors), and only the right-side source
+  rendition is capped at 200px with contained aspect ratio. The model descriptor
+  now shows its actual human-readable family rather than a settings-profile
+  name/revision. Tests and Help were updated without rerunning suites during
+  the follow-up, at the owner's request; formatting and type checks passed.
+  Individual compact-control checklist steps were not separately reported.
+- The next screenshot-led refinement hides the source X until hover or keyboard
+  focus (retaining access on non-hover devices), and anchors PNG guidance to the
+  containing panel with a 300px maximum instead of the narrow legend. Coverage
+  and Help were updated without running tests during the follow-up, as requested.
+  The owner responded "lgtm" to this screenshot-led refinement. At the owner's
+  subsequent commit request, `make check` passed with 398 Rust and 307 UI tests;
+  29 native or environment-specific Rust tests were ignored.
+- On 2026-11-07 the owner removed DMS-015 as a dependency: first-release
+  readiness is not a technical prerequisite for image-to-image work. The owner
+  approved the family-level expansion and source-input constraints. DMS-063
+  remains in progress until the owner desktop walkthrough is complete; family
+  recognition does not mean every compatible checkpoint has been validated.
 
 #### DMS-064 · P3 · OPEN · Inpainting
 

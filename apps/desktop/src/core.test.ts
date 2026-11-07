@@ -204,6 +204,7 @@ const readyModel: GenerationModel = {
   weightBytes: 100,
   readiness: "ready",
   message: null,
+  imageToImageSupport: { supported: false, reason: null },
   options: {
     defaults: {
       width: 512,

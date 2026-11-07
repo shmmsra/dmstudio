@@ -1,7 +1,8 @@
 use dmstudio_worker::protocol::{
-    read_frame, validate_loras, validate_model_files, write_frame, ComponentSlot, ModelComponent,
-    Sampler, SamplingOptions, Scheduler, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerLora,
-    WorkerRequest, MAX_FRAME_BYTES, PROTOCOL_VERSION,
+    read_frame, validate_image_to_image, validate_loras, validate_model_files, write_frame,
+    ComponentSlot, ModelComponent, Sampler, SamplingOptions, Scheduler, WorkerCommand, WorkerEvent,
+    WorkerEventKind, WorkerImageInput, WorkerLora, WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY,
+    MAX_FRAME_BYTES, PROTOCOL_VERSION,
 };
 use std::io::Cursor;
 
@@ -114,6 +115,64 @@ fn round_trips_versioned_worker_messages() {
     write_frame(&mut bytes, &event).unwrap();
     let decoded: WorkerEvent = read_frame(&mut Cursor::new(bytes)).unwrap();
     assert_eq!(decoded, event);
+}
+
+#[test]
+fn image_to_image_command_binds_a_content_addressed_png_and_valid_strength() {
+    let sha256 = "a".repeat(64);
+    let image = WorkerImageInput {
+        path: format!("/app-data/generation-sources/{sha256}.png"),
+        sha256: sha256.clone(),
+        strength: 0.75,
+    };
+    assert!(validate_image_to_image(&image).is_ok());
+    assert_eq!(IMAGE_TO_IMAGE_CAPABILITY, "image_to_image_v1");
+
+    for strength in [f32::NAN, f32::INFINITY, 0.049, 1.01] {
+        assert!(validate_image_to_image(&WorkerImageInput {
+            strength,
+            ..image.clone()
+        })
+        .is_err());
+    }
+    assert!(validate_image_to_image(&WorkerImageInput {
+        sha256: "not-a-hash".to_owned(),
+        ..image.clone()
+    })
+    .is_err());
+    assert!(validate_image_to_image(&WorkerImageInput {
+        path: "/tmp/source.png".to_owned(),
+        ..image.clone()
+    })
+    .is_err());
+
+    let generation = WorkerCommand::Generate {
+        job_id: "job-img2img".to_owned(),
+        model_path: "/models/sd15.safetensors".to_owned(),
+        output_path: "/output/image.ppm".to_owned(),
+        prompt: "a red kite".to_owned(),
+        width: 512,
+        height: 512,
+        steps: 20,
+        seed: 42,
+        offload_to_cpu: false,
+        sampling: SamplingOptions::default(),
+        preview_path: None,
+        components: Vec::new(),
+    };
+    let command = WorkerCommand::GenerateWithImage {
+        generation: Box::new(generation),
+        image: image.clone(),
+    };
+    let request = WorkerRequest {
+        protocol_version: PROTOCOL_VERSION.to_owned(),
+        request_id: 8,
+        command,
+    };
+    let mut bytes = Vec::new();
+    write_frame(&mut bytes, &request).unwrap();
+    let decoded: WorkerRequest = read_frame(&mut Cursor::new(bytes)).unwrap();
+    assert_eq!(decoded, request);
 }
 
 #[test]

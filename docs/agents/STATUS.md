@@ -1,6 +1,6 @@
 # DM Studio — Current Status & Backlog
 
-> Updated: 2026-11-06
+> Updated: 2026-11-07
 > For the full feature history see [`docs/CHANGELOG.md`](../CHANGELOG.md).
 > For per-ticket detail see [`docs/issues.md`](../issues.md).
 > For the full phase breakdown see [`docs/requirements.md`](../requirements.md).
@@ -22,9 +22,10 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
-**Latest full-suite baseline**: The DMS-077 macOS `make check`
-passed on 2026-11-06 with **387 Rust tests and 287 UI tests**, with 28 ignored
-Rust tests. The earlier DMS-020 gate passed with 387 Rust and 277 UI tests;
+**Latest full-suite baseline**: The DMS-063 macOS `make check`
+passed on 2026-11-07 with **398 Rust tests and 307 UI tests**, with 29 ignored
+Rust tests. The DMS-077 gate passed on 2026-11-06 with 387 Rust and 287 UI tests,
+with 28 ignored. The earlier DMS-020 gate passed with 387 Rust and 277 UI tests;
 the owner approved the native LoRA UX and follow-up layout fixes and accepted
 the bounded style investigation. The owner closed DMS-020 without a separately
 reported complete native desktop walkthrough. The earlier DMS-067 gate passed with 360 Rust and 246 UI tests,
@@ -368,10 +369,43 @@ release run and owner install/update verification are deferred until then. The
 install scripts and release asset downloads are not usable anonymously against
 a private repository.
 
-**Later candidates (P3)**: DMS-063 covers image-to-image generation and
-DMS-064 covers mask-based inpainting on the DMS-063 foundation. Both remain
-post-launch work, subject to their own validated model/runtime/hardware scope;
-neither workflow is implemented yet. Their prioritization is outside DMS-020.
+**DMS-063 implementation in progress (2026-11-07)**: The owner expanded the
+macOS/Metal first-release matrix to standard SD 1.5, SDXL, and FLUX.1 models,
+with no LoRAs; compatibility is family-gated rather than tied to each
+checkpoint's SHA. Source selection, worker/native plumbing, Gallery metadata
+and re-runs, compatibility reporting, Help, and automated coverage are
+implemented. Representative native app-path tests passed for all three
+families, including source/strength response and a text-to-image baseline.
+The owner's partial walkthrough surfaced a Gallery index-reader bug for valid
+v3 image-to-image metadata; it is fixed with a regression test, but Gallery
+now opens in the updated app. The right-side details show reference use and
+strength; the View larger dialog's info area previews the locally retained
+source when available. Model/Reference facts now flow across available row space.
+Gallery re-runs prefill Create while saved settings are checked inline, with
+source loading/validation and errors localized to the source area. Generate is
+blocked until required checks pass or a failed source is explicitly replaced or
+removed; enqueue retains authoritative validation. Deferred-check/edit/recovery
+regressions are covered; the owner confirmed this native follow-up walkthrough
+passed.
+The subsequent compact Create controls (shared PNG info overlay, top-right
+source-removal X, 200px contained source rendition, and Model family label) are
+implemented with updated coverage/Help. Test suites were not rerun during the
+UI follow-up at the owner's request; formatting/type checks passed. Individual
+compact-control checklist steps were not separately reported.
+The next refinement makes X hover/focus-only on mouse devices and gives PNG
+guidance up to 300px of panel width. Tests were not run during the follow-up,
+as requested; the owner responded "lgtm" to this refinement. The pre-commit
+`make check` subsequently passed with 398 Rust and 307 UI tests; 29 Rust tests
+were ignored.
+The owner reported a few generations worked but some
+looked poor; the complete three-family desktop walkthrough remains pending,
+and quality is not guaranteed for every checkpoint. The owner
+removed DMS-015 as a dependency; it is not a technical prerequisite. The
+family decision is in
+[`ADR-034`](../decisions/0034-family-gated-image-to-image.md). Direct CLI
+feasibility and the selected-fixture app-path results are documented in
+[`docs/issues.md`](../issues.md#dms-063--p3--in-progress-implementation-native-owner-walkthrough-pending--image-to-image-generation).
+DMS-064 remains a later inpainting ticket depending on the DMS-063 foundation.
 
 **DMS-023 complete (2026-11-04; `f6e0bf6`) — project governance.**
 The owner retained the DM Studio name and MIT license, with no custom domain or

@@ -108,6 +108,73 @@ it("explains that runtime updates can change a fixed-seed re-run", () => {
   ).toBeVisible();
 });
 
+it("discloses image-to-image input, model, platform, and retention limits", () => {
+  render(<Help initialTopic="Image-to-image" />);
+  const explanation = screen.getByRole("region", {
+    name: "Concept explanation",
+  });
+  expect(explanation).toHaveTextContent(/opaque PNG/i);
+  expect(explanation).toHaveTextContent(/16 MiB.*16 megapixels/i);
+  expect(explanation).toHaveTextContent(/0\.05 to 1\.00/i);
+  expect(explanation).toHaveTextContent(/lower values usually preserve more/i);
+  expect(explanation).toHaveTextContent(
+    /SSIM.*compares the output with the source/i,
+  );
+  expect(explanation).toHaveTextContent(/test-only measurements, not ratings/i);
+  expect(explanation).toHaveTextContent(/0\.626.*0\.382/i);
+  expect(explanation).toHaveTextContent(/standard SD 1\.5, SDXL, and FLUX\.1/i);
+  expect(explanation).toHaveTextContent(/macOS with Metal/i);
+  expect(explanation).toHaveTextContent(/without LoRAs/i);
+  expect(explanation).toHaveTextContent(/not individually validated/i);
+  expect(explanation).toHaveTextContent(
+    /Gallery image details show whether a reference was used and its strength/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /View larger dialog previews the retained source/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /not that every model produces good results/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /not the original path or image bytes/i,
+  );
+  expect(explanation).toHaveTextContent(/Generate is blocked/i);
+  expect(explanation).toHaveTextContent(
+    /replace or explicitly remove the source/i,
+  );
+});
+
+it("explains progressive Gallery re-run preparation", () => {
+  render(<Help initialTopic="Create workspace" />);
+  const explanation = screen.getByRole("region", {
+    name: "Concept explanation",
+  });
+  expect(explanation).toHaveTextContent(/saved settings are rechecked inline/i);
+  expect(explanation).toHaveTextContent(
+    /source loads and validates separately/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /Generate stays disabled until the required checks pass/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /Edits made during these checks are preserved/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /Model family.*architecture, not its settings-profile revision/i,
+  );
+  expect(explanation).toHaveTextContent(/PNG guidance is in the info icon/i);
+  expect(explanation).toHaveTextContent(
+    /capped at 200px high without distorting the image/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /top-right X removes the source, including during loading or an error/i,
+  );
+  expect(explanation).toHaveTextContent(/available panel width, up to 300px/i);
+  expect(explanation).toHaveTextContent(
+    /X appears on source hover or keyboard focus/i,
+  );
+});
+
 it("discloses local catalog-key storage and the one-time re-entry after upgrade", () => {
   render(<Help />);
   fireEvent.change(screen.getByRole("searchbox"), {

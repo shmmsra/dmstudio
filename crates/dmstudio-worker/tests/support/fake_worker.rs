@@ -1,6 +1,6 @@
 use dmstudio_worker::protocol::{
     read_frame, write_frame, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerRequest,
-    LORA_CAPABILITY, PROTOCOL_VERSION,
+    IMAGE_TO_IMAGE_CAPABILITY, LORA_CAPABILITY, PROTOCOL_VERSION,
 };
 use std::io::{self, Write};
 use std::thread;
@@ -56,8 +56,13 @@ fn main() {
             backend,
             capabilities: if mode == "legacy-no-lora" {
                 Vec::new()
-            } else {
+            } else if mode == "legacy-no-image" {
                 vec![LORA_CAPABILITY.to_owned()]
+            } else {
+                vec![
+                    LORA_CAPABILITY.to_owned(),
+                    IMAGE_TO_IMAGE_CAPABILITY.to_owned(),
+                ]
             },
         },
     };
@@ -91,9 +96,13 @@ fn main() {
                 );
             }
         }
-        let command = match request.command {
-            WorkerCommand::GenerateWithLoras { generation, .. } => *generation,
-            command => command,
+        let mut command = request.command;
+        let command = loop {
+            match command {
+                WorkerCommand::GenerateWithLoras { generation, .. }
+                | WorkerCommand::GenerateWithImage { generation, .. } => command = *generation,
+                command => break command,
+            }
         };
         match command {
             WorkerCommand::Generate {
@@ -223,6 +232,7 @@ fn main() {
             }
             WorkerCommand::Shutdown => std::process::exit(0),
             WorkerCommand::GenerateWithLoras { .. } => std::process::exit(89),
+            WorkerCommand::GenerateWithImage { .. } => std::process::exit(90),
         }
     }
 }

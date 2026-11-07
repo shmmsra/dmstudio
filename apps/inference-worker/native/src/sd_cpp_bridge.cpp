@@ -439,6 +439,23 @@ static int generate_with_adapters(
         params.seed = request->seed;
         params.batch_count = 1;
         params.sample_params.sample_steps = request->steps;
+        if (request->init_image_data != nullptr) {
+            if (request->init_image_width <= 0 || request->init_image_height <= 0 ||
+                !std::isfinite(request->strength) || request->strength < 0.05f ||
+                request->strength > 1.0f) {
+                set_error(error, error_capacity, "source image dimensions and strength are invalid");
+                return 1;
+            }
+            params.init_image = {
+                static_cast<uint32_t>(request->init_image_width),
+                static_cast<uint32_t>(request->init_image_height),
+                3,
+                const_cast<uint8_t*>(request->init_image_data)};
+            params.strength = request->strength;
+        } else if (request->init_image_width != 0 || request->init_image_height != 0) {
+            set_error(error, error_capacity, "source image data is missing");
+            return 1;
+        }
         params.sample_params.sample_method = sample_method;
         params.sample_params.scheduler = scheduler;
         params.loras = runtime_loras.data();

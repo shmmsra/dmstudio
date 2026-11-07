@@ -1949,6 +1949,7 @@ export interface GenerationModel {
   readiness: "ready" | "needs_files" | "unavailable";
   message: string | null;
   options: GenerationOptions | null;
+  imageToImageSupport: { supported: boolean; reason: string | null };
   /** LoRAs a setup applies by default; Create starts with them. */
   defaultLoras?: RecipeLora[];
   samplePrompts?: RecipeSamplePrompt[];
@@ -2214,6 +2215,14 @@ export interface GenerationOptionsResponse {
   loras?: GenerationLora[];
 }
 
+export interface GenerationSourceImage {
+  sha256: string;
+  name: string;
+  width: number;
+  height: number;
+  sizeBytes: number;
+}
+
 export type GenerationJobStatus =
   "queued" | "running" | "completed" | "failed" | "cancelled";
 
@@ -2336,6 +2345,7 @@ export interface GenerationJob {
     /** Every file of a multi-file model; empty for a single checkpoint. */
     components?: SpecComponent[];
     loras?: RecordedLora[];
+    imageToImage?: { sourceSha256: string; strength: number };
     prompt: string;
     negativePrompt: string;
     width: number;
@@ -2378,6 +2388,7 @@ export interface GenerationInput {
   settings: GenerationSettings;
   seed: number | null;
   loras?: LoraSelection[];
+  imageToImage?: { sourceSha256: string; strength: number };
   loraConfirmation?: LoraConfirmation;
   loraRerun?: LoraRerun;
 }
@@ -2495,6 +2506,9 @@ function isGenerationOptionsResponse(
         ) &&
         isOptionalString(model.message) &&
         (model.options === null || isGenerationOptions(model.options)) &&
+        isRecord(model.imageToImageSupport) &&
+        typeof model.imageToImageSupport.supported === "boolean" &&
+        isOptionalString(model.imageToImageSupport.reason) &&
         isRecipeLoras(model.defaultLoras) &&
         isRecipeSamplePrompts(model.samplePrompts),
     )
@@ -2514,6 +2528,14 @@ export function isGenerationJob(value: unknown): value is GenerationJob {
     typeof spec.modelSha256 === "string" &&
     isSpecComponents(spec.components) &&
     (spec.loras === undefined || isLoraSelections(spec.loras, true)) &&
+    (spec.imageToImage === undefined ||
+      (isRecord(spec.imageToImage) &&
+        typeof spec.imageToImage.sourceSha256 === "string" &&
+        /^[a-f0-9]{64}$/i.test(spec.imageToImage.sourceSha256) &&
+        typeof spec.imageToImage.strength === "number" &&
+        Number.isFinite(spec.imageToImage.strength) &&
+        spec.imageToImage.strength >= 0.05 &&
+        spec.imageToImage.strength <= 1)) &&
     typeof spec.prompt === "string" &&
     typeof spec.negativePrompt === "string" &&
     isCount(spec.width) &&
@@ -2571,6 +2593,66 @@ export function enqueueGeneration(
     { input },
     isGenerationJobResponse,
   );
+}
+
+function isGenerationSourceImage(
+  value: unknown,
+): value is GenerationSourceImage {
+  return (
+    isRecord(value) &&
+    typeof value.sha256 === "string" &&
+    /^[a-f0-9]{64}$/i.test(value.sha256) &&
+    typeof value.name === "string" &&
+    isCount(value.width) &&
+    value.width > 0 &&
+    isCount(value.height) &&
+    value.height > 0 &&
+    isCount(value.sizeBytes) &&
+    value.sizeBytes > 0 &&
+    value.sizeBytes <= 16 * 1024 * 1024
+  );
+}
+
+export async function pickGenerationSourceImage(): Promise<GenerationSourceImage | null> {
+  let response: unknown;
+  try {
+    response = await invoke<unknown>("pick_generation_source_image");
+  } catch (error: unknown) {
+    throw new DependencyRequestError(
+      typeof error === "string"
+        ? error
+        : error instanceof Error
+          ? error.message
+          : "The source PNG could not be selected.",
+    );
+  }
+  if (response === null) return null;
+  if (!isGenerationSourceImage(response)) {
+    throw new DependencyRequestError(
+      "The desktop core returned invalid source PNG details.",
+    );
+  }
+  return response;
+}
+
+export function getGenerationSourceImage(sha256: string): Promise<string> {
+  return requestPngDataUrl("get_generation_source_image", { sha256 });
+}
+
+export async function releaseGenerationSourceImage(
+  sha256: string,
+): Promise<void> {
+  try {
+    await invoke("release_generation_source_image", { sha256 });
+  } catch (error: unknown) {
+    throw new DependencyRequestError(
+      typeof error === "string"
+        ? error
+        : error instanceof Error
+          ? error.message
+          : "The unreferenced source PNG could not be removed.",
+    );
+  }
 }
 
 export function listGenerationJobs(): Promise<GenerationJobsResponse> {
@@ -2652,6 +2734,7 @@ export interface GenerationMetadata {
   schema: string;
   version: number;
   loras?: RecordedLora[];
+  imageToImage?: { sourceSha256: string; strength: number };
   app: { name: string; version: string };
   createdAtUnixMs: number;
   jobId: string;
@@ -2742,8 +2825,15 @@ function isGenerationMetadata(value: unknown): value is GenerationMetadata {
   const { app, model, settings, runtime } = value;
   return (
     typeof value.schema === "string" &&
-    ((value.version === 1 && value.loras === undefined) ||
-      (value.version === 2 && isLoraSelections(value.loras, true))) &&
+    ((value.version === 1 &&
+      value.loras === undefined &&
+      value.imageToImage === undefined) ||
+      (value.version === 2 &&
+        isLoraSelections(value.loras, true) &&
+        value.imageToImage === undefined) ||
+      (value.version === 3 &&
+        value.loras === undefined &&
+        isImageToImageMetadata(value.imageToImage))) &&
     (value.contentRating === undefined ||
       isSourceContentRating(value.contentRating)) &&
     typeof app.name === "string" &&
@@ -2776,6 +2866,20 @@ function isGenerationMetadata(value: unknown): value is GenerationMetadata {
     typeof runtime.version === "string" &&
     typeof runtime.backend === "string" &&
     isOptionalString(runtime.bridgeSha256)
+  );
+}
+
+function isImageToImageMetadata(
+  value: unknown,
+): value is { sourceSha256: string; strength: number } {
+  return (
+    isRecord(value) &&
+    typeof value.sourceSha256 === "string" &&
+    /^[a-f0-9]{64}$/i.test(value.sourceSha256) &&
+    typeof value.strength === "number" &&
+    Number.isFinite(value.strength) &&
+    value.strength >= 0.05 &&
+    value.strength <= 1
   );
 }
 
@@ -2896,6 +3000,8 @@ function isGalleryRerunResponse(value: unknown): value is GalleryRerunResponse {
         typeof request.modelId === "string" &&
         typeof request.prompt === "string" &&
         typeof request.negativePrompt === "string" &&
+        (request.imageToImage === undefined ||
+          isImageToImageMetadata(request.imageToImage)) &&
         (request.loras === undefined ||
           (isLoraSelections(request.loras) &&
             isLoraRerun(request.loraRerun) &&

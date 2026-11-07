@@ -212,6 +212,7 @@ impl Harness {
                 loras: selections.clone(),
             }),
             loras,
+            image_to_image: None,
             lora_rerun: None,
         }
     }

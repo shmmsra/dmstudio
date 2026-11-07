@@ -3,7 +3,7 @@
 //! parity run (`app_path_parity`) does not also require the SDXL checkpoint.
 
 use super::app_path_parity::{
-    bridge_library, read_saved_png, test_artifacts, worker_executable, JOB_TIMEOUT,
+    bridge_library, read_saved_png, repository, test_artifacts, worker_executable, JOB_TIMEOUT,
 };
 use super::generation::{
     enqueue_job, generation_models, GenerationInput, GenerationPaths, GenerationState,
@@ -12,9 +12,9 @@ use super::generation::{
 use super::{bundled_recipes, record_setup_component};
 use dmstudio_data::gallery::{self, MetadataState};
 use dmstudio_data::{AppDataPaths, ComponentStore, Registry};
-use dmstudio_resolver::{DependencyRole, GenerationSettings, RgbImage, SourceReference};
+use dmstudio_resolver::{ssim, DependencyRole, GenerationSettings, RgbImage, SourceReference};
 use dmstudio_worker::backend::Backend;
-use dmstudio_worker::queue::GenerationJobStatus;
+use dmstudio_worker::queue::{GenerationJobStatus, ImageToImageSpec};
 use dmstudio_worker::supervisor::{WorkerConfig, WorkerSupervisor};
 use std::fs;
 use std::path::PathBuf;
@@ -147,6 +147,7 @@ fn the_sdxl_setup_generates_at_its_presets_through_the_app() {
                 settings,
                 seed: Some(seed),
                 loras: None,
+                image_to_image: None,
                 lora_confirmation: None,
                 lora_rerun: None,
             },
@@ -180,6 +181,7 @@ fn the_sdxl_setup_generates_at_its_presets_through_the_app() {
             settings: oversized,
             seed: Some(1),
             loras: None,
+            image_to_image: None,
             lora_confirmation: None,
             lora_rerun: None,
         },
@@ -301,10 +303,100 @@ fn the_sdxl_setup_generates_at_its_presets_through_the_app() {
         after.failure
     );
 
+    let source_path =
+        repository().join("recipes/parity/stable-diffusion-1-5/defaults-portrait.png");
+    let source_image = read_saved_png(&source_path);
+    let source_sha256 =
+        dmstudio_worker::supervisor::file_sha256(&source_path).expect("hash source PNG");
+    fs::copy(
+        &source_path,
+        generation
+            .paths
+            .source_images_dir
+            .join(format!("{source_sha256}.png")),
+    )
+    .expect("retain source PNG");
+    let mut image_settings = ready.options.defaults.clone();
+    (image_settings.width, image_settings.height) = (512, 512);
+    let prompt = "A red paper kite flying over snowy mountains at sunset";
+    let mut image_outputs = Vec::new();
+    for strength in [Some(0.25), Some(0.75), None] {
+        let job = enqueue_job(
+            GenerationInput {
+                model_id: setup_id.clone(),
+                prompt: prompt.to_owned(),
+                negative_prompt: String::new(),
+                settings: image_settings.clone(),
+                seed: Some(43),
+                loras: None,
+                image_to_image: strength.map(|strength| ImageToImageSpec {
+                    source_sha256: source_sha256.clone(),
+                    strength,
+                }),
+                lora_confirmation: None,
+                lora_rerun: None,
+            },
+            &registry,
+            &store,
+            &worker,
+            &generation.queue,
+        )
+        .expect("Create accepts image-to-image request");
+        let (job, elapsed) = wait(&job.id);
+        assert_eq!(
+            job.status,
+            GenerationJobStatus::Completed,
+            "image-to-image strength {strength:?}: {:?}",
+            job.failure
+        );
+        let saved = PathBuf::from(job.output_path.expect("completed job has an output"));
+        let generated = read_saved_png(&saved);
+        assert_eq!((generated.width, generated.height), (512, 512));
+        let (mean, deviation) = luma_statistics(&generated);
+        assert!(
+            mean > 8.0 && deviation > 8.0,
+            "image-to-image output is blank (mean {mean:.1}, deviation {deviation:.1})"
+        );
+        if let Some(strength) = strength {
+            let (_, state) = gallery::read_png_metadata(&saved).expect("read output metadata");
+            let MetadataState::Recorded { metadata } = state else {
+                panic!("image-to-image output metadata is missing");
+            };
+            let image = metadata
+                .image_to_image
+                .expect("output records source identity and strength");
+            assert_eq!(image.source_sha256, source_sha256);
+            assert_eq!(image.strength, strength);
+        }
+        println!(
+            "DMS039 image_to_image strength={strength:?} seconds={:.1}",
+            elapsed.as_secs_f64()
+        );
+        image_outputs.push(generated);
+    }
+    let low_strength_ssim = ssim(&image_outputs[0], &source_image).expect("compare with source");
+    let high_strength_ssim = ssim(&image_outputs[1], &source_image).expect("compare with source");
+    println!(
+        "DMS039 source_ssim strength_0.25={low_strength_ssim:.6} strength_0.75={high_strength_ssim:.6}"
+    );
+    assert!(
+        low_strength_ssim > high_strength_ssim,
+        "lower strength should preserve more of the source"
+    );
+    assert!(
+        ssim(&image_outputs[0], &image_outputs[1]).expect("compare strength outputs") < 0.9999,
+        "changing strength must change the generated output"
+    );
+    assert!(
+        ssim(&image_outputs[0], &image_outputs[2]).expect("compare source and text outputs")
+            < 0.9999,
+        "providing a source image must change the generated output"
+    );
+
     let listed = gallery::list_outputs(&generation.paths.outputs_dir).unwrap();
     assert_eq!(
         listed.len(),
-        cases.len() + 1,
+        cases.len() + 1 + image_outputs.len(),
         "Gallery lists every saved image"
     );
     fs::write(
@@ -312,6 +404,10 @@ fn the_sdxl_setup_generates_at_its_presets_through_the_app() {
         serde_json::to_string_pretty(&serde_json::json!({
             "runtime": runtime_info,
             "recipe": {"id": recipe.id, "revision": recipe.revision},
+            "imageToImage": {
+                "sourceSsimAtStrength025": low_strength_ssim,
+                "sourceSsimAtStrength075": high_strength_ssim,
+            },
             "cases": report,
         }))
         .unwrap()
