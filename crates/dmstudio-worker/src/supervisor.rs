@@ -2,7 +2,8 @@ use crate::backend::Backend;
 use crate::protocol::{
     read_frame, validate_image_to_image, validate_loras, validate_model_files, write_frame,
     ModelComponent, SamplingOptions, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerImageInput,
-    WorkerLora, WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY, LORA_CAPABILITY, PROTOCOL_VERSION,
+    WorkerLora, WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY, IMAGE_TO_IMAGE_LORA_CAPABILITY,
+    LORA_CAPABILITY, PROTOCOL_VERSION,
 };
 use dmstudio_resolver::{FitQuery, ValidatedOffloadProfile};
 use sha2::{Digest, Sha256};
@@ -305,6 +306,20 @@ impl WorkerSupervisor {
         self.generate_internal(request, loras, None, cancelled, &mut on_update)
     }
 
+    pub fn generate_with_image_and_loras(
+        &self,
+        request: &GenerationRequest,
+        image: &WorkerImageInput,
+        loras: &[WorkerLora],
+        cancelled: &AtomicBool,
+        mut on_update: impl FnMut(GenerationUpdate),
+    ) -> Result<String, WorkerError> {
+        validate_image_to_image(image)
+            .map_err(|error| WorkerError::Configuration(error.to_owned()))?;
+        validate_loras(loras).map_err(|error| WorkerError::Configuration(error.to_owned()))?;
+        self.generate_internal(request, loras, Some(image), cancelled, &mut on_update)
+    }
+
     fn generate_internal(
         &self,
         request: &GenerationRequest,
@@ -324,12 +339,10 @@ impl WorkerSupervisor {
             ));
         }
         if image.is_some()
-            && (!loras.is_empty()
-                || request.fit_query.workload.is_some()
-                || request.offload_retry_profile.is_some())
+            && (request.fit_query.workload.is_some() || request.offload_retry_profile.is_some())
         {
             return Err(WorkerError::Configuration(
-                "image-to-image cannot use LoRAs or a measured base-model or validated offload profile"
+                "image-to-image cannot use a measured base-model or validated offload profile"
                     .to_owned(),
             ));
         }
@@ -476,6 +489,18 @@ impl WorkerSupervisor {
                     .to_owned(),
             ));
         }
+        if image.is_some()
+            && !loras.is_empty()
+            && !process
+                .capabilities
+                .iter()
+                .any(|capability| capability == IMAGE_TO_IMAGE_LORA_CAPABILITY)
+        {
+            return Err(WorkerError::Protocol(
+                "worker does not support image-to-image with LoRA adapters; rebuild or reinstall the generation runtime"
+                    .to_owned(),
+            ));
+        }
         let request_id = process.next_request_id;
         process.next_request_id = process.next_request_id.saturating_add(1);
         let generation = WorkerCommand::Generate {
@@ -502,11 +527,11 @@ impl WorkerSupervisor {
                 loras: loras.to_vec(),
             },
             (None, true) => generation,
-            (Some(_), false) => {
-                return Err(WorkerError::Configuration(
-                    "image-to-image cannot use LoRAs".to_owned(),
-                ));
-            }
+            (Some(image), false) => WorkerCommand::GenerateWithImageAndLoras {
+                generation: Box::new(generation),
+                image: image.clone(),
+                loras: loras.to_vec(),
+            },
         };
         let protocol_request = WorkerRequest {
             protocol_version: PROTOCOL_VERSION.to_owned(),

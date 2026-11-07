@@ -1726,23 +1726,28 @@ unverified creator-recommended VAE limitation for this ticket.
 - [x] Show in the right-side Gallery details whether a reference image was used and its strength; show a compact preview of the retained source only in the View larger dialog's info area, preserving the use indicator if the preview cannot be loaded.
 - [x] Let Gallery facts flow across available row space, keeping Prompt full-width. Prefill Create while saved settings are rechecked inline; load and validate the image-to-image source separately with local loading/errors, preserve edits, and block Generate until required checks pass or the source is explicitly replaced/removed.
 - [x] Add automated coverage and a native end-to-end test for the selected matrix, including checks that the output responds to the source image and strength, invalid inputs, re-runs, and text-to-image regressions. Update offline Help and the manual runbook.
+- [x] Support selected and setup-default LoRAs with image-to-image on the existing macOS/Metal families, preserving both inputs across queued jobs and Gallery/history re-runs. Negotiate the combined worker/bridge capability and prevent older Gallery readers from silently dropping either input.
+- [ ] Owner confirms the combined LoRA/image-to-image native desktop walkthrough.
 - [ ] Owner confirms the complete native desktop walkthrough on the M3 Max/macOS.
 
-**First-release boundary approved by the owner**: On macOS with Metal,
+**Implementation boundary approved by the owner**: On macOS with Metal,
 image-to-image is enabled for standard checkpoints recognized as SD 1.5, SDXL,
 or FLUX.1. Compatibility is gated by model family, not an exact weight-file
 SHA; only the representative checkpoints listed below have been individually
 validated. Input is an opaque PNG up to 16 MiB and 16 megapixels; fully opaque
 alpha and grayscale PNGs are allowed, transparent inputs are rejected, and the
 runtime center-crops/resizes to output dimensions. Strength is 0.05–1.00.
-Other model families, non-macOS platforms, LoRAs, and inpainting remain out of
-scope. A specialized variant detected as one of the supported family IDs can
+Selected or setup-default SafeTensors LoRAs may be combined with the source
+under the existing adapter checks; only the selected native examples below have
+been tested. Other model families, non-macOS platforms, and inpainting remain
+out of scope. A specialized variant detected as one of the supported family IDs can
 pass the gate but is not individually validated. Gallery metadata stores
 source checksum and strength, not source path or bytes; a missing or changed
 retained source blocks Generate in Create, not navigation to the prefilled form.
 The source must be explicitly replaced or removed before generating. See
-[ADR-034](decisions/0034-family-gated-image-to-image.md) for the family-gate
-decision. No technical dependency on DMS-015 remains.
+[ADR-034](decisions/0034-family-gated-image-to-image.md) for the family gate
+and [ADR-035](decisions/0035-lora-image-to-image.md) for the LoRA amendment.
+No technical dependency on DMS-015 remains.
 
 **Feasibility evidence and approved validation target (2026-11-07)**:
 
@@ -1803,6 +1808,35 @@ decision. No technical dependency on DMS-015 remains.
     invalid inputs, re-run behavior, and the text-only baseline. They bypass
     Tauri IPC and React, so the complete owner desktop walkthrough remains
     pending.
+- The owner approved the subsequent LoRA combination. New fixed-seed native
+  app-path tests on the same Metal device use the committed portrait source,
+  seed 42, one DMS-020 adapter at weight 1.0, and family-default settings
+  (512×512 SD 1.5; 768×768 SDXL and FLUX.1). Repeated image-only baselines
+  varied by 0.000 mean absolute RGB levels. Adding the adapter at strength
+  0.25 changed the result by 13.866 (SD 1.5), 5.331 (SDXL), and 11.951
+  (FLUX.1); the 0.25 vs 0.75 strength changes were 64.628, 44.901, and
+  97.942 respectively. Each low-strength result also differed from a
+  text-plus-LoRA control, and all outputs were nonblank, correct-sized, and
+  preserved their metadata through Gallery indexing. The SD 1.5 explicitly
+  empty-adapter case reproduced the image-only baseline. Logs and images are
+  retained under `tmp/dms063-lora-validation-20261107/`.
+  These selected examples do not prove broad checkpoint/adapter compatibility
+  and bypass Tauri IPC and React. In both this combined test and the earlier
+  image-only FLUX.1 test, strength 0.75 at Schnell's default four steps was
+  pixel-identical to text-to-image; this pre-existing low-step behavior can
+  remove the source's influence at that setting. The combined owner desktop
+  walkthrough remains pending. The follow-up `make check` passed with 405
+  Rust and 314 UI tests; 32 native or environment-specific Rust tests were
+  ignored.
+- The owner subsequently tried the combined workflow and reported it mostly
+  fine, but did not report individual checklist steps or all-family coverage.
+  Screenshot-led follow-ups widen the shared image dialog to 1360px with a
+  capped information column and move size-preset grid layout inside the native
+  fieldset to avoid inflated controls on tab reveal. Help adds denoising-strength
+  versus LoRA-weight guidance and controlled comparisons. The owner confirmed
+  the layout fixes looked good; the full suite was not rerun during that
+  follow-up, as requested. The subsequent pre-commit `make check` passed with
+  405 Rust and 315 UI tests; 32 Rust tests were ignored.
 - The owner reports trying a few image-to-image generations and that they
   appeared to work, though some results looked poor. This is partial manual
   feedback, not confirmation of the complete walkthrough or a quality claim.

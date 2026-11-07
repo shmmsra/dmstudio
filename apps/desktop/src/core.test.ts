@@ -80,7 +80,7 @@ describe("Gallery folder synchronization", () => {
     });
   });
 
-  it("accepts only consistent v1 and v2 recorded metadata", async () => {
+  it("accepts only consistent versioned recorded metadata", async () => {
     const metadata = {
       schema: "dmstudio.generation",
       version: 1,
@@ -122,15 +122,35 @@ describe("Gallery folder synchronization", () => {
         },
       ],
     });
+    const imageToImage = { sourceSha256: "d".repeat(64), strength: 0.65 };
     for (const invalid of [
       { ...metadata, loras: [] },
       { ...metadata, version: 2 },
       { ...metadata, version: 3, loras: [] },
+      { ...metadata, version: 4, imageToImage },
+      { ...metadata, version: 4, loras: [] },
+      {
+        ...metadata,
+        version: 4,
+        loras: [],
+        imageToImage: { ...imageToImage, strength: 0 },
+      },
     ]) {
       invokeMock.mockResolvedValueOnce(response(invalid));
       await expect(listGalleryImages()).rejects.toThrow();
     }
-    for (const valid of [metadata, { ...metadata, version: 2, loras: [] }]) {
+    for (const valid of [
+      metadata,
+      { ...metadata, version: 2, loras: [] },
+      { ...metadata, version: 3, imageToImage },
+      { ...metadata, version: 4, loras: [], imageToImage },
+      {
+        ...metadata,
+        version: 4,
+        loras: [{ displayName: "Style", sha256: "c".repeat(64), weight: 0.75 }],
+        imageToImage,
+      },
+    ]) {
       invokeMock.mockResolvedValueOnce(response(valid));
       await expect(listGalleryImages()).resolves.toMatchObject({
         images: [{ metadata: { state: "recorded" } }],

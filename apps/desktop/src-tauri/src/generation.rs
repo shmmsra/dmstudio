@@ -48,7 +48,7 @@ const MAX_PROMPT_CHARS: usize = 2_000;
 pub(super) const VALIDATED_IMAGE_TO_IMAGE_MODEL_SHA256: &str =
     "6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa";
 const IMAGE_TO_IMAGE_UNVERIFIED_REASON: &str =
-    "Image-to-image is enabled only for supported model families on macOS with Metal and without LoRAs. Text-to-image remains available.";
+    "Image-to-image is enabled only for supported model families on macOS with Metal. Text-to-image remains available.";
 /// Seeds are limited to 32 bits so they round-trip exactly through JavaScript.
 pub(crate) const MAX_SEED: u64 = u32::MAX as u64;
 const APP_NAME: &str = "DM Studio";
@@ -237,15 +237,19 @@ impl GenerationExecutor for DesktopExecutor {
             let raw_output = self.paths.raw_output(&job.id);
             let preview = self.paths.preview(&job.id);
             let request = generation_request(job, files, &raw_output, &preview);
-            let generated = if let Some(image) = &image {
-                self.supervisor
-                    .generate_with_image(&request, image, cancelled, on_update)
-            } else if loras.is_empty() {
-                self.supervisor
-                    .generate_with_updates(&request, cancelled, on_update)
-            } else {
-                self.supervisor
-                    .generate_with_loras_and_updates(&request, &loras, cancelled, on_update)
+            let generated = match (image.as_ref(), loras.is_empty()) {
+                (Some(image), false) => self
+                    .supervisor
+                    .generate_with_image_and_loras(&request, image, &loras, cancelled, on_update),
+                (Some(image), true) => self
+                    .supervisor
+                    .generate_with_image(&request, image, cancelled, on_update),
+                (None, false) => self
+                    .supervisor
+                    .generate_with_loras_and_updates(&request, &loras, cancelled, on_update),
+                (None, true) => self
+                    .supervisor
+                    .generate_with_updates(&request, cancelled, on_update),
             };
             let result = generated.and_then(|_| {
                 let saved = self.paths.saved_output(&job.id);
@@ -314,12 +318,11 @@ fn output_metadata(
     GenerationMetadata {
         content_rating: gallery::ContentRating::Unknown,
         schema: gallery::METADATA_SCHEMA.to_owned(),
-        version: if spec.image_to_image.is_some() {
-            gallery::IMAGE_TO_IMAGE_METADATA_VERSION
-        } else if spec.loras.is_some() {
-            gallery::LORA_METADATA_VERSION
-        } else {
-            gallery::METADATA_VERSION
+        version: match (&spec.loras, &spec.image_to_image) {
+            (Some(_), Some(_)) => gallery::IMAGE_TO_IMAGE_LORA_METADATA_VERSION,
+            (Some(_), None) => gallery::LORA_METADATA_VERSION,
+            (None, Some(_)) => gallery::IMAGE_TO_IMAGE_METADATA_VERSION,
+            (None, None) => gallery::METADATA_VERSION,
         },
         app: AppInfo {
             name: APP_NAME.to_owned(),
@@ -594,25 +597,11 @@ pub struct ImageToImageSupport {
 }
 
 fn image_to_image_support(model: &GenerationModel, metal_on_macos: bool) -> ImageToImageSupport {
-    let supported = metal_on_macos
-        && image_to_image_architecture_supported(&model.architecture)
-        && model.default_loras.is_empty();
+    let supported = metal_on_macos && image_to_image_architecture_supported(&model.architecture);
     ImageToImageSupport {
         supported,
         reason: (!supported).then(|| IMAGE_TO_IMAGE_UNVERIFIED_REASON.to_owned()),
     }
-}
-
-fn validate_image_to_image_default_loras(
-    model: &GenerationModel,
-    has_source_image: bool,
-) -> Result<(), String> {
-    if has_source_image && !model.default_loras.is_empty() {
-        return Err(
-            "Image-to-image cannot be used with a setup that includes default LoRAs.".to_owned(),
-        );
-    }
-    Ok(())
 }
 
 fn image_to_image_architecture_supported(architecture: &str) -> bool {
@@ -1541,9 +1530,6 @@ pub(crate) fn generation_spec(
         {
             return Err(IMAGE_TO_IMAGE_UNVERIFIED_REASON.to_owned());
         }
-        if input.loras.as_ref().is_some_and(|loras| !loras.is_empty()) {
-            return Err("Image-to-image cannot be combined with LoRA adapters in this release. Remove the source image or remove the LoRAs.".to_owned());
-        }
     }
     validate_generation_settings(&ready.options, &input.settings)
         .map_err(|error| error.to_string())?;
@@ -1801,7 +1787,6 @@ fn enqueue_job_with_recorded_loras(
             .clone()
             .unwrap_or_else(|| "This model isn't ready to generate.".to_owned())
     })?;
-    validate_image_to_image_default_loras(&model, input.image_to_image.is_some())?;
     let seed = input.seed.unwrap_or_else(random_seed);
     validate_lora_rerun(&input, &ready, recorded)?;
     let loras = resolve_lora_selections(&input, &ready, &generation_loras(registry, store)?)?;
@@ -2215,7 +2200,7 @@ mod tests {
     }
 
     #[test]
-    fn image_to_image_accepts_standard_family_checkpoints_without_loras() {
+    fn image_to_image_accepts_standard_family_checkpoints_and_lora_selections() {
         let mut ready = ready_sd15();
         ready.model_sha256 = "d".repeat(64);
         let mut request = input("kite");
@@ -2243,11 +2228,11 @@ mod tests {
             sha256: "b".repeat(64),
             weight: 1.0,
         }]);
-        assert!(generation_spec(request, &ready, 9).is_err());
+        assert!(generation_spec(request, &ready, 9).is_ok());
     }
 
     #[test]
-    fn image_to_image_ui_support_is_family_gated_and_excludes_default_loras() {
+    fn image_to_image_ui_support_is_family_gated_including_default_loras() {
         let mut model = tests_support::ready_setup_models("d").remove(0).0;
         model.model_sha256 = Some("e".repeat(64));
         assert!(image_to_image_support(&model, true).supported);
@@ -2268,9 +2253,7 @@ mod tests {
             display_name: "default.safetensors".to_owned(),
             weight: 1.0,
         });
-        assert!(!image_to_image_support(&model, true).supported);
-        assert!(validate_image_to_image_default_loras(&model, true).is_err());
-        assert!(validate_image_to_image_default_loras(&model, false).is_ok());
+        assert!(image_to_image_support(&model, true).supported);
     }
 
     #[test]
@@ -2362,7 +2345,7 @@ mod tests {
     }
 
     #[test]
-    fn source_image_pruning_preserves_protected_and_unreadable_output_sources() {
+    fn source_image_pruning_preserves_protected_combined_and_unreadable_output_sources() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../../tmp/dms063-desktop-tests")
             .join(format!(
@@ -2381,6 +2364,27 @@ mod tests {
         let protected = [sha256.clone()].into_iter().collect();
         prune_orphaned_source_images(&paths, &protected).unwrap();
         assert!(source.exists());
+
+        let mut spec = generation_spec(input("kite"), &ready_sd15(), 42).unwrap();
+        spec.image_to_image = Some(ImageToImageSpec {
+            source_sha256: sha256.clone(),
+            strength: 0.65,
+        });
+        spec.loras = Some(vec![SpecLora {
+            display_name: "Style".to_owned(),
+            sha256: "b".repeat(64),
+            weight: 1.0,
+        }]);
+        let metadata = output_metadata(
+            &completed_job(spec),
+            RuntimeIdentity::new(Backend::Metal, None).info(),
+            SystemTime::now(),
+        );
+        let combined_output = paths.outputs_dir.join("combined.png");
+        gallery::save_png(&combined_output, 1, 1, &[1, 2, 3], Some(&metadata)).unwrap();
+        prune_orphaned_source_images(&paths, &HashSet::new()).unwrap();
+        assert!(source.exists(), "combined output must retain its source");
+        fs::remove_file(combined_output).unwrap();
 
         let unreadable_output = paths.outputs_dir.join("unreadable.png");
         fs::write(&unreadable_output, b"not a PNG").unwrap();
@@ -2553,6 +2557,36 @@ mod tests {
         let metadata = output_metadata(&completed_job(spec), runtime(), SystemTime::now());
         assert_eq!(metadata.version, gallery::LORA_METADATA_VERSION);
         assert_eq!(metadata.loras, Some(Vec::new()));
+    }
+
+    #[test]
+    fn combined_output_records_source_and_adapters_in_a_separate_version() {
+        let mut spec = generation_spec(input("kite"), &ready_sd15(), 42).unwrap();
+        spec.image_to_image = Some(ImageToImageSpec {
+            source_sha256: "f".repeat(64),
+            strength: 0.65,
+        });
+        for loras in [
+            vec![SpecLora {
+                display_name: "Style".to_owned(),
+                sha256: "b".repeat(64),
+                weight: -0.5,
+            }],
+            Vec::new(),
+        ] {
+            spec.loras = Some(loras.clone());
+            let metadata = output_metadata(
+                &completed_job(spec.clone()),
+                RuntimeIdentity::new(Backend::Metal, None).info(),
+                SystemTime::now(),
+            );
+            assert_eq!(
+                metadata.version,
+                gallery::IMAGE_TO_IMAGE_LORA_METADATA_VERSION
+            );
+            assert_eq!(metadata.loras.as_ref().unwrap().len(), loras.len());
+            assert_eq!(metadata.image_to_image.unwrap().strength, 0.65);
+        }
     }
 
     #[test]

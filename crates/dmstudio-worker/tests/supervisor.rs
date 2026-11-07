@@ -213,6 +213,113 @@ fn image_jobs_require_worker_capability_and_send_the_source_identity() {
     );
 }
 
+#[test]
+fn combined_jobs_require_the_combined_capability_and_transmit_both_inputs() {
+    let adapter = WorkerLora {
+        path: "/models/adapter.safetensors".to_owned(),
+        sha256: "a".repeat(64),
+        weight: 0.5,
+    };
+    let image = WorkerImageInput {
+        path: format!("/images/{}.png", "b".repeat(64)),
+        sha256: "b".repeat(64),
+        strength: 0.65,
+    };
+    let log = test_marker();
+    let mut configuration = config("legacy-no-combined", None);
+    configuration.environment.push((
+        OsString::from("DMS_FAKE_WORKER_REQUEST_LOG"),
+        log.clone().into_os_string(),
+    ));
+    let supervisor = WorkerSupervisor::new(configuration);
+    let error = supervisor
+        .generate_with_image_and_loras(
+            &request(),
+            &image,
+            std::slice::from_ref(&adapter),
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap_err();
+    assert!(
+        matches!(&error, WorkerError::Protocol(message) if message.contains("image-to-image") && message.contains("LoRA")),
+        "unexpected error: {error:?}"
+    );
+    assert!(
+        !log.exists(),
+        "an old worker must never receive the request"
+    );
+    supervisor
+        .generate_with_image(&request(), &image, &AtomicBool::new(false), |_| {})
+        .unwrap();
+    supervisor
+        .generate_with_loras_and_updates(
+            &request(),
+            std::slice::from_ref(&adapter),
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+
+    let log = test_marker();
+    let mut configuration = config("normal", None);
+    configuration.environment.push((
+        OsString::from("DMS_FAKE_WORKER_REQUEST_LOG"),
+        log.clone().into_os_string(),
+    ));
+    WorkerSupervisor::new(configuration)
+        .generate_with_image_and_loras(
+            &component_request(),
+            &image,
+            std::slice::from_ref(&adapter),
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+    let logged: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(log).unwrap()).unwrap();
+    assert_eq!(logged["type"], "generate_with_image_and_loras");
+    assert_eq!(logged["image"]["sha256"], image.sha256);
+    assert_eq!(logged["image"]["strength"], 0.65);
+    assert_eq!(logged["loras"][0]["sha256"], adapter.sha256);
+    assert_eq!(logged["loras"][0]["weight"], 0.5);
+    assert_eq!(
+        logged["generation"]["components"].as_array().unwrap().len(),
+        4
+    );
+
+    let supervisor = WorkerSupervisor::new(config("normal", None));
+    assert!(matches!(
+        supervisor.generate_with_image_and_loras(
+            &request(),
+            &image,
+            &[],
+            &AtomicBool::new(false),
+            |_| {}
+        ),
+        Err(WorkerError::Configuration(_))
+    ));
+    let mut measured = request();
+    measured.fit_query.workload = Some(dmstudio_resolver::WorkloadIdentity {
+        model_sha256: "a".repeat(64),
+        bridge_sha256: "b".repeat(64),
+        execution_policy: "test".to_owned(),
+        backend: "metal".to_owned(),
+        steps: measured.steps,
+        prompt: measured.prompt.clone(),
+    });
+    assert!(matches!(
+        supervisor.generate_with_image_and_loras(
+            &measured,
+            &image,
+            &[adapter],
+            &AtomicBool::new(false),
+            |_| {}
+        ),
+        Err(WorkerError::Configuration(_))
+    ));
+}
+
 #[cfg(target_os = "windows")]
 #[test]
 fn starts_worker_without_a_console_window() {

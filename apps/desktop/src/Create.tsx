@@ -1217,7 +1217,6 @@ export default function Create({
   const imageToImageBlocked =
     inputSource !== null &&
     (!model?.imageToImageSupport.supported ||
-      loras.length > 0 ||
       validatedSource?.sha256 !== inputSource.sha256 ||
       !validatedSource.ready);
   const checkingRerun =
@@ -1505,6 +1504,7 @@ export default function Create({
                 negativePrompt: job.spec.negativePrompt,
                 settings: compatible ? recorded : target.options.defaults,
                 seed: job.spec.seed,
+                imageToImage: job.spec.imageToImage,
                 loras: job.spec.loras?.map(({ sha256, weight }) => ({
                   sha256,
                   weight,
@@ -2050,12 +2050,6 @@ export default function Create({
                     })
                   }
                 />
-                {inputSource && loras.length > 0 && (
-                  <p className="dependency-error" role="status">
-                    Image-to-image cannot use LoRA adapters in this release.
-                    Remove the source PNG or remove all LoRAs.
-                  </p>
-                )}
               </div>
             )}
           </fieldset>
@@ -2099,31 +2093,33 @@ export default function Create({
             <>
               <fieldset className="create-presets">
                 <legend>Size</legend>
-                {presets.map((preset) => (
-                  <label key={`${preset.width}x${preset.height}`}>
-                    <input
-                      checked={
-                        settings.width === preset.width &&
-                        settings.height === preset.height
-                      }
-                      name="create-size"
-                      onChange={() =>
-                        setSettings({
-                          ...settings,
-                          width: preset.width,
-                          height: preset.height,
-                        })
-                      }
-                      type="radio"
-                    />
-                    <span>
-                      {preset.label}
-                      <small>
-                        {preset.width} × {preset.height}
-                      </small>
-                    </span>
-                  </label>
-                ))}
+                <div className="create-presets-grid">
+                  {presets.map((preset) => (
+                    <label key={`${preset.width}x${preset.height}`}>
+                      <input
+                        checked={
+                          settings.width === preset.width &&
+                          settings.height === preset.height
+                        }
+                        name="create-size"
+                        onChange={() =>
+                          setSettings({
+                            ...settings,
+                            width: preset.width,
+                            height: preset.height,
+                          })
+                        }
+                        type="radio"
+                      />
+                      <span>
+                        {preset.label}
+                        <small>
+                          {preset.width} × {preset.height}
+                        </small>
+                      </span>
+                    </label>
+                  ))}
+                </div>
               </fieldset>
               {model && (
                 <div className="create-dimensions">

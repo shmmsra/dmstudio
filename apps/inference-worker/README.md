@@ -53,6 +53,14 @@ runtime application and recreates the resident context when adapter
 identities or weights change; failures are not silently ignored. See
 [ADR-033](../../docs/decisions/0033-lora-integration.md).
 
+Image-to-image jobs use `generate_with_image` after negotiating
+`image_to_image_v1`. Jobs combining a source with one or more LoRAs require the
+distinct `generate_with_image_and_loras` command, `image_to_image_lora_v1`
+capability, and `dms_sd_generate_with_image_and_loras` bridge export. Older
+workers or bridges fail explicitly rather than ignoring either input. Rebuild
+the native bridge and worker with `make native` after updating. See
+[ADR-035](../../docs/decisions/0035-lora-image-to-image.md).
+
 The worker explicitly requests flash attention on instead of using the
 runtime's load-time auto-probe; unsupported kernels can still fall back to
 normal attention. For developer troubleshooting only, set

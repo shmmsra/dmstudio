@@ -529,6 +529,25 @@ extern "C" int dms_sd_generate_with_loras(
         context, request, loras, lora_count, progress, preview, user_data, error, error_capacity);
 }
 
+extern "C" int dms_sd_generate_with_image_and_loras(
+    dms_sd_context* context,
+    const dms_sd_generation_params* request,
+    const dms_sd_lora* loras,
+    size_t lora_count,
+    dms_sd_progress_callback progress,
+    dms_sd_preview_callback preview,
+    void* user_data,
+    char* error,
+    size_t error_capacity) {
+    if (request == nullptr || request->init_image_data == nullptr ||
+        loras == nullptr || lora_count == 0) {
+        set_error(error, error_capacity, "a source image and at least one LoRA adapter are required");
+        return 1;
+    }
+    return generate_with_adapters(
+        context, request, loras, lora_count, progress, preview, user_data, error, error_capacity);
+}
+
 extern "C" void dms_sd_cancel(dms_sd_context* context) {
     if (context != nullptr && context->runtime != nullptr) {
         sd_cancel_generation(context->runtime, SD_CANCEL_ALL);

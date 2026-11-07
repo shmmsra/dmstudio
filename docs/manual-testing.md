@@ -4231,10 +4231,11 @@ backend, or inference language.
 ## DMS-063 image-to-image generation (native macOS)
 
 **Status**: The implementation and representative native app-path tests are
-complete for standard SD 1.5, SDXL, and FLUX.1 models on macOS/Metal, without
-LoRAs. Eligibility is family-gated, not tied to exact checkpoint hashes; only
-the representative checkpoints below have been individually validated. The
-owner's complete desktop walkthrough is pending.
+complete for standard SD 1.5, SDXL, and FLUX.1 models on macOS/Metal, with
+or without selected or setup-default LoRAs. Eligibility is family-gated, not
+tied to exact checkpoint hashes; only the representative checkpoint/adapter
+combinations below have been individually validated. The owner's complete
+desktop walkthrough and combined-workflow walkthrough are pending.
 
 **Test command(s)**:
 
@@ -4245,7 +4246,7 @@ Gallery listing. Prepare all three model fixtures first:
 ```sh
 set -eu
 cd /Volumes/Data/Work/github/shmmsra/dmstudio
-export DMS_SD_MODEL="${DMS_SD_MODEL:-$PWD/tmp/dms021-sd15.safetensors}"
+export DMS_SD_MODEL="${DMS_SD_MODEL:-$PWD/tmp/dms063-lora-validation-20261107/inputs/sd15.safetensors}"
 export DMS_SDXL_MODEL="${DMS_SDXL_MODEL:-$PWD/tmp/dms039/sd_xl_base_1.0.safetensors}"
 export DMS_FLUX_DIR="${DMS_FLUX_DIR:-$PWD/tmp/dms040}"
 export DMS_TEST_RUN_ID="dms063-owner-$(date +%Y%m%d-%H%M%S)-$$"
@@ -4271,12 +4272,27 @@ DMS_TEST_RUN_ID="${DMS_TEST_RUN_ID}-flux" DMS_FLUX_DIR="$DMS_FLUX_DIR" \
   cargo test -p dmstudio --lib \
   flux_app_path::the_flux_setup_generates_at_its_presets_through_the_app \
   -- --ignored --exact --nocapture
+DMS_TEST_RUN_ID="${DMS_TEST_RUN_ID}-lora-sd15" DMS_SD_MODEL="$DMS_SD_MODEL" \
+  cargo test -p dmstudio --lib \
+  lora_app_path::sd15_image_and_lora_change_images_through_the_app \
+  -- --ignored --exact --nocapture
+DMS_TEST_RUN_ID="${DMS_TEST_RUN_ID}-lora-sdxl" DMS_SDXL_MODEL="$DMS_SDXL_MODEL" \
+  cargo test -p dmstudio --lib \
+  lora_app_path::sdxl_image_and_lora_change_images_through_the_app \
+  -- --ignored --exact --nocapture
+DMS_TEST_RUN_ID="${DMS_TEST_RUN_ID}-lora-flux" DMS_FLUX_DIR="$DMS_FLUX_DIR" \
+  cargo test -p dmstudio --lib \
+  lora_app_path::flux_image_and_lora_change_images_through_the_app \
+  -- --ignored --exact --nocapture
 ```
 
 The SDXL fixture can be provisioned by following the DMS-039 model-download
 steps; its expected SHA-256 is shown above. Provision the four pinned FLUX.1
 Schnell files using the DMS-040 steps; keep them together in `DMS_FLUX_DIR`.
-The tests create isolated data under `tmp/` and preserve their logs and outputs.
+The three LoRA tests also require the corresponding retained DMS-020
+`models/{sd15,sdxl,flux}.safetensors` fixtures. Override `DMS_SD_MODEL` with
+an available pinned checkpoint with a `.safetensors` filename if needed.
+The tests create isolated data under `tmp/` and preserve their outputs.
 
 For the desktop walkthrough, start the native app after `make native`:
 
@@ -4289,29 +4305,35 @@ free before running the SDXL integration test; its isolated app data duplicates
 the 6.9 GB checkpoint temporarily. The FLUX.1 Schnell test requires roughly
 23 GB of pinned model files in `DMS_FLUX_DIR` and sufficient unified memory.
 The source fixture is the committed opaque RGB image
-`recipes/parity/stable-diffusion-1-5/defaults-portrait.png`. Supported models
-must be recognized as standard SD 1.5, SDXL, or FLUX.1 architectures and have
-no default or explicitly selected LoRAs. Other families, specialized variants
-reported under other architecture IDs, non-macOS platforms, and inpainting are
-not supported. A specialized variant reported as one of the supported family
-IDs can pass the gate but is not individually tested. A family match does not
-mean every checkpoint has been validated or will produce good results.
+`recipes/parity/stable-diffusion-1-5/defaults-portrait.png`. The combined tests
+require at least 5 GiB free disk and 15% system-wide free memory; run families
+sequentially and stop if resources are insufficient. Supported models must be
+recognized as standard SD 1.5, SDXL, or FLUX.1 architectures. Other families,
+specialized variants reported under other architecture IDs, non-macOS platforms,
+and inpainting are not supported. A specialized variant reported as one of the
+supported family IDs can pass the gate but is not individually tested. A family
+match does not mean every checkpoint has been validated or will produce good
+results.
 
 **What to observe**:
 
-1. In Create, select one ready, no-LoRA model from each family: standard SD
-   1.5, SDXL, and FLUX.1. Image-to-image controls must be available for these
-   setups; unsupported families or LoRA setups must explain why the feature is
-   disabled. Choose `defaults-portrait.png`; its preview and dimensions appear.
+1. In Create, select one ready model from each family: standard SD 1.5, SDXL,
+   and FLUX.1. Image-to-image controls must be available for these setups,
+   including those with default LoRAs; unsupported families must explain why
+   the feature is disabled. Choose `defaults-portrait.png`; its preview and
+   dimensions appear.
    The strength control accepts 0.05 through 1.00. Transparent PNGs, encoded
    files over 16 MiB, and images over 16 megapixels must fail clearly; fully
    opaque alpha PNGs and grayscale PNGs are allowed.
 2. With the same prompt, seed, and settings, generate at strength 0.25 and
-   again at 0.75 for each family. Both jobs must complete and respond to the
-   source and strength. On the fixed native test fixture, the lower strength
+   again at 0.75 for each family. Both jobs must complete; compare the lower
+   strength with a text-only baseline and with the higher strength. On the
+   fixed native test fixture, the lower strength
    had higher source luma SSIM for each representative checkpoint; this is not
-   a general quality or prompt-accuracy measure. Remove the source and verify
-   text-to-image still works.
+   a general quality or prompt-accuracy measure. At FLUX.1 Schnell's default
+   four steps, the tested 0.75 result was identical to text-to-image even with
+   a source selected; try a lower strength when the source has too little
+   influence. Remove the source and verify text-to-image still works.
 3. Re-select a source, generate, then re-run that saved image from Gallery; its
    source preview and strength must be restored. Saved PNG metadata must record
    source checksum and strength without storing the source path or raw bytes.
@@ -4339,10 +4361,34 @@ mean every checkpoint has been validated or will produce good results.
    Remove the source from Create,
    then delete the final output that references it and sync Gallery; the
    now-unreferenced retained source must be pruned.
-4. Confirm LoRA controls cannot be used with image-to-image. Open Help →
-   Image-to-image and confirm the family/platform scope, PNG and size limits,
-   strength behavior, SSIM explanation, LoRA restriction, and source-retention
-   limits are disclosed.
+4. With a supported model, source PNG, and fixed seed, add a known compatible
+   LoRA in Advanced at weight 1 and generate at strength 0.25. Verify the
+   job completes and compare it with an otherwise identical image without the
+   adapter. Results depend on the adapter and prompt. In Gallery, the combined
+   output must show both reference strength and LoRA name/weight. Re-run it:
+   the source, strength, adapter, and weight must all be restored. Change the
+   weight or remove the adapter and generate again; the source must remain
+   selected. Select the completed combined job in Create's **This session**
+   history and verify it restores both inputs as well. Cancel another combined
+   job, select it in history, and verify its source, strength, adapter, and
+   weight are also restored.
+   For recovery checks, use a unique disposable adapter imported with **Keep
+   files where they are**, as prepared in the DMS-020 runbook; never alter
+   retained fixtures or a file shared by other jobs. Temporarily move that
+   copy aside, refresh, and prepare the saved combined image again. Its
+   missing adapter must stay visible and disable Generate until re-imported
+   or explicitly removed; removing it must not remove the source. Restore
+   the copy afterward. If its bytes change without changing its size, the
+   worker's checksum check may detect that only after Generate; the job must
+   fail visibly without producing an output. If a disposable retained source
+   is missing or changed, it must stay visible with an error until replaced or
+   explicitly removed; removing it must not remove the adapter. Restore test
+   files afterward. An unknown-family adapter still requires explicit
+   confirmation. If the SD 1.5 Stickers or SDXL Pixel Art setup is installed,
+   check its default LoRA can be used with a source without selecting it a
+   second time.
+   Open Help → Image-to-image and confirm the family/platform scope, PNG and
+   size limits, strength caveat, LoRA support, and source-retention limits.
 
 **Owner follow-up result (2026-11-07)**: The owner confirmed the flowing Gallery
 facts and progressive re-run walkthrough passed, including localized source
@@ -4382,20 +4428,62 @@ three-family generation walkthrough remains pending. The subsequent
 pre-commit `make check` passed with 398 Rust and 307 UI tests; 29 Rust tests
 were ignored.
 
-**Pass criteria**: All three app-path tests complete at strengths 0.25 and
-0.75 and with a text-only baseline; each responds to source and strength and
-preserves Gallery metadata. The owner confirms the complete desktop walkthrough
-on the native Mac across all three model families. Record any missing or
-skipped manual steps as pending, not passed. Record poor output quality as
-checkpoint-specific feedback, not as evidence that all checkpoints work or
-fail.
+**Combined workflow UI follow-up (owner confirmed)**:
 
-**Fail indicators**: A source image or strength is ignored, the worker accepts
-unsupported or transparent inputs, an unsupported model/LoRA is allowed,
-Gallery silently drops the source on re-run, a changed/missing source becomes
-a text-only job, or text-to-image behavior regresses. Do not infer Windows,
-Linux, untested architecture families, or per-checkpoint quality from these
-representative tests.
+The owner tried the combined workflow and reported it mostly fine, without
+reporting individual checklist steps or all-family coverage. The owner later
+confirmed the layout changes looked good; individual checklist steps were not
+separately reported. The owner requested no full-suite rerun during this UI
+follow-up. The subsequent pre-commit `make check` passed with 405 Rust and 315
+UI tests; 32 Rust tests were ignored.
+
+**Test command(s)**: `npm run tauri dev` from the repository root, or use the
+already-running native app after its frontend reload.
+
+**Setup**: Have a saved landscape and portrait image and a ready model with
+selected or setup-default LoRAs so Advanced starts expanded.
+
+**What to observe**: Open View larger in Gallery at a wide window size: the
+dialog uses up to 1360px width, with the information column capped at 400px
+and extra width allocated to the image. Resize to a narrow window; the existing
+stacked layout, contained image, independently scrolling information, and
+keyboard close behavior remain usable. Check the shared dialog from Create
+and CivitAI examples when available.
+With Advanced expanded, navigate from Create to another tab and back repeatedly.
+Before clicking any Create control, Square/Portrait/Landscape must have their
+normal compact two-line height. Repeat with Advanced collapsed and after a
+Gallery re-run that preselects LoRAs. Preset selection must still update Width
+and Height; custom dimensions and selected-preset highlighting remain correct.
+In Help, search for "Denoising strength and LoRA weight"; verify the explanation
+distinguishes the two controls, recommends controlled fixed-seed comparisons,
+and retains the separate Image-to-image topic's FLUX.1 low-step caveat.
+
+**Pass criteria**: Extra dialog width benefits the image without distorting it
+or clipping information; presets have stable compact height immediately on
+return to Create without requiring another interaction; parameter guidance is
+available offline.
+
+**Fail indicators**: Inflated preset buttons on tab return, changed dimensions
+or lost selections, a distorted image, clipped/overflowing dialog controls,
+or inaccessible technical Help guidance.
+
+**Pass criteria**: All image-only and combined app-path tests complete. At
+strength 0.25, each combined fixture differs from its image-only and
+text-plus-LoRA baselines; strength changes affect the tested outputs, and
+Gallery preserves the recorded inputs. The owner confirms the complete desktop
+walkthrough on the native Mac across all three model families and the combined
+workflow. Record any missing or skipped manual steps as pending, not passed.
+Record poor output quality as checkpoint-specific feedback, not as evidence
+that all checkpoints work or fail.
+
+**Fail indicators**: At the tested lower strength, the source or adapter has
+no measurable effect; the worker accepts unsupported or transparent inputs,
+an incompatible LoRA or unconfirmed unknown-family LoRA is allowed, Gallery
+silently drops either input on re-run, a changed/missing input is silently
+discarded, or text-to-image behavior regresses. The documented FLUX
+0.75/four-step limitation is not evidence that every strength preserves the
+source. Do not infer Windows, Linux, untested architecture families, or
+per-checkpoint quality from these representative tests.
 
 ---
 

@@ -52,7 +52,11 @@ fn upsert(connection: &Connection, image: &GalleryImage) -> Result<(), DataError
     }
     let companion = matches!(
         &image.metadata,
-        MetadataState::Recorded { metadata } if metadata.version == gallery::LORA_METADATA_VERSION
+        MetadataState::Recorded { metadata }
+            if matches!(
+                metadata.version,
+                gallery::LORA_METADATA_VERSION | gallery::IMAGE_TO_IMAGE_LORA_METADATA_VERSION
+            )
     );
     let legacy_metadata = if companion {
         MetadataState::Unsupported {
@@ -133,7 +137,10 @@ fn read_index(connection: &Connection, recovering: bool) -> Result<Vec<GalleryIm
         let unexpected_companion = matches!(
             &legacy,
             MetadataState::Recorded { metadata }
-                if metadata.version == gallery::LORA_METADATA_VERSION
+                if matches!(
+                    metadata.version,
+                    gallery::LORA_METADATA_VERSION | gallery::IMAGE_TO_IMAGE_LORA_METADATA_VERSION
+                )
                     || !gallery::valid_metadata(metadata)
         );
         let metadata = if sentinel {
@@ -144,7 +151,11 @@ fn read_index(connection: &Connection, recovering: bool) -> Result<Vec<GalleryIm
                         matches!(
                             state,
                             MetadataState::Recorded { metadata }
-                                if metadata.version == gallery::LORA_METADATA_VERSION
+                                if matches!(
+                                    metadata.version,
+                                    gallery::LORA_METADATA_VERSION
+                                        | gallery::IMAGE_TO_IMAGE_LORA_METADATA_VERSION
+                                )
                                     && gallery::valid_metadata(metadata)
                         )
                     })
@@ -814,5 +825,101 @@ mod tests {
             repaired[0].metadata,
             gallery::MetadataState::Recorded { .. }
         ));
+    }
+
+    #[test]
+    fn combined_metadata_uses_a_legacy_safe_companion_and_recovers_from_sync() {
+        let (outputs, registry) = fixture("v4-combined");
+        let metadata: gallery::GenerationMetadata = serde_json::from_value(serde_json::json!({
+            "schema": gallery::METADATA_SCHEMA,
+            "version": 4,
+            "app": {"name": "DM Studio", "version": "0.1.0"},
+            "createdAtUnixMs": 123,
+            "jobId": "job-v4",
+            "model": {
+                "displayName": "Model",
+                "architecture": "stable-diffusion-1.5",
+                "components": [{"role": "checkpoint", "sha256": "a".repeat(64)}]
+            },
+            "settings": {"kind": "family", "id": "sd15", "revision": 1},
+            "prompt": "test",
+            "negativePrompt": "",
+            "width": 1,
+            "height": 1,
+            "steps": 1,
+            "cfgScale": 1.0,
+            "sampler": "euler",
+            "scheduler": "discrete",
+            "seed": 1,
+            "runtime": {"name": "stable-diffusion.cpp", "version": "pinned", "backend": "metal", "bridgeSha256": null},
+            "loras": [{"displayName": "Adapter", "sha256": "b".repeat(64), "weight": 0.5}],
+            "imageToImage": {"sourceSha256": "c".repeat(64), "strength": 0.65}
+        }))
+        .unwrap();
+        registry.list_gallery_index(&outputs).unwrap();
+        registry
+            .publish_gallery_output(&outputs, "combined.png", || {
+                gallery::save_png(
+                    &outputs.join("combined.png"),
+                    1,
+                    1,
+                    &[1, 2, 3],
+                    Some(&metadata),
+                )
+            })
+            .unwrap();
+
+        let connection = registry.connection().unwrap();
+        let legacy_json: String = connection
+            .query_row(
+                "SELECT metadata_json FROM gallery_images WHERE name = 'combined.png'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<gallery::MetadataState>(&legacy_json).unwrap(),
+            gallery::MetadataState::Unsupported { version: Some(2) }
+        );
+        assert_eq!(
+            registry.list_gallery_index(&outputs).unwrap()[0].metadata,
+            gallery::MetadataState::Recorded {
+                metadata: Box::new(metadata.clone())
+            }
+        );
+        connection
+            .execute("DELETE FROM gallery_lora_metadata", [])
+            .unwrap();
+        assert!(registry
+            .list_gallery_index(&outputs)
+            .unwrap_err()
+            .to_string()
+            .contains("sync"));
+        assert_eq!(
+            registry.sync_gallery_index(&outputs).unwrap()[0].metadata,
+            gallery::MetadataState::Recorded {
+                metadata: Box::new(metadata.clone())
+            }
+        );
+        let unsafe_legacy = serde_json::to_string(&gallery::MetadataState::Recorded {
+            metadata: Box::new(metadata.clone()),
+        })
+        .unwrap();
+        connection
+            .execute(
+                "UPDATE gallery_images SET metadata_json = ?1 WHERE name = 'combined.png'",
+                [&unsafe_legacy],
+            )
+            .unwrap();
+        connection
+            .execute("DELETE FROM gallery_lora_metadata", [])
+            .unwrap();
+        assert!(registry.list_gallery_index(&outputs).is_err());
+        assert_eq!(
+            registry.sync_gallery_index(&outputs).unwrap()[0].metadata,
+            gallery::MetadataState::Recorded {
+                metadata: Box::new(metadata)
+            }
+        );
     }
 }

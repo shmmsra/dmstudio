@@ -2,7 +2,7 @@ use dmstudio_worker::protocol::{
     read_frame, validate_image_to_image, validate_loras, validate_model_files, write_frame,
     ComponentSlot, ModelComponent, Sampler, SamplingOptions, Scheduler, WorkerCommand, WorkerEvent,
     WorkerEventKind, WorkerImageInput, WorkerLora, WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY,
-    MAX_FRAME_BYTES, PROTOCOL_VERSION,
+    IMAGE_TO_IMAGE_LORA_CAPABILITY, MAX_FRAME_BYTES, PROTOCOL_VERSION,
 };
 use std::io::Cursor;
 
@@ -173,6 +173,40 @@ fn image_to_image_command_binds_a_content_addressed_png_and_valid_strength() {
     write_frame(&mut bytes, &request).unwrap();
     let decoded: WorkerRequest = read_frame(&mut Cursor::new(bytes)).unwrap();
     assert_eq!(decoded, request);
+}
+
+#[test]
+fn combined_requests_use_a_distinct_command_for_the_source_and_adapters() {
+    assert_eq!(IMAGE_TO_IMAGE_LORA_CAPABILITY, "image_to_image_lora_v1");
+    let generation = WorkerCommand::Generate {
+        job_id: "job-combined".to_owned(),
+        model_path: "/models/sd15.safetensors".to_owned(),
+        output_path: "/output/image.ppm".to_owned(),
+        prompt: "a red kite".to_owned(),
+        width: 512,
+        height: 512,
+        steps: 20,
+        seed: 42,
+        offload_to_cpu: false,
+        sampling: SamplingOptions::default(),
+        preview_path: None,
+        components: Vec::new(),
+    };
+    let sha256 = "b".repeat(64);
+    let image = WorkerImageInput {
+        path: format!("/app-data/generation-sources/{sha256}.png"),
+        sha256,
+        strength: 0.65,
+    };
+    let encoded = serde_json::json!({
+        "type": "generate_with_image_and_loras",
+        "generation": generation,
+        "image": image,
+        "loras": [adapter()],
+    });
+    let decoded: WorkerCommand =
+        serde_json::from_value(encoded.clone()).expect("combined command is supported");
+    assert_eq!(serde_json::to_value(decoded).unwrap(), encoded);
 }
 
 #[test]

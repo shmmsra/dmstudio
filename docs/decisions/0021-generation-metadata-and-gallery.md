@@ -5,9 +5,16 @@
 **Decider**: Shivam Mishra + Copilot (owner-approved DMS-027 plan and decisions, 2026-10-31)
 
 **DMS-020 amendment**: [ADR-033](0033-lora-integration.md) adds PNG metadata
-v2 for adapter-aware jobs, including an explicit empty list after confirmed
-removal. Ordinary no-adapter outputs remain v1. Older readers must treat v2 as
-unsupported rather than re-running without its adapters.
+v2 for adapter-aware text-to-image jobs, including an explicit empty list after
+removal. Ordinary text-to-image outputs without adapters remain v1. Older
+readers must treat v2 as unsupported rather than re-running without adapters.
+
+**DMS-063 amendment**: Image-to-image outputs without an adapter selection use
+v3 to record the retained source checksum and strength. Combined image and
+adapter selections use v4, including an explicit empty adapter list after an
+edited re-run. See [ADR-034](0034-family-gated-image-to-image.md) and
+[ADR-035](0035-lora-image-to-image.md) for the current gate and downgrade-safe
+index behavior.
 
 ## Context
 

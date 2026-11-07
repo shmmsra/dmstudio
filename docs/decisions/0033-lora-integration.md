@@ -1,10 +1,13 @@
 # ADR-033: SafeTensors LoRA Integration with Explicit Re-run Safety
 
 **Date**: 2026-11-06
-**Status**: Accepted; implemented and included in the bounded first-release scope
+**Status**: Accepted; amended by ADR-035 for image-to-image combinations
 **Decider**: Shivam Mishra + Copilot (owner-approved DMS-020 implementation plan)
 
 ## Context
+
+ADR-035 extends this decision to combined image-to-image and LoRA requests;
+the original text-to-image constraints and v2 metadata behavior below remain.
 
 The owner prioritized local and CivitAI LoRAs ahead of the deferred DMS-015
 release work. On the M3 Max, the pinned runtime's automatic application mode

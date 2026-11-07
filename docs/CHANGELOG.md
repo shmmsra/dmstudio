@@ -6,6 +6,38 @@
 
 ---
 
+## 2026-11-07 — DMS-063 LoRAs with image-to-image
+
+The owner approved combining selected or setup-default SafeTensors LoRAs with
+image-to-image on the existing macOS/Metal SD 1.5, SDXL, and FLUX.1 family
+gate. A distinct worker capability and bridge entry point prevent older
+components from silently dropping an input. Output metadata v4 preserves both
+the source checksum/strength and adapter snapshot; Gallery uses the existing
+legacy-safe companion index. Missing or changed inputs still require explicit
+recovery or removal. Measured base-only fit/offload profiles remain excluded.
+See [ADR-035](decisions/0035-lora-image-to-image.md).
+
+Native app-path comparisons passed for one checkpoint/adapter pair per family;
+they bypass React and Tauri IPC and do not establish broad compatibility.
+At FLUX.1 Schnell's default four steps, the tested 0.75-strength image was
+pixel-identical to text-to-image with and without a LoRA, a pre-existing
+low-step runtime behavior. Lower strength showed source influence in the
+test. The complete owner desktop walkthrough remains pending.
+The follow-up `make check` passed with 405 Rust and 314 UI tests; 32 native
+or environment-specific Rust tests were ignored.
+
+The owner subsequently tried the combined workflow and reported it mostly fine;
+individual checklist steps and all-family coverage were not reported. The shared
+image dialog now allows up to 1360px width, with a capped information column so
+extra width goes to the image. Size presets now use a grid inside their fieldset
+to address inflated controls on tab reveal without forcing a redraw or fixing
+control heights. The owner confirmed both layout changes looked good. Help adds
+a technical topic distinguishing denoising strength from LoRA weight, with
+fixed-seed comparisons and creator-recommended settings. No inference behavior
+changed; the full suite was not rerun during the UI follow-up at the owner's
+request. The subsequent pre-commit `make check` passed with 405 Rust and 315 UI
+tests; 32 native or environment-specific Rust tests were ignored.
+
 ## 2026-11-07 — DMS-063 image-to-image implementation in progress
 
 The owner removed DMS-015 as a dependency of image-to-image work: first-release

@@ -20,7 +20,7 @@ use dmstudio_resolver::{
 };
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::protocol::{SamplingOptions, WorkerLora};
-use dmstudio_worker::queue::{GenerationJob, GenerationJobStatus};
+use dmstudio_worker::queue::{GenerationJob, GenerationJobStatus, ImageToImageSpec};
 use dmstudio_worker::supervisor::{
     file_sha256, GenerationRequest, WorkerConfig, WorkerError, WorkerSupervisor,
 };
@@ -258,7 +258,16 @@ impl Harness {
         settings: &GenerationSettings,
         loras: Option<Vec<LoraSelection>>,
     ) -> RgbImage {
-        let job = self.enqueue(self.input(prompt, settings.clone(), loras.clone()));
+        self.image_with_input(label, self.input(prompt, settings.clone(), loras))
+    }
+
+    fn image_with_input(&self, label: &str, input: GenerationInput) -> RgbImage {
+        let prompt = input.prompt.clone();
+        let width = input.settings.width;
+        let height = input.settings.height;
+        let loras = input.loras.clone();
+        let image_to_image = input.image_to_image.clone();
+        let job = self.enqueue(input);
         let (job, elapsed, peak) = self.wait(&job.id);
         assert_eq!(
             job.status,
@@ -267,24 +276,49 @@ impl Harness {
         );
         let path = PathBuf::from(job.output_path.as_ref().expect("saved PNG"));
         let image = read_saved_png(&path);
-        assert_nonblank(&image, settings.width, settings.height);
+        assert_nonblank(&image, width, height);
         let (_, state) = gallery::read_png_metadata(&path).unwrap();
-        let MetadataState::Recorded { metadata } = state else {
+        let MetadataState::Recorded { metadata } = &state else {
             panic!("{label}: metadata was not recorded");
         };
         assert_eq!(metadata.prompt, prompt);
         assert_eq!(metadata.seed, 42);
-        assert_eq!(metadata.version, if loras.is_some() { 2 } else { 1 });
-        let recorded = metadata.loras.map(|items| {
+        let version = match (&loras, &image_to_image) {
+            (None, None) => gallery::METADATA_VERSION,
+            (Some(_), None) => gallery::LORA_METADATA_VERSION,
+            (None, Some(_)) => gallery::IMAGE_TO_IMAGE_METADATA_VERSION,
+            (Some(_), Some(_)) => gallery::IMAGE_TO_IMAGE_LORA_METADATA_VERSION,
+        };
+        assert_eq!(metadata.version, version);
+        let recorded = metadata.loras.as_ref().map(|items| {
             items
-                .into_iter()
+                .iter()
                 .map(|item| LoraSelection {
-                    sha256: item.sha256,
+                    sha256: item.sha256.clone(),
                     weight: item.weight,
                 })
                 .collect::<Vec<_>>()
         });
         assert_eq!(recorded, loras);
+        assert_eq!(
+            metadata
+                .image_to_image
+                .as_ref()
+                .map(|image| ImageToImageSpec {
+                    source_sha256: image.source_sha256.clone(),
+                    strength: image.strength,
+                }),
+            image_to_image
+        );
+        let index = self
+            .registry
+            .list_gallery_index(&self.generation.paths.outputs_dir)
+            .expect("list indexed outputs");
+        let indexed = index
+            .iter()
+            .find(|entry| Some(entry.name.as_str()) == path.file_name().and_then(|n| n.to_str()))
+            .expect("generated image is indexed");
+        assert_eq!(indexed.metadata, state);
         println!(
             "DMS020 {label} elapsed_ms={} sampled_peak_footprint_bytes={peak:?} image={}",
             elapsed.as_millis(),
@@ -475,6 +509,121 @@ fn exact_pair(name: &str, recipe: &str, directory: &Path, prompt: &str, size: u3
     let effect = difference(&first, &changed);
     println!("DMS020 {name} baseline_variation={variation:.3} lora_effect={effect:.3}");
     assert!(effect >= 1.0 && effect >= 3.0 * variation);
+}
+
+fn image_and_lora_pair(name: &str, recipe: &str, model: &Path, prompt: &str, size: u32) {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let adapter = root.join(format!(
+        "tmp/dms020-lora-feasibility-20261106/models/{name}.safetensors"
+    ));
+    let harness = Harness::new(&format!("dms063-lora-{name}-app-path"), recipe, model);
+    let adapter_sha = record_linked(
+        &harness.registry,
+        &DetectionCatalog::bundled().unwrap(),
+        &adapter,
+    );
+    let source = root.join("recipes/parity/stable-diffusion-1-5/defaults-portrait.png");
+    let source_sha = file_sha256(&source).expect("hash source PNG");
+    let retained = harness
+        .generation
+        .paths
+        .source_images_dir
+        .join(format!("{source_sha}.png"));
+    fs::copy(&source, retained).expect("retain source PNG");
+
+    let mut settings = harness.ready.options.defaults.clone();
+    settings.width = size;
+    settings.height = size;
+    let selected = vec![LoraSelection {
+        sha256: adapter_sha,
+        weight: 1.0,
+    }];
+    let input = |strength: Option<f32>, loras: Option<Vec<LoraSelection>>| {
+        let mut input = harness.input(prompt, settings.clone(), loras);
+        input.image_to_image = strength.map(|strength| ImageToImageSpec {
+            source_sha256: source_sha.clone(),
+            strength,
+        });
+        input
+    };
+
+    let baseline = harness.image_with_input("image-baseline", input(Some(0.25), None));
+    let repeat = harness.image_with_input("image-baseline-repeat", input(Some(0.25), None));
+    let combined = harness.image_with_input(
+        "image-lora-low-strength",
+        input(Some(0.25), Some(selected.clone())),
+    );
+    let high_strength = harness.image_with_input(
+        "image-lora-high-strength",
+        input(Some(0.75), Some(selected.clone())),
+    );
+    let text_lora = harness.image_with_input("text-lora", input(None, Some(selected)));
+    let variation = difference(&baseline, &repeat);
+    let adapter_effect = difference(&baseline, &combined);
+    let strength_effect = difference(&combined, &high_strength);
+    let source_effect = difference(&combined, &text_lora);
+    let high_vs_text = difference(&high_strength, &text_lora);
+    println!(
+        "DMS063 {name} baseline_variation={variation:.3} adapter_effect={adapter_effect:.3} strength_effect={strength_effect:.3} source_effect={source_effect:.3} high_strength_vs_text={high_vs_text:.3}"
+    );
+    for (label, effect) in [
+        ("adapter", adapter_effect),
+        ("strength", strength_effect),
+        ("source", source_effect),
+    ] {
+        assert!(
+            effect >= 1.0 && effect >= 3.0 * variation,
+            "{name}: {label} effect {effect:.3} is not distinguishable from baseline variation {variation:.3}"
+        );
+    }
+
+    if name == "sd15" {
+        let empty = harness.image_with_input("image-empty-loras", input(Some(0.25), Some(vec![])));
+        let empty_difference = difference(&baseline, &empty);
+        assert!(
+            empty_difference <= (3.0 * variation).max(1.0),
+            "explicitly removing adapters changed the image-only output: {empty_difference:.3}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires `make native`, DMS_SD_MODEL, and the DMS-020 SD 1.5 adapter"]
+fn sd15_image_and_lora_change_images_through_the_app() {
+    let model = PathBuf::from(std::env::var_os("DMS_SD_MODEL").expect("set DMS_SD_MODEL"));
+    image_and_lora_pair(
+        "sd15",
+        "stable-diffusion-1-5",
+        &model,
+        "sms landscape, evening sky over a quiet city, cinematic diary illustration",
+        512,
+    );
+}
+
+#[test]
+#[ignore = "requires `make native`, DMS_SDXL_MODEL, and the DMS-020 SDXL adapter"]
+fn sdxl_image_and_lora_change_images_through_the_app() {
+    let model = PathBuf::from(std::env::var_os("DMS_SDXL_MODEL").expect("set DMS_SDXL_MODEL"));
+    image_and_lora_pair(
+        "sdxl",
+        "stable-diffusion-xl",
+        &model,
+        "A ceramic teapot on a wooden table beside a sunlit window, natural photograph",
+        768,
+    );
+}
+
+#[test]
+#[ignore = "requires `make native`, DMS_FLUX_DIR, and the DMS-020 FLUX adapter"]
+fn flux_image_and_lora_change_images_through_the_app() {
+    let model = PathBuf::from(std::env::var_os("DMS_FLUX_DIR").expect("set DMS_FLUX_DIR"));
+    image_and_lora_pair(
+        "flux",
+        "flux-1-schnell",
+        &model,
+        "3dgen, intricate mechanical gear assembly on a metal plate, isolated on a white background",
+        768,
+    );
 }
 
 #[test]

@@ -124,7 +124,11 @@ it("discloses image-to-image input, model, platform, and retention limits", () =
   expect(explanation).toHaveTextContent(/0\.626.*0\.382/i);
   expect(explanation).toHaveTextContent(/standard SD 1\.5, SDXL, and FLUX\.1/i);
   expect(explanation).toHaveTextContent(/macOS with Metal/i);
-  expect(explanation).toHaveTextContent(/without LoRAs/i);
+  expect(explanation).toHaveTextContent(/with or without LoRAs/i);
+  expect(explanation).toHaveTextContent(
+    /FLUX\.1 Schnell's default four steps.*0\.75.*same.*text-to-image/i,
+  );
+  expect(explanation).toHaveTextContent(/try a lower strength/i);
   expect(explanation).toHaveTextContent(/not individually validated/i);
   expect(explanation).toHaveTextContent(
     /Gallery image details show whether a reference was used and its strength/i,
@@ -142,6 +146,30 @@ it("discloses image-to-image input, model, platform, and retention limits", () =
   expect(explanation).toHaveTextContent(
     /replace or explicitly remove the source/i,
   );
+});
+
+it("distinguishes denoising strength from LoRA weight and explains controlled comparisons", () => {
+  render(<Help initialTopic="Denoising strength and LoRA weight" />);
+  expect(
+    screen.getByRole("heading", {
+      name: "Denoising strength and LoRA weight",
+    }),
+  ).toHaveFocus();
+  const explanation = screen.getByRole("region", {
+    name: "Concept explanation",
+  });
+  expect(explanation).toHaveTextContent(
+    /Denoising strength controls how much the source image can change/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /LoRA weight controls how strongly an adapter modifies the base model/i,
+  );
+  expect(explanation).toHaveTextContent(/independent controls/i);
+  expect(explanation).toHaveTextContent(/change one control at a time/i);
+  expect(explanation).toHaveTextContent(
+    /same source, prompt, seed, model, size, and sampling settings/i,
+  );
+  expect(explanation).toHaveTextContent(/creator's recommended weight/i);
 });
 
 it("explains progressive Gallery re-run preparation", () => {

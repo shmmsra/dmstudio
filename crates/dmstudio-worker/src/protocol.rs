@@ -6,6 +6,7 @@ pub const PROTOCOL_VERSION: &str = "1.0";
 pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
 pub const LORA_CAPABILITY: &str = "lora_v1";
 pub const IMAGE_TO_IMAGE_CAPABILITY: &str = "image_to_image_v1";
+pub const IMAGE_TO_IMAGE_LORA_CAPABILITY: &str = "image_to_image_lora_v1";
 pub const MAX_SOURCE_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_SOURCE_IMAGE_PIXELS: u64 = 16 * 1024 * 1024;
 pub const MAX_LORAS: usize = 8;
@@ -254,6 +255,13 @@ pub enum WorkerCommand {
     GenerateWithImage {
         generation: Box<WorkerCommand>,
         image: WorkerImageInput,
+    },
+    /// Both inputs need their own command and capability to prevent old
+    /// workers from silently dropping one of them.
+    GenerateWithImageAndLoras {
+        generation: Box<WorkerCommand>,
+        image: WorkerImageInput,
+        loras: Vec<WorkerLora>,
     },
     Shutdown,
 }

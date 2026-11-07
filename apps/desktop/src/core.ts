@@ -2833,6 +2833,9 @@ function isGenerationMetadata(value: unknown): value is GenerationMetadata {
         value.imageToImage === undefined) ||
       (value.version === 3 &&
         value.loras === undefined &&
+        isImageToImageMetadata(value.imageToImage)) ||
+      (value.version === 4 &&
+        isLoraSelections(value.loras, true) &&
         isImageToImageMetadata(value.imageToImage))) &&
     (value.contentRating === undefined ||
       isSourceContentRating(value.contentRating)) &&

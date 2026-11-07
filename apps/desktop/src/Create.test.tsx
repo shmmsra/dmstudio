@@ -610,6 +610,77 @@ describe("Create", () => {
     expect(screen.getByLabelText("Prompt")).toHaveValue("edited after failure");
   });
 
+  it("preserves combined re-run edits while the saved-image check completes", async () => {
+    const adapter = {
+      sha256: "c".repeat(64),
+      displayName: "Style",
+      family: "stable-diffusion-1.5",
+      sizeBytes: 123,
+      available: true,
+    };
+    const loras = [{ sha256: adapter.sha256, weight: 1 }];
+    const request = {
+      ...imageRerun,
+      loras,
+      loraRerun: {
+        source: {
+          kind: "gallery" as const,
+          id: imageRerun.imageName,
+          sha256: "d".repeat(64),
+        },
+        recordedLoras: loras,
+      },
+    };
+    const check = deferred<unknown>();
+    mockCore(
+      { check_gallery_rerun: () => check.promise },
+      {
+        ...optionsResponse(),
+        models: [{ ...setupModel("ready"), components: [] }],
+        loras: [adapter],
+      },
+    );
+    render(
+      <Create
+        active
+        preferredModelId={null}
+        onOpenModels={vi.fn()}
+        rerun={request}
+      />,
+    );
+    await screen.findByAltText("Source image for generation");
+    const weight = await screen.findByLabelText("Weight for Style");
+    fireEvent.change(weight, { target: { value: "0.5" } });
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    await act(async () => {
+      check.resolve({ ...imageCheck, request });
+      await check.promise;
+    });
+    expect(weight).toHaveValue(0.5);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "enqueue_generation",
+        expect.objectContaining({
+          input: expect.objectContaining({
+            imageToImage: imageRerun.imageToImage,
+            loras: [{ sha256: adapter.sha256, weight: 0.5 }],
+            loraRerun: expect.objectContaining({
+              source: request.loraRerun.source,
+              recordedLoras: loras,
+              confirmation: expect.objectContaining({
+                loras: [{ sha256: adapter.sha256, weight: 0.5 }],
+              }),
+            }),
+          }),
+        }),
+      ),
+    );
+  });
+
   it("does not apply a failed old check to a new session", async () => {
     const check = deferred<unknown>();
     mockCore({
@@ -753,6 +824,60 @@ describe("Create", () => {
               sourceSha256: source.sha256,
               strength: 0.6,
             },
+          }),
+        }),
+      ),
+    );
+  });
+
+  it("generates with a source PNG and a setup's default LoRA", async () => {
+    const adapter = {
+      sha256: "e".repeat(64),
+      displayName: "Stickers.safetensors",
+      family: "stable-diffusion-1.5",
+      sizeBytes: 123,
+      available: true,
+    };
+    const source = {
+      sha256: "f".repeat(64),
+      name: "source.png",
+      width: 512,
+      height: 512,
+      sizeBytes: 123,
+    };
+    mockCore(
+      { pick_generation_source_image: () => source },
+      {
+        ...optionsResponse(),
+        models: [
+          {
+            ...setupModel("ready"),
+            components: [],
+            defaultLoras: [
+              { sha256: adapter.sha256, displayName: "Stickers", weight: 1 },
+            ],
+          },
+        ],
+        loras: [adapter],
+      },
+    );
+    renderCreate();
+    fireEvent.change(await screen.findByLabelText("Prompt"), {
+      target: { value: "a fox" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Choose source PNG" }));
+    await screen.findByAltText("Source image for generation");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "enqueue_generation",
+        expect.objectContaining({
+          input: expect.objectContaining({
+            loras: [{ sha256: adapter.sha256, weight: 1 }],
+            imageToImage: { sourceSha256: source.sha256, strength: 0.75 },
           }),
         }),
       ),
@@ -1186,6 +1311,62 @@ describe("Create", () => {
     expect(screen.getByText(/base model only/i)).toBeInTheDocument();
   });
 
+  it("requires unknown LoRA confirmation when a source PNG is selected", async () => {
+    const adapter = {
+      sha256: "c".repeat(64),
+      displayName: "Uncertain style",
+      family: null,
+      sizeBytes: 123,
+      available: true,
+    };
+    const source = {
+      sha256: "f".repeat(64),
+      name: "source.png",
+      width: 512,
+      height: 512,
+      sizeBytes: 123,
+    };
+    mockCore(
+      { pick_generation_source_image: () => source },
+      {
+        ...optionsResponse(),
+        models: [{ ...setupModel("ready"), components: [] }],
+        loras: [adapter],
+      },
+    );
+    renderCreate();
+    fireEvent.change(await screen.findByLabelText("Prompt"), {
+      target: { value: "a kite" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Choose source PNG" }));
+    await screen.findByAltText("Source image for generation");
+    openAdvanced();
+    addLora(adapter.sha256);
+    const generate = screen.getByRole("button", { name: "Generate" });
+    expect(generate).toBeDisabled();
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: /confirm unknown LoRA compatibility/i,
+      }),
+    );
+    expect(generate).toBeEnabled();
+    fireEvent.click(generate);
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "enqueue_generation",
+        expect.objectContaining({
+          input: expect.objectContaining({
+            imageToImage: { sourceSha256: source.sha256, strength: 0.75 },
+            loras: [{ sha256: adapter.sha256, weight: 1 }],
+            loraConfirmation: expect.objectContaining({
+              loras: [{ sha256: adapter.sha256, weight: 1 }],
+            }),
+          }),
+        }),
+      ),
+    );
+  });
+
   it("adds LoRAs from a picker that hides added and greys unusable adapters", async () => {
     const adapters = Array.from({ length: 11 }, (_, index) => ({
       sha256: index.toString(16).repeat(64),
@@ -1408,12 +1589,141 @@ describe("Create", () => {
     },
   );
 
+  it("keeps the reference when a missing recorded LoRA is explicitly removed", async () => {
+    const loras = [{ sha256: "c".repeat(64), weight: 1 }];
+    const imageToImage = { sourceSha256: "f".repeat(64), strength: 0.65 };
+    const request = {
+      ...imageRerun,
+      loras,
+      imageToImage,
+      loraRerun: {
+        source: {
+          kind: "gallery" as const,
+          id: imageRerun.imageName,
+          sha256: "d".repeat(64),
+        },
+        recordedLoras: loras,
+      },
+    };
+    mockCore(
+      { check_gallery_rerun: () => ({ ...imageCheck, request }) },
+      {
+        ...optionsResponse(),
+        models: [{ ...setupModel("ready"), components: [] }],
+        loras: [],
+      },
+    );
+    render(
+      <Create
+        active
+        preferredModelId={null}
+        onOpenModels={vi.fn()}
+        rerun={request}
+      />,
+    );
+    const remove = await screen.findByRole("button", {
+      name: "Remove Missing adapter cccccccccccc",
+    });
+    await screen.findByAltText("Source image for generation");
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    fireEvent.click(remove);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "enqueue_generation",
+        expect.objectContaining({
+          input: expect.objectContaining({
+            imageToImage,
+            loras: [],
+            loraRerun: expect.objectContaining({
+              recordedLoras: loras,
+              confirmation: expect.objectContaining({ loras: [] }),
+            }),
+          }),
+        }),
+      ),
+    );
+  });
+
+  it("keeps a recorded LoRA when a missing reference is explicitly removed", async () => {
+    const adapter = {
+      sha256: "c".repeat(64),
+      displayName: "Style",
+      family: "stable-diffusion-1.5",
+      sizeBytes: 123,
+      available: true,
+    };
+    const loras = [{ sha256: adapter.sha256, weight: 1 }];
+    const request = {
+      ...imageRerun,
+      loras,
+      loraRerun: {
+        source: {
+          kind: "gallery" as const,
+          id: imageRerun.imageName,
+          sha256: "d".repeat(64),
+        },
+        recordedLoras: loras,
+      },
+    };
+    mockCore(
+      {
+        check_gallery_rerun: () => ({ ...imageCheck, request }),
+        get_generation_source_image: () => {
+          throw new Error("The retained source PNG is no longer available.");
+        },
+        release_generation_source_image: () => undefined,
+      },
+      {
+        ...optionsResponse(),
+        models: [{ ...setupModel("ready"), components: [] }],
+        loras: [adapter],
+      },
+    );
+    render(
+      <Create
+        active
+        preferredModelId={null}
+        onOpenModels={vi.fn()}
+        rerun={request}
+      />,
+    );
+    await screen.findByText("The retained source PNG is no longer available.");
+    expect(screen.getByLabelText("Weight for Style")).toHaveValue(1);
+    const generate = screen.getByRole("button", { name: "Generate" });
+    expect(generate).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Remove source PNG" }));
+    await waitFor(() => expect(generate).toBeEnabled());
+    fireEvent.click(generate);
+    await waitFor(() => {
+      const call = invokeMock.mock.calls.find(
+        ([command]) => command === "enqueue_generation",
+      );
+      expect(call).toBeDefined();
+      const input = (call![1] as { input: Record<string, unknown> }).input;
+      expect(input).not.toHaveProperty("imageToImage");
+      expect(input).toMatchObject({
+        loras,
+        loraRerun: { recordedLoras: loras },
+      });
+    });
+  });
+
   it("synchronizes three size presets with custom dimension inputs and rejects invalid sizes", async () => {
     mockCore();
     renderCreate();
     const width = await screen.findByLabelText("Width");
     const height = screen.getByLabelText("Height");
     expect(screen.getAllByRole("radio")).toHaveLength(3);
+    const sizeGroup = screen.getByRole("group", { name: "Size" });
+    const presetGrid = sizeGroup.querySelector(":scope > .create-presets-grid");
+    expect(presetGrid).not.toBeNull();
+    for (const radio of screen.getAllByRole("radio")) {
+      expect(presetGrid).toContainElement(radio);
+    }
     fireEvent.click(screen.getByRole("radio", { name: /Portrait/ }));
     expect(width).toHaveValue(512);
     expect(height).toHaveValue(768);
@@ -1940,6 +2250,59 @@ describe("Create", () => {
       await screen.findByText("Saved metadata could not be read."),
     ).toBeVisible();
     expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+  });
+
+  it("preserves the source and LoRA snapshot when re-running an unfinished history job", async () => {
+    const adapter = {
+      sha256: "c".repeat(64),
+      displayName: "Style",
+      family: "stable-diffusion-1.5",
+      sizeBytes: 123,
+      available: true,
+    };
+    const imageToImage = { sourceSha256: "f".repeat(64), strength: 0.65 };
+    const recorded = job({
+      spec: {
+        ...job().spec,
+        loras: [{ sha256: adapter.sha256, displayName: "Style", weight: 1 }],
+        imageToImage,
+      },
+    });
+    mockCore(
+      { list_generation_jobs: () => ({ apiVersion: "1.0", jobs: [recorded] }) },
+      {
+        ...optionsResponse(),
+        models: [{ ...setupModel("ready"), components: [] }],
+        loras: [adapter],
+      },
+    );
+    renderCreate();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /a red paper kite.*Waiting/ }),
+    );
+    expect(
+      await screen.findByAltText("Source image for generation"),
+    ).toBeVisible();
+    expect(screen.getByLabelText(/Denoising strength/)).toHaveValue("0.65");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "enqueue_generation",
+        expect.objectContaining({
+          input: expect.objectContaining({
+            imageToImage,
+            loras: [{ sha256: adapter.sha256, weight: 1 }],
+            loraRerun: {
+              source: { kind: "history", id: recorded.id },
+              recordedLoras: [{ sha256: adapter.sha256, weight: 1 }],
+            },
+          }),
+        }),
+      ),
+    );
   });
 
   it("blocks a completed LoRA history item that has no saved-image path", async () => {

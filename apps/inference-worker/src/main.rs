@@ -3,8 +3,9 @@ use dmstudio_worker::backend::Backend;
 use dmstudio_worker::protocol::{
     read_frame, validate_image_to_image, validate_loras, validate_model_files, write_frame,
     ComponentSlot, ModelComponent, SamplingOptions, WorkerCommand, WorkerEvent, WorkerEventKind,
-    WorkerImageInput, WorkerLora, WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY, LORA_CAPABILITY,
-    MAX_SOURCE_IMAGE_BYTES, MAX_SOURCE_IMAGE_PIXELS, PROTOCOL_VERSION,
+    WorkerImageInput, WorkerLora, WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY,
+    IMAGE_TO_IMAGE_LORA_CAPABILITY, LORA_CAPABILITY, MAX_SOURCE_IMAGE_BYTES,
+    MAX_SOURCE_IMAGE_PIXELS, PROTOCOL_VERSION,
 };
 use dmstudio_worker::supervisor::{file_sha256, FlashAttentionMode, FLASH_ATTENTION_ENV};
 use libloading::Library;
@@ -81,7 +82,7 @@ type ProgressCallback = unsafe extern "C" fn(i32, i32, *mut c_void);
 type ProcessMemoryFootprint = unsafe extern "C" fn(*mut u64, *mut u64) -> i32;
 
 struct LoadedModel {
-    _library: Library,
+    library: Library,
     context: *mut c_void,
     generate: Generate,
     generate_with_loras: Option<GenerateWithLoras>,
@@ -345,6 +346,14 @@ fn c_string_pointer(value: &Option<CString>) -> *const c_char {
         .map_or(std::ptr::null(), |value| value.as_ptr())
 }
 
+fn image_lora_generator(library: &Library) -> Result<GenerateWithLoras, String> {
+    unsafe { library.get::<GenerateWithLoras>(b"dms_sd_generate_with_image_and_loras\0") }
+        .map(|symbol| *symbol)
+        .map_err(|error| {
+            format!("bridge_incompatible:native inference bridge lacks image-to-image with LoRA support; rebuild it with `make native`: {error}")
+        })
+}
+
 fn load_model(
     files: &ModelFiles,
     backend: Backend,
@@ -407,7 +416,7 @@ fn load_model(
     }
 
     Ok(LoadedModel {
-        _library: library,
+        library,
         context,
         generate,
         generate_with_loras,
@@ -554,8 +563,13 @@ fn handle_generate(
     let preview_callback = preview_path
         .as_ref()
         .map(|_| write_preview as ProgressCallback);
+    let lora_generator = if generation.image.is_some() && !generation.loras.is_empty() {
+        Some(image_lora_generator(&model.library)?)
+    } else {
+        model.generate_with_loras
+    };
     let status = unsafe {
-        if let Some(generate_with_loras) = model.generate_with_loras {
+        if let Some(generate_with_loras) = lora_generator {
             generate_with_loras(
                 model.context,
                 &params,
@@ -648,6 +662,7 @@ fn run() -> Result<(), String> {
             capabilities: vec![
                 LORA_CAPABILITY.to_owned(),
                 IMAGE_TO_IMAGE_CAPABILITY.to_owned(),
+                IMAGE_TO_IMAGE_LORA_CAPABILITY.to_owned(),
             ],
         },
     )?;
@@ -702,6 +717,32 @@ fn run() -> Result<(), String> {
                     continue;
                 }
                 (*generation, Vec::new(), Some(image))
+            }
+            WorkerCommand::GenerateWithImageAndLoras {
+                generation,
+                image,
+                loras,
+            } => {
+                let WorkerCommand::Generate { job_id, .. } = generation.as_ref() else {
+                    return Err(
+                        "image and LoRA command must contain one generation request".to_owned()
+                    );
+                };
+                if let Err(message) =
+                    validate_image_to_image(&image).and_then(|()| validate_loras(&loras))
+                {
+                    emit(
+                        &output,
+                        request.request_id,
+                        WorkerEventKind::Failed {
+                            job_id: job_id.clone(),
+                            code: "invalid_request".to_owned(),
+                            message: message.to_owned(),
+                        },
+                    )?;
+                    continue;
+                }
+                (*generation, loras, Some(image))
             }
             command => (command, Vec::new(), None),
         };
@@ -795,6 +836,9 @@ fn run() -> Result<(), String> {
             WorkerCommand::GenerateWithImage { .. } => {
                 return Err("nested image-to-image commands are unsupported".to_owned());
             }
+            WorkerCommand::GenerateWithImageAndLoras { .. } => {
+                return Err("nested image and LoRA commands are unsupported".to_owned());
+            }
         }
     }
 }
@@ -832,6 +876,14 @@ mod tests {
     use dmstudio_worker::protocol::{ComponentSlot, ModelComponent, WorkerImageInput, WorkerLora};
     use dmstudio_worker::supervisor::file_sha256;
     use std::ffi::CStr;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_bridge_without_the_combined_entry_point_fails_closed() {
+        let library: libloading::Library = libloading::os::unix::Library::this().into();
+        let error = super::image_lora_generator(&library).err().unwrap();
+        assert!(error.starts_with("bridge_incompatible:"));
+    }
 
     fn source_png(color: png::ColorType, pixels: &[u8]) -> WorkerImageInput {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))

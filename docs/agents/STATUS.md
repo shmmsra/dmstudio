@@ -22,9 +22,11 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
-**Latest full-suite baseline**: The DMS-063 macOS `make check`
-passed on 2026-11-07 with **398 Rust tests and 307 UI tests**, with 29 ignored
-Rust tests. The DMS-077 gate passed on 2026-11-06 with 387 Rust and 287 UI tests,
+**Latest full-suite baseline**: The DMS-063 LoRA follow-up macOS `make check`
+passed on 2026-11-08 with **405 Rust tests and 315 UI tests**, with 32 ignored
+Rust tests. Its earlier gate passed with 405 Rust and 314 UI tests; the preceding
+DMS-063 gate passed with 398 Rust and 307 UI tests, with 29 ignored. The DMS-077
+gate passed on 2026-11-06 with 387 Rust and 287 UI tests,
 with 28 ignored. The earlier DMS-020 gate passed with 387 Rust and 277 UI tests;
 the owner approved the native LoRA UX and follow-up layout fixes and accepted
 the bounded style investigation. The owner closed DMS-020 without a separately
@@ -369,9 +371,26 @@ release run and owner install/update verification are deferred until then. The
 install scripts and release asset downloads are not usable anonymously against
 a private repository.
 
+**DMS-063 LoRA follow-up (2026-11-07; owner walkthrough pending)**: Selected
+and setup-default SafeTensors LoRAs can now be combined with image-to-image
+on the supported macOS/Metal families. A distinct worker capability and
+bridge symbol fail closed with older runtimes; metadata v4 and the existing
+legacy-safe Gallery companion preserve both inputs. Native app-path
+comparisons passed for one SD 1.5, SDXL, and FLUX.1 checkpoint/adapter pair,
+but bypass React and Tauri IPC. At FLUX.1 Schnell's default four steps, the
+tested strength 0.75 matched text-to-image pixels with and without LoRA; the
+pre-existing low-step behavior does not imply source influence at every
+strength. See [ADR-035](../decisions/0035-lora-image-to-image.md).
+The owner tried the combined workflow and reported it mostly fine, without
+reporting individual checks or all three families. After screenshot feedback,
+the owner confirmed the wider shared image dialog and content-sized size-preset
+grid looked good. Help now separately explains denoising strength versus LoRA
+weight and controlled comparisons. The full suite was not rerun during this UI
+follow-up, as requested.
+
 **DMS-063 implementation in progress (2026-11-07)**: The owner expanded the
-macOS/Metal first-release matrix to standard SD 1.5, SDXL, and FLUX.1 models,
-with no LoRAs; compatibility is family-gated rather than tied to each
+macOS/Metal image-to-image matrix to standard SD 1.5, SDXL, and FLUX.1 models,
+initially without LoRAs; compatibility is family-gated rather than tied to each
 checkpoint's SHA. Source selection, worker/native plumbing, Gallery metadata
 and re-runs, compatibility reporting, Help, and automated coverage are
 implemented. Representative native app-path tests passed for all three

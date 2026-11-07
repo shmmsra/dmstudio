@@ -103,9 +103,52 @@ job explicitly.
 and finite weights in `[-2.0, 2.0]`. The worker validates the command, hashes
 the files, and checks their bounded headers before calling the bridge. The
 desktop also snapshots and rechecks the base and component identities for
-adapter-aware jobs. A no-adapter job uses the original command, including a
-confirmed re-run whose recorded v2 list is empty. Adapter jobs cannot use
-base-only measured fit or offload profiles.
+adapter-aware jobs. A text-only, no-adapter job uses the original command,
+including an edited re-run whose recorded v2 list is empty. Adapter jobs cannot
+use base-only measured fit or offload profiles.
+
+DMS-063 adds the distinct `generate_with_image` command for image-to-image,
+negotiated via `image_to_image_v1`. Combining a source and adapters requires
+`generate_with_image_and_loras`, negotiated via `image_to_image_lora_v1` as
+well as the individual image and LoRA capabilities
+([ADR-035](../decisions/0035-lora-image-to-image.md)). It contains one nested
+ordinary `generate` command, one `image`, and the same nonempty `loras` list:
+
+```json
+{
+  "type": "generate_with_image_and_loras",
+  "generation": {
+    "type": "generate",
+    "job_id": "job-1",
+    "model_path": "/models/model.safetensors",
+    "output_path": "/outputs/image.ppm",
+    "prompt": "a red paper kite in a blue sky",
+    "width": 512,
+    "height": 512,
+    "steps": 20,
+    "seed": 42,
+    "offload_to_cpu": false
+  },
+  "image": {
+    "path": "/app-data/sources/<sha256>.png",
+    "sha256": "<64 hex characters>",
+    "strength": 0.25
+  },
+  "loras": [
+    { "path": "/models/adapter.safetensors", "sha256": "<64 hex characters>", "weight": 1.0 }
+  ]
+}
+```
+
+The image-only command has the same `generation` and `image` fields without
+`loras`. The image filename must be its SHA-256 plus `.png`; the worker
+rechecks the checksum and decodes an opaque PNG no larger than 16 MiB or 16
+megapixels. Strength must be finite and in `[0.05, 1.0]`. Image jobs cannot
+use measured base-only fit or offload profiles. A combined job additionally
+requires the native bridge's `dms_sd_generate_with_image_and_loras` export;
+missing capability or ABI support fails explicitly. If a re-run explicitly
+removes every adapter, it uses `generate_with_image`, not the combined command,
+while preserving the empty recorded selection in its metadata.
 
 Events for a generation use that request ID and include:
 

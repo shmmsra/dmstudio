@@ -475,6 +475,9 @@ fn native_bridge_exposes_distinct_lora_entry_points() {
         library
             .get::<*const ()>(b"dms_sd_generate_with_loras\0")
             .expect("LoRA-aware generation export");
+        library
+            .get::<*const ()>(b"dms_sd_generate_with_image_and_loras\0")
+            .expect("combined source-image and LoRA generation export");
     }
 }
 

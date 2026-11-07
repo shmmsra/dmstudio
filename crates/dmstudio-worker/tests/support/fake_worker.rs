@@ -1,6 +1,6 @@
 use dmstudio_worker::protocol::{
     read_frame, write_frame, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerRequest,
-    IMAGE_TO_IMAGE_CAPABILITY, LORA_CAPABILITY, PROTOCOL_VERSION,
+    IMAGE_TO_IMAGE_CAPABILITY, IMAGE_TO_IMAGE_LORA_CAPABILITY, LORA_CAPABILITY, PROTOCOL_VERSION,
 };
 use std::io::{self, Write};
 use std::thread;
@@ -58,10 +58,16 @@ fn main() {
                 Vec::new()
             } else if mode == "legacy-no-image" {
                 vec![LORA_CAPABILITY.to_owned()]
+            } else if mode == "legacy-no-combined" {
+                vec![
+                    LORA_CAPABILITY.to_owned(),
+                    IMAGE_TO_IMAGE_CAPABILITY.to_owned(),
+                ]
             } else {
                 vec![
                     LORA_CAPABILITY.to_owned(),
                     IMAGE_TO_IMAGE_CAPABILITY.to_owned(),
+                    IMAGE_TO_IMAGE_LORA_CAPABILITY.to_owned(),
                 ]
             },
         },
@@ -100,7 +106,10 @@ fn main() {
         let command = loop {
             match command {
                 WorkerCommand::GenerateWithLoras { generation, .. }
-                | WorkerCommand::GenerateWithImage { generation, .. } => command = *generation,
+                | WorkerCommand::GenerateWithImage { generation, .. }
+                | WorkerCommand::GenerateWithImageAndLoras { generation, .. } => {
+                    command = *generation
+                }
                 command => break command,
             }
         };
@@ -233,6 +242,7 @@ fn main() {
             WorkerCommand::Shutdown => std::process::exit(0),
             WorkerCommand::GenerateWithLoras { .. } => std::process::exit(89),
             WorkerCommand::GenerateWithImage { .. } => std::process::exit(90),
+            WorkerCommand::GenerateWithImageAndLoras { .. } => std::process::exit(91),
         }
     }
 }

@@ -770,6 +770,30 @@ mod tests {
     }
 
     #[test]
+    fn combined_reruns_keep_both_source_and_adapter_snapshots() {
+        let mut recorded = metadata();
+        recorded.version = gallery::IMAGE_TO_IMAGE_LORA_METADATA_VERSION;
+        recorded.image_to_image = Some(ImageToImageInfo {
+            source_sha256: "d".repeat(64),
+            strength: 0.65,
+        });
+        recorded.loras = Some(vec![gallery::LoraInfo {
+            display_name: "Style".to_owned(),
+            sha256: "a".repeat(64),
+            weight: 0.75,
+        }]);
+        let (status, differences, request) = rerun_check(&recorded, &ready_setup(SHA), &runtime());
+        assert_eq!(status, RerunStatus::Ready);
+        assert!(differences.is_empty());
+        let request = request.unwrap();
+        assert_eq!(
+            request.image_to_image.unwrap().source_sha256,
+            "d".repeat(64)
+        );
+        assert_eq!(request.loras.unwrap()[0].weight, 0.75);
+    }
+
+    #[test]
     fn missing_recorded_adapters_are_reported_for_review() {
         let loras = vec![gallery::LoraInfo {
             display_name: "Old style".to_owned(),

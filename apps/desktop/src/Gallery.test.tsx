@@ -858,6 +858,56 @@ describe("Gallery", () => {
     );
   });
 
+  it("shows and re-runs both reference and adapter details for combined outputs", async () => {
+    const loras = [{ sha256: "c".repeat(64), weight: 0.75 }];
+    const imageToImage = { sourceSha256: "d".repeat(64), strength: 0.65 };
+    const combined: GalleryImage = {
+      ...kite,
+      metadata: {
+        state: "recorded",
+        metadata: metadata({
+          version: 4,
+          loras: [{ ...loras[0], displayName: "Ink style" }],
+          imageToImage,
+        }),
+      },
+    };
+    const request = {
+      ...rerunRequest,
+      loras,
+      imageToImage,
+      loraRerun: {
+        source: { kind: "gallery", id: kite.name, sha256: "e".repeat(64) },
+        recordedLoras: loras,
+      },
+    };
+    mockCore([combined], {
+      check_gallery_rerun: () => ({
+        apiVersion: "1.0",
+        name: kite.name,
+        status: "ready",
+        differences: [],
+        request,
+      }),
+    });
+    const { onRerun } = renderGallery();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    );
+    expect(screen.getByText("LoRA adapters").nextSibling).toHaveTextContent(
+      "Ink style · weight 0.75",
+    );
+    expect(screen.getByText("Reference image").nextSibling).toHaveTextContent(
+      "Used · strength 0.65",
+    );
+    const rerun = screen.getByRole("button", {
+      name: "Re-run with these settings",
+    });
+    await waitFor(() => expect(rerun).toBeEnabled());
+    fireEvent.click(rerun);
+    expect(onRerun).toHaveBeenCalledWith({ ...request, imageName: kite.name });
+  });
+
   it("lists every file of a multi-file model by role", async () => {
     const flux: GalleryImage = {
       ...kite,

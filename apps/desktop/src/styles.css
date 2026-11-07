@@ -1964,15 +1964,19 @@ html:has(.main-content-models) {
   min-width: 0;
 }
 .create-presets {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  min-width: 0;
   margin: 4px 0 0;
   padding: 0;
   border: 0;
 }
 .create-presets legend {
   margin-bottom: 8px;
+}
+.create-presets-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-content: start;
+  gap: 8px;
 }
 .create-presets label {
   position: relative;
@@ -2200,10 +2204,10 @@ html:has(.main-content-models) {
 .image-detail-dialog {
   position: relative;
   display: grid;
-  width: min(1120px, 100%);
+  width: min(1360px, 100%);
   height: min(90dvh, 920px);
   max-height: calc(100dvh - 48px);
-  grid-template-columns: minmax(0, 1.45fr) minmax(280px, 0.8fr);
+  grid-template-columns: minmax(0, 1fr) clamp(280px, 32%, 400px);
   grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
   border: 1px solid var(--border);

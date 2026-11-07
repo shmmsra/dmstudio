@@ -115,6 +115,16 @@ DMS_SD_EXPORT int dms_sd_generate_with_loras(
     void* user_data,
     char* error,
     size_t error_capacity);
+DMS_SD_EXPORT int dms_sd_generate_with_image_and_loras(
+    dms_sd_context* context,
+    const dms_sd_generation_params* params,
+    const dms_sd_lora* loras,
+    size_t lora_count,
+    dms_sd_progress_callback progress,
+    dms_sd_preview_callback preview,
+    void* user_data,
+    char* error,
+    size_t error_capacity);
 DMS_SD_EXPORT void dms_sd_cancel(dms_sd_context* context);
 DMS_SD_EXPORT void dms_sd_destroy(dms_sd_context* context);
 #ifdef __APPLE__

@@ -91,8 +91,9 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0030](0030-local-catalog-credentials.md) | Disk-backed local catalog credentials | Accepted |
 | [0031](0031-local-model-bookmarks.md) | Local model bookmarks and verified identity | Accepted |
 | [0032](0032-sqlite-gallery-index.md) | SQLite Gallery index with portable PNG metadata | Accepted |
-| [0033](0033-lora-integration.md) | SafeTensors LoRA integration with explicit re-run safety | Accepted; bounded native evidence, complete desktop walkthrough not separately reported |
-| [0034](0034-family-gated-image-to-image.md) | Family-gated image-to-image support | Accepted |
+| [0033](0033-lora-integration.md) | SafeTensors LoRA integration with explicit re-run safety | Accepted; amended by ADR-035 |
+| [0034](0034-family-gated-image-to-image.md) | Family-gated image-to-image support | Accepted; amended by ADR-035 |
+| [0035](0035-lora-image-to-image.md) | LoRAs in image-to-image workflows | Accepted; owner walkthrough pending |
 
 *Add new rows as ADRs accumulate.*
 
