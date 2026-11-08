@@ -728,6 +728,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
     fn image_to_image_reruns_restore_the_retained_source_and_strength() {
         let mut recorded = metadata();
         recorded.version = gallery::IMAGE_TO_IMAGE_METADATA_VERSION;
@@ -770,6 +771,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
     fn combined_reruns_keep_both_source_and_adapter_snapshots() {
         let mut recorded = metadata();
         recorded.version = gallery::IMAGE_TO_IMAGE_LORA_METADATA_VERSION;

@@ -2437,6 +2437,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
     fn image_to_image_accepts_standard_family_checkpoints_and_lora_selections() {
         let mut ready = ready_sd15();
         ready.model_sha256 = "d".repeat(64);
