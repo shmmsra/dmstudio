@@ -633,7 +633,7 @@ pub async fn delete_gallery_image(
 mod tests {
     use super::*;
     use crate::generation::GenerationModelKind;
-    use dmstudio_data::gallery::{AppInfo, ImageToImageInfo, ModelInfo, SettingsInfo};
+    use dmstudio_data::gallery::{AppInfo, ModelInfo, SettingsInfo};
     use dmstudio_worker::protocol::ComponentSlot;
     use dmstudio_worker::queue::SpecComponent;
 
@@ -730,6 +730,8 @@ mod tests {
     #[test]
     #[cfg(target_os = "macos")]
     fn image_to_image_reruns_restore_the_retained_source_and_strength() {
+        use dmstudio_data::gallery::ImageToImageInfo;
+
         let mut recorded = metadata();
         recorded.version = gallery::IMAGE_TO_IMAGE_METADATA_VERSION;
         recorded.image_to_image = Some(ImageToImageInfo {
@@ -773,6 +775,8 @@ mod tests {
     #[test]
     #[cfg(target_os = "macos")]
     fn combined_reruns_keep_both_source_and_adapter_snapshots() {
+        use dmstudio_data::gallery::ImageToImageInfo;
+
         let mut recorded = metadata();
         recorded.version = gallery::IMAGE_TO_IMAGE_LORA_METADATA_VERSION;
         recorded.image_to_image = Some(ImageToImageInfo {
