@@ -4234,8 +4234,10 @@ backend, or inference language.
 complete for standard SD 1.5, SDXL, and FLUX.1 models on macOS/Metal, with
 or without selected or setup-default LoRAs. Eligibility is family-gated, not
 tied to exact checkpoint hashes; only the representative checkpoint/adapter
-combinations below have been individually validated. The owner's complete
-desktop walkthrough and combined-workflow walkthrough are pending.
+combinations below have been individually validated. On 2026-11-08 the owner
+tried SD 1.5 and SDXL with and without LoRAs on native macOS, reported them
+fine, and closed DMS-063. FLUX.1 image-to-image, JPEG/BMP sources, and
+missing-source re-runs were not separately owner-checked.
 
 **Test command(s)**:
 

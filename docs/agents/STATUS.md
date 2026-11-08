@@ -1,6 +1,6 @@
 # DM Studio — Current Status & Backlog
 
-> Updated: 2026-11-07
+> Updated: 2026-11-08
 > For the full feature history see [`docs/CHANGELOG.md`](../CHANGELOG.md).
 > For per-ticket detail see [`docs/issues.md`](../issues.md).
 > For the full phase breakdown see [`docs/requirements.md`](../requirements.md).
@@ -387,6 +387,13 @@ the owner confirmed the wider shared image dialog and content-sized size-preset
 grid looked good. Help now separately explains denoising strength versus LoRA
 weight and controlled comparisons. The full suite was not rerun during this UI
 follow-up, as requested.
+
+**DMS-063 closed (2026-11-08)**: The owner tried several native desktop
+variations, including SD 1.5 and SDXL with and without LoRAs, and closed the
+ticket; the complete desktop walkthrough was not reported. FLUX.1
+image-to-image, JPEG/BMP sources, and missing-source re-runs were not
+separately owner-checked and rely on automated and representative app-path
+evidence.
 
 **DMS-063 source-format follow-up (2026-11-08; owner accepted for now)**:
 Opaque JPEG/JPG and BMP selections are normalized to RGB PNG for previews and

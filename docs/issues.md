@@ -1712,7 +1712,7 @@ The owner confirmed both setups passed manual testing; individual steps were
 not reported. The owner accepted the bounded style comparisons and the
 unverified creator-recommended VAE limitation for this ticket.
 
-#### DMS-063 · P3 · IN PROGRESS (implementation; native owner walkthrough pending) · Image-to-image generation
+#### DMS-063 · P3 · DONE (2026-11-08; 3d35edc, 102b26b, a961362) · Image-to-image generation
 
 **Generate an image using a user-selected source image**
 
@@ -1729,8 +1729,8 @@ unverified creator-recommended VAE limitation for this ticket.
 - [x] Support selected and setup-default LoRAs with image-to-image on the existing macOS/Metal families, preserving both inputs across queued jobs and Gallery/history re-runs. Negotiate the combined worker/bridge capability and prevent older Gallery readers from silently dropping either input.
 - [x] Accept opaque JPEG/JPG and BMP references as well as PNG, preserving existing PNG identity and normalizing the other formats to retained RGB PNGs. Enforce the approved 64 MiB file limits and unchanged 16 Mi pixel bound, and fail clearly when an older worker cannot accept a larger retained source.
 - [x] Owner accepted the JPEG/BMP follow-up for now; individual manual checks were not separately reported.
-- [ ] Owner confirms the combined LoRA/image-to-image native desktop walkthrough.
-- [ ] Owner confirms the complete native desktop walkthrough on the M3 Max/macOS.
+- [x] Owner tried SD 1.5 and SDXL image-to-image natively, with and without LoRA, and reported them fine (2026-11-08); individual walkthrough steps were not reported.
+- [ ] **Not reported; not a closure blocker at the owner's direction**: Complete native desktop walkthrough on the M3 Max/macOS. FLUX.1 image-to-image, JPEG/BMP sources, and missing-source re-runs were not owner-checked; they rely on the automated and representative app-path evidence.
 
 **Implementation boundary approved by the owner**: On macOS with Metal,
 image-to-image is enabled for standard checkpoints recognized as SD 1.5, SDXL,
@@ -1763,8 +1763,14 @@ outputs differed from the text-only control by 78.570 and 78.857 mean RGB
 levels respectively; each Gallery-prepared re-run matched its source output
 exactly. The test bypasses React and Tauri IPC and does not establish general
 image quality or compatibility. The owner responded "lgtm for now" to the
-manual verification plan without reporting individual results; the complete
-desktop walkthrough remains pending.
+manual verification plan without reporting individual results.
+
+**Closure (2026-11-08)**: The owner tried several native desktop variations,
+including SD 1.5 and SDXL with and without LoRAs, reported them fine, and
+closed the ticket. The complete desktop walkthrough was not reported. FLUX.1
+image-to-image, JPEG/BMP sources, and missing-source re-runs were not
+separately owner-checked; their evidence is limited to the automated suite and
+representative app-path tests above.
 
 **Feasibility evidence and approved validation target (2026-11-07)**:
 
@@ -1976,6 +1982,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| 2026-11-08 | DMS-063 · DONE | Image-to-image for SD 1.5, SDXL, and FLUX.1 on macOS/Metal with optional LoRAs, PNG/JPEG/BMP references, and Gallery re-runs. Owner checked SD 1.5 and SDXL with/without LoRA; FLUX.1, JPEG/BMP, and missing-source re-runs rely on automated/app-path evidence. Windows/Linux unsupported. | 3d35edc, 102b26b, a961362 |
 | 2026-11-06 | DMS-077 · DONE | Stable download rows and cancelled-job removal; owner verified the UI and declined further throughput investigation. The cause of slow downloads remains unknown. | c79ed0d (implementation) |
 | 2026-11-06 | DMS-020 · DONE | Weighted SafeTensors LoRAs, Advanced controls, and example setups; bounded macOS evidence accepted. A complete desktop walkthrough was not separately reported. | 82bb611, 8571ebd (implementation) |
 | 2026-11-06 | DMS-067 · DONE | Gallery NSFW/model filters, sorting, and SQLite filename/metadata index with portable PNG metadata and explicit folder sync; owner approved native macOS behavior and final toolbar correction. Windows/Linux pending. | 0192779 |

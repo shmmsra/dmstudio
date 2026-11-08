@@ -6,6 +6,14 @@
 
 ---
 
+## 2026-11-08 — DMS-063 closed
+
+The owner tried several native desktop variations, including SD 1.5 and SDXL
+image-to-image with and without LoRAs, reported them fine, and closed DMS-063.
+FLUX.1 image-to-image, JPEG/BMP sources, and missing-source re-runs were not
+separately owner-checked; they rely on automated and representative app-path
+evidence. Documentation only; no code changed.
+
 ## 2026-11-08 — DMS-063 JPEG and BMP reference images
 
 The owner approved opaque JPEG/JPG and BMP sources in addition to PNG, with
