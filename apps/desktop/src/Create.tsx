@@ -173,7 +173,7 @@ function InputSourcePreview({
       })
       .catch((failure: unknown) => {
         if (current) {
-          setError(errorText(failure, "The source PNG could not be loaded."));
+          setError(errorText(failure, "The source image could not be loaded."));
           onValidated(source.sha256, false);
         }
       });
@@ -187,7 +187,7 @@ function InputSourcePreview({
         {error}
       </p>
     );
-  if (!loaded) return <p role="status">Loading source PNG…</p>;
+  if (!loaded) return <p role="status">Loading source image…</p>;
   return (
     <div className="create-image-frame">
       <img
@@ -195,7 +195,7 @@ function InputSourcePreview({
         src={loaded}
         alt="Source image for generation"
         onError={() => {
-          setError("The source PNG could not be displayed.");
+          setError("The source image could not be displayed.");
           onValidated(source.sha256, false);
         }}
       />
@@ -717,7 +717,10 @@ export default function Create({
         void releaseGenerationSourceImage(previous.sha256).catch(
           (failure: unknown) => {
             setFormError(
-              errorText(failure, "The unused source PNG could not be removed."),
+              errorText(
+                failure,
+                "The unused source image could not be removed.",
+              ),
             );
           },
         );
@@ -1554,7 +1557,10 @@ export default function Create({
       if (source) replaceInputSource({ ...source, strength: 0.75 }, true);
     } catch (failure: unknown) {
       setFormError(
-        errorText(failure, "The source PNG could not be selected or released."),
+        errorText(
+          failure,
+          "The source image could not be selected or released.",
+        ),
       );
     } finally {
       setPickingSource(false);
@@ -1983,14 +1989,14 @@ export default function Create({
               Image-to-image{" "}
               <CreateInfo
                 id="create-source-info"
-                label="About source PNGs"
-                guidanceLabel="Source PNG guidance"
+                label="About source images"
+                guidanceLabel="Source image guidance"
               >
                 {() => (
                   <span>
-                    Start from an opaque PNG. The image is center-cropped and
-                    resized to the selected output dimensions. Transparent PNGs
-                    are not supported.
+                    Start from an opaque PNG, JPEG, or BMP. The image is
+                    center-cropped and resized to the selected output
+                    dimensions. Transparent images are not supported.
                   </span>
                 )}
               </CreateInfo>
@@ -2006,7 +2012,7 @@ export default function Create({
               onClick={() => void chooseInputSource()}
               type="button"
             >
-              {pickingSource ? "Choosing…" : "Choose source PNG"}
+              {pickingSource ? "Choosing…" : "Choose source image"}
             </button>
             {inputSource && (
               <div className="create-image-to-image-source">
@@ -2020,8 +2026,8 @@ export default function Create({
                     className="create-source-remove"
                     onClick={() => replaceInputSource(null)}
                     type="button"
-                    aria-label="Remove source PNG"
-                    title="Remove source PNG"
+                    aria-label="Remove source image"
+                    title="Remove source image"
                   >
                     <svg aria-hidden="true" viewBox="0 0 24 24">
                       <path d="M6 6l12 12M6 18L18 6" />

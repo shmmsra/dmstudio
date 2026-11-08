@@ -27,15 +27,16 @@ use dmstudio_worker::queue::{
     SettingsKind, SettingsSource, SpecComponent, SpecLora,
 };
 use dmstudio_worker::supervisor::{
-    file_sha256, GenerationRequest, GenerationUpdate, WorkerError, WorkerSupervisor,
+    bytes_sha256, file_sha256, GenerationRequest, GenerationUpdate, WorkerError, WorkerSupervisor,
 };
 use dmstudio_worker::{PINNED_RUNTIME_VERSION, RUNTIME_NAME};
+use image::{GenericImageView, ImageDecoder};
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::RandomState;
 use std::collections::HashSet;
 use std::fs;
 use std::hash::{BuildHasher, Hasher};
-use std::io::{Cursor, Read};
+use std::io::{self, Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -224,7 +225,7 @@ impl GenerationExecutor for DesktopExecutor {
                     if !unchanged {
                         return Err(WorkerError::JobFailed {
                             code: "source_image_changed".to_owned(),
-                            message: "The selected source PNG is missing or changed.".to_owned(),
+                            message: "The selected source image is missing or changed.".to_owned(),
                         });
                     }
                     Ok(WorkerImageInput {
@@ -701,7 +702,7 @@ pub struct GenerationInput {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerationSourceImageResponse {
-    sha256: String,
+    pub(super) sha256: String,
     name: String,
     width: u32,
     height: u32,
@@ -721,7 +722,7 @@ fn validate_image_to_image_spec(image: &ImageToImageSpec) -> Result<(), String> 
             .bytes()
             .all(|byte| byte.is_ascii_hexdigit())
     {
-        return Err("The source PNG identity is invalid. Select the image again.".to_owned());
+        return Err("The source image identity is invalid. Select the image again.".to_owned());
     }
     if !image.strength.is_finite() || !(0.05..=1.0).contains(&image.strength) {
         return Err("Denoising strength must be from 0.05 to 1.00.".to_owned());
@@ -729,40 +730,66 @@ fn validate_image_to_image_spec(image: &ImageToImageSpec) -> Result<(), String> 
     Ok(())
 }
 
-fn validate_source_png_bytes(bytes: &[u8]) -> Result<SourceImageDimensions, String> {
-    let invalid = || "Choose an opaque PNG no larger than 16 MiB and 16 megapixels.".to_owned();
-    if bytes.is_empty() || bytes.len() > MAX_SOURCE_IMAGE_BYTES {
-        return Err(invalid());
-    }
-    let mut decoder = png::Decoder::new(Cursor::new(bytes));
-    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-    let mut reader = decoder.read_info().map_err(|_| invalid())?;
-    let (width, height) = (reader.info().width, reader.info().height);
-    let pixel_count = u64::from(width)
+fn invalid_source_image() -> String {
+    "Choose an opaque PNG, JPEG, or BMP no larger than 64 MiB and 16 megapixels.".to_owned()
+}
+
+fn source_pixel_count(width: u32, height: u32) -> Option<usize> {
+    u64::from(width)
         .checked_mul(u64::from(height))
         .filter(|count| *count > 0 && *count <= MAX_SOURCE_IMAGE_PIXELS)
-        .ok_or_else(invalid)?;
-    let pixel_count = usize::try_from(pixel_count).map_err(|_| invalid())?;
-    let decoded = reader.output_buffer_size().ok_or_else(invalid)?;
-    if decoded > pixel_count.checked_mul(4).ok_or_else(invalid)? {
-        return Err(invalid());
+        .and_then(|count| usize::try_from(count).ok())
+}
+
+fn validate_source_png_bytes(bytes: &[u8]) -> Result<SourceImageDimensions, String> {
+    if bytes.is_empty() || bytes.len() > MAX_SOURCE_IMAGE_BYTES {
+        return Err(invalid_source_image());
+    }
+    let mut decoder = png::Decoder::new(Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::EXPAND);
+    let mut reader = decoder.read_info().map_err(|_| invalid_source_image())?;
+    let (width, height) = (reader.info().width, reader.info().height);
+    let pixel_count = source_pixel_count(width, height).ok_or_else(invalid_source_image)?;
+    let decoded = reader
+        .output_buffer_size()
+        .ok_or_else(invalid_source_image)?;
+    if decoded
+        > pixel_count
+            .checked_mul(8)
+            .ok_or_else(invalid_source_image)?
+    {
+        return Err(invalid_source_image());
     }
     let mut pixels = vec![0; decoded];
-    let frame = reader.next_frame(&mut pixels).map_err(|_| invalid())?;
+    let frame = reader
+        .next_frame(&mut pixels)
+        .map_err(|_| invalid_source_image())?;
     let pixels = &pixels[..frame.buffer_size()];
-    let valid = match frame.color_type {
-        png::ColorType::Rgb => pixels.len() == pixel_count * 3,
-        png::ColorType::Rgba => {
-            pixels.len() == pixel_count * 4 && pixels.chunks_exact(4).all(|pixel| pixel[3] == 255)
-        }
-        png::ColorType::Grayscale => pixels.len() == pixel_count,
-        png::ColorType::GrayscaleAlpha => {
-            pixels.len() == pixel_count * 2 && pixels.chunks_exact(2).all(|pixel| pixel[1] == 255)
-        }
-        _ => false,
+    let (channels, alpha) = match frame.color_type {
+        png::ColorType::Rgb => (3, false),
+        png::ColorType::Rgba => (4, true),
+        png::ColorType::Grayscale => (1, false),
+        png::ColorType::GrayscaleAlpha => (2, true),
+        _ => return Err(invalid_source_image()),
     };
-    if !valid {
-        return Err(invalid());
+    let sample_bytes = match frame.bit_depth {
+        png::BitDepth::Eight => 1,
+        png::BitDepth::Sixteen => 2,
+        _ => return Err(invalid_source_image()),
+    };
+    let stride = channels * sample_bytes;
+    if pixels.len()
+        != pixel_count
+            .checked_mul(stride)
+            .ok_or_else(invalid_source_image)?
+        || (alpha
+            && pixels.chunks_exact(stride).any(|pixel| {
+                pixel[(channels - 1) * sample_bytes..]
+                    .iter()
+                    .any(|byte| *byte != 255)
+            }))
+    {
+        return Err(invalid_source_image());
     }
     Ok(SourceImageDimensions {
         width: frame.width,
@@ -770,9 +797,116 @@ fn validate_source_png_bytes(bytes: &[u8]) -> Result<SourceImageDimensions, Stri
     })
 }
 
+#[derive(Default)]
+struct BoundedSourcePng(Vec<u8>);
+
+impl Write for BoundedSourcePng {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > MAX_SOURCE_IMAGE_BYTES.saturating_sub(self.0.len()) {
+            return Err(io::Error::other("normalized source exceeds 64 MiB"));
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn validate_jpeg_stream(bytes: &[u8]) -> Result<(), String> {
+    // A second decoder rejects missing end markers that image's JPEG decoder tolerates.
+    let mut decoder = jpeg_decoder::Decoder::new(Cursor::new(bytes));
+    decoder.set_max_decoding_buffer_size((MAX_SOURCE_IMAGE_PIXELS * 4) as usize);
+    decoder.read_info().map_err(|_| invalid_source_image())?;
+    let info = decoder.info().ok_or_else(invalid_source_image)?;
+    source_pixel_count(u32::from(info.width), u32::from(info.height))
+        .ok_or_else(invalid_source_image)?;
+    decoder.decode().map_err(|_| invalid_source_image())?;
+    Ok(())
+}
+
+fn normalize_source_image(bytes: Vec<u8>) -> Result<(Vec<u8>, SourceImageDimensions), String> {
+    if bytes.is_empty() || bytes.len() > MAX_SOURCE_IMAGE_BYTES {
+        return Err(invalid_source_image());
+    }
+    let format = image::guess_format(&bytes).map_err(|_| invalid_source_image())?;
+    if format == image::ImageFormat::Png {
+        let dimensions = validate_source_png_bytes(&bytes)?;
+        return Ok((bytes, dimensions));
+    }
+    if !matches!(format, image::ImageFormat::Jpeg | image::ImageFormat::Bmp) {
+        return Err(invalid_source_image());
+    }
+    if format == image::ImageFormat::Jpeg {
+        validate_jpeg_stream(&bytes)?;
+    }
+
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_SOURCE_IMAGE_PIXELS as u32);
+    limits.max_image_height = Some(MAX_SOURCE_IMAGE_PIXELS as u32);
+    limits.max_alloc = Some(MAX_SOURCE_IMAGE_PIXELS * 8);
+    let mut reader = image::ImageReader::with_format(Cursor::new(&bytes), format);
+    reader.limits(limits.clone());
+    let mut decoder = reader.into_decoder().map_err(|_| invalid_source_image())?;
+    let (width, height) = decoder.dimensions();
+    let pixel_count = source_pixel_count(width, height).ok_or_else(invalid_source_image)?;
+    let decoded_size = decoder.total_bytes();
+    if decoded_size
+        > pixel_count
+            .checked_mul(4)
+            .ok_or_else(invalid_source_image)? as u64
+    {
+        return Err(invalid_source_image());
+    }
+    limits
+        .reserve(decoded_size)
+        .map_err(|_| invalid_source_image())?;
+    decoder
+        .set_limits(limits)
+        .map_err(|_| invalid_source_image())?;
+    let orientation = decoder.orientation().map_err(|_| invalid_source_image())?;
+    let mut image =
+        image::DynamicImage::from_decoder(decoder).map_err(|_| invalid_source_image())?;
+    drop(bytes);
+    if image.color().has_alpha() && image.pixels().any(|(_, _, pixel)| pixel[3] != 255) {
+        return Err("Transparent images are not supported. Choose an opaque image.".to_owned());
+    }
+    image.apply_orientation(orientation);
+    let rgb = image.into_rgb8();
+    let dimensions = SourceImageDimensions {
+        width: rgb.width(),
+        height: rgb.height(),
+    };
+    let mut encoded = BoundedSourcePng::default();
+    {
+        let mut encoder = png::Encoder::new(&mut encoded, dimensions.width, dimensions.height);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder
+            .write_header()
+            .map_err(|error| format!("Cannot convert the selected source image to PNG: {error}"))?;
+        {
+            let mut stream = writer.stream_writer().map_err(|error| {
+                format!("Cannot convert the selected source image to PNG: {error}")
+            })?;
+            stream.write_all(rgb.as_raw()).map_err(|error| {
+                format!("Cannot convert the selected source image to PNG: {error}")
+            })?;
+            stream.finish().map_err(|error| {
+                format!("Cannot convert the selected source image to PNG: {error}")
+            })?;
+        }
+        writer
+            .finish()
+            .map_err(|error| format!("Cannot convert the selected source image to PNG: {error}"))?;
+    }
+    Ok((encoded.0, dimensions))
+}
+
 pub(crate) fn source_image_path(paths: &GenerationPaths, sha256: &str) -> Result<PathBuf, String> {
     if sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err("The source PNG identity is invalid.".to_owned());
+        return Err("The source image identity is invalid.".to_owned());
     }
     Ok(paths.source_images_dir.join(format!("{sha256}.png")))
 }
@@ -783,12 +917,12 @@ pub(crate) fn validate_retained_source_image(
 ) -> Result<(), String> {
     read_retained_source_image(paths, sha256)
         .map(|_| ())
-        .map_err(|_| "The retained source PNG is missing or changed. Select it again.".to_owned())
+        .map_err(|_| "The retained source image is missing or changed. Select it again.".to_owned())
 }
 
 fn read_retained_source_image(paths: &GenerationPaths, sha256: &str) -> Result<Vec<u8>, String> {
     let path = source_image_path(paths, sha256)?;
-    let unavailable = || "The retained source PNG is no longer available.".to_owned();
+    let unavailable = || "The retained source image is no longer available.".to_owned();
     let mut bytes = Vec::new();
     fs::File::open(&path)
         .map_err(|_| unavailable())?
@@ -796,10 +930,10 @@ fn read_retained_source_image(paths: &GenerationPaths, sha256: &str) -> Result<V
         .read_to_end(&mut bytes)
         .map_err(|_| unavailable())?;
     if bytes.len() > MAX_SOURCE_IMAGE_BYTES
-        || !file_sha256(&path).is_ok_and(|actual| actual.eq_ignore_ascii_case(sha256))
+        || !bytes_sha256(&bytes).eq_ignore_ascii_case(sha256)
         || validate_source_png_bytes(&bytes).is_err()
     {
-        return Err("The retained source PNG is missing, changed, or invalid.".to_owned());
+        return Err("The retained source image is missing, changed, or invalid.".to_owned());
     }
     Ok(bytes)
 }
@@ -815,15 +949,15 @@ pub async fn pick_generation_source_image(
         let picked = app
             .dialog()
             .file()
-            .set_title("Choose a source PNG")
-            .add_filter("PNG images", &["png"])
+            .set_title("Choose a source image")
+            .add_filter("PNG, JPEG, and BMP images", &["png", "jpg", "jpeg", "bmp"])
             .blocking_pick_file();
         let Some(picked) = picked else {
             return Ok(None);
         };
         let path = picked
             .into_path()
-            .map_err(|error| format!("Cannot use the selected source PNG: {error}"))?;
+            .map_err(|error| format!("Cannot use the selected source image: {error}"))?;
         store_source_image(&paths, &path).map(Some)
     })
     .await
@@ -885,7 +1019,7 @@ pub fn release_generation_source_image(
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(format!(
-            "Cannot remove the unreferenced source PNG: {error}"
+            "Cannot remove the unreferenced source image: {error}"
         )),
     }
 }
@@ -926,10 +1060,10 @@ fn prune_orphaned_source_images(
     protected_hashes: &HashSet<String>,
 ) -> Result<(), String> {
     for entry in fs::read_dir(&paths.source_images_dir)
-        .map_err(|error| format!("Cannot inspect retained source PNGs: {error}"))?
+        .map_err(|error| format!("Cannot inspect retained source images: {error}"))?
     {
         let entry =
-            entry.map_err(|error| format!("Cannot inspect retained source PNGs: {error}"))?;
+            entry.map_err(|error| format!("Cannot inspect retained source images: {error}"))?;
         if !entry.file_type().is_ok_and(|file_type| file_type.is_file())
             || !entry
                 .path()
@@ -953,7 +1087,7 @@ fn prune_orphaned_source_images(
             continue;
         }
         fs::remove_file(entry.path())
-            .map_err(|error| format!("Cannot remove an unreferenced source PNG: {error}"))?;
+            .map_err(|error| format!("Cannot remove an unreferenced source image: {error}"))?;
     }
     Ok(())
 }
@@ -975,18 +1109,22 @@ pub(crate) fn prune_generation_source_images(generation: &GenerationState) -> Re
     prune_orphaned_source_images(&generation.paths, &protected)
 }
 
-fn store_source_image(
+pub(super) fn store_source_image(
     paths: &GenerationPaths,
     source_path: &Path,
 ) -> Result<GenerationSourceImageResponse, String> {
     let source_file = fs::symlink_metadata(source_path)
-        .map_err(|_| "The selected source PNG could not be opened.".to_owned())?;
+        .map_err(|_| "The selected source image could not be opened.".to_owned())?;
     if !source_file.file_type().is_file() || source_file.len() > MAX_SOURCE_IMAGE_BYTES as u64 {
-        return Err("Choose an opaque PNG no larger than 16 MiB and 16 megapixels.".to_owned());
+        return Err(invalid_source_image());
     }
-    let bytes = fs::read(source_path)
-        .map_err(|_| "The selected source PNG could not be opened.".to_owned())?;
-    let dimensions = validate_source_png_bytes(&bytes)?;
+    let file = fs::File::open(source_path)
+        .map_err(|_| "The selected source image could not be opened.".to_owned())?;
+    let mut bytes = Vec::new();
+    file.take((MAX_SOURCE_IMAGE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "The selected source image could not be read.".to_owned())?;
+    let (bytes, dimensions) = normalize_source_image(bytes)?;
     let temporary = paths.source_images_dir.join(format!(
         ".source-{}-{}.partial",
         std::process::id(),
@@ -1000,35 +1138,34 @@ fn store_source_image(
             .write(true)
             .create_new(true)
             .open(&temporary)
-            .map_err(|error| format!("Cannot stage the selected source PNG: {error}"))?;
-        use std::io::Write;
+            .map_err(|error| format!("Cannot stage the selected source image: {error}"))?;
         file.write_all(&bytes)
             .and_then(|()| file.sync_all())
-            .map_err(|error| format!("Cannot stage the selected source PNG: {error}"))?;
+            .map_err(|error| format!("Cannot stage the selected source image: {error}"))?;
         drop(file);
         let sha256 = file_sha256(&temporary)
-            .map_err(|error| format!("Cannot identify the selected source PNG: {error}"))?;
+            .map_err(|error| format!("Cannot identify the selected source image: {error}"))?;
         let destination = source_image_path(paths, &sha256)?;
         if destination.exists() {
             let unchanged =
                 file_sha256(&destination).is_ok_and(|actual| actual.eq_ignore_ascii_case(&sha256));
             if !unchanged {
                 return Err(
-                    "A retained source PNG is damaged; remove it from Gallery and select it again."
+                    "A retained source image is damaged; remove it from Gallery and select it again."
                         .to_owned(),
                 );
             }
             fs::remove_file(&temporary)
-                .map_err(|error| format!("Cannot clean up the staged source PNG: {error}"))?;
+                .map_err(|error| format!("Cannot clean up the staged source image: {error}"))?;
         } else {
             fs::rename(&temporary, &destination)
-                .map_err(|error| format!("Cannot retain the selected source PNG: {error}"))?;
+                .map_err(|error| format!("Cannot retain the selected source image: {error}"))?;
         }
         let name = source_path
             .file_name()
             .and_then(|name| name.to_str())
             .filter(|name| name.chars().count() <= 255)
-            .unwrap_or("Selected PNG")
+            .unwrap_or("Selected image")
             .to_owned();
         Ok(GenerationSourceImageResponse {
             sha256,
@@ -2030,6 +2167,106 @@ mod tests {
         bytes
     }
 
+    fn source_test_paths(name: &str) -> (PathBuf, GenerationPaths) {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tmp/dms063-source-format-tests")
+            .join(format!(
+                "{name}-{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+        let paths = GenerationPaths::create(&root.join("data"), &root.join("cache")).unwrap();
+        (root, paths)
+    }
+
+    fn source_bmp(
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+        color: image::ExtendedColorType,
+    ) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        image::codecs::bmp::BmpEncoder::new(&mut bytes)
+            .encode(pixels, width, height, color)
+            .unwrap();
+        bytes
+    }
+
+    fn source_jpeg(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 100)
+            .encode(pixels, width, height, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        bytes
+    }
+
+    fn jpeg_with_orientation(jpeg: &[u8], orientation: u8) -> Vec<u8> {
+        let mut bytes = vec![
+            0xff,
+            0xd8,
+            0xff,
+            0xe1,
+            0x00,
+            0x22,
+            b'E',
+            b'x',
+            b'i',
+            b'f',
+            0,
+            0,
+            b'I',
+            b'I',
+            0x2a,
+            0,
+            8,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0x12,
+            0x01,
+            3,
+            0,
+            1,
+            0,
+            0,
+            0,
+            orientation,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ];
+        bytes.extend_from_slice(&jpeg[2..]);
+        bytes
+    }
+
+    fn jpeg_with_icc(jpeg: &[u8]) -> Vec<u8> {
+        let profile = b"ICC_PROFILE\0\x01\x01example profile";
+        let mut bytes = vec![0xff, 0xd8, 0xff, 0xe2];
+        bytes.extend_from_slice(&((profile.len() + 2) as u16).to_be_bytes());
+        bytes.extend_from_slice(profile);
+        bytes.extend_from_slice(&jpeg[2..]);
+        bytes
+    }
+
+    fn decoded_retained_png(paths: &GenerationPaths, sha256: &str) -> (u32, u32, Vec<u8>) {
+        let bytes = read_retained_source_image(paths, sha256).unwrap();
+        let mut reader = png::Decoder::new(Cursor::new(bytes)).read_info().unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let frame = reader.next_frame(&mut pixels).unwrap();
+        assert_eq!(frame.color_type, png::ColorType::Rgb);
+        pixels.truncate(frame.buffer_size());
+        (frame.width, frame.height, pixels)
+    }
+
     #[test]
     fn parses_worker_ppm_and_rejects_malformed_images() {
         let image = parse_ppm(&ppm(2, 1, &[1, 2, 3, 4, 5, 6])).unwrap();
@@ -2278,6 +2515,334 @@ mod tests {
         assert!(validate_source_png_bytes(&png(png::ColorType::Rgba, &[1, 2, 3, 255])).is_ok());
         assert!(validate_source_png_bytes(&png(png::ColorType::Rgba, &[1, 2, 3, 254])).is_err());
         assert!(validate_source_png_bytes(&vec![0; MAX_SOURCE_IMAGE_BYTES + 1]).is_err());
+    }
+
+    #[test]
+    fn source_png_validation_rejects_partially_transparent_16_bit_alpha() {
+        let png_with_alpha = |color: png::ColorType, samples: &[u8]| {
+            let mut bytes = Vec::new();
+            {
+                let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+                encoder.set_color(color);
+                encoder.set_depth(png::BitDepth::Sixteen);
+                encoder
+                    .write_header()
+                    .unwrap()
+                    .write_image_data(samples)
+                    .unwrap();
+            }
+            bytes
+        };
+        for (color, opaque, transparent) in [
+            (
+                png::ColorType::Rgba,
+                &[0x11, 0x11, 0x22, 0x22, 0x33, 0x33, 0xff, 0xff][..],
+                &[0x11, 0x11, 0x22, 0x22, 0x33, 0x33, 0xff, 0xfe][..],
+            ),
+            (
+                png::ColorType::GrayscaleAlpha,
+                &[0x11, 0x11, 0xff, 0xff][..],
+                &[0x11, 0x11, 0xff, 0xfe][..],
+            ),
+        ] {
+            assert!(validate_source_png_bytes(&png_with_alpha(color, opaque)).is_ok());
+            assert!(validate_source_png_bytes(&png_with_alpha(color, transparent)).is_err());
+        }
+    }
+
+    #[test]
+    fn jpeg_orientation_and_bmp_pixels_are_retained_as_content_addressed_rgb_pngs() {
+        let (root, paths) = source_test_paths("normalized");
+        let pixels = [
+            255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0, 255, 0, 255, 0, 255, 255,
+        ];
+        let jpeg = source_jpeg(3, 2, &pixels);
+        let decoded_jpeg = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg)
+            .unwrap()
+            .into_rgb8();
+        let expected = image::imageops::rotate90(&decoded_jpeg);
+        let oriented = jpeg_with_orientation(&jpeg_with_icc(&jpeg), 6);
+        let mut original_decoder =
+            image::codecs::jpeg::JpegDecoder::new(Cursor::new(&oriented)).unwrap();
+        assert!(original_decoder.icc_profile().unwrap().is_some());
+        let jpeg_path = root.join("rotated.JPG");
+        fs::write(&jpeg_path, &oriented).unwrap();
+        let jpeg_source = store_source_image(&paths, &jpeg_path).unwrap();
+        assert_eq!((jpeg_source.width, jpeg_source.height), (2, 3));
+        assert_eq!(jpeg_source.name, "rotated.JPG");
+        assert_eq!(
+            decoded_retained_png(&paths, &jpeg_source.sha256),
+            (2, 3, expected.into_raw())
+        );
+        assert_ne!(jpeg_source.sha256, file_sha256(&jpeg_path).unwrap());
+        assert_eq!(fs::read(&jpeg_path).unwrap(), oriented);
+        assert_eq!(
+            store_source_image(&paths, &jpeg_path).unwrap().sha256,
+            jpeg_source.sha256
+        );
+        let retained = read_retained_source_image(&paths, &jpeg_source.sha256).unwrap();
+        let retained = png::Decoder::new(Cursor::new(retained))
+            .read_info()
+            .unwrap();
+        assert!(retained.info().exif_metadata.is_none());
+        assert!(retained.info().icc_profile.is_none());
+        assert!(retained.info().uncompressed_latin1_text.is_empty());
+        assert!(retained.info().compressed_latin1_text.is_empty());
+        assert!(retained.info().utf8_text.is_empty());
+
+        let mirrored = jpeg_with_orientation(&jpeg, 2);
+        fs::write(&jpeg_path, mirrored).unwrap();
+        let mirrored_source = store_source_image(&paths, &jpeg_path).unwrap();
+        assert_eq!(
+            decoded_retained_png(&paths, &mirrored_source.sha256),
+            (
+                3,
+                2,
+                image::imageops::flip_horizontal(&decoded_jpeg).into_raw()
+            )
+        );
+
+        let bmp = source_bmp(3, 2, &pixels, image::ExtendedColorType::Rgb8);
+        let bmp_path = root.join("source.bmp");
+        fs::write(&bmp_path, &bmp).unwrap();
+        let bmp_source = store_source_image(&paths, &bmp_path).unwrap();
+        assert_eq!(
+            decoded_retained_png(&paths, &bmp_source.sha256),
+            (3, 2, pixels.to_vec())
+        );
+        assert_eq!(fs::read(&bmp_path).unwrap(), bmp);
+        assert_eq!(
+            bmp_source.size_bytes,
+            fs::metadata(source_image_path(&paths, &bmp_source.sha256).unwrap())
+                .unwrap()
+                .len()
+        );
+        assert!(validate_retained_source_image(&paths, &bmp_source.sha256).is_ok());
+
+        let mislabeled = root.join("bitmap-with-jpeg-extension.jpg");
+        fs::write(&mislabeled, &bmp).unwrap();
+        assert_eq!(
+            store_source_image(&paths, &mislabeled).unwrap().sha256,
+            bmp_source.sha256
+        );
+
+        let mut top_down = bmp.clone();
+        let pixel_offset = u32::from_le_bytes(top_down[10..14].try_into().unwrap()) as usize;
+        top_down[22..26].copy_from_slice(&(-2_i32).to_le_bytes());
+        let (first, second) = top_down[pixel_offset..pixel_offset + 24].split_at_mut(12);
+        first.swap_with_slice(second);
+        let top_down_path = root.join("top-down.bmp");
+        fs::write(&top_down_path, top_down).unwrap();
+        assert_eq!(
+            store_source_image(&paths, &top_down_path).unwrap().sha256,
+            bmp_source.sha256
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn normalizes_grayscale_jpeg_and_bmp_as_rgb_png() {
+        let (root, paths) = source_test_paths("grayscale");
+        let pixels = [0, 40, 100, 160, 220, 255];
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 100)
+            .encode(&pixels, 3, 2, image::ExtendedColorType::L8)
+            .unwrap();
+        let decoded_jpeg = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg)
+            .unwrap()
+            .into_luma8();
+        let jpeg_path = root.join("grayscale.jpeg");
+        fs::write(&jpeg_path, jpeg).unwrap();
+        let jpeg_source = store_source_image(&paths, &jpeg_path).unwrap();
+        let expected = decoded_jpeg
+            .into_raw()
+            .into_iter()
+            .flat_map(|value| [value; 3])
+            .collect::<Vec<_>>();
+        assert_eq!(
+            decoded_retained_png(&paths, &jpeg_source.sha256),
+            (3, 2, expected)
+        );
+
+        let bmp = source_bmp(3, 2, &pixels, image::ExtendedColorType::L8);
+        let bmp_path = root.join("grayscale.bmp");
+        fs::write(&bmp_path, bmp).unwrap();
+        let bmp_source = store_source_image(&paths, &bmp_path).unwrap();
+        let expected = pixels.into_iter().flat_map(|value| [value; 3]).collect();
+        assert_eq!(
+            decoded_retained_png(&paths, &bmp_source.sha256),
+            (3, 2, expected)
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn bounded_normalized_png_writer_rejects_bytes_above_the_limit() {
+        let mut writer = BoundedSourcePng(vec![0; MAX_SOURCE_IMAGE_BYTES - 3]);
+        writer.write_all(&[1, 2, 3]).unwrap();
+        assert_eq!(writer.0.len(), MAX_SOURCE_IMAGE_BYTES);
+        assert!(writer.write_all(&[4]).is_err());
+        assert_eq!(writer.0.len(), MAX_SOURCE_IMAGE_BYTES);
+    }
+
+    #[test]
+    #[ignore = "requires DMS_SOURCE_FIXTURES from the DMS-063 manual runbook"]
+    fn manual_reference_fixtures_use_the_source_selection_path() {
+        let fixtures = PathBuf::from(
+            std::env::var_os("DMS_SOURCE_FIXTURES").expect("set DMS_SOURCE_FIXTURES"),
+        );
+        let (root, paths) = source_test_paths("manual-fixtures");
+        let jpg = store_source_image(&paths, &fixtures.join("source.jpg")).unwrap();
+        let jpeg = store_source_image(&paths, &fixtures.join("source.jpeg")).unwrap();
+        let bmp = store_source_image(&paths, &fixtures.join("source.bmp")).unwrap();
+        let rotated = store_source_image(&paths, &fixtures.join("rotated-exif.jpg")).unwrap();
+        assert_eq!(jpg.sha256, jpeg.sha256);
+        for source in [&jpg, &jpeg, &bmp, &rotated] {
+            assert_eq!((source.width, source.height), (512, 512));
+            assert!(validate_retained_source_image(&paths, &source.sha256).is_ok());
+        }
+        let (_, _, pixels) = decoded_retained_png(&paths, &jpg.sha256);
+        let image = image::RgbImage::from_raw(512, 512, pixels).unwrap();
+        assert_eq!(
+            decoded_retained_png(&paths, &rotated.sha256).2,
+            image::imageops::rotate90(&image).into_raw()
+        );
+        for name in [
+            "transparent.png",
+            "truncated.jpg",
+            "over-64MiB.jpg",
+            "over-pixels.bmp",
+        ] {
+            assert!(
+                store_source_image(&paths, &fixtures.join(name)).is_err(),
+                "accepted invalid fixture {name}"
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejects_transparent_malformed_unsupported_and_oversized_source_images() {
+        let (root, paths) = source_test_paths("invalid");
+        let path = root.join("selected.bmp");
+        let opaque = source_bmp(1, 1, &[10, 20, 30, 255], image::ExtendedColorType::Rgba8);
+        fs::write(&path, opaque).unwrap();
+        let accepted = store_source_image(&paths, &path).unwrap();
+        assert_eq!(
+            decoded_retained_png(&paths, &accepted.sha256).2,
+            [10, 20, 30]
+        );
+
+        let transparent = source_bmp(1, 1, &[10, 20, 30, 254], image::ExtendedColorType::Rgba8);
+        let jpeg = source_jpeg(3, 2, &[10; 18]);
+        let bmp = source_bmp(3, 2, &[10; 18], image::ExtendedColorType::Rgb8);
+        for invalid in [
+            transparent,
+            b"GIF89a\x01\0\x01\0".to_vec(),
+            b"BMnot a bitmap".to_vec(),
+            b"\xff\xd8not a jpeg".to_vec(),
+            jpeg[..jpeg.len() / 2].to_vec(),
+            bmp[..bmp.len() - 3].to_vec(),
+            Vec::new(),
+        ] {
+            fs::write(&path, invalid).unwrap();
+            assert!(store_source_image(&paths, &path).is_err());
+        }
+
+        let mut oversized = source_bmp(1, 1, &[1, 2, 3], image::ExtendedColorType::Rgb8);
+        oversized[18..22].copy_from_slice(&4097_i32.to_le_bytes());
+        oversized[22..26].copy_from_slice(&4096_i32.to_le_bytes());
+        fs::write(&path, oversized).unwrap();
+        assert!(store_source_image(&paths, &path).is_err());
+        assert_eq!(MAX_SOURCE_IMAGE_BYTES, 64 * 1024 * 1024);
+        fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&path)
+            .unwrap()
+            .set_len(MAX_SOURCE_IMAGE_BYTES as u64 + 1)
+            .unwrap();
+        assert!(store_source_image(&paths, &path).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejects_jpeg_truncated_near_the_end_of_the_scan() {
+        let pixels = (0..16 * 16 * 3)
+            .map(|index| (index * 37 % 256) as u8)
+            .collect::<Vec<_>>();
+        let jpeg = source_jpeg(16, 16, &pixels);
+        for missing in 1..=16 {
+            let truncated = jpeg[..jpeg.len() - missing].to_vec();
+            assert!(
+                normalize_source_image(truncated).is_err(),
+                "accepted a JPEG with {missing} missing trailing bytes"
+            );
+        }
+        let mut fake_eoi_in_metadata = vec![0xff, 0xd8, 0xff, 0xe1, 0, 4, 0xff, 0xd9];
+        fake_eoi_in_metadata.extend_from_slice(&jpeg[2..jpeg.len() - 2]);
+        assert!(normalize_source_image(fake_eoi_in_metadata).is_err());
+    }
+
+    #[test]
+    fn accepts_the_16_megapixel_limit_for_a_bmp_larger_than_16_mib() {
+        let (root, paths) = source_test_paths("pixel-limit");
+        let path = root.join("large.bmp");
+        let width = 4096_u32;
+        let height = 4096_u32;
+        let data_len = (width * height * 3) as usize;
+        let mut bmp = source_bmp(1, 1, &[0, 0, 0], image::ExtendedColorType::Rgb8);
+        bmp.resize(54 + data_len, 0);
+        let length = bmp.len() as u32;
+        bmp[2..6].copy_from_slice(&length.to_le_bytes());
+        bmp[18..22].copy_from_slice(&(width as i32).to_le_bytes());
+        bmp[22..26].copy_from_slice(&(height as i32).to_le_bytes());
+        bmp[34..38].copy_from_slice(&(data_len as u32).to_le_bytes());
+        assert!(bmp.len() > 16 * 1024 * 1024);
+        fs::write(&path, &bmp).unwrap();
+        let source = store_source_image(&paths, &path).unwrap();
+        assert_eq!((source.width, source.height), (width, height));
+        assert!(validate_retained_source_image(&paths, &source.sha256).is_ok());
+
+        bmp[18..22].copy_from_slice(&4097_i32.to_le_bytes());
+        fs::write(&path, &bmp[..54]).unwrap();
+        assert!(store_source_image(&paths, &path).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn accepts_png_at_the_64_mib_limit_without_changing_its_identity() {
+        let (root, paths) = source_test_paths("byte-limit");
+        let path = root.join("large.png");
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(&[1, 2, 3])
+                .unwrap();
+        }
+        fs::write(&path, bytes).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(64 * 1024 * 1024)
+            .unwrap();
+        let expected_sha = file_sha256(&path).unwrap();
+        let source = store_source_image(&paths, &path).unwrap();
+        assert_eq!(source.size_bytes, 64 * 1024 * 1024);
+        assert_eq!(source.sha256, expected_sha);
+        assert_eq!(
+            fs::metadata(source_image_path(&paths, &expected_sha).unwrap())
+                .unwrap()
+                .len(),
+            source.size_bytes
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

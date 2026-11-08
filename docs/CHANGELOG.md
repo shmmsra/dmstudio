@@ -6,6 +6,28 @@
 
 ---
 
+## 2026-11-08 — DMS-063 JPEG and BMP reference images
+
+The owner approved opaque JPEG/JPG and BMP sources in addition to PNG, with
+64 MiB selected-file and retained-PNG limits and the existing 16 Mi pixel
+limit. Existing PNGs keep their bytes and checksum; JPEG/BMP are normalized to
+RGB PNG, with JPEG EXIF orientation applied and the original files untouched.
+Source metadata is not copied into normalized PNGs and embedded color profiles
+are not color-managed. Conversion, JPEG stream validation, and large previews
+can require extra processing time and temporary memory. GIF, TIFF, WebP,
+HEIC/HEIF, and AVIF remain unsupported.
+
+An additive worker capability preserves the old 16 MiB limit for older workers
+and gives explicit rebuild/reinstall guidance for larger retained sources.
+Full-precision PNG alpha is checked before 16-bit downconversion. See
+[ADR-036](decisions/0036-reference-image-formats.md). A representative SD 1.5
+native app-path test generated and re-ran JPEG and BMP sources; it bypassed
+React and Tauri IPC. The owner accepted the follow-up for now without reporting
+individual manual results; the complete native desktop walkthrough remains
+pending. The pre-commit `make check` passed with 418 Rust and 319 UI tests;
+34 Rust tests were ignored. This does not change model-family or platform
+support.
+
 ## 2026-11-07 — DMS-063 LoRAs with image-to-image
 
 The owner approved combining selected or setup-default SafeTensors LoRAs with

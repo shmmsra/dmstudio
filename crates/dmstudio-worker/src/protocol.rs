@@ -7,7 +7,9 @@ pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
 pub const LORA_CAPABILITY: &str = "lora_v1";
 pub const IMAGE_TO_IMAGE_CAPABILITY: &str = "image_to_image_v1";
 pub const IMAGE_TO_IMAGE_LORA_CAPABILITY: &str = "image_to_image_lora_v1";
-pub const MAX_SOURCE_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+pub const IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY: &str = "image_to_image_large_source_v1";
+pub const LEGACY_MAX_SOURCE_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_SOURCE_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_SOURCE_IMAGE_PIXELS: u64 = 16 * 1024 * 1024;
 pub const MAX_LORAS: usize = 8;
 

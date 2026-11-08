@@ -9,6 +9,7 @@ import {
   getHuggingFaceModel,
   listModelBookmarks,
   prepareCivitaiExampleRerun,
+  pickGenerationSourceImage,
   resolveCivitaiExampleRerun,
   searchCivitaiModels,
   searchCivitaiLoras,
@@ -276,6 +277,25 @@ function example(
 
 beforeEach(() => {
   invokeMock.mockReset();
+});
+
+describe("Reference image selection", () => {
+  it("accepts retained PNG details through 64 MiB and rejects larger responses", async () => {
+    const source = {
+      sha256: "d".repeat(64),
+      name: "photo.jpg",
+      width: 512,
+      height: 512,
+      sizeBytes: 64 * 1024 * 1024,
+    };
+    invokeMock.mockResolvedValueOnce(source);
+    await expect(pickGenerationSourceImage()).resolves.toEqual(source);
+    invokeMock.mockResolvedValueOnce({
+      ...source,
+      sizeBytes: 64 * 1024 * 1024 + 1,
+    });
+    await expect(pickGenerationSourceImage()).rejects.toThrow();
+  });
 });
 
 describe("model bookmark contract", () => {

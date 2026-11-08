@@ -144,8 +144,13 @@ impl GenerationFailure {
             ),
             WorkerError::JobFailed { code, .. } if code == "source_image_changed" => (
                 "source_image_changed",
-                "The source PNG is missing, changed, or no longer valid.",
-                "Choose the PNG again in Create, then retry the image-to-image job.",
+                "The source image is missing, changed, or no longer valid.",
+                "Choose the image again in Create, then retry the image-to-image job.",
+            ),
+            WorkerError::JobFailed { code, .. } if code == "source_image_worker_too_old" => (
+                "source_image_worker_too_old",
+                "The installed image engine cannot use reference images larger than 16 MiB.",
+                "Choose a smaller reference image, or rebuild or reinstall the generation runtime.",
             ),
             WorkerError::JobFailed { .. } => (
                 "generation_failed",

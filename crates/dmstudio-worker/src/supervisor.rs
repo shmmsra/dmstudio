@@ -2,8 +2,9 @@ use crate::backend::Backend;
 use crate::protocol::{
     read_frame, validate_image_to_image, validate_loras, validate_model_files, write_frame,
     ModelComponent, SamplingOptions, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerImageInput,
-    WorkerLora, WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY, IMAGE_TO_IMAGE_LORA_CAPABILITY,
-    LORA_CAPABILITY, PROTOCOL_VERSION,
+    WorkerLora, WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY, IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY,
+    IMAGE_TO_IMAGE_LORA_CAPABILITY, LEGACY_MAX_SOURCE_IMAGE_BYTES, LORA_CAPABILITY,
+    PROTOCOL_VERSION,
 };
 use dmstudio_resolver::{FitQuery, ValidatedOffloadProfile};
 use sha2::{Digest, Sha256};
@@ -71,6 +72,10 @@ pub fn file_sha256(path: &std::path::Path) -> io::Result<String> {
         digest.update(&buffer[..count]);
     }
     Ok(format!("{:x}", digest.finalize()))
+}
+
+pub fn bytes_sha256(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
 }
 
 const STDERR_LIMIT_BYTES: usize = 32 * 1024;
@@ -500,6 +505,31 @@ impl WorkerSupervisor {
                 "worker does not support image-to-image with LoRA adapters; rebuild or reinstall the generation runtime"
                     .to_owned(),
             ));
+        }
+        if let Some(image) = image.filter(|_| {
+            !process
+                .capabilities
+                .iter()
+                .any(|capability| capability == IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY)
+        }) {
+            let source_changed = |message: String| WorkerError::JobFailed {
+                code: "source_image_changed".to_owned(),
+                message,
+            };
+            let metadata = std::fs::metadata(&image.path).map_err(|error| {
+                source_changed(format!("cannot inspect the retained source image: {error}"))
+            })?;
+            if !metadata.is_file() {
+                return Err(source_changed(
+                    "the retained source image is not a file".to_owned(),
+                ));
+            }
+            if metadata.len() > LEGACY_MAX_SOURCE_IMAGE_BYTES as u64 {
+                return Err(WorkerError::JobFailed {
+                    code: "source_image_worker_too_old".to_owned(),
+                    message: "worker does not support reference images larger than 16 MiB; rebuild or reinstall the generation runtime".to_owned(),
+                });
+            }
         }
         let request_id = process.next_request_id;
         process.next_request_id = process.next_request_id.saturating_add(1);

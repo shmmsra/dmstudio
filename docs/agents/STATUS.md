@@ -388,6 +388,22 @@ grid looked good. Help now separately explains denoising strength versus LoRA
 weight and controlled comparisons. The full suite was not rerun during this UI
 follow-up, as requested.
 
+**DMS-063 source-format follow-up (2026-11-08; owner accepted for now)**:
+Opaque JPEG/JPG and BMP selections are normalized to RGB PNG for previews and
+re-runs, with JPEG EXIF orientation applied; existing PNGs retain their bytes
+and identities. Selected files and retained PNGs are each limited to 64 MiB,
+with the existing 16 Mi pixel limit. Large retained sources require a worker
+advertising the new additive capability; older workers still accept up to
+16 MiB. Color profiles are not managed, source metadata is not copied into
+normalized PNGs, and large previews/conversions can use substantial temporary
+memory. A representative SD 1.5 app-path test generated and re-ran both JPEG
+and BMP references, but bypassed React/Tauri IPC. The owner responded "lgtm
+for now" to the manual verification plan without reporting individual results;
+the complete desktop walkthrough remains pending. See
+[ADR-036](../decisions/0036-reference-image-formats.md).
+The pre-commit `make check` passed with 418 Rust and 319 UI tests; 34 Rust
+tests were ignored.
+
 **DMS-063 implementation in progress (2026-11-07)**: The owner expanded the
 macOS/Metal image-to-image matrix to standard SD 1.5, SDXL, and FLUX.1 models,
 initially without LoRAs; compatibility is family-gated rather than tied to each

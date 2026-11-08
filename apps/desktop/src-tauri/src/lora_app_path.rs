@@ -4,8 +4,9 @@ use super::app_path_parity::{
     bridge_library, read_saved_png, test_artifacts, worker_executable, JOB_TIMEOUT,
 };
 use super::generation::{
-    enqueue_job, generation_models, GenerationInput, GenerationPaths, GenerationState,
-    LoraConfirmation, LoraSelection, ReadyModel, RuntimeIdentity,
+    enqueue_job, generation_models, store_source_image, validate_retained_source_image,
+    GenerationInput, GenerationPaths, GenerationState, LoraConfirmation, LoraSelection, ReadyModel,
+    RuntimeIdentity,
 };
 use super::{
     bundled_recipes, civitai_download_spec, detect_import_file, detect_lora_header,
@@ -584,6 +585,103 @@ fn image_and_lora_pair(name: &str, recipe: &str, model: &Path, prompt: &str, siz
             empty_difference <= (3.0 * variation).max(1.0),
             "explicitly removing adapters changed the image-only output: {empty_difference:.3}"
         );
+    }
+}
+
+#[test]
+#[ignore = "requires `make native`, the pinned SD 1.5 checkpoint, and a supported GPU backend"]
+fn normalized_jpeg_and_bmp_generate_and_rerun_through_the_app() {
+    let model = PathBuf::from(std::env::var_os("DMS_SD_MODEL").expect("set DMS_SD_MODEL"));
+    let harness = Harness::new(
+        "dms063-source-formats-app-path",
+        "stable-diffusion-1-5",
+        &model,
+    );
+    let source = read_saved_png(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../recipes/parity/stable-diffusion-1-5/defaults-portrait.png"),
+    );
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
+        .encode(
+            &source.pixels,
+            source.width,
+            source.height,
+            image::ExtendedColorType::Rgb8,
+        )
+        .unwrap();
+    let mut bmp = Vec::new();
+    image::codecs::bmp::BmpEncoder::new(&mut bmp)
+        .encode(
+            &source.pixels,
+            source.width,
+            source.height,
+            image::ExtendedColorType::Rgb8,
+        )
+        .unwrap();
+    let prompt = "a portrait in a quiet garden, natural photograph";
+    let mut settings = harness.ready.options.defaults.clone();
+    settings.width = 512;
+    settings.height = 512;
+    let text = harness.image("source-formats-text", prompt, &settings, None);
+
+    for (name, original) in [("source.jpg", jpeg), ("source.bmp", bmp)] {
+        let path = harness.artifacts.join(name);
+        fs::write(&path, &original).unwrap();
+        let staged = store_source_image(&harness.generation.paths, &path).unwrap();
+        let retained = harness
+            .generation
+            .paths
+            .source_images_dir
+            .join(format!("{}.png", staged.sha256));
+        assert_ne!(staged.sha256, file_sha256(&path).unwrap());
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(file_sha256(&retained).unwrap(), staged.sha256);
+        validate_retained_source_image(&harness.generation.paths, &staged.sha256).unwrap();
+
+        let image = ImageToImageSpec {
+            source_sha256: staged.sha256.clone(),
+            strength: 0.25,
+        };
+        let mut input = harness.input(prompt, settings.clone(), None);
+        input.image_to_image = Some(image.clone());
+        let first = harness.image_with_input(name, input);
+        let index = harness
+            .registry
+            .list_gallery_index(&harness.generation.paths.outputs_dir)
+            .unwrap();
+        let metadata = index
+            .iter()
+            .find_map(|entry| match &entry.metadata {
+                MetadataState::Recorded { metadata }
+                    if metadata
+                        .image_to_image
+                        .as_ref()
+                        .is_some_and(|source| source.source_sha256 == staged.sha256) =>
+                {
+                    Some(metadata)
+                }
+                _ => None,
+            })
+            .expect("Gallery indexes the normalized source identity");
+        let models = generation_models(&harness.registry, &harness.store).unwrap();
+        let (status, differences, rerun) =
+            super::gallery::rerun_check(metadata, &models, &harness.generation.runtime.info());
+        assert_eq!(
+            status,
+            super::gallery::RerunStatus::Ready,
+            "{differences:?}"
+        );
+        let rerun = rerun.expect("Gallery prepares a re-run");
+        assert_eq!(rerun.image_to_image, Some(image));
+        let repeated = harness.image_with_input(&format!("{name}-rerun"), rerun);
+        let source_effect = difference(&first, &text);
+        let rerun_difference = difference(&first, &repeated);
+        println!(
+            "DMS063 {name} source_effect={source_effect:.3} rerun_difference={rerun_difference:.3}"
+        );
+        assert!(source_effect >= 1.0, "{name} did not influence the output");
+        assert!(rerun_difference <= 1.0, "{name} re-run changed the output");
     }
 }
 

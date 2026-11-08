@@ -1,7 +1,7 @@
 # ADR-035: LoRAs in Image-to-Image Workflows
 
 **Date**: 2026-11-07
-**Status**: Accepted; native owner walkthrough pending
+**Status**: Accepted; source formats amended by ADR-036; native owner walkthrough pending
 **Decider**: Shivam Mishra + Copilot (owner-approved DMS-063 follow-up plan)
 
 ## Context

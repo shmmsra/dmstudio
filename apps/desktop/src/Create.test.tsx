@@ -368,7 +368,7 @@ describe("Create", () => {
     expect(screen.getByLabelText("Negative prompt")).toHaveValue("blurry");
     expect(screen.getByLabelText("Seed")).toHaveValue("42");
     expect(screen.getByLabelText(/Denoising strength/)).toHaveValue("0.65");
-    expect(screen.getByText("Loading source PNG…")).toBeVisible();
+    expect(screen.getByText("Loading source image…")).toBeVisible();
     expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Prompt"), {
       target: { value: "my edited prompt" },
@@ -411,7 +411,7 @@ describe("Create", () => {
     expect(await screen.findByLabelText("Prompt")).toHaveValue(
       imageRerun.prompt,
     );
-    expect(screen.getByText("Loading source PNG…")).toBeVisible();
+    expect(screen.getByText("Loading source image…")).toBeVisible();
     expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
     await act(async () => {
       source.resolve(pngBytes.buffer);
@@ -450,7 +450,9 @@ describe("Create", () => {
     fireEvent.change(screen.getByLabelText("Steps"), {
       target: { value: "32" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Remove source PNG" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove source image" }),
+    );
     expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
     await act(async () => {
       check.resolve(imageCheck);
@@ -522,7 +524,7 @@ describe("Create", () => {
       check_gallery_rerun: () => imageCheck,
       get_generation_source_image: () => {
         if (!restored)
-          throw new Error("The retained source PNG is no longer available.");
+          throw new Error("The retained source image is no longer available.");
         return pngBytes.buffer;
       },
       pick_generation_source_image: () => ({
@@ -541,9 +543,13 @@ describe("Create", () => {
         rerun={imageRerun}
       />,
     );
-    await screen.findByText("The retained source PNG is no longer available.");
+    await screen.findByText(
+      "The retained source image is no longer available.",
+    );
     restored = true;
-    fireEvent.click(screen.getByRole("button", { name: "Choose source PNG" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Choose source image" }),
+    );
     expect(
       await screen.findByAltText("Source image for generation"),
     ).toBeVisible();
@@ -556,7 +562,7 @@ describe("Create", () => {
       check_gallery_rerun: () => imageCheck,
       get_generation_source_image: () => {
         if (missing)
-          throw new Error("The retained source PNG is no longer available.");
+          throw new Error("The retained source image is no longer available.");
         return pngBytes.buffer;
       },
     });
@@ -573,7 +579,7 @@ describe("Create", () => {
     view.rerender(<Create {...props} rerun={{ ...imageRerun, nonce: 2 }} />);
     expect(
       await screen.findByText(
-        "The retained source PNG is no longer available.",
+        "The retained source image is no longer available.",
       ),
     ).toBeVisible();
     expect(screen.getByLabelText(/Denoising strength/)).toHaveValue("0.65");
@@ -713,7 +719,7 @@ describe("Create", () => {
     mockCore({
       check_gallery_rerun: () => imageCheck,
       get_generation_source_image: () => {
-        throw new Error("The retained source PNG is no longer available.");
+        throw new Error("The retained source image is no longer available.");
       },
       release_generation_source_image: () => undefined,
     });
@@ -727,7 +733,7 @@ describe("Create", () => {
     );
     expect(
       await screen.findByText(
-        "The retained source PNG is no longer available.",
+        "The retained source image is no longer available.",
       ),
     ).toBeVisible();
     expect(screen.getByLabelText("Prompt")).toHaveValue(imageRerun.prompt);
@@ -741,7 +747,9 @@ describe("Create", () => {
       "enqueue_generation",
       expect.anything(),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Remove source PNG" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove source image" }),
+    );
     expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Generate" }));
     await waitFor(() =>
@@ -772,13 +780,15 @@ describe("Create", () => {
         rerun={imageRerun}
       />,
     );
-    await screen.findByText("Loading source PNG…");
+    await screen.findByText("Loading source image…");
     await waitFor(() =>
       expect(
         screen.queryByText("Checking the saved image and available models…"),
       ).toBeNull(),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Remove source PNG" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove source image" }),
+    );
     await act(async () => {
       source.resolve(pngBytes.buffer);
       await source.promise;
@@ -802,11 +812,13 @@ describe("Create", () => {
     fireEvent.change(await screen.findByLabelText("Prompt"), {
       target: { value: "a red paper kite" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Choose source PNG" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Choose source image" }),
+    );
     expect(
       await screen.findByAltText(/source image for generation/i),
     ).toBeVisible();
-    const remove = screen.getByRole("button", { name: "Remove source PNG" });
+    const remove = screen.getByRole("button", { name: "Remove source image" });
     expect(remove.querySelector("svg")).not.toBeNull();
     expect(remove).toHaveTextContent("");
     expect(remove.parentElement).toHaveClass("create-source-preview");
@@ -829,6 +841,44 @@ describe("Create", () => {
       ),
     );
   });
+
+  it.each(["reference.jpg", "reference.jpeg", "reference.bmp"])(
+    "selects %s as a reference and uses its normalized identity",
+    async (name) => {
+      const source = {
+        sha256: "f".repeat(64),
+        name,
+        width: 512,
+        height: 512,
+        sizeBytes: 20 * 1024 * 1024,
+      };
+      mockCore({ pick_generation_source_image: () => source });
+      renderCreate();
+      fireEvent.change(await screen.findByLabelText("Prompt"), {
+        target: { value: "a red paper kite" },
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Choose source image" }),
+      );
+      expect(
+        await screen.findByAltText("Source image for generation"),
+      ).toBeVisible();
+      expect(
+        screen.getByText(new RegExp(name.replace(".", "\\."))),
+      ).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+      await waitFor(() =>
+        expect(invokeMock).toHaveBeenCalledWith(
+          "enqueue_generation",
+          expect.objectContaining({
+            input: expect.objectContaining({
+              imageToImage: { sourceSha256: source.sha256, strength: 0.75 },
+            }),
+          }),
+        ),
+      );
+    },
+  );
 
   it("generates with a source PNG and a setup's default LoRA", async () => {
     const adapter = {
@@ -865,7 +915,9 @@ describe("Create", () => {
     fireEvent.change(await screen.findByLabelText("Prompt"), {
       target: { value: "a fox" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Choose source PNG" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Choose source image" }),
+    );
     await screen.findByAltText("Source image for generation");
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
@@ -894,7 +946,7 @@ describe("Create", () => {
       target: { value: fileModel.id },
     });
     expect(
-      screen.getByRole("button", { name: "Choose source PNG" }),
+      screen.getByRole("button", { name: "Choose source image" }),
     ).toBeDisabled();
     expect(
       screen.getByText(/enabled only for supported model families/i),
@@ -906,18 +958,18 @@ describe("Create", () => {
     mockCore();
     renderCreate();
     const info = await screen.findByRole("button", {
-      name: "About source PNGs",
+      name: "About source images",
     });
     expect(screen.queryByText(/Start from an opaque PNG/)).toBeNull();
     fireEvent.mouseEnter(info.parentElement!);
     expect(
-      screen.getByRole("region", { name: "Source PNG guidance" }),
+      screen.getByRole("region", { name: "Source image guidance" }),
     ).toHaveTextContent(
-      /center-cropped and resized.*Transparent PNGs are not supported/,
+      /center-cropped and resized.*Transparent images are not supported/,
     );
     fireEvent.mouseLeave(info.parentElement!);
     expect(
-      screen.queryByRole("region", { name: "Source PNG guidance" }),
+      screen.queryByRole("region", { name: "Source image guidance" }),
     ).toBeNull();
     fireEvent.focus(info);
     expect(info).toHaveAttribute("aria-expanded", "true");
@@ -925,7 +977,7 @@ describe("Create", () => {
     expect(info).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(info);
     expect(
-      screen.getByRole("region", { name: "Source PNG guidance" }),
+      screen.getByRole("region", { name: "Source image guidance" }),
     ).toBeVisible();
   });
 
@@ -1338,7 +1390,9 @@ describe("Create", () => {
     fireEvent.change(await screen.findByLabelText("Prompt"), {
       target: { value: "a kite" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Choose source PNG" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Choose source image" }),
+    );
     await screen.findByAltText("Source image for generation");
     openAdvanced();
     addLora(adapter.sha256);
@@ -1673,7 +1727,7 @@ describe("Create", () => {
       {
         check_gallery_rerun: () => ({ ...imageCheck, request }),
         get_generation_source_image: () => {
-          throw new Error("The retained source PNG is no longer available.");
+          throw new Error("The retained source image is no longer available.");
         },
         release_generation_source_image: () => undefined,
       },
@@ -1691,11 +1745,15 @@ describe("Create", () => {
         rerun={request}
       />,
     );
-    await screen.findByText("The retained source PNG is no longer available.");
+    await screen.findByText(
+      "The retained source image is no longer available.",
+    );
     expect(screen.getByLabelText("Weight for Style")).toHaveValue(1);
     const generate = screen.getByRole("button", { name: "Generate" });
     expect(generate).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Remove source PNG" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove source image" }),
+    );
     await waitFor(() => expect(generate).toBeEnabled());
     fireEvent.click(generate);
     await waitFor(() => {

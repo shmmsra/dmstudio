@@ -240,7 +240,7 @@ function ReferenceImagePreview({ sourceSha256 }: { sourceSha256: string }) {
       alt="Reference image used for this generation"
       className="gallery-reference-preview"
       onError={() =>
-        setError("The retained source PNG could not be displayed.")
+        setError("The retained source image could not be displayed.")
       }
       src={preview}
     />

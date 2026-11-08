@@ -40,8 +40,9 @@ Full ADRs in [`docs/decisions/`](../decisions/). Read the ADR before changing an
 | [ADR-031](../decisions/0031-local-model-bookmarks.md) | Local model bookmarks | SQLite model-page bookmarks, automatic download bookmarks, and persistent manual unstar choices |
 | [ADR-032](../decisions/0032-sqlite-gallery-index.md) | SQLite Gallery inventory | Filename/metadata-only index, one-time import, journaled saves/deletions, explicit folder sync; portable PNG metadata preserved |
 | [ADR-033](../decisions/0033-lora-integration.md) | SafeTensors LoRA integration | Local/CivitAI adapters, bounded weights, explicit compatibility and re-run checks; native evidence is limited |
-| [ADR-034](../decisions/0034-family-gated-image-to-image.md) | Family-gated image-to-image | Opaque PNG sources with strength on supported macOS/Metal families |
+| [ADR-034](../decisions/0034-family-gated-image-to-image.md) | Family-gated image-to-image | Opaque sources with strength on supported macOS/Metal families |
 | [ADR-035](../decisions/0035-lora-image-to-image.md) | LoRAs with image-to-image | Combined capability and metadata preserve both inputs; native evidence remains bounded |
+| [ADR-036](../decisions/0036-reference-image-formats.md) | Reference image formats | Preserve PNG identity; normalize opaque JPEG/BMP with bounded size and worker compatibility |
 
 *Add new rows as ADRs accumulate.*
 

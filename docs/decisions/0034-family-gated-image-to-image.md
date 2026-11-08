@@ -1,14 +1,15 @@
 # ADR-034: Family-Gated Image-to-Image Support
 
 **Date**: 2026-11-07
-**Status**: Accepted; amended by ADR-035 for LoRA combinations
+**Status**: Accepted; amended by ADR-035 for LoRA combinations and ADR-036 for source formats
 **Decider**: Shivam Mishra + Copilot (owner approval, 2026-11-07)
 
 ## Context
 
-ADR-035 subsequently allows LoRAs on the same supported families. The
-decision and rationale below record the original no-LoRA boundary; source,
-platform, and measured-fit constraints remain unless amended there.
+ADR-035 subsequently allows LoRAs on the same supported families, and
+ADR-036 adds JPEG/BMP sources and raises the encoded-size limit. The decision
+and rationale below record the original no-LoRA boundary; platform and
+measured-fit constraints remain.
 
 DMS-063 initially enabled image-to-image only for the exact pinned SD 1.5
 checkpoint, because that was the only checkpoint with an end-to-end native

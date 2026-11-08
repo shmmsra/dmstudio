@@ -113,8 +113,13 @@ it("discloses image-to-image input, model, platform, and retention limits", () =
   const explanation = screen.getByRole("region", {
     name: "Concept explanation",
   });
-  expect(explanation).toHaveTextContent(/opaque PNG/i);
-  expect(explanation).toHaveTextContent(/16 MiB.*16 megapixels/i);
+  expect(explanation).toHaveTextContent(/opaque PNG, JPEG\/JPG, or BMP/i);
+  expect(explanation).toHaveTextContent(/64 MiB.*16 megapixels/i);
+  expect(explanation).toHaveTextContent(/16,777,216 pixels/);
+  expect(explanation).toHaveTextContent(/JPEG.*orientation/i);
+  expect(explanation).toHaveTextContent(/color profiles.*not color-managed/i);
+  expect(explanation).toHaveTextContent(/converted.*PNG.*metadata/i);
+  expect(explanation).toHaveTextContent(/older.*16 MiB/i);
   expect(explanation).toHaveTextContent(/0\.05 to 1\.00/i);
   expect(explanation).toHaveTextContent(/lower values usually preserve more/i);
   expect(explanation).toHaveTextContent(
@@ -190,7 +195,9 @@ it("explains progressive Gallery re-run preparation", () => {
   expect(explanation).toHaveTextContent(
     /Model family.*architecture, not its settings-profile revision/i,
   );
-  expect(explanation).toHaveTextContent(/PNG guidance is in the info icon/i);
+  expect(explanation).toHaveTextContent(
+    /source image guidance is in the info icon/i,
+  );
   expect(explanation).toHaveTextContent(
     /capped at 200px high without distorting the image/i,
   );

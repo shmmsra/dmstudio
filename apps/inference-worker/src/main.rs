@@ -4,10 +4,12 @@ use dmstudio_worker::protocol::{
     read_frame, validate_image_to_image, validate_loras, validate_model_files, write_frame,
     ComponentSlot, ModelComponent, SamplingOptions, WorkerCommand, WorkerEvent, WorkerEventKind,
     WorkerImageInput, WorkerLora, WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY,
-    IMAGE_TO_IMAGE_LORA_CAPABILITY, LORA_CAPABILITY, MAX_SOURCE_IMAGE_BYTES,
-    MAX_SOURCE_IMAGE_PIXELS, PROTOCOL_VERSION,
+    IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY, IMAGE_TO_IMAGE_LORA_CAPABILITY, LORA_CAPABILITY,
+    MAX_SOURCE_IMAGE_BYTES, MAX_SOURCE_IMAGE_PIXELS, PROTOCOL_VERSION,
 };
-use dmstudio_worker::supervisor::{file_sha256, FlashAttentionMode, FLASH_ATTENTION_ENV};
+use dmstudio_worker::supervisor::{
+    bytes_sha256, file_sha256, FlashAttentionMode, FLASH_ATTENTION_ENV,
+};
 use libloading::Library;
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::io::{self, BufReader, Read};
@@ -203,18 +205,23 @@ struct SourceImage {
 fn decode_source_image(source: &WorkerImageInput) -> Result<SourceImage, String> {
     let path = std::path::Path::new(&source.path);
     let changed =
-        || "source_image_changed:the source PNG is missing, changed, or invalid".to_owned();
+        || "source_image_changed:the source image is missing, changed, or invalid".to_owned();
     let metadata = std::fs::metadata(path).map_err(|_| changed())?;
     if !metadata.is_file() || metadata.len() > MAX_SOURCE_IMAGE_BYTES as u64 {
         return Err(changed());
     }
-    if !file_sha256(path).is_ok_and(|actual| actual.eq_ignore_ascii_case(&source.sha256)) {
+    let file = std::fs::File::open(path).map_err(|_| changed())?;
+    let mut encoded = Vec::new();
+    file.take((MAX_SOURCE_IMAGE_BYTES + 1) as u64)
+        .read_to_end(&mut encoded)
+        .map_err(|_| changed())?;
+    if encoded.len() > MAX_SOURCE_IMAGE_BYTES
+        || !bytes_sha256(&encoded).eq_ignore_ascii_case(&source.sha256)
+    {
         return Err(changed());
     }
-
-    let file = std::fs::File::open(path).map_err(|_| changed())?;
-    let mut decoder = png::Decoder::new(BufReader::new(file));
-    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(encoded));
+    decoder.set_transformations(png::Transformations::EXPAND);
     let mut reader = decoder.read_info().map_err(|_| changed())?;
     let (width, height) = (reader.info().width, reader.info().height);
     let pixel_count = u64::from(width)
@@ -223,33 +230,48 @@ fn decode_source_image(source: &WorkerImageInput) -> Result<SourceImage, String>
         .ok_or_else(changed)?;
     let pixel_count = usize::try_from(pixel_count).map_err(|_| changed())?;
     let rgb_bytes = pixel_count.checked_mul(3).ok_or_else(changed)?;
-    let mut decoded = vec![0; reader.output_buffer_size().ok_or_else(changed)?];
+    let decoded_size = reader.output_buffer_size().ok_or_else(changed)?;
+    if decoded_size > pixel_count.checked_mul(8).ok_or_else(changed)? {
+        return Err(changed());
+    }
+    let mut decoded = vec![0; decoded_size];
     let frame = reader.next_frame(&mut decoded).map_err(|_| changed())?;
     let bytes = &decoded[..frame.buffer_size()];
-    let pixels = match frame.color_type {
-        png::ColorType::Rgb if bytes.len() == rgb_bytes => bytes.to_vec(),
-        png::ColorType::Rgba
-            if bytes.len() == pixel_count * 4
-                && bytes.chunks_exact(4).all(|pixel| pixel[3] == 255) =>
-        {
-            bytes
-                .chunks_exact(4)
-                .flat_map(|pixel| pixel[..3].iter().copied())
-                .collect()
-        }
-        png::ColorType::Grayscale if bytes.len() == pixel_count => {
-            bytes.iter().flat_map(|value| [*value; 3]).collect()
-        }
-        png::ColorType::GrayscaleAlpha
-            if bytes.len() == pixel_count * 2
-                && bytes.chunks_exact(2).all(|pixel| pixel[1] == 255) =>
-        {
-            bytes
-                .chunks_exact(2)
-                .flat_map(|pixel| [pixel[0]; 3])
-                .collect()
-        }
+    let (channels, grayscale, alpha) = match frame.color_type {
+        png::ColorType::Rgb => (3, false, false),
+        png::ColorType::Rgba => (4, false, true),
+        png::ColorType::Grayscale => (1, true, false),
+        png::ColorType::GrayscaleAlpha => (2, true, true),
         _ => return Err(changed()),
+    };
+    let sample_bytes = match frame.bit_depth {
+        png::BitDepth::Eight => 1,
+        png::BitDepth::Sixteen => 2,
+        _ => return Err(changed()),
+    };
+    let stride = channels * sample_bytes;
+    if bytes.len() != pixel_count.checked_mul(stride).ok_or_else(changed)? {
+        return Err(changed());
+    }
+    let pixels = if !grayscale && !alpha && sample_bytes == 1 {
+        bytes.to_vec()
+    } else {
+        let mut pixels = Vec::with_capacity(rgb_bytes);
+        for pixel in bytes.chunks_exact(stride) {
+            if alpha
+                && pixel[(channels - 1) * sample_bytes..]
+                    .iter()
+                    .any(|byte| *byte != 255)
+            {
+                return Err(changed());
+            }
+            if grayscale {
+                pixels.extend_from_slice(&[pixel[0]; 3]);
+            } else {
+                pixels.extend_from_slice(&[pixel[0], pixel[sample_bytes], pixel[2 * sample_bytes]]);
+            }
+        }
+        pixels
     };
     Ok(SourceImage {
         width: frame.width,
@@ -663,6 +685,7 @@ fn run() -> Result<(), String> {
                 LORA_CAPABILITY.to_owned(),
                 IMAGE_TO_IMAGE_CAPABILITY.to_owned(),
                 IMAGE_TO_IMAGE_LORA_CAPABILITY.to_owned(),
+                IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY.to_owned(),
             ],
         },
     )?;
@@ -876,7 +899,9 @@ mod tests {
     use dmstudio_worker::protocol::{ComponentSlot, ModelComponent, WorkerImageInput, WorkerLora};
     use dmstudio_worker::supervisor::file_sha256;
     use std::ffi::CStr;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
+    static NEXT_SOURCE: AtomicU64 = AtomicU64::new(0);
     #[cfg(unix)]
     #[test]
     fn a_bridge_without_the_combined_entry_point_fails_closed() {
@@ -886,15 +911,27 @@ mod tests {
     }
 
     fn source_png(color: png::ColorType, pixels: &[u8]) -> WorkerImageInput {
+        source_png_with_depth(color, png::BitDepth::Eight, pixels)
+    }
+
+    fn source_png_with_depth(
+        color: png::ColorType,
+        depth: png::BitDepth,
+        pixels: &[u8],
+    ) -> WorkerImageInput {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../tmp/dms063-worker-tests");
         std::fs::create_dir_all(&root).unwrap();
-        let temporary = root.join(format!("source-{}.partial", std::process::id()));
+        let temporary = root.join(format!(
+            "source-{}-{}.partial",
+            std::process::id(),
+            NEXT_SOURCE.fetch_add(1, Ordering::Relaxed)
+        ));
         let mut bytes = Vec::new();
         {
             let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
             encoder.set_color(color);
-            encoder.set_depth(png::BitDepth::Eight);
+            encoder.set_depth(depth);
             encoder
                 .write_header()
                 .unwrap()
@@ -944,6 +981,72 @@ mod tests {
         for source in [rgb, grayscale, opaque_alpha, transparent, changed] {
             std::fs::remove_file(source.path).unwrap();
         }
+    }
+
+    #[test]
+    fn rejects_partial_16_bit_alpha_before_downconverting_source_pixels() {
+        let opaque = source_png_with_depth(
+            png::ColorType::Rgba,
+            png::BitDepth::Sixteen,
+            &[0x11, 0x11, 0x22, 0x22, 0x33, 0x33, 0xff, 0xff],
+        );
+        assert_eq!(
+            decode_source_image(&opaque).unwrap().pixels,
+            [0x11, 0x22, 0x33]
+        );
+        let transparent = source_png_with_depth(
+            png::ColorType::Rgba,
+            png::BitDepth::Sixteen,
+            &[0x11, 0x11, 0x22, 0x22, 0x33, 0x33, 0xff, 0xfe],
+        );
+        assert!(decode_source_image(&transparent).is_err());
+        let grayscale = source_png_with_depth(
+            png::ColorType::GrayscaleAlpha,
+            png::BitDepth::Sixteen,
+            &[0x12, 0x34, 0xff, 0xff],
+        );
+        assert_eq!(decode_source_image(&grayscale).unwrap().pixels, [0x12; 3]);
+        let transparent_grayscale = source_png_with_depth(
+            png::ColorType::GrayscaleAlpha,
+            png::BitDepth::Sixteen,
+            &[0x12, 0x34, 0xff, 0xfe],
+        );
+        assert!(decode_source_image(&transparent_grayscale).is_err());
+        std::fs::remove_file(opaque.path).unwrap();
+        std::fs::remove_file(transparent.path).unwrap();
+        std::fs::remove_file(grayscale.path).unwrap();
+        std::fs::remove_file(transparent_grayscale.path).unwrap();
+    }
+
+    #[test]
+    fn decodes_a_retained_png_at_64_mib_and_rejects_larger_files() {
+        let mut source = source_png(png::ColorType::Rgb, &[141, 142, 143]);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&source.path)
+            .unwrap()
+            .set_len(64 * 1024 * 1024)
+            .unwrap();
+        let sha256 = file_sha256(std::path::Path::new(&source.path)).unwrap();
+        let path = std::path::Path::new(&source.path)
+            .parent()
+            .unwrap()
+            .join(format!("{sha256}.png"));
+        std::fs::rename(&source.path, &path).unwrap();
+        source.path = path.to_string_lossy().into_owned();
+        source.sha256 = sha256;
+        assert_eq!(
+            decode_source_image(&source).unwrap().pixels,
+            [141, 142, 143]
+        );
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(64 * 1024 * 1024 + 1)
+            .unwrap();
+        assert!(decode_source_image(&source).is_err());
+        std::fs::remove_file(path).unwrap();
     }
 
     fn component(slot: ComponentSlot, path: &str) -> ModelComponent {

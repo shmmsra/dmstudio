@@ -2609,7 +2609,7 @@ function isGenerationSourceImage(
     value.height > 0 &&
     isCount(value.sizeBytes) &&
     value.sizeBytes > 0 &&
-    value.sizeBytes <= 16 * 1024 * 1024
+    value.sizeBytes <= 64 * 1024 * 1024
   );
 }
 
@@ -2623,13 +2623,13 @@ export async function pickGenerationSourceImage(): Promise<GenerationSourceImage
         ? error
         : error instanceof Error
           ? error.message
-          : "The source PNG could not be selected.",
+          : "The source image could not be selected.",
     );
   }
   if (response === null) return null;
   if (!isGenerationSourceImage(response)) {
     throw new DependencyRequestError(
-      "The desktop core returned invalid source PNG details.",
+      "The desktop core returned invalid source image details.",
     );
   }
   return response;
@@ -2650,7 +2650,7 @@ export async function releaseGenerationSourceImage(
         ? error
         : error instanceof Error
           ? error.message
-          : "The unreferenced source PNG could not be removed.",
+          : "The unreferenced source image could not be removed.",
     );
   }
 }

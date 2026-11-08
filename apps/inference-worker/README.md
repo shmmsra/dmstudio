@@ -61,6 +61,13 @@ workers or bridges fail explicitly rather than ignoring either input. Rebuild
 the native bridge and worker with `make native` after updating. See
 [ADR-035](../../docs/decisions/0035-lora-image-to-image.md).
 
+The worker receives only opaque, content-addressed PNG sources, including PNGs
+normalized from selected JPEG/BMP files by the desktop. It accepts at most
+64 MiB and 16 Mi pixels, and advertises `image_to_image_large_source_v1`.
+Older workers without this capability remain usable for retained PNGs up to
+16 MiB; larger sources fail before dispatch with rebuild/reinstall guidance.
+See [ADR-036](../../docs/decisions/0036-reference-image-formats.md).
+
 The worker explicitly requests flash attention on instead of using the
 runtime's load-time auto-probe; unsupported kernels can still fall back to
 normal attention. For developer troubleshooting only, set

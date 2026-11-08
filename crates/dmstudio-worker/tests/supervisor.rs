@@ -6,6 +6,7 @@ use dmstudio_worker::backend::Backend;
 use dmstudio_worker::protocol::{
     ComponentSlot, ModelComponent, Sampler, SamplingOptions, WorkerImageInput, WorkerLora,
 };
+use dmstudio_worker::queue::GenerationFailure;
 use dmstudio_worker::supervisor::{
     GenerationRequest, GenerationUpdate, WorkerConfig, WorkerError, WorkerSupervisor,
 };
@@ -214,14 +215,123 @@ fn image_jobs_require_worker_capability_and_send_the_source_identity() {
 }
 
 #[test]
+fn large_sources_require_an_explicit_worker_capability_for_both_image_commands() {
+    let root = test_marker();
+    std::fs::create_dir(&root).unwrap();
+    let sha256 = "d".repeat(64);
+    let path = root.join(format!("{sha256}.png"));
+    let file = std::fs::File::create(&path).unwrap();
+    let image = WorkerImageInput {
+        path: path.to_string_lossy().into_owned(),
+        sha256,
+        strength: 0.5,
+    };
+    let adapter = WorkerLora {
+        path: "/models/adapter.safetensors".to_owned(),
+        sha256: "a".repeat(64),
+        weight: 0.5,
+    };
+
+    file.set_len(16 * 1024 * 1024).unwrap();
+    WorkerSupervisor::new(config("legacy-no-large", None))
+        .generate_with_image(&request(), &image, &AtomicBool::new(false), |_| {})
+        .expect("legacy workers must keep accepting sources at their 16 MiB limit");
+
+    file.set_len(16 * 1024 * 1024 + 1).unwrap();
+    for with_loras in [false, true] {
+        let log = test_marker();
+        let mut configuration = config("legacy-no-large", None);
+        configuration.environment.push((
+            OsString::from("DMS_FAKE_WORKER_REQUEST_LOG"),
+            log.clone().into_os_string(),
+        ));
+        let supervisor = WorkerSupervisor::new(configuration);
+        let result = if with_loras {
+            supervisor.generate_with_image_and_loras(
+                &request(),
+                &image,
+                std::slice::from_ref(&adapter),
+                &AtomicBool::new(false),
+                |_| {},
+            )
+        } else {
+            supervisor.generate_with_image(&request(), &image, &AtomicBool::new(false), |_| {})
+        };
+        let error = result.unwrap_err();
+        assert!(matches!(
+            error,
+            WorkerError::JobFailed { ref code, .. } if code == "source_image_worker_too_old"
+        ));
+        let failure = GenerationFailure::from_worker_error(&error).unwrap();
+        assert!(failure.message.contains("16 MiB"));
+        assert!(failure.recovery.contains("rebuild or reinstall"));
+        assert!(!log.exists(), "an old worker must not receive the request");
+    }
+
+    let modern = WorkerSupervisor::new(config("normal", None));
+    modern
+        .generate_with_image(&request(), &image, &AtomicBool::new(false), |_| {})
+        .unwrap();
+    modern
+        .generate_with_image_and_loras(
+            &request(),
+            &image,
+            &[adapter],
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+    drop(file);
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(root).unwrap();
+}
+
+#[test]
+fn legacy_size_check_reports_missing_or_invalid_sources_as_source_errors() {
+    let root = test_marker();
+    std::fs::create_dir(&root).unwrap();
+    let sha256 = "e".repeat(64);
+    let path = root.join(format!("{sha256}.png"));
+    let image = WorkerImageInput {
+        path: path.to_string_lossy().into_owned(),
+        sha256,
+        strength: 0.5,
+    };
+    for exists_as_directory in [false, true] {
+        if exists_as_directory {
+            std::fs::create_dir(&path).unwrap();
+        }
+        let error = WorkerSupervisor::new(config("legacy-no-large", None))
+            .generate_with_image(&request(), &image, &AtomicBool::new(false), |_| {})
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                WorkerError::JobFailed { ref code, .. } if code == "source_image_changed"
+            ),
+            "{error:?}"
+        );
+        let failure = GenerationFailure::from_worker_error(&error).unwrap();
+        assert_eq!(failure.code, "source_image_changed");
+        assert!(failure.recovery.contains("Choose the image again"));
+    }
+    std::fs::remove_dir(path).unwrap();
+    std::fs::remove_dir(root).unwrap();
+}
+
+#[test]
 fn combined_jobs_require_the_combined_capability_and_transmit_both_inputs() {
     let adapter = WorkerLora {
         path: "/models/adapter.safetensors".to_owned(),
         sha256: "a".repeat(64),
         weight: 0.5,
     };
+    let root = test_marker();
+    std::fs::create_dir(&root).unwrap();
+    let source_path = root.join(format!("{}.png", "b".repeat(64)));
+    std::fs::write(&source_path, b"source").unwrap();
     let image = WorkerImageInput {
-        path: format!("/images/{}.png", "b".repeat(64)),
+        path: source_path.to_string_lossy().into_owned(),
         sha256: "b".repeat(64),
         strength: 0.65,
     };
@@ -318,6 +428,8 @@ fn combined_jobs_require_the_combined_capability_and_transmit_both_inputs() {
         ),
         Err(WorkerError::Configuration(_))
     ));
+    std::fs::remove_file(source_path).unwrap();
+    std::fs::remove_dir(root).unwrap();
 }
 
 #[cfg(target_os = "windows")]

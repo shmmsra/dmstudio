@@ -2,7 +2,7 @@ use dmstudio_worker::protocol::{
     read_frame, validate_image_to_image, validate_loras, validate_model_files, write_frame,
     ComponentSlot, ModelComponent, Sampler, SamplingOptions, Scheduler, WorkerCommand, WorkerEvent,
     WorkerEventKind, WorkerImageInput, WorkerLora, WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY,
-    IMAGE_TO_IMAGE_LORA_CAPABILITY, MAX_FRAME_BYTES, PROTOCOL_VERSION,
+    IMAGE_TO_IMAGE_LORA_CAPABILITY, MAX_FRAME_BYTES, MAX_SOURCE_IMAGE_BYTES, PROTOCOL_VERSION,
 };
 use std::io::Cursor;
 
@@ -127,6 +127,7 @@ fn image_to_image_command_binds_a_content_addressed_png_and_valid_strength() {
     };
     assert!(validate_image_to_image(&image).is_ok());
     assert_eq!(IMAGE_TO_IMAGE_CAPABILITY, "image_to_image_v1");
+    assert_eq!(MAX_SOURCE_IMAGE_BYTES, 64 * 1024 * 1024);
 
     for strength in [f32::NAN, f32::INFINITY, 0.049, 1.01] {
         assert!(validate_image_to_image(&WorkerImageInput {

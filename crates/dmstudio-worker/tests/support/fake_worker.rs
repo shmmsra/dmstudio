@@ -1,6 +1,7 @@
 use dmstudio_worker::protocol::{
     read_frame, write_frame, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerRequest,
-    IMAGE_TO_IMAGE_CAPABILITY, IMAGE_TO_IMAGE_LORA_CAPABILITY, LORA_CAPABILITY, PROTOCOL_VERSION,
+    IMAGE_TO_IMAGE_CAPABILITY, IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY,
+    IMAGE_TO_IMAGE_LORA_CAPABILITY, LORA_CAPABILITY, PROTOCOL_VERSION,
 };
 use std::io::{self, Write};
 use std::thread;
@@ -63,11 +64,18 @@ fn main() {
                     LORA_CAPABILITY.to_owned(),
                     IMAGE_TO_IMAGE_CAPABILITY.to_owned(),
                 ]
+            } else if mode == "legacy-no-large" {
+                vec![
+                    LORA_CAPABILITY.to_owned(),
+                    IMAGE_TO_IMAGE_CAPABILITY.to_owned(),
+                    IMAGE_TO_IMAGE_LORA_CAPABILITY.to_owned(),
+                ]
             } else {
                 vec![
                     LORA_CAPABILITY.to_owned(),
                     IMAGE_TO_IMAGE_CAPABILITY.to_owned(),
                     IMAGE_TO_IMAGE_LORA_CAPABILITY.to_owned(),
+                    IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY.to_owned(),
                 ]
             },
         },

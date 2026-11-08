@@ -167,7 +167,7 @@ fn recorded_lora_differences(
 
 /// Compares an image's recorded settings with what this device can run now.
 /// Prefers the exact file set, otherwise explains the first ready replacement.
-fn rerun_check(
+pub(super) fn rerun_check(
     metadata: &GenerationMetadata,
     models: &[(GenerationModel, Option<ReadyModel>)],
     runtime: &RuntimeInfo,

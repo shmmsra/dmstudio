@@ -4284,6 +4284,10 @@ DMS_TEST_RUN_ID="${DMS_TEST_RUN_ID}-lora-flux" DMS_FLUX_DIR="$DMS_FLUX_DIR" \
   cargo test -p dmstudio --lib \
   lora_app_path::flux_image_and_lora_change_images_through_the_app \
   -- --ignored --exact --nocapture
+DMS_TEST_RUN_ID="${DMS_TEST_RUN_ID}-formats" DMS_SD_MODEL="$DMS_SD_MODEL" \
+  cargo test -p dmstudio --lib \
+  lora_app_path::normalized_jpeg_and_bmp_generate_and_rerun_through_the_app \
+  -- --ignored --exact --nocapture
 ```
 
 The SDXL fixture can be provisioned by following the DMS-039 model-download
@@ -4322,9 +4326,9 @@ results.
    including those with default LoRAs; unsupported families must explain why
    the feature is disabled. Choose `defaults-portrait.png`; its preview and
    dimensions appear.
-   The strength control accepts 0.05 through 1.00. Transparent PNGs, encoded
-   files over 16 MiB, and images over 16 megapixels must fail clearly; fully
-   opaque alpha PNGs and grayscale PNGs are allowed.
+   The strength control accepts 0.05 through 1.00. Transparent PNGs, selected
+   files or retained PNGs over 64 MiB, and images over 16,777,216 pixels must
+   fail clearly; fully opaque alpha PNGs and grayscale PNGs are allowed.
 2. With the same prompt, seed, and settings, generate at strength 0.25 and
    again at 0.75 for each family. Both jobs must complete; compare the lower
    strength with a text-only baseline and with the higher strength. On the
@@ -4387,8 +4391,9 @@ results.
    confirmation. If the SD 1.5 Stickers or SDXL Pixel Art setup is installed,
    check its default LoRA can be used with a source without selecting it a
    second time.
-   Open Help → Image-to-image and confirm the family/platform scope, PNG and
-   size limits, strength caveat, LoRA support, and source-retention limits.
+   Open Help → Image-to-image and confirm the family/platform scope, supported
+   source formats and size limits, strength caveat, LoRA support, and
+   source-retention limits.
 
 **Owner follow-up result (2026-11-07)**: The owner confirmed the flowing Gallery
 facts and progressive re-run walkthrough passed, including localized source
@@ -4466,6 +4471,162 @@ available offline.
 **Fail indicators**: Inflated preset buttons on tab return, changed dimensions
 or lost selections, a distorted image, clipped/overflowing dialog controls,
 or inaccessible technical Help guidance.
+
+**JPEG/BMP source-format follow-up (owner accepted for now)**:
+
+The SD 1.5 app-path test passed on 2026-11-08 with the fixed portrait encoded
+as JPEG and BMP, without an adapter. Both sources affected the generated
+pixels and each Gallery-prepared re-run reproduced its first output exactly
+(mean RGB difference 0.000). This exercises the queue, worker, native bridge,
+metadata and Gallery index but bypasses React and Tauri IPC. It does not
+establish results for other checkpoints, image contents, or devices.
+
+**Owner result (2026-11-08)**: The owner responded "lgtm for now" to this
+manual verification plan and requested a commit. Individual checks were not
+separately reported; do not record each checklist item as passed. The complete
+native desktop walkthrough remains pending.
+
+**Test command(s)**: From the repository root, create a fresh disposable
+fixture folder and start the native desktop app:
+
+```sh
+set -eu
+cd /Volumes/Data/Work/github/shmmsra/dmstudio
+export DMS_OWNER_DIR="$PWD/tmp/dms063-owner-formats-$(date +%Y%m%d-%H%M%S)-$$"
+mkdir "$DMS_OWNER_DIR"
+sips -s format jpeg recipes/parity/stable-diffusion-1-5/defaults-portrait.png \
+  --out "$DMS_OWNER_DIR/source.jpg" >/dev/null
+sips -s format bmp recipes/parity/stable-diffusion-1-5/defaults-portrait.png \
+  --out "$DMS_OWNER_DIR/source.bmp" >/dev/null
+python3 - "$DMS_OWNER_DIR" <<'PY'
+import pathlib, struct, sys, zlib
+
+root = pathlib.Path(sys.argv[1])
+jpeg = (root / "source.jpg").read_bytes()
+assert jpeg[:2] == b"\xff\xd8" and jpeg[-2:] == b"\xff\xd9"
+(root / "source.jpeg").write_bytes(jpeg)
+(root / "truncated.jpg").write_bytes(jpeg[:-2])
+
+# Replace any EXIF supplied by the converter with orientation 6. The preview
+# should rotate 90 degrees clockwise.
+offset = 2
+clean = bytearray(jpeg[:2])
+while True:
+    start = offset
+    assert jpeg[offset] == 0xff
+    while jpeg[offset] == 0xff:
+        offset += 1
+    marker = jpeg[offset]
+    offset += 1
+    if marker == 0xda:
+        clean.extend(jpeg[start:])
+        break
+    if marker == 1 or 0xd0 <= marker <= 0xd7:
+        clean.extend(jpeg[start:offset])
+        continue
+    size = int.from_bytes(jpeg[offset:offset + 2], "big")
+    end = offset + size
+    assert size >= 2 and end <= len(jpeg)
+    if marker != 0xe1 or jpeg[offset + 2:offset + 8] != b"Exif\0\0":
+        clean.extend(jpeg[start:end])
+    offset = end
+tiff = b"II" + struct.pack("<HIH", 42, 8, 1)
+tiff += struct.pack("<HHIH", 0x112, 3, 1, 6) + b"\0\0"
+tiff += struct.pack("<I", 0)
+exif = b"Exif\0\0" + tiff
+segment = b"\xff\xe1" + struct.pack(">H", len(exif) + 2) + exif
+(root / "rotated-exif.jpg").write_bytes(clean[:2] + segment + clean[2:])
+
+def chunk(name, data):
+    return (struct.pack(">I", len(data)) + name + data
+            + struct.pack(">I", zlib.crc32(name + data)))
+
+ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
+png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+png += chunk(b"IDAT", zlib.compress(b"\0\xff\0\0\x80")) + chunk(b"IEND", b"")
+(root / "transparent.png").write_bytes(png)
+
+# Sparse disposable files: the JPEG exceeds 64 MiB, and the valid black BMP
+# is just above the 16,777,216-pixel limit while remaining under 64 MiB.
+with (root / "over-64MiB.jpg").open("wb") as file:
+    file.write(jpeg)
+    file.truncate(64 * 1024 * 1024 + 1)
+width, height = 4097, 4096
+row_bytes = (width * 3 + 3) & ~3
+size = row_bytes * height
+with (root / "over-pixels.bmp").open("wb") as file:
+    file.write(b"BM" + struct.pack("<IHHI", 54 + size, 0, 0, 54))
+    file.write(struct.pack("<IiiHHIIiiII", 40, width, height, 1, 24, 0,
+                           size, 2835, 2835, 0, 0))
+    file.truncate(54 + size)
+print(f"Fixtures: {root}")
+PY
+```
+
+For an optional developer-only check of the fixture files through source
+selection, run this in the same terminal before starting the app:
+
+```sh
+DMS_SOURCE_FIXTURES="$DMS_OWNER_DIR" cargo test --locked -p dmstudio --lib \
+  generation::tests::manual_reference_fixtures_use_the_source_selection_path \
+  -- --ignored --exact
+```
+
+Start the app:
+
+```sh
+make native
+npm run tauri dev
+```
+
+**Setup**: Use macOS/Metal and a ready SD 1.5, SDXL, or FLUX.1 model; select a
+compatible LoRA for the combined check. The commands create local fixtures in
+the printed `tmp/` folder without changing the original portrait. Generation
+creates normal app-data outputs and retained sources. Large reference images
+and their previews can temporarily consume substantial memory. The converted
+JPEG/BMP PNGs omit original metadata and do not color-manage embedded profiles.
+
+**What to observe**:
+
+1. In Create, select `source.jpg`, `source.jpeg`, and `source.bmp` in turn;
+   each preview and its 512 × 512 dimensions must appear. `rotated-exif.jpg`
+   must display the portrait rotated 90 degrees clockwise relative to
+   `source.jpg`. The originals in the fixture folder must remain unchanged.
+2. Select the committed `defaults-portrait.png` as a PNG regression check.
+   Select `transparent.png`, `truncated.jpg`, `over-64MiB.jpg`, and
+   `over-pixels.bmp` in turn; each must show a selection error rather than
+   becoming the active source. If a valid source was already selected, it
+   remains selected. GIF/TIFF/WebP are outside the picker's supported formats
+   and must be rejected if selected.
+3. Generate one image from JPEG and one from BMP with a fixed seed and strength
+   0.25, adding a compatible LoRA to one. In Gallery, verify reference strength
+   and, for the combined job, the LoRA name/weight. Re-run each: Create must
+   restore its preview, strength, and any adapter; Generate must work. Select
+   a completed combined job in This session history and confirm the same inputs.
+   Remove the source and verify text-to-image is still available.
+4. Open Help → Image-to-image and check the format, color-profile, 64 MiB,
+   16-megapixel, and old-worker limitations. Older workers' 16 MiB compatibility
+   boundary is covered by the focused supervisor test below; do not downgrade
+   a working installation just to exercise it.
+
+Run the following command in another terminal:
+
+```sh
+cd /Volumes/Data/Work/github/shmmsra/dmstudio
+cargo test --locked -p dmstudio-worker --test supervisor \
+  large_sources_require_an_explicit_worker_capability_for_both_image_commands \
+  -- --exact
+```
+
+**Pass criteria**: Valid images preview with the expected orientation and
+generate/re-run with the original reference and adapter selections; invalid or
+oversized files produce an error; Help describes the above limitations. The
+supervisor test passes without dispatching larger sources to an old worker.
+
+**Fail indicators**: A supported image cannot be selected, orientation is
+incorrect, a rejected input replaces the prior source, an output or re-run
+silently drops the source/LoRA, text-to-image stops working, or limits/Help
+are wrong. Preserve the printed fixture path and report the input and error.
 
 **Pass criteria**: All image-only and combined app-path tests complete. At
 strength 0.25, each combined fixture differs from its image-only and

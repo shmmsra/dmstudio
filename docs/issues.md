@@ -1727,6 +1727,8 @@ unverified creator-recommended VAE limitation for this ticket.
 - [x] Let Gallery facts flow across available row space, keeping Prompt full-width. Prefill Create while saved settings are rechecked inline; load and validate the image-to-image source separately with local loading/errors, preserve edits, and block Generate until required checks pass or the source is explicitly replaced/removed.
 - [x] Add automated coverage and a native end-to-end test for the selected matrix, including checks that the output responds to the source image and strength, invalid inputs, re-runs, and text-to-image regressions. Update offline Help and the manual runbook.
 - [x] Support selected and setup-default LoRAs with image-to-image on the existing macOS/Metal families, preserving both inputs across queued jobs and Gallery/history re-runs. Negotiate the combined worker/bridge capability and prevent older Gallery readers from silently dropping either input.
+- [x] Accept opaque JPEG/JPG and BMP references as well as PNG, preserving existing PNG identity and normalizing the other formats to retained RGB PNGs. Enforce the approved 64 MiB file limits and unchanged 16 Mi pixel bound, and fail clearly when an older worker cannot accept a larger retained source.
+- [x] Owner accepted the JPEG/BMP follow-up for now; individual manual checks were not separately reported.
 - [ ] Owner confirms the combined LoRA/image-to-image native desktop walkthrough.
 - [ ] Owner confirms the complete native desktop walkthrough on the M3 Max/macOS.
 
@@ -1734,9 +1736,14 @@ unverified creator-recommended VAE limitation for this ticket.
 image-to-image is enabled for standard checkpoints recognized as SD 1.5, SDXL,
 or FLUX.1. Compatibility is gated by model family, not an exact weight-file
 SHA; only the representative checkpoints listed below have been individually
-validated. Input is an opaque PNG up to 16 MiB and 16 megapixels; fully opaque
-alpha and grayscale PNGs are allowed, transparent inputs are rejected, and the
-runtime center-crops/resizes to output dimensions. Strength is 0.05–1.00.
+validated. Input is an opaque PNG, JPEG/JPG, or BMP up to 64 MiB and 16 Mi
+pixels; fully opaque alpha and grayscale PNGs are allowed, transparent inputs
+are rejected, and the runtime center-crops/resizes to output dimensions. PNG
+bytes stay unchanged; JPEG/BMP are converted to retained RGB PNG, applying
+JPEG EXIF orientation without color-managing profiles or retaining source
+metadata. The retained PNG must also fit within 64 MiB, and older workers
+without the large-source capability remain limited to 16 MiB. Strength is
+0.05–1.00.
 Selected or setup-default SafeTensors LoRAs may be combined with the source
 under the existing adapter checks; only the selected native examples below have
 been tested. Other model families, non-macOS platforms, and inpainting remain
@@ -1747,7 +1754,17 @@ retained source blocks Generate in Create, not navigation to the prefilled form.
 The source must be explicitly replaced or removed before generating. See
 [ADR-034](decisions/0034-family-gated-image-to-image.md) for the family gate
 and [ADR-035](decisions/0035-lora-image-to-image.md) for the LoRA amendment.
+The source-format decision is [ADR-036](decisions/0036-reference-image-formats.md).
 No technical dependency on DMS-015 remains.
+
+**Source-format native evidence (2026-11-08)**: With the pinned SD 1.5
+checkpoint and fixed portrait source on macOS/Metal, JPEG and BMP app-path
+outputs differed from the text-only control by 78.570 and 78.857 mean RGB
+levels respectively; each Gallery-prepared re-run matched its source output
+exactly. The test bypasses React and Tauri IPC and does not establish general
+image quality or compatibility. The owner responded "lgtm for now" to the
+manual verification plan without reporting individual results; the complete
+desktop walkthrough remains pending.
 
 **Feasibility evidence and approved validation target (2026-11-07)**:
 

@@ -27,6 +27,12 @@ documents pinned-source setup and platform-specific feasibility commands.
 
 Cargo installs the spike's `ctrlc`, `libloading`, and `image` dependencies during the
 documented build; `image` enables only PNG/PNM decoding for generated-output checks.
+Separately, DMS-063 uses locked stable `image` 0.25.10 with only BMP/JPEG
+codecs and `jpeg-decoder` 0.3.2 without default features in the desktop crate.
+The latter checks for missing JPEG end markers and other decoder-detected errors
+before conversion; it does not detect every malformed scan. Both are installed
+by Cargo and require no additional system tools. JPEG validation and conversion
+each decode the image, so large references can take more time and memory.
 Both Rust workers and the C++ bridge must be rebuilt for the Metal batched-CFG
 workaround. Agents run tests only on the current native device; other platforms are
 human manual verification, not container or VM runs.

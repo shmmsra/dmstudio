@@ -14,7 +14,8 @@ v3 to record the retained source checksum and strength. Combined image and
 adapter selections use v4, including an explicit empty adapter list after an
 edited re-run. See [ADR-034](0034-family-gated-image-to-image.md) and
 [ADR-035](0035-lora-image-to-image.md) for the current gate and downgrade-safe
-index behavior.
+index behavior. [ADR-036](0036-reference-image-formats.md) adds JPEG/BMP
+selection while keeping the retained PNG identity and metadata schema.
 
 ## Context
 

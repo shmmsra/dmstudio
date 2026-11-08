@@ -327,6 +327,34 @@ fn rejects_invalid_attention_mode_before_the_worker_handshake() {
 
 #[test]
 #[cfg(any(target_os = "macos", target_os = "windows"))]
+fn worker_ready_advertises_large_source_support() {
+    use dmstudio_worker::protocol::{
+        read_frame, WorkerEvent, WorkerEventKind, IMAGE_TO_IMAGE_CAPABILITY,
+        IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY, IMAGE_TO_IMAGE_LORA_CAPABILITY,
+    };
+
+    let backend = Backend::for_current_platform().unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_dmstudio-inference-worker"))
+        .args(["--backend", backend.as_str()])
+        .env("DMS_FLASH_ATTN", "on")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run the worker");
+    let ready: WorkerEvent = read_frame(&mut std::io::Cursor::new(output.stdout)).unwrap();
+    let WorkerEventKind::Ready { capabilities, .. } = ready.event else {
+        panic!("worker did not advertise readiness");
+    };
+    for capability in [
+        IMAGE_TO_IMAGE_CAPABILITY,
+        IMAGE_TO_IMAGE_LORA_CAPABILITY,
+        IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY,
+    ] {
+        assert!(capabilities.iter().any(|entry| entry == capability));
+    }
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn reports_an_older_bridge_as_a_runtime_error_with_rebuild_guidance() {
     use dmstudio_worker::queue::GenerationFailure;
     use dmstudio_worker::supervisor::WorkerError;

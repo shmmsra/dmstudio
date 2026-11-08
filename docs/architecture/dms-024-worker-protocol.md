@@ -142,8 +142,15 @@ ordinary `generate` command, one `image`, and the same nonempty `loras` list:
 
 The image-only command has the same `generation` and `image` fields without
 `loras`. The image filename must be its SHA-256 plus `.png`; the worker
-rechecks the checksum and decodes an opaque PNG no larger than 16 MiB or 16
-megapixels. Strength must be finite and in `[0.05, 1.0]`. Image jobs cannot
+rechecks the checksum and decodes an opaque PNG no larger than 64 MiB or 16
+Mi pixels. The desktop preserves existing PNGs and normalizes selected JPEGs
+and BMPs before this boundary ([ADR-036](../decisions/0036-reference-image-formats.md)).
+Workers with the 64 MiB bound advertise `image_to_image_large_source_v1`.
+Without that flag, the supervisor permits retained PNGs up to the original
+16 MiB limit but rejects larger ones with `source_image_worker_too_old` before
+dispatch, for both image commands. The source limit applies to the retained
+PNG, not the original JPEG/BMP size. Strength must be finite and in
+`[0.05, 1.0]`. Image jobs cannot
 use measured base-only fit or offload profiles. A combined job additionally
 requires the native bridge's `dms_sd_generate_with_image_and_loras` export;
 missing capability or ABI support fails explicitly. If a re-run explicitly

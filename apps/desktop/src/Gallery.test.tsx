@@ -789,7 +789,7 @@ describe("Gallery", () => {
     };
     mockCore([imageToImage], {
       get_generation_source_image: () => {
-        throw new Error("The retained source PNG is no longer available.");
+        throw new Error("The retained source image is no longer available.");
       },
     });
     renderGallery();
@@ -812,7 +812,7 @@ describe("Gallery", () => {
     );
     expect(
       await dialog.findByText(
-        "Preview unavailable: The retained source PNG is no longer available.",
+        "Preview unavailable: The retained source image is no longer available.",
       ),
     ).toBeVisible();
   });
