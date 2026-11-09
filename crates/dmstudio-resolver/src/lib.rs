@@ -19,8 +19,8 @@ pub use dependency::{
 pub use estimate::{estimate_memory, EstimateQuery, EstimateStatus, FitEstimate};
 pub use family::{
     family_generation_options, file_usability, inpainting_checkpoint_usability,
-    missing_required_components, parse_model_family, DetectionProfile, FileUsability,
-    InpaintingCheckpoint, ModelFamily, VALIDATED_SD15_INPAINTING_SHA256,
+    is_dedicated_inpainting_checkpoint, missing_required_components, parse_model_family,
+    DetectionProfile, FileUsability, InpaintingCheckpoint, ModelFamily,
     VALIDATED_SD15_STANDARD_SHA256, VALIDATED_SDXL_STANDARD_SHA256,
 };
 pub use fit::{

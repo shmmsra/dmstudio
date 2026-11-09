@@ -111,6 +111,41 @@ recompute the box when queued; a different model or box is reported as a
 non-blocking change. The editor's TypeScript box preview mirrors the Rust
 geometry with shared test vectors; the app's computation is authoritative.
 
+### Dedicated checkpoints, masked content, and image sources (owner-approved revision, 2026-11-09)
+
+**Dedicated checkpoints.** The exact-file exception for Realistic Vision V5.1 is
+replaced by a layout rule: any ready SD 1.5 or SDXL checkpoint whose UNet input
+has 9 channels (latent, mask, and masked-image latent) is a dedicated inpainting
+checkpoint. It is labeled inpainting only, requires a saved mask, and is never
+offered for unmasked generation. Only Realistic Vision V5.1 was validated
+natively; others are eligible by detected layout, not individually tested.
+8-channel instruct-edit and other specialized variants remain excluded. This
+lets the owner download and compare checkpoints such as ZenityX's.
+
+**Masked content.** Each mask records `content`: `original` (the default and
+the previous behavior) or `surroundings`. For object removal, Fill from
+surroundings replaces the painted pixels before generation with a push-pull
+pyramid fill: unpainted pixels are averaged into coarser levels, then holes take
+smoothly interpolated colors from the coarser levels. The fill runs on the
+full-resolution context box for Around mask (then resizes it with the source) or
+on the resized source for Whole image. Compositing and preservation are
+unchanged, so unpainted pixels stay bit-identical. It is a color spread, not
+content-aware fill; it removes the object's colors and shape from the starting
+latent so a background prompt and high strength (0.85–1.00) can replace it.
+PNG metadata v7 records `content: surroundings` with either area; v5 and v6
+remain valid only with original content. A worker capability
+(`inpainting_fill_v1`) makes older engines fail visibly instead of ignoring the
+setting.
+
+**Saved and example images as sources.** Gallery details and View larger offer
+Re-run from this image: the desktop core reads the saved PNG and retains it as an
+image-to-image source through the same validation and 64 MiB limit as a picked
+file. Create applies the recorded settings and strength (0.75 if none), with the
+saved image as the source and no mask. CivitAI example dialogs offer the same
+action: the core downloads only `https://image.civitai.com` URLs, follows at most
+five redirects within CivitAI hosts, accepts PNG/JPEG/BMP within 64 MiB, and
+rejects other formats with an explicit error. Neither action starts generation.
+
 ## Rationale
 
 The initial exact-file gate blocked ready community checkpoints, including

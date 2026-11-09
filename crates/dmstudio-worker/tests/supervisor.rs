@@ -5,8 +5,8 @@ use dmstudio_resolver::{
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::inpaint::InpaintRegion;
 use dmstudio_worker::protocol::{
-    ComponentSlot, FeatherPlacement, ModelComponent, Sampler, SamplingOptions, WorkerImageInput,
-    WorkerLora, WorkerMaskInput,
+    ComponentSlot, FeatherPlacement, MaskedContent, ModelComponent, Sampler, SamplingOptions,
+    WorkerImageInput, WorkerLora, WorkerMaskInput,
 };
 use dmstudio_worker::queue::GenerationFailure;
 use dmstudio_worker::supervisor::{
@@ -229,6 +229,7 @@ fn inpainting_requires_its_own_capability_and_sends_only_mask_identity() {
         feather: 12,
         placement: FeatherPlacement::Inside,
         region: None,
+        content: MaskedContent::Original,
     };
     let log = test_marker();
     let mut configuration = config("legacy-no-mask", None);
@@ -291,6 +292,45 @@ fn inpainting_requires_its_own_capability_and_sends_only_mask_identity() {
     supervisor
         .generate_with_mask(&request(), &image, &mask, &AtomicBool::new(false), |_| {})
         .expect("whole-image masks still work on workers without the region capability");
+
+    let fill = WorkerMaskInput {
+        content: MaskedContent::Surroundings,
+        ..mask.clone()
+    };
+    let log = test_marker();
+    let mut configuration = config("legacy-no-fill", None);
+    configuration.environment.push((
+        OsString::from("DMS_FAKE_WORKER_REQUEST_LOG"),
+        log.clone().into_os_string(),
+    ));
+    let supervisor = WorkerSupervisor::new(configuration);
+    let error = supervisor
+        .generate_with_mask(&request(), &image, &fill, &AtomicBool::new(false), |_| {})
+        .unwrap_err();
+    assert!(
+        matches!(&error, WorkerError::Protocol(message) if message.contains("fill")),
+        "unexpected error: {error:?}"
+    );
+    assert!(
+        !log.exists(),
+        "an old worker must never receive a fill request"
+    );
+    supervisor
+        .generate_with_mask(&request(), &image, &mask, &AtomicBool::new(false), |_| {})
+        .expect("original-content masks still work on workers without the fill capability");
+
+    let log = test_marker();
+    let mut configuration = config("normal", None);
+    configuration.environment.push((
+        OsString::from("DMS_FAKE_WORKER_REQUEST_LOG"),
+        log.clone().into_os_string(),
+    ));
+    WorkerSupervisor::new(configuration)
+        .generate_with_mask(&request(), &image, &fill, &AtomicBool::new(false), |_| {})
+        .unwrap();
+    assert!(std::fs::read_to_string(log)
+        .unwrap()
+        .contains("\"content\":\"surroundings\""));
 }
 
 #[test]

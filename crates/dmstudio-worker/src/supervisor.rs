@@ -4,7 +4,8 @@ use crate::protocol::{
     write_frame, ModelComponent, SamplingOptions, WorkerCommand, WorkerEvent, WorkerEventKind,
     WorkerImageInput, WorkerLora, WorkerMaskInput, WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY,
     IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY, IMAGE_TO_IMAGE_LORA_CAPABILITY, INPAINTING_CAPABILITY,
-    INPAINTING_REGION_CAPABILITY, LEGACY_MAX_SOURCE_IMAGE_BYTES, LORA_CAPABILITY, PROTOCOL_VERSION,
+    INPAINTING_FILL_CAPABILITY, INPAINTING_REGION_CAPABILITY, LEGACY_MAX_SOURCE_IMAGE_BYTES,
+    LORA_CAPABILITY, PROTOCOL_VERSION,
 };
 use dmstudio_resolver::{FitQuery, ValidatedOffloadProfile};
 use sha2::{Digest, Sha256};
@@ -532,6 +533,17 @@ impl WorkerSupervisor {
         {
             return Err(WorkerError::Protocol(
                 "worker does not support inpainting around the mask; rebuild or reinstall the generation runtime"
+                    .to_owned(),
+            ));
+        }
+        if mask.is_some_and(|mask| !mask.content.is_original())
+            && !process
+                .capabilities
+                .iter()
+                .any(|capability| capability == INPAINTING_FILL_CAPABILITY)
+        {
+            return Err(WorkerError::Protocol(
+                "worker does not support filling the masked area from its surroundings; rebuild or reinstall the generation runtime"
                     .to_owned(),
             ));
         }

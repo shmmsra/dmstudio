@@ -4658,7 +4658,7 @@ per-checkpoint quality from these representative tests.
 
 ## DMS-064 mask-based inpainting (native macOS)
 
-**Status**: The owner confirmed "manual test passed" for the around-mask revision (step 9) on 2026-11-09; the ticket remains open for owner-requested additions. Standard SD 1.5/SDXL and complete FLUX.1 eligibility is family/readiness
+**Status**: The owner confirmed "manual test passed" for the around-mask revision (step 9) on 2026-11-09. Steps 10–12 (other dedicated checkpoints, Fill from surroundings, and Re-run from this image) are pending owner testing. Standard SD 1.5/SDXL and complete FLUX.1 eligibility is family/readiness
 based; individual checkpoints are not all validated. Windows/Linux remain unsupported.
 
 **Test command(s)**, from the repository root:
@@ -4687,7 +4687,9 @@ AbsoluteRealityV1.6525_pruned checkpoint (replace its path above if relocated).
 It checks preview delivery, output-size geometry, and exact preservation boundaries
 as well as final output for both inpainting areas. Around-mask cases also check
 the near-native generation size, a full source-size output, bit-identical pixels
-outside the painted area, and v6 metadata re-runs. It uses isolated app data in
+outside the painted area, and v6 metadata re-runs. A Fill from surroundings
+around-mask case at strength 1.0 checks the same preservation boundary, v7
+metadata, and re-run. It uses isolated app data in
 `tmp/$DMS_TEST_RUN_ID/`, and runs sequentially. The FLUX case needs its
 four pinned files and about 23 GB of model storage; do not run the cases
 concurrently. It exercises desktop core, queue, worker, bridge, saved
@@ -4766,8 +4768,9 @@ other output uses and restore it afterward; never alter a shared model file.
 
 6. In Help, search for **Inpainting** and verify mask controls, crop,
    feather placement, family/readiness and dedicated/platform scope, LoRA
-   restriction, local
-   retention, and re-run failure behavior.
+   restriction, Masked content guidance, local retention, and re-run failure
+   behavior. Search for **Re-run from this image** and verify the Gallery and
+   CivitAI example explanations.
 
 7. Whole-image area: use the owner's 1080x1920 bird source, or another portrait
    with its target near the top. In the mask dialog, select **Inpaint area →
@@ -4808,6 +4811,40 @@ other output uses and restore it afterward; never alter a shared model file.
    save: the crop outline and Width/Height return. Repeat once on SDXL or FLUX
    if time permits; their context box is generated near 1024 × 1024.
 
+10. Other dedicated inpainting checkpoints: in Models, open a CivitAI SD 1.5 or
+    SDXL inpainting checkpoint such as **Inpainting By ZenityX AI Studio** and
+    check compatibility. It must say it can be downloaded for inpainting with a
+    saved mask (not "Only individually validated inpainting checkpoints"), and
+    download. In Create it is labeled inpainting only: Generate stays disabled
+    until a source and saved mask are supplied. Paint a mask and generate with
+    both areas. Results are model-dependent; record which checkpoints you tried.
+
+11. Object removal: use the owner's Luigi image, or any source with a distinct
+    object on a plain or simple background. Paint over the object, slightly
+    beyond its outline including any shadow. In the mask dialog choose **Masked
+    content → Fill from surroundings**, keep Around mask, and Save. Write a
+    prompt describing only the background (for example "empty grass field"),
+    fix a seed, and use strength 0.85–1.00; Create shows removal guidance below
+    Denoising strength. Generate on a dedicated inpainting checkpoint and on
+    AbsoluteReality, then repeat the same seed with **Keep original**. Fill from
+    surroundings should replace the object with background more often; Keep
+    original tends to redraw a similar object. Pixels outside the painted area
+    are unchanged. Gallery details show "filled from surroundings"; re-run
+    restores the setting. Results are not guaranteed: the fill is a color
+    spread, not content-aware fill.
+
+12. Re-run from this image: in Gallery, open any recorded image and select
+    **Re-run from this image** both in details and in View larger. Create opens
+    with the recorded prompt, model and settings, and the saved image itself as
+    the image-to-image source (its file name and size are shown) at its recorded
+    strength, or 0.75 when none was recorded, with no mask. **Re-run with these
+    settings** still restores the original source and mask. In Models, open a
+    CivitAI example in View larger and select **Re-run from this image**: the
+    button shows "Downloading image…", then Create is prefilled with the example
+    as source at 0.75. An example served as WebP or another unsupported format
+    shows an error in the dialog and Create is unchanged. Neither action starts
+    generation.
+
 **Pass criteria**: Every available tested model completes the described
 masked runs; editor, model/LoRA gates, Gallery and history restore behavior,
 and missing-mask error match the observations. The automated matrix completes
@@ -4818,7 +4855,11 @@ and give a visibly more coherent small-region edit than Whole image.
 Crop exclusion and tiny-region errors must have actionable region advice;
 restoring valid dimensions must recover without repainting. Approximate labels
 apply only to masked intermediate images, and strength defaults remain unchanged.
-Record any model or manual step not run as pending.
+Other ready 9-channel SD 1.5/SDXL inpainting checkpoints download and run with a
+mask. Fill from surroundings changes only the painted area and is restored by
+re-runs. Re-run from this image prefills Create with the image as an unmasked
+source and never starts generation. Record any model or manual step not run as
+pending.
 
 **Fail indicators**: No step previews appear on the reference runs, a ready
 standard checkpoint is blocked solely by its hash, Close commits draft changes,
@@ -4826,7 +4867,10 @@ Save does not close/show the masked thumbnail, a mask is silently dropped,
 empty/missing masks generate, the mask shifts relative to the source, pixels outside the allowed
 boundary change, an around-mask output is resized or softened outside the
 painted area, a rerun loses its mask, area or settings, an unsupported model or
-LoRA combination starts, or ordinary unmasked workflows regress.
+LoRA combination starts, a ready 9-channel SD 1.5/SDXL inpainting checkpoint is
+blocked as unvalidated, Fill from surroundings changes unpainted pixels or is lost
+on re-run, Re-run from this image keeps the old source or mask, an unsupported
+example format changes Create, or ordinary unmasked workflows regress.
 
 ---
 

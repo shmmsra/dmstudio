@@ -49,7 +49,7 @@ describe("local adapter labels", () => {
     );
   });
 
-  it("labels a validated dedicated checkpoint as inpainting-only", () => {
+  it("labels a dedicated inpainting checkpoint as inpainting-only", () => {
     const checkpoint: LocalImport = {
       ...adapter,
       role: "checkpoint",
@@ -65,7 +65,9 @@ describe("local adapter labels", () => {
       },
     };
     expect(fileState(checkpoint, [])).toBe("ready");
-    expect(fileStatusLabel(checkpoint, [])).toContain("inpainting only");
+    expect(fileStatusLabel(checkpoint, [])).toBe(
+      "Ready for inpainting only · Stable Diffusion 1.5 inpainting checkpoint",
+    );
     expect(
       fileState(
         {
@@ -149,7 +151,23 @@ describe("remoteStatusLabel", () => {
       ),
     ).toEqual({
       tone: "warn",
-      text: "Not supported for text-to-image · Stable Diffusion 1.5 variant. Only individually validated inpainting checkpoints can be used with a mask.",
+      text: "Not supported · Stable Diffusion 1.5 variant, such as an instruction-editing model.",
+    });
+    expect(
+      remoteStatusLabel(
+        {
+          ...check({
+            status: "variant_not_supported",
+            architecture: "stable-diffusion-xl",
+            requirementId: "sdxl-text-to-image-unet-input-v1",
+          }),
+          inpaintingOnly: true,
+        },
+        false,
+      ),
+    ).toEqual({
+      tone: "ok",
+      text: "Compatible · inpainting only after download (Stable Diffusion XL inpainting checkpoint). Use it with a source image and painted mask.",
     });
     expect(
       remoteStatusLabel(

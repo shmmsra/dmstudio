@@ -1,10 +1,10 @@
 use dmstudio_resolver::{
     detect_gguf_header_with, detect_safetensors_header_with, detect_tensor_signatures,
     detect_tensor_signatures_with, family_generation_options, file_usability, generation_options,
-    inpainting_checkpoint_usability, missing_required_components, parse_model_family, parse_recipe,
-    Architecture, ComponentRole, DetectionOutcome, DetectionProfile, FileFormat, FileUsability,
-    ModelFamily, ModelSlot, TensorSignature, VALIDATED_SD15_INPAINTING_SHA256,
-    VALIDATED_SD15_STANDARD_SHA256,
+    inpainting_checkpoint_usability, is_dedicated_inpainting_checkpoint,
+    missing_required_components, parse_model_family, parse_recipe, Architecture, ComponentRole,
+    DetectionOutcome, DetectionProfile, FileFormat, FileUsability, ModelFamily, ModelSlot,
+    TensorSignature,
 };
 use serde::Deserialize;
 use std::fs;
@@ -648,7 +648,7 @@ fn inpainting_and_instruct_edit_variants_are_recognized_but_not_ready() {
 }
 
 #[test]
-fn inpainting_readiness_accepts_standard_checkpoints_but_only_the_validated_dedicated_variant() {
+fn inpainting_readiness_accepts_standard_and_nine_channel_checkpoints_but_not_instruct_edit() {
     let families = families();
     let profiles = profiles(&families);
     let detect = |channels| {
@@ -659,43 +659,40 @@ fn inpainting_readiness_accepts_standard_checkpoints_but_only_the_validated_dedi
             &profiles,
         )
     };
-    let standard = detect(4);
+    let detect_sdxl = |channels| {
+        detect_tensor_signatures_with(
+            "community.safetensors",
+            FileFormat::SafeTensors,
+            &complete_sdxl_checkpoint(channels),
+            &profiles,
+        )
+    };
+    let standard = inpainting_checkpoint_usability(&detect(4), &families).unwrap();
+    assert!(!standard.inpainting_only);
+    assert_eq!(standard.architecture, Architecture::StableDiffusion15);
+    let sdxl = inpainting_checkpoint_usability(&detect_sdxl(4), &families).unwrap();
+    assert!(!sdxl.inpainting_only);
+
+    // Any 9-channel inpainting UNet stays blocked for text-to-image but is
+    // usable with a painted mask.
     let dedicated = detect(9);
-    assert!(
-        !inpainting_checkpoint_usability(&standard, &families, &"a".repeat(64))
-            .unwrap()
-            .inpainting_only
-    );
-    let sdxl = detect_tensor_signatures_with(
-        "community.safetensors",
-        FileFormat::SafeTensors,
-        &complete_sdxl_checkpoint(4),
-        &profiles,
-    );
-    assert!(inpainting_checkpoint_usability(&sdxl, &families, &"b".repeat(64)).is_some());
-    assert!(
-        !inpainting_checkpoint_usability(&standard, &families, VALIDATED_SD15_STANDARD_SHA256)
-            .unwrap()
-            .inpainting_only
-    );
     assert!(matches!(
         file_usability(&dedicated, &families),
         FileUsability::VariantNotSupported { .. }
     ));
-    assert!(
-        inpainting_checkpoint_usability(&dedicated, &families, VALIDATED_SD15_INPAINTING_SHA256)
-            .unwrap()
-            .inpainting_only
-    );
-    assert!(inpainting_checkpoint_usability(&dedicated, &families, &"a".repeat(64)).is_none());
-    assert!(inpainting_checkpoint_usability(
-        &detect(8),
-        &families,
-        VALIDATED_SD15_INPAINTING_SHA256
-    )
-    .is_none());
-    assert!(
-        inpainting_checkpoint_usability(&detect(9), &families, VALIDATED_SD15_STANDARD_SHA256)
-            .is_none()
-    );
+    let dedicated = inpainting_checkpoint_usability(&dedicated, &families).unwrap();
+    assert!(dedicated.inpainting_only);
+    assert_eq!(dedicated.architecture, Architecture::StableDiffusion15);
+    assert_eq!(dedicated.family_id, standard.family_id);
+    let sdxl_dedicated = inpainting_checkpoint_usability(&detect_sdxl(9), &families).unwrap();
+    assert!(sdxl_dedicated.inpainting_only);
+    assert_eq!(sdxl_dedicated.architecture, Architecture::StableDiffusionXl);
+    assert_eq!(sdxl_dedicated.family_id, sdxl.family_id);
+
+    // Instruct-edit (8-channel) and other shapes stay unsupported.
+    assert!(inpainting_checkpoint_usability(&detect(8), &families).is_none());
+    assert!(inpainting_checkpoint_usability(&detect_sdxl(8), &families).is_none());
+    assert!(is_dedicated_inpainting_checkpoint(&detect(9)));
+    assert!(!is_dedicated_inpainting_checkpoint(&detect(8)));
+    assert!(!is_dedicated_inpainting_checkpoint(&detect(4)));
 }

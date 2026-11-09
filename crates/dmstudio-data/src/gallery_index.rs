@@ -51,6 +51,7 @@ fn uses_companion(metadata: &gallery::GenerationMetadata) -> bool {
             | gallery::IMAGE_TO_IMAGE_LORA_METADATA_VERSION
             | gallery::INPAINTING_METADATA_VERSION
             | gallery::AROUND_MASK_METADATA_VERSION
+            | gallery::MASKED_CONTENT_METADATA_VERSION
     )
 }
 

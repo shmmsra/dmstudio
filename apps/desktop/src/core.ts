@@ -1744,6 +1744,8 @@ export interface RemoteFileCompatibility {
   reason: string | null;
   /** The rule My models applies after download; null when unchecked. */
   usability: FileUsability | null;
+  /** A dedicated inpainting checkpoint, usable only with a painted mask. */
+  inpaintingOnly?: boolean;
 }
 
 function isRemoteFileChecksResponse(
@@ -1762,7 +1764,9 @@ function isRemoteFileChecksResponse(
         [check.architecture, check.role, check.code, check.reason].every(
           (field) => field === null || typeof field === "string",
         ) &&
-        (check.usability === null || isFileUsability(check.usability)),
+        (check.usability === null || isFileUsability(check.usability)) &&
+        (check.inpaintingOnly === undefined ||
+          typeof check.inpaintingOnly === "boolean"),
     )
   );
 }
@@ -1967,6 +1971,8 @@ export interface CivitaiExampleRerunPrefill {
   versionName: string;
   metadata: CivitaiExampleMetadata;
   image?: Pick<CivitaiExampleImage, "url" | "width" | "height">;
+  /** Set when the example image itself is the image-to-image source. */
+  sourceImage?: GenerationSourceImage;
 }
 
 export interface CivitaiExampleRerunPreparation {
@@ -2246,10 +2252,15 @@ export interface InpaintRegion {
   sourceHeight: number;
 }
 
+/** What the painted area starts from before denoising. */
+export type MaskedContent = "original" | "surroundings";
+
 export interface InpaintingSpec {
   maskSha256: string;
   feather: number;
   placement: "inside" | "across_boundary";
+  /** Omitted means original, as in requests saved before the fill option. */
+  content?: MaskedContent;
   /** Omitted means whole_image, as in requests saved before ADR-037's revision. */
   area?: InpaintArea;
   /** Computed by the app when an around-mask job is queued. */
@@ -2281,6 +2292,9 @@ function isInpaintingSpec(value: unknown): value is InpaintingSpec {
     isCount(value.feather) &&
     value.feather <= 64 &&
     (value.placement === "inside" || value.placement === "across_boundary") &&
+    (value.content === undefined ||
+      value.content === "original" ||
+      value.content === "surroundings") &&
     (value.area === undefined ||
       value.area === "whole_image" ||
       value.area === "around_mask") &&
@@ -2731,6 +2745,68 @@ export async function pickGenerationSourceImage(): Promise<GenerationSourceImage
   return response;
 }
 
+async function retainSourceImage(
+  command: string,
+  args: Record<string, unknown>,
+  fallback: string,
+): Promise<GenerationSourceImage> {
+  let response: unknown;
+  try {
+    response = await invoke<unknown>(command, args);
+  } catch (error: unknown) {
+    throw new DependencyRequestError(
+      typeof error === "string"
+        ? error
+        : error instanceof Error
+          ? error.message
+          : fallback,
+    );
+  }
+  if (!isGenerationSourceImage(response)) {
+    throw new DependencyRequestError(
+      "The desktop core returned invalid source image details.",
+    );
+  }
+  return response;
+}
+
+/** The recorded settings with `source` as the unmasked image-to-image input. */
+export function withSourceImage<
+  T extends NonNullable<GalleryRerunResponse["request"]>,
+>(request: T, source: GenerationSourceImage): T {
+  const unmasked = { ...request };
+  delete unmasked.inpainting;
+  return {
+    ...unmasked,
+    imageToImage: {
+      sourceSha256: source.sha256,
+      strength: request.imageToImage?.strength ?? 0.75,
+    },
+  } as T;
+}
+
+/** Retains a saved Gallery image as an image-to-image source. */
+export function retainGalleryImageAsSource(
+  name: string,
+): Promise<GenerationSourceImage> {
+  return retainSourceImage(
+    "use_gallery_image_as_source",
+    { name },
+    "The saved image could not be used as a source image.",
+  );
+}
+
+/** Downloads a CivitAI example image and retains it as a source image. */
+export function retainCivitaiExampleAsSource(
+  url: string,
+): Promise<GenerationSourceImage> {
+  return retainSourceImage(
+    "use_civitai_example_as_source",
+    { url },
+    "The example image could not be used as a source image.",
+  );
+}
+
 export function getGenerationSourceImage(sha256: string): Promise<string> {
   return requestPngDataUrl("get_generation_source_image", { sha256 });
 }
@@ -2918,11 +2994,15 @@ export interface GenerationMetadata {
   };
 }
 
-/** Version 6 adds the around-mask fields; width and height stay the source size. */
+/**
+ * Version 6 adds the around-mask fields; width and height stay the source size.
+ * Version 7 records a painted area filled from its surroundings, for either area.
+ */
 export interface InpaintingMetadata {
   maskSha256: string;
   feather: number;
   placement: "inside" | "across_boundary";
+  content?: MaskedContent;
   area?: InpaintArea;
   contextBox?: { x: number; y: number; width: number; height: number };
   generationWidth?: number;
@@ -2937,7 +3017,12 @@ function isInpaintingMetadata(
   const { area, contextBox, generationWidth, generationHeight, ...spec } =
     value;
   if (!isInpaintingSpec(spec) || spec.area !== undefined) return false;
-  if (version === 5)
+  if (
+    version === 7 ? spec.content !== "surroundings" : spec.content !== undefined
+  )
+    return false;
+  const wholeImage = version === 5 || (version === 7 && area === undefined);
+  if (wholeImage)
     return (
       (area === undefined || area === "whole_image") &&
       contextBox === undefined &&
@@ -3037,7 +3122,7 @@ function isGenerationMetadata(value: unknown): value is GenerationMetadata {
         isLoraSelections(value.loras, true) &&
         isImageToImageMetadata(value.imageToImage) &&
         value.inpainting === undefined) ||
-      ((value.version === 5 || value.version === 6) &&
+      ((value.version === 5 || value.version === 6 || value.version === 7) &&
         value.loras === undefined &&
         isImageToImageMetadata(value.imageToImage) &&
         isInpaintingMetadata(value.inpainting, value.version))) &&

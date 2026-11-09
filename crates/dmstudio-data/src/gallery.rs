@@ -22,6 +22,8 @@ pub const IMAGE_TO_IMAGE_LORA_METADATA_VERSION: u32 = 4;
 pub const INPAINTING_METADATA_VERSION: u32 = 5;
 /// Inpainting that generated only a context area around the mask (ADR-037).
 pub const AROUND_MASK_METADATA_VERSION: u32 = 6;
+/// Inpainting whose painted area started from its surroundings, for either area.
+pub const MASKED_CONTENT_METADATA_VERSION: u32 = 7;
 pub const MAX_LORAS: usize = 8;
 const MAX_INPAINT_FEATHER: u32 = 64;
 const MAX_OUTPUT_NAME_CHARS: usize = 128;
@@ -107,6 +109,23 @@ pub struct InpaintingInfo {
     pub generation_width: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generation_height: Option<u32>,
+    /// Omitted means the painted area started from the source pixels.
+    #[serde(default, skip_serializing_if = "MaskedContent::is_original")]
+    pub content: MaskedContent,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MaskedContent {
+    #[default]
+    Original,
+    Surroundings,
+}
+
+impl MaskedContent {
+    fn is_original(&self) -> bool {
+        *self == Self::Original
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -202,17 +221,34 @@ pub(crate) fn valid_metadata(metadata: &GenerationMetadata) -> bool {
         }
         (INPAINTING_METADATA_VERSION, None, Some(image), Some(mask)) => {
             valid_image_to_image(image)
-                && valid_inpainting(mask)
+                && valid_inpainting(mask, metadata)
                 && mask.area == InpaintArea::WholeImage
-                && mask.context_box.is_none()
-                && mask.generation_width.is_none()
-                && mask.generation_height.is_none()
+                && mask.content == MaskedContent::Original
         }
         (AROUND_MASK_METADATA_VERSION, None, Some(image), Some(mask)) => {
             valid_image_to_image(image)
-                && valid_inpainting(mask)
+                && valid_inpainting(mask, metadata)
                 && mask.area == InpaintArea::AroundMask
-                && mask.generation_width.is_some_and(|width| width > 0)
+                && mask.content == MaskedContent::Original
+        }
+        (MASKED_CONTENT_METADATA_VERSION, None, Some(image), Some(mask)) => {
+            valid_image_to_image(image)
+                && valid_inpainting(mask, metadata)
+                && mask.content == MaskedContent::Surroundings
+        }
+        _ => false,
+    }
+}
+
+fn valid_inpainting(mask: &InpaintingInfo, metadata: &GenerationMetadata) -> bool {
+    let area_fields = match mask.area {
+        InpaintArea::WholeImage => {
+            mask.context_box.is_none()
+                && mask.generation_width.is_none()
+                && mask.generation_height.is_none()
+        }
+        InpaintArea::AroundMask => {
+            mask.generation_width.is_some_and(|width| width > 0)
                 && mask.generation_height.is_some_and(|height| height > 0)
                 && mask.context_box.is_some_and(|area| {
                     area.width > 0
@@ -221,12 +257,9 @@ pub(crate) fn valid_metadata(metadata: &GenerationMetadata) -> bool {
                         && u64::from(area.y) + u64::from(area.height) <= u64::from(metadata.height)
                 })
         }
-        _ => false,
-    }
-}
-
-fn valid_inpainting(mask: &InpaintingInfo) -> bool {
-    mask.mask_sha256.len() == 64
+    };
+    area_fields
+        && mask.mask_sha256.len() == 64
         && mask
             .mask_sha256
             .bytes()
@@ -479,7 +512,7 @@ fn parse_metadata(text: &str) -> MetadataState {
     let Ok(probe) = serde_json::from_str::<Probe>(text) else {
         return MetadataState::Malformed;
     };
-    if probe.schema.as_deref() != Some(METADATA_SCHEMA) || !matches!(probe.version, Some(1..=6)) {
+    if probe.schema.as_deref() != Some(METADATA_SCHEMA) || !matches!(probe.version, Some(1..=7)) {
         return MetadataState::Unsupported {
             version: probe.version,
         };
@@ -1017,6 +1050,71 @@ mod tests {
     }
 
     #[test]
+    fn filled_masked_content_requires_version_seven_for_either_area() {
+        let mut metadata = serde_json::to_value(sample_metadata()).unwrap();
+        metadata["version"] = serde_json::json!(7);
+        metadata["width"] = serde_json::json!(1080);
+        metadata["height"] = serde_json::json!(1920);
+        metadata["imageToImage"] =
+            serde_json::json!({"sourceSha256": "a".repeat(64), "strength": 1.0});
+        let whole = serde_json::json!({
+            "maskSha256": "b".repeat(64),
+            "feather": 8,
+            "placement": "inside",
+            "content": "surroundings"
+        });
+        let around = serde_json::json!({
+            "maskSha256": "b".repeat(64),
+            "feather": 8,
+            "placement": "inside",
+            "area": "around_mask",
+            "contextBox": {"x": 0, "y": 0, "width": 512, "height": 512},
+            "generationWidth": 512,
+            "generationHeight": 512,
+            "content": "surroundings"
+        });
+        for inpainting in [&whole, &around] {
+            metadata["inpainting"] = inpainting.clone();
+            let MetadataState::Recorded { metadata: parsed } =
+                parse_metadata(&metadata.to_string())
+            else {
+                panic!("filled metadata must parse");
+            };
+            assert_eq!(
+                serde_json::to_value(&parsed.inpainting).unwrap(),
+                *inpainting
+            );
+            assert_eq!(
+                parsed.inpainting.unwrap().content,
+                MaskedContent::Surroundings
+            );
+        }
+        let mut original = whole.clone();
+        original.as_object_mut().unwrap().remove("content");
+        metadata["inpainting"] = original;
+        assert_eq!(
+            parse_metadata(&metadata.to_string()),
+            MetadataState::Malformed,
+            "version 7 always records a filled area"
+        );
+        metadata["version"] = serde_json::json!(5);
+        metadata["inpainting"] = whole.clone();
+        assert_eq!(
+            parse_metadata(&metadata.to_string()),
+            MetadataState::Malformed,
+            "older versions cannot carry a filled area"
+        );
+        metadata["version"] = serde_json::json!(7);
+        let mut unknown = whole;
+        unknown["content"] = serde_json::json!("noise");
+        metadata["inpainting"] = unknown;
+        assert_eq!(
+            parse_metadata(&metadata.to_string()),
+            MetadataState::Malformed
+        );
+    }
+
+    #[test]
     fn combined_metadata_requires_and_preserves_a_valid_source_and_adapter_list() {
         let mut metadata = sample_metadata();
         metadata.version = IMAGE_TO_IMAGE_LORA_METADATA_VERSION;
@@ -1122,11 +1220,11 @@ mod tests {
             read_png_metadata(&path).unwrap().1
         };
         let mut newer = serde_json::to_value(sample_metadata()).unwrap();
-        newer["version"] = (AROUND_MASK_METADATA_VERSION + 1).into();
+        newer["version"] = (MASKED_CONTENT_METADATA_VERSION + 1).into();
         assert_eq!(
             write_chunk("newer.png", &newer.to_string()),
             MetadataState::Unsupported {
-                version: Some(u64::from(AROUND_MASK_METADATA_VERSION + 1))
+                version: Some(u64::from(MASKED_CONTENT_METADATA_VERSION + 1))
             }
         );
         assert_eq!(

@@ -1,4 +1,5 @@
 pub mod backend;
+pub mod fill;
 pub mod inpaint;
 pub mod protocol;
 pub mod queue;

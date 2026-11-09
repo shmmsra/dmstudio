@@ -12,18 +12,18 @@ use dmstudio_data::gallery::{
 };
 use dmstudio_data::{ComponentStore, Registry};
 use dmstudio_resolver::{
-    family_generation_options, generation_options, inpainting_checkpoint_usability,
-    missing_required_components, plan_catalog_dependencies, validate_generation_settings,
-    AllowedCategory, ComponentRequirement, DependencyPlanStatus, DependencyRole, FileUsability,
-    GenerationOptions, GenerationSettings, ModelSlot, Recipe, VALIDATED_SD15_INPAINTING_SHA256,
+    family_generation_options, generation_options, missing_required_components,
+    plan_catalog_dependencies, validate_generation_settings, AllowedCategory, ComponentRequirement,
+    DependencyPlanStatus, DependencyRole, FileUsability, GenerationOptions, GenerationSettings,
+    ModelSlot, Recipe,
 };
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::inpaint::{
     around_mask_context, GenerationSizeRules, InpaintArea, PaintedBounds,
 };
 use dmstudio_worker::protocol::{
-    ComponentSlot, FeatherPlacement, ModelComponent, Sampler, SamplingOptions, Scheduler,
-    WorkerImageInput, WorkerLora, WorkerMaskInput, MAX_INPAINT_FEATHER, MAX_LORAS,
+    ComponentSlot, FeatherPlacement, MaskedContent, ModelComponent, Sampler, SamplingOptions,
+    Scheduler, WorkerImageInput, WorkerLora, WorkerMaskInput, MAX_INPAINT_FEATHER, MAX_LORAS,
     MAX_SOURCE_IMAGE_BYTES, MAX_SOURCE_IMAGE_PIXELS,
 };
 use dmstudio_worker::queue::{
@@ -299,6 +299,7 @@ impl GenerationExecutor for DesktopExecutor {
                         feather: mask.feather,
                         placement: mask.placement,
                         region: mask.region,
+                        content: mask.content,
                     })
                 })
                 .transpose()?;
@@ -394,6 +395,9 @@ fn output_metadata(
         content_rating: gallery::ContentRating::Unknown,
         schema: gallery::METADATA_SCHEMA.to_owned(),
         version: match (&spec.loras, &spec.image_to_image, &spec.inpainting) {
+            (_, _, Some(mask)) if !mask.content.is_original() => {
+                gallery::MASKED_CONTENT_METADATA_VERSION
+            }
             (_, _, Some(mask)) if mask.region.is_some() => gallery::AROUND_MASK_METADATA_VERSION,
             (_, _, Some(_)) => gallery::INPAINTING_METADATA_VERSION,
             (Some(_), Some(_), None) => gallery::IMAGE_TO_IMAGE_LORA_METADATA_VERSION,
@@ -458,6 +462,10 @@ fn output_metadata(
             }),
             generation_width: mask.region.map(|_| spec.width),
             generation_height: mask.region.map(|_| spec.height),
+            content: match mask.content {
+                MaskedContent::Original => gallery::MaskedContent::Original,
+                MaskedContent::Surroundings => gallery::MaskedContent::Surroundings,
+            },
         }),
         loras: spec.loras.as_ref().map(|loras| {
             loras
@@ -1381,6 +1389,59 @@ pub async fn pick_generation_source_image(
     Ok(selected)
 }
 
+/// Retains a downloaded or saved image as a selected source image.
+fn select_source_image_bytes(
+    generation: &GenerationState,
+    bytes: Vec<u8>,
+    name: String,
+) -> Result<GenerationSourceImageResponse, String> {
+    let mut selected = generation
+        .selected_source_images
+        .lock()
+        .map_err(|_| "Source image selection state is unavailable.".to_owned())?;
+    let source = store_source_image_bytes(&generation.paths, bytes, name)?;
+    selected.insert(source.sha256.clone());
+    Ok(source)
+}
+
+#[tauri::command]
+pub async fn use_gallery_image_as_source(
+    name: String,
+    generation: State<'_, GenerationState>,
+) -> Result<GenerationSourceImageResponse, String> {
+    let outputs_dir = generation.paths.outputs_dir.clone();
+    let image_name = name.clone();
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        let path = dmstudio_data::gallery::output_path(&outputs_dir, &image_name)
+            .map_err(|error| error.to_string())?;
+        fs::read(path).map_err(|error| format!("Cannot read the saved image: {error}"))
+    })
+    .await
+    .map_err(|error| format!("Saved image read task failed: {error}"))??;
+    select_source_image_bytes(&generation, bytes, name)
+}
+
+#[tauri::command]
+pub async fn use_civitai_example_as_source(
+    url: String,
+    generation: State<'_, GenerationState>,
+) -> Result<GenerationSourceImageResponse, String> {
+    let name = url
+        .rsplit('/')
+        .next()
+        .filter(|name| !name.is_empty() && name.chars().count() <= 255)
+        .unwrap_or("CivitAI example")
+        .to_owned();
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        dmstudio_data::CivitaiClient::new()
+            .and_then(|client| client.download_example_image(&url))
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| format!("CivitAI example download task failed: {error}"))??;
+    select_source_image_bytes(&generation, bytes, name)
+}
+
 #[tauri::command]
 pub async fn get_generation_source_image(
     sha256: String,
@@ -1672,6 +1733,24 @@ pub(super) fn store_source_image(
     file.take((MAX_SOURCE_IMAGE_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|_| "The selected source image could not be read.".to_owned())?;
+    let name = source_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| name.chars().count() <= 255)
+        .unwrap_or("Selected image")
+        .to_owned();
+    store_source_image_bytes(paths, bytes, name)
+}
+
+/// Validates, normalizes and retains source image bytes under their checksum.
+pub(super) fn store_source_image_bytes(
+    paths: &GenerationPaths,
+    bytes: Vec<u8>,
+    name: String,
+) -> Result<GenerationSourceImageResponse, String> {
+    if bytes.len() > MAX_SOURCE_IMAGE_BYTES {
+        return Err(invalid_source_image());
+    }
     let (bytes, dimensions) = normalize_source_image(bytes)?;
     let temporary = paths.source_images_dir.join(format!(
         ".source-{}-{}.partial",
@@ -1709,12 +1788,6 @@ pub(super) fn store_source_image(
             fs::rename(&temporary, &destination)
                 .map_err(|error| format!("Cannot retain the selected source image: {error}"))?;
         }
-        let name = source_path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .filter(|name| name.chars().count() <= 255)
-            .unwrap_or("Selected image")
-            .to_owned();
         Ok(GenerationSourceImageResponse {
             sha256,
             name,
@@ -1778,6 +1851,8 @@ pub(crate) struct ReadyModel {
     pub(crate) model_sha256: String,
     /// Every file of a multi-file setup; empty for a single checkpoint.
     pub(crate) components: Vec<SpecComponent>,
+    /// A dedicated inpainting checkpoint that can only generate with a mask.
+    pub(crate) inpainting_only: bool,
 }
 
 fn setup_id(recipe_id: &str) -> String {
@@ -1865,8 +1940,6 @@ fn setup_readiness(
                 .and_then(|sha| model_file(store, registry, sha).map(|_| sha.to_owned()));
             return Ok(match (plan.status, present) {
                 (DependencyPlanStatus::Complete, Some(model_sha256)) if loras_present => {
-                    model.inpainting_only =
-                        model_sha256.eq_ignore_ascii_case(VALIDATED_SD15_INPAINTING_SHA256);
                     (model.readiness, model.message) = checkpoint_readiness(
                         model.inpainting_only,
                         current_inpainting_backend_supported(),
@@ -1879,6 +1952,7 @@ fn setup_readiness(
                         options,
                         model_sha256,
                         components: Vec::new(),
+                        inpainting_only: false,
                     };
                     (model, Some(ready))
                 }
@@ -1951,6 +2025,7 @@ fn setup_readiness(
                 options,
                 model_sha256,
                 components,
+                inpainting_only: false,
             };
             Ok((model, Some(ready)))
         }
@@ -2016,18 +2091,8 @@ fn file_models(
                 *family_revision,
                 false,
             ),
-            FileUsability::VariantNotSupported { .. }
-                if sha256.eq_ignore_ascii_case(VALIDATED_SD15_INPAINTING_SHA256) =>
-            {
-                // Older stored detections predate the UNet input-shape evidence.
-                let outcome = super::detect_model_file_named(
-                    Path::new(&file.file_path),
-                    &file.imported.display_name,
-                    catalog,
-                )?;
-                let Some(checkpoint) =
-                    inpainting_checkpoint_usability(&outcome, &catalog.families, &sha256)
-                else {
+            FileUsability::VariantNotSupported { .. } => {
+                let Some(checkpoint) = file.inpainting_checkpoint.clone() else {
                     continue;
                 };
                 (
@@ -2091,6 +2156,7 @@ fn file_models(
                 options,
                 model_sha256: sha256,
                 components: Vec::new(),
+                inpainting_only,
             },
         ));
     }
@@ -2290,10 +2356,7 @@ pub(crate) fn generation_spec(
         {
             return Err(INPAINTING_UNVERIFIED_REASON.to_owned());
         }
-    } else if ready
-        .model_sha256
-        .eq_ignore_ascii_case(VALIDATED_SD15_INPAINTING_SHA256)
-    {
+    } else if ready.inpainting_only {
         return Err("This checkpoint can only generate with a painted mask.".to_owned());
     }
     if let Some(image) = &input.image_to_image {
@@ -2790,6 +2853,7 @@ pub(crate) mod tests_support {
                 options,
                 model_sha256: sha256.to_owned(),
                 components: Vec::new(),
+                inpainting_only: false,
             }),
         )
     }
@@ -3099,6 +3163,7 @@ mod tests {
             },
             options: generation_options(&recipe, &catalog.families[0].presets).unwrap(),
             model_sha256: "a".repeat(64),
+            inpainting_only: false,
             components: Vec::new(),
         }
     }
@@ -3262,6 +3327,13 @@ mod tests {
         assert_eq!(
             store_source_image(&paths, &jpeg_path).unwrap().sha256,
             jpeg_source.sha256
+        );
+        let downloaded =
+            store_source_image_bytes(&paths, oriented.clone(), "example.jpeg".to_owned()).unwrap();
+        assert_eq!(downloaded.sha256, jpeg_source.sha256);
+        assert_eq!(downloaded.name, "example.jpeg");
+        assert!(
+            store_source_image_bytes(&paths, b"RIFF0000WEBP".to_vec(), "x".to_owned()).is_err()
         );
         let retained = read_retained_source_image(&paths, &jpeg_source.sha256).unwrap();
         let retained = png::Decoder::new(Cursor::new(retained))
@@ -3704,6 +3776,7 @@ mod tests {
             placement: FeatherPlacement::Inside,
             area: dmstudio_worker::inpaint::InpaintArea::WholeImage,
             region: None,
+            content: MaskedContent::Original,
         });
         let metadata = output_metadata(
             &completed_job(spec),
@@ -4162,11 +4235,6 @@ mod tests {
         ));
         assert!(inpainting_model_identity_supported(
             "stable-diffusion-1.5",
-            dmstudio_resolver::VALIDATED_SD15_INPAINTING_SHA256,
-            &[],
-        ));
-        assert!(inpainting_model_identity_supported(
-            "stable-diffusion-1.5",
             &"a".repeat(64),
             &[],
         ));
@@ -4249,6 +4317,7 @@ mod tests {
             placement: dmstudio_worker::protocol::FeatherPlacement::Inside,
             area: dmstudio_worker::inpaint::InpaintArea::WholeImage,
             region: None,
+            content: MaskedContent::Original,
         });
         assert!(generation_spec(request.clone(), &ready, 1).is_err());
         request.image_to_image = Some(ImageToImageSpec {
@@ -4270,7 +4339,8 @@ mod tests {
         request.loras = None;
         ready.model_sha256 = "a".repeat(64);
         assert!(generation_spec(request.clone(), &ready, 1).is_ok());
-        ready.model_sha256 = dmstudio_resolver::VALIDATED_SD15_INPAINTING_SHA256.to_owned();
+        ready.model_sha256 = "e".repeat(64);
+        ready.inpainting_only = true;
         assert!(generation_spec(request.clone(), &ready, 1).is_ok());
         request.inpainting = None;
         assert!(generation_spec(request, &ready, 1).is_err());
@@ -4297,6 +4367,7 @@ mod tests {
             placement: FeatherPlacement::Inside,
             area: InpaintArea::AroundMask,
             region: None,
+            content: MaskedContent::Original,
         });
         assert!(apply_around_mask_region(&mut request.clone(), &ready, None).is_err());
         let mut around = request.clone();
@@ -4362,12 +4433,32 @@ mod tests {
 
         spec.inpainting = whole.inpainting;
         let metadata = output_metadata(
-            &completed_job(spec),
+            &completed_job(spec.clone()),
             RuntimeIdentity::new(Backend::Metal, None).info(),
             SystemTime::now(),
         );
         assert_eq!(metadata.version, gallery::INPAINTING_METADATA_VERSION);
         assert_eq!((metadata.width, metadata.height), (512, 512));
+
+        spec.inpainting.as_mut().unwrap().content = MaskedContent::Surroundings;
+        let metadata = output_metadata(
+            &completed_job(spec),
+            RuntimeIdentity::new(Backend::Metal, None).info(),
+            SystemTime::now(),
+        );
+        assert_eq!(metadata.version, gallery::MASKED_CONTENT_METADATA_VERSION);
+        assert_eq!(
+            metadata.inpainting.as_ref().unwrap().content,
+            gallery::MaskedContent::Surroundings
+        );
+        assert!(gallery::save_png(
+            &std::env::temp_dir().join(format!("dms-filled-{}.png", std::process::id())),
+            1,
+            1,
+            &[1, 2, 3],
+            Some(&metadata),
+        )
+        .is_ok());
     }
 
     #[test]

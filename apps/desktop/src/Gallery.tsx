@@ -11,6 +11,9 @@ import {
   deleteGalleryImage,
   getGalleryImage,
   getGenerationSourceImage,
+  retainGalleryImageAsSource,
+  withSourceImage,
+  type GenerationSourceImage,
   galleryContentRating,
   listGalleryImages,
   syncGalleryImages,
@@ -72,6 +75,8 @@ function imageModel(image: GalleryImage): {
 /** A saved image and the request most recently checked in Gallery. */
 export type RerunRequest = NonNullable<GalleryRerunResponse["request"]> & {
   imageName: string;
+  /** Set when the saved image itself is the image-to-image source. */
+  sourceImage?: GenerationSourceImage;
 };
 
 function createdAt(image: GalleryImage): number {
@@ -327,6 +332,8 @@ function MetadataFacts({
               {metadata.inpainting.area === "around_mask" &&
                 metadata.inpainting.contextBox &&
                 ` · around mask (${metadata.inpainting.contextBox.width} × ${metadata.inpainting.contextBox.height} area generated at ${metadata.inpainting.generationWidth} × ${metadata.inpainting.generationHeight})`}
+              {metadata.inpainting.content === "surroundings" &&
+                " · filled from surroundings"}
             </dd>
           </div>
         )}
@@ -438,6 +445,7 @@ function ImageDetails({
   } | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [sourcing, setSourcing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [zoomSrc, setZoomSrc] = useState<string | null>(null);
   const [zoomError, setZoomError] = useState<string | null>(null);
@@ -489,6 +497,31 @@ function ImageDetails({
     } catch (failure: unknown) {
       setError(errorMessage(failure));
       setBusy(false);
+    }
+  };
+
+  const rerunFromImage = async () => {
+    const request = result?.request;
+    if (!request) return;
+    setBusy(true);
+    setSourcing(true);
+    setError(null);
+    try {
+      const source = await retainGalleryImageAsSource(image.name);
+      if (!mounted.current) return;
+      setZoomSrc(null);
+      onRerun({
+        ...withSourceImage(request, source),
+        imageName: image.name,
+        sourceImage: source,
+      });
+    } catch (failure: unknown) {
+      if (mounted.current) setError(errorMessage(failure));
+    } finally {
+      if (mounted.current) {
+        setBusy(false);
+        setSourcing(false);
+      }
     }
   };
 
@@ -599,6 +632,16 @@ function ImageDetails({
             Re-run with these settings
           </button>
         )}
+        {recorded && (
+          <button
+            className="button-secondary"
+            disabled={!result?.request || busy}
+            onClick={() => void rerunFromImage()}
+            type="button"
+          >
+            {sourcing ? "Preparing image…" : "Re-run from this image"}
+          </button>
+        )}
         <button
           className="button-secondary"
           disabled={busy}
@@ -655,7 +698,7 @@ function ImageDetails({
           </div>
         </section>
       )}
-      {error && (
+      {error && !zoomSrc && (
         <p className="dependency-error" role="alert">
           {error}
         </p>
@@ -706,7 +749,20 @@ function ImageDetails({
                 >
                   Re-run with these settings
                 </button>
+                <button
+                  className="button-secondary"
+                  disabled={!result?.request || busy}
+                  onClick={() => void rerunFromImage()}
+                  type="button"
+                >
+                  {sourcing ? "Preparing image…" : "Re-run from this image"}
+                </button>
               </div>
+              {error && (
+                <p className="dependency-error" role="alert">
+                  {error}
+                </p>
+              )}
             </>
           ) : (
             <p className="muted-copy">{explanation}</p>

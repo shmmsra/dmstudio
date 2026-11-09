@@ -10,6 +10,7 @@ pub const IMAGE_TO_IMAGE_LORA_CAPABILITY: &str = "image_to_image_lora_v1";
 pub const IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY: &str = "image_to_image_large_source_v1";
 pub const INPAINTING_CAPABILITY: &str = "inpainting_v1";
 pub const INPAINTING_REGION_CAPABILITY: &str = "inpainting_region_v1";
+pub const INPAINTING_FILL_CAPABILITY: &str = "inpainting_fill_v1";
 pub const MAX_INPAINT_FEATHER: u32 = 64;
 pub const LEGACY_MAX_SOURCE_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_SOURCE_IMAGE_BYTES: usize = 64 * 1024 * 1024;
@@ -140,6 +141,23 @@ pub enum FeatherPlacement {
     AcrossBoundary,
 }
 
+/// What the painted area starts from before denoising.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MaskedContent {
+    /// The source pixels, so the result tends to keep the original shape.
+    #[default]
+    Original,
+    /// Colors spread from the unpainted surroundings, for removing objects.
+    Surroundings,
+}
+
+impl MaskedContent {
+    pub fn is_original(&self) -> bool {
+        *self == Self::Original
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkerMaskInput {
@@ -151,6 +169,10 @@ pub struct WorkerMaskInput {
     /// source is generated, at the command's width and height, and pasted back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region: Option<crate::inpaint::InpaintRegion>,
+    /// Omitted for original content so workers without the fill capability
+    /// keep accepting ordinary masks.
+    #[serde(default, skip_serializing_if = "MaskedContent::is_original")]
+    pub content: MaskedContent,
 }
 
 pub fn validate_mask(mask: &WorkerMaskInput) -> Result<(), &'static str> {

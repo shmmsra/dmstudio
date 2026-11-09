@@ -414,6 +414,63 @@ describe("Gallery", () => {
       await screen.findByRole("button", { name: "a red paper kite" }),
     ).toBeVisible();
   });
+  it("re-runs from the saved image as an unmasked image-to-image source", async () => {
+    const source = {
+      sha256: "c".repeat(64),
+      name: "kite.png",
+      width: 512,
+      height: 512,
+      sizeBytes: 1024,
+    };
+    let fail = true;
+    mockCore([kite], {
+      check_gallery_rerun: ({ name }) => ({
+        ...rerunResponse(name as string),
+        request: {
+          ...rerunRequest,
+          imageToImage: { sourceSha256: "e".repeat(64), strength: 0.6 },
+          inpainting: {
+            maskSha256: "d".repeat(64),
+            feather: 8,
+            placement: "inside",
+            area: "around_mask",
+            content: "surroundings",
+          },
+        },
+      }),
+      use_gallery_image_as_source: () => {
+        if (fail) throw "The saved image is missing.";
+        return source;
+      },
+    });
+    const { onRerun } = renderGallery();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    );
+    const button = await screen.findByRole("button", {
+      name: "Re-run from this image",
+    });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The saved image is missing.",
+    );
+    expect(onRerun).not.toHaveBeenCalled();
+    fail = false;
+    fireEvent.click(button);
+    await waitFor(() => expect(onRerun).toHaveBeenCalledTimes(1));
+    expect(invokeMock).toHaveBeenCalledWith("use_gallery_image_as_source", {
+      name: kite.name,
+    });
+    const request = onRerun.mock.calls[0][0];
+    expect(request).toMatchObject({
+      imageName: kite.name,
+      prompt: rerunRequest.prompt,
+      imageToImage: { sourceSha256: source.sha256, strength: 0.6 },
+      sourceImage: source,
+    });
+    expect(request).not.toHaveProperty("inpainting");
+  });
   it("syncs external files explicitly, preserving results on failure and allowing retry", async () => {
     let fail = true;
     mockCore([kite], {

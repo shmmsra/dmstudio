@@ -361,3 +361,31 @@ output stayed 640 × 512, was bit-identical outside the painted area plus its
 feather, and changed inside by 29.2, 17.2, 12.8, 28.0, and 66.5 mean RGB
 respectively. Previews arrived and v6 metadata re-ran with the same area and
 generation size. Evidence: `tmp/dms064-around-native-matrix.log`.
+
+## Fill from surroundings native check (2026-11-09)
+
+Owner-reported problem: removing Luigi with a background prompt redrew another
+character, because denoising starts from the object's own pixels. The
+owner-approved **Fill from surroundings** option replaces painted pixels with a
+push-pull pyramid color fill before generation (see
+[ADR-037](../decisions/0037-mask-based-inpainting.md)).
+
+The desktop app-path matrix (`inpainting_app_path`, run IDs
+`dms064-fill-20261109174520` and `dms064-fill-xl-20261109175017`) adds an
+around-mask fill case at strength 1.0 on the fixed portrait and left-eye
+rectangle. All five configurations passed: every pixel outside the padded
+context box was bit-identical, metadata v7 recorded the content, and the re-run
+check was Ready. Mean absolute RGB change inside the box:
+
+| Model | Keep original (0.75) | Fill from surroundings (1.0) |
+| --- | --- | --- |
+| SD 1.5 | 29.197 | 28.510 |
+| SDXL | 28.025 | 61.710 |
+| FLUX.1 schnell | 66.450 | 66.366 |
+| AbsoluteReality (community) | 17.245 | 23.265 |
+| Realistic Vision V5.1 inpainting (dedicated) | 12.832 | 13.404 |
+
+`tmp/dms064-fill-comparison.png` shows SD 1.5, AbsoluteReality, and the dedicated
+checkpoint side by side. This fixture's prompt asks for sunglasses, so it checks
+the pipeline and preservation boundary, not object-removal quality; object
+removal quality is model- and image-dependent and is left to owner testing.

@@ -15,7 +15,7 @@ use dmstudio_data::{AppDataPaths, ComponentStore, LocalImportRecord, Registry};
 use dmstudio_resolver::{RgbImage, SourceReference};
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::inpaint::InpaintArea;
-use dmstudio_worker::protocol::FeatherPlacement;
+use dmstudio_worker::protocol::{FeatherPlacement, MaskedContent};
 use dmstudio_worker::queue::{
     GenerationJob, GenerationJobStatus, ImageToImageSpec, InpaintingSpec,
 };
@@ -329,6 +329,7 @@ fn run_case(label: &str, variable: &str, flux: bool, queued_failure: bool) {
             placement,
             area: InpaintArea::WholeImage,
             region: None,
+            content: MaskedContent::Original,
         }),
         lora_confirmation: None,
         lora_rerun: None,
@@ -556,6 +557,80 @@ fn run_case(label: &str, variable: &str, flux: bool, queued_failure: bool) {
         (rerun.settings.width, rerun.settings.height),
         (around_job.spec.width, around_job.spec.height)
     );
+
+    // Fill from surroundings: the painted pixels are replaced by a fill before
+    // denoising, so object removal does not start from the object.
+    let mut fill_request = input(&left, FeatherPlacement::Inside);
+    fill_request.settings.width = 64;
+    fill_request.settings.height = 64;
+    fill_request.image_to_image.as_mut().unwrap().strength = 1.0;
+    if let Some(mask) = fill_request.inpainting.as_mut() {
+        mask.area = InpaintArea::AroundMask;
+        mask.content = MaskedContent::Surroundings;
+    }
+    let fill_job = enqueue_masked_job(
+        fill_request,
+        &generation_paths,
+        &registry,
+        &store,
+        &worker,
+        &generation.queue,
+        None,
+    )
+    .unwrap();
+    let fill_finished = wait(&generation, &fill_job.id);
+    assert_eq!(
+        fill_finished.status,
+        GenerationJobStatus::Completed,
+        "{:?}",
+        fill_finished.failure
+    );
+    let fill_path = PathBuf::from(fill_finished.output_path.as_ref().unwrap());
+    let fill_output = read_saved_png(&fill_path);
+    assert_eq!((fill_output.width, fill_output.height), (640, 512));
+    let (mut fill_changed, mut fill_count) = (0u64, 0u64);
+    for y in 0..512u32 {
+        for x in 0..640u32 {
+            let index = (y as usize * 640 + x as usize) * 3;
+            let (before, after) = (
+                &full_source.pixels[index..index + 3],
+                &fill_output.pixels[index..index + 3],
+            );
+            if in_rectangle(x, y, padded_left, 0) {
+                fill_changed += before
+                    .iter()
+                    .zip(after)
+                    .map(|(a, b)| u64::from(a.abs_diff(*b)))
+                    .sum::<u64>();
+                fill_count += 3;
+            } else {
+                assert_eq!(
+                    before, after,
+                    "surroundings fill changed an unpainted pixel at ({x}, {y})"
+                );
+            }
+        }
+    }
+    let fill_change = fill_changed as f64 / fill_count as f64;
+    println!("{label}: surroundings-fill inside change {fill_change:.3}");
+    assert!(fill_change >= 5.0);
+    let MetadataState::Recorded { metadata } = gallery::read_png_metadata(&fill_path).unwrap().1
+    else {
+        panic!("surroundings-fill output has no supported metadata");
+    };
+    assert_eq!(metadata.version, 7);
+    assert_eq!(
+        metadata.inpainting.as_ref().unwrap().content,
+        gallery::MaskedContent::Surroundings
+    );
+    let (status, differences, rerun) = rerun_check_with_inputs(
+        &metadata,
+        &models,
+        &generation.runtime.info(),
+        &generation_paths,
+    );
+    assert_eq!(status, RerunStatus::Ready, "{differences:?}");
+    assert_eq!(rerun.unwrap().inpainting, fill_job.spec.inpainting);
 }
 
 #[test]

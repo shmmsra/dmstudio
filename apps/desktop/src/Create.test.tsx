@@ -394,6 +394,46 @@ describe("Create", () => {
     expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
   });
 
+  it("keeps the saved image as the source when its re-run check returns the original source", async () => {
+    const saved = {
+      sha256: "a".repeat(64),
+      name: "saved.png",
+      width: 512,
+      height: 512,
+      sizeBytes: 2048,
+    };
+    mockCore({
+      check_gallery_rerun: () => imageCheck,
+      get_generation_source_image: () => pngBytes.buffer,
+    });
+    render(
+      <Create
+        active
+        preferredModelId={null}
+        onOpenModels={vi.fn()}
+        rerun={{
+          ...imageRerun,
+          imageToImage: { sourceSha256: saved.sha256, strength: 0.65 },
+          sourceImage: saved,
+        }}
+      />,
+    );
+    expect(await screen.findByLabelText("Prompt")).toHaveValue(
+      imageRerun.prompt,
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
+    );
+    expect(screen.getByText("saved.png · 512 × 512")).toBeVisible();
+    expect(screen.getByLabelText(/Denoising strength/)).toHaveValue("0.65");
+    expect(invokeMock).toHaveBeenCalledWith("get_generation_source_image", {
+      sha256: saved.sha256,
+    });
+    expect(invokeMock).not.toHaveBeenCalledWith("get_generation_source_image", {
+      sha256: imageRerun.imageToImage.sourceSha256,
+    });
+  });
+
   it("keeps Generate disabled until the reference validates without hiding the form", async () => {
     const source = deferred<unknown>();
     mockCore({
@@ -1002,6 +1042,13 @@ describe("Create", () => {
       fireEvent.change(screen.getByLabelText("Feather placement"), {
         target: { value: "across_boundary" },
       });
+      expect(screen.getByLabelText("Masked content")).toHaveValue("original");
+      fireEvent.change(screen.getByLabelText("Masked content"), {
+        target: { value: "surroundings" },
+      });
+      expect(
+        screen.getByText(/describe only the background in the prompt/i),
+      ).toBeVisible();
       expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
       fireEvent.click(screen.getByRole("button", { name: "Save mask" }));
       await waitFor(() =>
@@ -1019,6 +1066,7 @@ describe("Create", () => {
                 feather: 12,
                 placement: "across_boundary",
                 area: "around_mask",
+                content: "surroundings",
               },
             }),
           }),

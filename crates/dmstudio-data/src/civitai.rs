@@ -295,6 +295,30 @@ impl CivitaiClient {
         model.into_public()
     }
 
+    /// Downloads an example image so it can be used as a source image.
+    /// Formats other than PNG, JPEG and BMP are refused before reading.
+    pub fn download_example_image(&self, url: &str) -> Result<Vec<u8>, DataError> {
+        let url = approved_example_url(url)?;
+        let client = Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(120))
+            .user_agent(concat!("dmstudio/", env!("CARGO_PKG_VERSION")))
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() >= 5 {
+                    attempt.error("too many redirects")
+                } else if is_civitai_host(attempt.url()) {
+                    attempt.follow()
+                } else {
+                    attempt.error("redirected outside CivitAI")
+                }
+            }))
+            .build()
+            .map_err(|error| {
+                DataError::new(format!("Cannot initialize CivitAI client: {error}"))
+            })?;
+        fetch_example_image(&client, url, MAX_EXAMPLE_IMAGE_BYTES)
+    }
+
     /// Reads public examples for a selected model version. The model detail
     /// read enforces the mature-content setting and confirms the version belongs
     /// to the requested model before the separate version endpoint is queried.
@@ -575,22 +599,36 @@ impl ApiVersion {
     }
 }
 
+/// Example images are only read from CivitAI's image host.
+fn approved_example_url(text: &str) -> Result<Url, DataError> {
+    let url = Url::parse(text)
+        .map_err(|_| DataError::new("CivitAI returned an invalid example image URL."))?;
+    if url.scheme() != "https"
+        || url.host_str() != Some("image.civitai.com")
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+        || text.len() > 2048
+    {
+        return Err(DataError::new(
+            "CivitAI returned an example image URL outside the approved image host.",
+        ));
+    }
+    Ok(url)
+}
+
+/// CivitAI serves originals from other civitai.com hosts after a redirect.
+fn is_civitai_host(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url
+            .host_str()
+            .is_some_and(|host| host == "civitai.com" || host.ends_with(".civitai.com"))
+}
+
 impl ApiExampleImage {
     fn into_public(self) -> Result<CivitaiExampleImage, DataError> {
-        let url = Url::parse(&self.url)
-            .map_err(|_| DataError::new("CivitAI returned an invalid example image URL."))?;
-        if url.scheme() != "https"
-            || url.host_str() != Some("image.civitai.com")
-            || url.port().is_some()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.fragment().is_some()
-            || self.url.len() > 2048
-        {
-            return Err(DataError::new(
-                "CivitAI returned an example image URL outside the approved image host.",
-            ));
-        }
+        let url = approved_example_url(&self.url)?;
         let width = bounded_dimension(self.width, "width")?;
         let height = bounded_dimension(self.height, "height")?;
         if self.nsfw_level.is_some_and(|level| level > 31) {
@@ -937,6 +975,59 @@ fn parse_response<T: for<'de> Deserialize<'de>>(
     })
 }
 
+/// Matches the largest source image the generation worker accepts.
+pub const MAX_EXAMPLE_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
+
+fn fetch_example_image(client: &Client, url: Url, max_bytes: u64) -> Result<Vec<u8>, DataError> {
+    let response = client
+        .get(url)
+        .header(reqwest::header::ACCEPT, "image/png, image/jpeg, image/bmp")
+        .send()
+        .map_err(|error| api_request_error("example image", error))?;
+    if !response.status().is_success() {
+        return Err(DataError::new(format!(
+            "CivitAI example image request failed with HTTP {}.",
+            response.status().as_u16()
+        )));
+    }
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .map(|value| value.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    if !matches!(
+        content_type.as_str(),
+        "image/png" | "image/jpeg" | "image/jpg" | "image/bmp" | "application/octet-stream" | ""
+    ) {
+        return Err(DataError::new(format!(
+            "This example is served as {content_type}, which cannot be used as a source image. Source images must be PNG, JPEG, or BMP."
+        )));
+    }
+    if response
+        .content_length()
+        .is_some_and(|length| length > max_bytes)
+    {
+        return Err(example_too_large());
+    }
+    let mut bytes = Vec::new();
+    response
+        .take(max_bytes + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| {
+            DataError::new(format!("Cannot read the CivitAI example image: {error}."))
+        })?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(example_too_large());
+    }
+    Ok(bytes)
+}
+
+fn example_too_large() -> DataError {
+    DataError::new("This example image is larger than the 64 MiB source image limit.")
+}
+
 fn api_request_error(operation: &str, error: reqwest::Error) -> DataError {
     DataError::new(format!(
         "CivitAI {operation} request failed: {}.",
@@ -947,8 +1038,8 @@ fn api_request_error(operation: &str, error: reqwest::Error) -> DataError {
 #[cfg(test)]
 mod tests {
     use super::{
-        ApiExampleImage, CivitaiClient, CivitaiExampleSeed, CivitaiFile, CivitaiModel,
-        CivitaiModelKind,
+        fetch_example_image, is_civitai_host, ApiExampleImage, CivitaiClient, CivitaiExampleSeed,
+        CivitaiFile, CivitaiModel, CivitaiModelKind,
     };
     use std::io::{Read, Write};
     use std::net::TcpListener;
@@ -1009,6 +1100,85 @@ mod tests {
             id * 10,
             files.join(",")
         )
+    }
+
+    fn serve_image(
+        content_type: &'static str,
+        body: &'static [u8],
+    ) -> (reqwest::Url, thread::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let thread = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 4096];
+            let count = stream.read(&mut request).unwrap();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            stream.write_all(body).unwrap();
+            String::from_utf8_lossy(&request[..count]).into_owned()
+        });
+        (
+            reqwest::Url::parse(&format!("http://{address}/x.jpeg")).unwrap(),
+            thread,
+        )
+    }
+
+    #[test]
+    fn example_images_download_only_supported_formats_within_the_size_limit() {
+        let client = reqwest::blocking::Client::new();
+        let (url, server) = serve_image("image/png", b"png-bytes");
+        assert_eq!(
+            fetch_example_image(&client, url, 64).unwrap(),
+            b"png-bytes".to_vec()
+        );
+        assert!(server
+            .join()
+            .unwrap()
+            .to_ascii_lowercase()
+            .contains("accept: image/png, image/jpeg, image/bmp"));
+
+        let (url, server) = serve_image("image/webp", b"webp");
+        let error = fetch_example_image(&client, url, 64)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("image/webp") && error.contains("PNG, JPEG, or BMP"));
+        server.join().unwrap();
+
+        let (url, server) = serve_image("image/jpeg", b"too-large");
+        assert!(fetch_example_image(&client, url, 4)
+            .unwrap_err()
+            .to_string()
+            .contains("64 MiB"));
+        let _ = server.join();
+
+        let civitai = CivitaiClient::new().unwrap();
+        for outside in [
+            "https://example.com/x.jpeg",
+            "http://image.civitai.com/x.jpeg",
+            "https://image.civitai.com:8443/x.jpeg",
+        ] {
+            assert!(
+                civitai.download_example_image(outside).is_err(),
+                "{outside}"
+            );
+        }
+        for (url, allowed) in [
+            ("https://blobs-b2.civitai.com/file/x", true),
+            ("https://civitai.com/x", true),
+            ("http://blobs-b2.civitai.com/file/x", false),
+            ("https://civitai.com.example.com/x", false),
+            ("https://evilcivitai.com/x", false),
+        ] {
+            assert_eq!(
+                is_civitai_host(&reqwest::Url::parse(url).unwrap()),
+                allowed,
+                "{url}"
+            );
+        }
     }
 
     #[test]

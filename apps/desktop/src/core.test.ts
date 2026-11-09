@@ -137,8 +137,23 @@ describe("Gallery folder synchronization", () => {
       generationWidth: 512,
       generationHeight: 512,
     };
+    const filled = { ...inpainting, content: "surroundings" };
     for (const invalid of [
       { ...metadata, version: 5, imageToImage, inpainting: aroundMask },
+      { ...metadata, version: 5, imageToImage, inpainting: filled },
+      {
+        ...metadata,
+        version: 6,
+        imageToImage,
+        inpainting: { ...aroundMask, content: "surroundings" },
+      },
+      { ...metadata, version: 7, imageToImage, inpainting },
+      {
+        ...metadata,
+        version: 7,
+        imageToImage,
+        inpainting: { ...filled, content: "noise" },
+      },
       {
         ...metadata,
         version: 6,
@@ -189,6 +204,13 @@ describe("Gallery folder synchronization", () => {
       { ...metadata, version: 4, loras: [], imageToImage },
       { ...metadata, version: 5, imageToImage, inpainting },
       { ...metadata, version: 6, imageToImage, inpainting: aroundMask },
+      { ...metadata, version: 7, imageToImage, inpainting: filled },
+      {
+        ...metadata,
+        version: 7,
+        imageToImage,
+        inpainting: { ...aroundMask, content: "surroundings" },
+      },
       {
         ...metadata,
         version: 4,

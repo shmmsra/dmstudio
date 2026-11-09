@@ -172,7 +172,7 @@ export function fileStatusLabel(
         item.inpaintingSupport?.supported &&
         item.inpaintingSupport.inpaintingOnly
       )
-        return "Ready for inpainting only · Stable Diffusion 1.5 checkpoint";
+        return `Ready for inpainting only · ${describeModelKind(item.architecture, "inpainting checkpoint")}`;
       return usabilityShortLabel(item.usability);
     case "adapter":
       return item.architecture
@@ -275,6 +275,15 @@ export function remoteStatusLabel(
       text: `Not recognized as a LoRA · ${check.reason ?? "The header could not be used."}`,
     };
   }
+  if (
+    check.usability?.status === "variant_not_supported" &&
+    check.inpaintingOnly
+  ) {
+    return {
+      tone: "ok",
+      text: `Compatible · inpainting only after download (${describeModelKind(check.usability.architecture, "inpainting checkpoint")}). Use it with a source image and painted mask.`,
+    };
+  }
   if (check.usability) {
     return check.usability.status === "ready"
       ? {
@@ -309,7 +318,7 @@ function remoteProblemLabel(usability: FileUsability): string {
     case "family_not_supported":
       return `Not supported yet · ${architectureLabel(usability.architecture)} generation isn't available.`;
     case "variant_not_supported":
-      return `Not supported for text-to-image · ${architectureLabel(usability.architecture)} variant. Only individually validated inpainting checkpoints can be used with a mask.`;
+      return `Not supported · ${architectureLabel(usability.architecture)} variant, such as an instruction-editing model.`;
     case "ambiguous":
       return "Not supported · DM Studio couldn't identify it confidently.";
     case "unrecognized":

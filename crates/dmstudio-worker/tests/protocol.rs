@@ -1,11 +1,12 @@
 use dmstudio_worker::inpaint::InpaintRegion;
 use dmstudio_worker::protocol::{
     read_frame, validate_image_to_image, validate_loras, validate_mask, validate_model_files,
-    write_frame, ComponentSlot, FeatherPlacement, ModelComponent, Sampler, SamplingOptions,
-    Scheduler, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerImageInput, WorkerLora,
-    WorkerMaskInput, WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY, IMAGE_TO_IMAGE_LORA_CAPABILITY,
-    INPAINTING_CAPABILITY, INPAINTING_REGION_CAPABILITY, MAX_FRAME_BYTES, MAX_INPAINT_FEATHER,
-    MAX_SOURCE_IMAGE_BYTES, PROTOCOL_VERSION,
+    write_frame, ComponentSlot, FeatherPlacement, MaskedContent, ModelComponent, Sampler,
+    SamplingOptions, Scheduler, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerImageInput,
+    WorkerLora, WorkerMaskInput, WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY,
+    IMAGE_TO_IMAGE_LORA_CAPABILITY, INPAINTING_CAPABILITY, INPAINTING_FILL_CAPABILITY,
+    INPAINTING_REGION_CAPABILITY, MAX_FRAME_BYTES, MAX_INPAINT_FEATHER, MAX_SOURCE_IMAGE_BYTES,
+    PROTOCOL_VERSION,
 };
 use std::io::Cursor;
 
@@ -188,8 +189,25 @@ fn inpainting_uses_a_distinct_command_and_validated_mask_snapshot() {
         feather: 12,
         placement: FeatherPlacement::AcrossBoundary,
         region: None,
+        content: MaskedContent::Original,
     };
     assert_eq!(INPAINTING_CAPABILITY, "inpainting_v1");
+    assert_eq!(INPAINTING_FILL_CAPABILITY, "inpainting_fill_v1");
+    // Original content is the default and is omitted so older workers accept it.
+    assert!(serde_json::to_value(&mask)
+        .unwrap()
+        .get("content")
+        .is_none());
+    let filled = WorkerMaskInput {
+        content: MaskedContent::Surroundings,
+        ..mask.clone()
+    };
+    let value = serde_json::to_value(&filled).unwrap();
+    assert_eq!(value["content"], "surroundings");
+    assert_eq!(
+        serde_json::from_value::<WorkerMaskInput>(value).unwrap(),
+        filled
+    );
     assert!(validate_mask(&mask).is_ok());
     assert!(validate_mask(&WorkerMaskInput {
         feather: MAX_INPAINT_FEATHER + 1,

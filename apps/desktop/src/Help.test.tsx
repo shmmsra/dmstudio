@@ -203,7 +203,16 @@ it("explains modal mask drafts, previews, readiness scope, and safe re-runs offl
   );
   expect(explanation).toHaveTextContent(/Realistic Vision V5\.1/i);
   expect(explanation).toHaveTextContent(
+    /Dedicated SD 1\.5 and SDXL inpainting checkpoints.*mask and masked image as extra inputs.*inpainting only/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /Instruct-edit variants and other platforms remain unsupported/i,
+  );
+  expect(explanation).toHaveTextContent(
     /LoRAs cannot be combined with a mask/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /Fill from surroundings.*remove an object.*not content-aware fill/i,
   );
   expect(explanation).toHaveTextContent(
     /missing, changed, empty, corrupt, or mismatched mask/i,
@@ -393,7 +402,10 @@ it("explains CivitAI example ratings and the explicit Create handoff", () => {
   expect(explanation).toHaveTextContent(/shown unchanged, not rounded/i);
   expect(explanation).toHaveTextContent(/fills Create for review/i);
   expect(explanation).toHaveTextContent(
-    /never downloads a model or starts generation/i,
+    /Neither action downloads a model or starts generation/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /Re-run from this image.*downloads the example image.*source at strength 0\.75/i,
   );
 });
 

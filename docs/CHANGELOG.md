@@ -6,6 +6,23 @@
 
 ---
 
+## 2026-11-09 — DMS-064 dedicated checkpoints, object removal, image sources
+
+The owner extended DMS-064 instead of opening new tickets. A ZenityX inpainting
+checkpoint was blocked only because it was not the one validated file, so any
+ready 9-channel SD 1.5/SDXL checkpoint is now eligible as inpainting only; this
+lets the owner compare models, while Help states that only Realistic Vision V5.1
+was tested natively. Removing an object (Luigi) redrew a similar character
+because denoising starts from the object's pixels. A new **Masked content → Fill
+from surroundings** option replaces the painted pixels with a push-pull color
+fill from their edges before generation; metadata v7 records it and a worker
+capability makes older engines fail visibly. **Re-run from this image** in
+Gallery details, View larger, and CivitAI example dialogs reuses an image as the
+image-to-image source without retyping settings; CivitAI downloads are limited
+to CivitAI hosts, PNG/JPEG/BMP, and 64 MiB. Native SD 1.5, dedicated, and
+community app-path cases passed with a new fill case; `make check` passed with
+460 Rust and 360 UI tests (39 ignored). Owner testing is pending.
+
 ## 2026-11-09 — DMS-064 around-mask inpainting area
 
 The owner found small masked edits (a parrot eye) incoherent with their

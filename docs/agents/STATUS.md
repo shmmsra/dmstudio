@@ -56,6 +56,17 @@ in-progress commit. The ticket remains open for owner-requested additions:
 other dedicated inpainting checkpoints, object removal, and image-as-source
 actions in Gallery and View larger. Further UX feedback is deferred.
 
+**DMS-064 owner-requested additions (2026-11-09, uncommitted, pending owner test)**:
+Any ready 9-channel SD 1.5/SDXL inpainting checkpoint is eligible as inpainting
+only, replacing the exact-file exception (only Realistic Vision V5.1 is natively
+validated). **Masked content → Fill from surroundings** pre-fills the painted
+area from its edges for object removal (metadata v7, worker capability
+`inpainting_fill_v1`). **Re-run from this image** in Gallery details, Gallery View
+larger, and CivitAI example dialogs prefills Create with that image as an
+unmasked source; CivitAI downloads are limited to CivitAI hosts, PNG/JPEG/BMP,
+and 64 MiB. Native SD 1.5, dedicated, and community app-path cases passed with
+the new fill case; see runbook steps 10–12.
+
 **Earlier DMS-064 owner feedback**: The dialog UX is better, but the owner
 reported source-like leaf results and a bird-eye crop failure. Direct replay
 of the actual AbsoluteReality inputs reproduced the strength-0.20 output exactly:
@@ -74,9 +85,10 @@ regression passed. A Chromium fixture verified exact crop percentages, rejected
 excluded strokes, preserved 806 painted pixels on output changes, and image/overlay
 alignment at 960x640. Owner Tauri re-testing remains pending.
 
-**Latest full-suite baseline**: The DMS-064 around-mask revision macOS
-`make check` passed on 2026-11-09 with **452 Rust tests and 357 UI tests**, with
-39 ignored Rust tests; its five-case native matrix also passed. The crop
+**Latest full-suite baseline**: The DMS-064 owner-requested additions passed
+macOS `make check` on 2026-11-09 with **460 Rust tests and 360 UI tests**, with
+39 ignored Rust tests. The around-mask revision passed 452 Rust and 357 UI tests
+and its five-case native matrix. The crop
 follow-up passed 437 Rust and 347 UI tests. The preceding DMS-064 revision passed 435 Rust and 341 UI tests.
 The initial implementation passed 435 Rust and 335 UI tests, with 38 ignored.
 The DMS-063 LoRA follow-up gate passed with 405 Rust and 315 UI tests, with 32

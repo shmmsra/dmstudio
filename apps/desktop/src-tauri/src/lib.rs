@@ -1979,6 +1979,8 @@ struct LocalImportFile {
     /// When the file was first added to My models.
     #[serde(skip_serializing_if = "Option::is_none")]
     added_at: Option<String>,
+    #[serde(skip)]
+    inpainting_checkpoint: Option<dmstudio_resolver::InpaintingCheckpoint>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2010,20 +2012,29 @@ fn inspect_import_file(
     if stored_lora_detection(&imported).is_some() {
         imported.role = Some("lora".to_owned());
     }
-    let inpainting = if let Some(sha256) = imported.sha256.as_deref() {
-        let outcome = if available
-            && sha256.eq_ignore_ascii_case(dmstudio_resolver::VALIDATED_SD15_INPAINTING_SHA256)
-        {
-            Some(detect_model_file_named(
-                &path,
-                &imported.display_name,
-                catalog,
-            )?)
-        } else {
-            serde_json::from_str::<DetectionOutcome>(&imported.detection_json).ok()
+    let inpainting = if imported.sha256.is_some() {
+        let stored = serde_json::from_str::<DetectionOutcome>(&imported.detection_json).ok();
+        // Older stored detections predate the UNet input-shape evidence that
+        // identifies dedicated inpainting checkpoints, so re-read the header.
+        let outcome = match stored {
+            Some(outcome)
+                if available
+                    && matches!(
+                        catalog.stored_usability(&imported.detection_json),
+                        FileUsability::VariantNotSupported { .. }
+                    )
+                    && !has_unet_input_evidence(&outcome) =>
+            {
+                Some(detect_model_file_named(
+                    &path,
+                    &imported.display_name,
+                    catalog,
+                )?)
+            }
+            outcome => outcome,
         };
         outcome.as_ref().and_then(|outcome| {
-            dmstudio_resolver::inpainting_checkpoint_usability(outcome, &catalog.families, sha256)
+            dmstudio_resolver::inpainting_checkpoint_usability(outcome, &catalog.families)
         })
     } else {
         None
@@ -2038,12 +2049,14 @@ fn inspect_import_file(
         usability: catalog.stored_usability(&imported.detection_json),
         inpainting_support: LocalInpaintingSupport {
             supported,
-            inpainting_only: inpainting.is_some_and(|checkpoint| checkpoint.inpainting_only),
+            inpainting_only: inpainting
+                .as_ref()
+                .is_some_and(|checkpoint| checkpoint.inpainting_only),
             reason: (!supported).then(|| {
                 if !available {
                     "The model file is missing or changed.".to_owned()
                 } else {
-                    "Inpainting requires a ready standard SD 1.5 or SDXL checkpoint, or the validated dedicated checkpoint, on an Apple silicon Mac with Metal."
+                    "Inpainting requires a ready SD 1.5 or SDXL checkpoint, or a dedicated SD 1.5 or SDXL inpainting checkpoint, on an Apple silicon Mac with Metal."
                         .to_owned()
                 }
             }),
@@ -2051,7 +2064,13 @@ fn inspect_import_file(
         imported,
         available,
         added_at: None,
+        inpainting_checkpoint: inpainting,
     })
+}
+
+fn has_unet_input_evidence(outcome: &DetectionOutcome) -> bool {
+    matches!(outcome, DetectionOutcome::Detected(detection)
+        if detection.evidence.iter().any(|evidence| evidence.rule_id == "unet-input-channels-v1"))
 }
 
 fn local_import_files(
@@ -2873,6 +2892,9 @@ struct RemoteFileCompatibility {
     /// The same readiness rule My models applies after download; `None` when
     /// the header could not be checked.
     usability: Option<FileUsability>,
+    /// A dedicated inpainting checkpoint: blocked for text-to-image but usable
+    /// with a painted mask after download.
+    inpainting_only: bool,
 }
 
 fn remote_lora_compatibility(
@@ -2905,6 +2927,7 @@ fn remote_lora_compatibility(
         code,
         reason,
         usability: None,
+        inpainting_only: false,
     }
 }
 
@@ -2924,6 +2947,7 @@ fn remote_compatibility(
                 code: None,
                 reason: Some(error),
                 usability: None,
+                inpainting_only: false,
             };
         }
     };
@@ -2951,6 +2975,11 @@ fn remote_compatibility(
         role,
         code,
         reason,
+        inpainting_only: dmstudio_resolver::inpainting_checkpoint_usability(
+            &outcome,
+            &catalog.families,
+        )
+        .is_some_and(|checkpoint| checkpoint.inpainting_only),
         usability: Some(catalog.usability(&outcome)),
     }
 }
@@ -3671,6 +3700,8 @@ pub fn run() {
             confirm_dependency_download,
             generation::get_generation_options,
             generation::pick_generation_source_image,
+            generation::use_gallery_image_as_source,
+            generation::use_civitai_example_as_source,
             generation::get_generation_source_image,
             generation::release_generation_source_image,
             generation::save_generation_mask,
@@ -4859,6 +4890,70 @@ mod tests {
         fs::remove_dir_all(directory).unwrap();
     }
 
+    fn with_unet_input_channels(header: &[u8], channels: u64) -> Vec<u8> {
+        let mut json: serde_json::Value = serde_json::from_slice(header).unwrap();
+        json["model.diffusion_model.input_blocks.0.0.weight"]["shape"][1] = channels.into();
+        serde_json::to_vec(&json).unwrap()
+    }
+
+    #[test]
+    fn dedicated_inpainting_checkpoints_are_mask_only_and_instruct_edit_stays_blocked() {
+        let directory = temp_dir();
+        let paths = AppDataPaths::create(directory.join("data"), directory.join("cache")).unwrap();
+        let registry = Registry::open(paths.registry_path()).unwrap();
+        let store = ComponentStore::open(&paths, registry.clone()).unwrap();
+        let catalog = DetectionCatalog::bundled().unwrap();
+        for (name, header, channels) in [
+            ("a-sd15-inpainting.safetensors", REALISTIC_VISION, 9),
+            ("b-sdxl-inpainting.safetensors", SDXL_BASE, 9),
+            ("c-sd15-instruct.safetensors", REALISTIC_VISION, 8),
+        ] {
+            let header = with_unet_input_channels(header, channels);
+            import_in_place(&registry, &catalog, &model_file(&directory, name, &header));
+        }
+        // A result stored before the UNet input-shape evidence existed is re-read.
+        let mut stale = registry.list_local_imports().unwrap().remove(0);
+        let DetectionOutcome::Detected(mut detection) =
+            serde_json::from_str::<DetectionOutcome>(&stale.detection_json).unwrap()
+        else {
+            panic!("fixture should be detected");
+        };
+        detection
+            .evidence
+            .retain(|evidence| evidence.rule_id != "unet-input-channels-v1");
+        stale.detection_json =
+            serde_json::to_string(&DetectionOutcome::Detected(detection)).unwrap();
+        registry.register_local_import(&stale).unwrap();
+
+        let listed = super::local_import_files(&registry, &store).unwrap();
+        let backend = crate::generation::current_inpainting_backend_supported();
+        for file in &listed.imports[..2] {
+            assert!(matches!(
+                file.usability,
+                FileUsability::VariantNotSupported { .. }
+            ));
+            assert!(
+                file.inpainting_support.inpainting_only,
+                "{}",
+                file.imported.display_name
+            );
+            assert_eq!(file.inpainting_support.supported, backend);
+        }
+        assert_eq!(
+            listed.imports[1]
+                .inpainting_checkpoint
+                .as_ref()
+                .unwrap()
+                .family_id,
+            "stable-diffusion-xl"
+        );
+        let instruct = &listed.imports[2];
+        assert!(!instruct.inpainting_support.supported);
+        assert!(!instruct.inpainting_support.inpainting_only);
+        assert!(instruct.inpainting_checkpoint.is_none());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
     #[test]
     fn listing_rechecks_stale_results_and_hashes_newly_usable_files_once() {
         let directory = temp_dir();
@@ -4964,6 +5059,27 @@ mod tests {
         assert_eq!(check.status, "detected");
         assert_eq!(check.role.as_deref(), Some("checkpoint"));
         assert!(matches!(check.usability, Some(FileUsability::Ready { .. })));
+        assert!(!check.inpainting_only);
+        for (name, header, channels, inpainting_only) in [
+            ("sd15-inpainting.safetensors", REALISTIC_VISION, 9, true),
+            ("sdxl-inpainting.safetensors", SDXL_BASE, 9, true),
+            ("instruct.safetensors", REALISTIC_VISION, 8, false),
+        ] {
+            let header = with_unet_input_channels(header, channels);
+            let bytes = fs::read(model_file(&directory, name, &header)).unwrap();
+            let remote = super::detect_model_header(name, &catalog, |start, length| {
+                let start = usize::try_from(start).unwrap();
+                let end = (start + usize::try_from(length).unwrap()).min(bytes.len());
+                Ok(bytes[start..end].to_vec())
+            })
+            .unwrap();
+            let check = super::remote_compatibility(name.to_owned(), Ok(remote), &catalog);
+            assert!(matches!(
+                check.usability,
+                Some(FileUsability::VariantNotSupported { .. })
+            ));
+            assert_eq!(check.inpainting_only, inpainting_only, "{name}");
+        }
         fs::remove_dir_all(directory).unwrap();
     }
 

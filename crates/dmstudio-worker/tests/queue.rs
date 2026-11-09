@@ -1,7 +1,9 @@
 use dmstudio_resolver::FitQuery;
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::inpaint::{InpaintArea, InpaintRegion};
-use dmstudio_worker::protocol::{FeatherPlacement, Sampler, SamplingOptions, Scheduler};
+use dmstudio_worker::protocol::{
+    FeatherPlacement, MaskedContent, Sampler, SamplingOptions, Scheduler,
+};
 use dmstudio_worker::queue::{
     GenerationExecutor, GenerationFailure, GenerationJob, GenerationJobStatus, GenerationQueue,
     GenerationSpec, InpaintingSpec, QueueError, SettingsKind, SettingsSource,
@@ -67,14 +69,19 @@ fn queued_jobs_snapshot_mask_identity_and_feather_settings() {
         placement: FeatherPlacement::AcrossBoundary,
         area: InpaintArea::WholeImage,
         region: None,
+        content: MaskedContent::Surroundings,
     });
     let job = queue.enqueue(request.clone());
     request.inpainting.as_mut().unwrap().feather = 30;
     let snapshot = queue.get(&job.id).unwrap();
     assert_eq!(snapshot.spec.inpainting.unwrap().feather, 12);
     assert_eq!(
-        serde_json::to_value(job).unwrap()["spec"]["inpainting"]["placement"],
+        serde_json::to_value(&job).unwrap()["spec"]["inpainting"]["placement"],
         "across_boundary"
+    );
+    assert_eq!(
+        serde_json::to_value(queue.get(&job.id).unwrap()).unwrap()["spec"]["inpainting"]["content"],
+        "surroundings"
     );
 }
 

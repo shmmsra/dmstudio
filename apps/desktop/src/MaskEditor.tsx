@@ -10,6 +10,7 @@ import {
   getGenerationSourceImage,
   saveGenerationMask,
   type InpaintingSpec,
+  type MaskedContent,
 } from "./core";
 import ImageDetailDialog from "./ImageDetailDialog";
 import {
@@ -225,6 +226,9 @@ export default function MaskEditor({
   const [feather, setFeather] = useState(initialMask?.feather ?? 8);
   const [placement, setPlacement] = useState<InpaintingSpec["placement"]>(
     initialMask?.placement ?? "inside",
+  );
+  const [content, setContent] = useState<MaskedContent>(
+    initialMask?.content ?? "original",
   );
   // New masks default to around mask; saved masks keep their recorded area.
   const [area, setArea] = useState<NonNullable<InpaintingSpec["area"]>>(
@@ -477,7 +481,13 @@ export default function MaskEditor({
         sourceSha256,
         new Uint8Array(await blob.arrayBuffer()),
       );
-      onSaved({ maskSha256: mask.sha256, feather, placement, area });
+      onSaved({
+        maskSha256: mask.sha256,
+        feather,
+        placement,
+        area,
+        ...(content === "surroundings" ? { content } : {}),
+      });
       if (!mounted.current) return;
       setDirty(false);
       onDirtyChange(false);
@@ -737,6 +747,24 @@ export default function MaskEditor({
         <p className="muted-copy">
           Inside preserves unpainted pixels; Across boundary can also blend
           pixels in the surrounding feather.
+        </p>
+        <label htmlFor="mask-content">Masked content</label>
+        <select
+          id="mask-content"
+          value={content}
+          disabled={saving}
+          onChange={(event) => {
+            setContent(event.target.value as MaskedContent);
+            setChanged();
+          }}
+        >
+          <option value="original">Keep original</option>
+          <option value="surroundings">Fill from surroundings</option>
+        </select>
+        <p className="muted-copy">
+          {content === "original"
+            ? "The painted area starts from the source pixels, so the model tends to keep their shapes and colors."
+            : "To remove an object, the painted area starts from colors blended in from around it. Describe only the background in the prompt and use a strength of 0.9-1.0."}
         </p>
         {error && (
           <p className="dependency-error" role="alert">

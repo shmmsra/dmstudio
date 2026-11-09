@@ -1985,6 +1985,16 @@ dedicated inpainting checkpoints, add an object-removal path, and add Gallery
 and View larger actions that reuse an image as the image-to-image source.
 Further UX feedback is deferred until the quality work is complete.
 
+For those additions, any ready 9-channel
+SD 1.5/SDXL checkpoint is now eligible as inpainting only (only Realistic Vision
+V5.1 is natively validated). A **Masked content → Fill from surroundings** option
+pre-fills the painted area from its edges before generation (metadata v7,
+`inpainting_fill_v1`). **Re-run from this image** in Gallery details, Gallery View
+larger, and CivitAI example dialogs prefills Create with that image as an
+unmasked source. The native SD 1.5, dedicated, and community app-path cases
+passed with the new fill case; `make check` passed with 460 Rust and 360 UI tests
+(39 ignored). Owner testing of runbook steps 10–12 is pending.
+
 **Dependencies**: DMS-063 and an inpainting scope and validation decision
 recorded in this ticket.
 

@@ -1,8 +1,8 @@
 use dmstudio_worker::protocol::{
     read_frame, write_frame, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerRequest,
     IMAGE_TO_IMAGE_CAPABILITY, IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY,
-    IMAGE_TO_IMAGE_LORA_CAPABILITY, INPAINTING_CAPABILITY, INPAINTING_REGION_CAPABILITY,
-    LORA_CAPABILITY, PROTOCOL_VERSION,
+    IMAGE_TO_IMAGE_LORA_CAPABILITY, INPAINTING_CAPABILITY, INPAINTING_FILL_CAPABILITY,
+    INPAINTING_REGION_CAPABILITY, LORA_CAPABILITY, PROTOCOL_VERSION,
 };
 use std::io::{self, Write};
 use std::thread;
@@ -86,6 +86,15 @@ fn main() {
                     IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY.to_owned(),
                     INPAINTING_CAPABILITY.to_owned(),
                 ]
+            } else if mode == "legacy-no-fill" {
+                vec![
+                    LORA_CAPABILITY.to_owned(),
+                    IMAGE_TO_IMAGE_CAPABILITY.to_owned(),
+                    IMAGE_TO_IMAGE_LORA_CAPABILITY.to_owned(),
+                    IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY.to_owned(),
+                    INPAINTING_CAPABILITY.to_owned(),
+                    INPAINTING_REGION_CAPABILITY.to_owned(),
+                ]
             } else {
                 vec![
                     LORA_CAPABILITY.to_owned(),
@@ -94,6 +103,7 @@ fn main() {
                     IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY.to_owned(),
                     INPAINTING_CAPABILITY.to_owned(),
                     INPAINTING_REGION_CAPABILITY.to_owned(),
+                    INPAINTING_FILL_CAPABILITY.to_owned(),
                 ]
             },
         },

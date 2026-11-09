@@ -2921,6 +2921,59 @@ describe("application shell", () => {
     expect(screen.getByText("dreamshaper_7.safetensors")).toBeVisible();
   });
 
+  it("downloads a CivitAI example as the Create source image", async () => {
+    const source = {
+      sha256: "b".repeat(64),
+      name: "example.jpeg",
+      width: 512,
+      height: 512,
+      sizeBytes: 4096,
+    };
+    let fail = true;
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "use_civitai_example_as_source") {
+        if (fail) throw "This example is served as image/webp.";
+        return source;
+      }
+      if (command === "get_generation_source_image")
+        return new Uint8Array([137, 80, 78, 71]).buffer;
+      const handled = civitaiCommands(command, args);
+      return handled === null ? defaultInvoke(command, args) : handled;
+    });
+    render(<App />);
+    await openSearch();
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^DreamShaper/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open example 1 of 1" }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Example 1 · 8" });
+    const fromImage = within(dialog).getByRole("button", {
+      name: "Re-run from this image",
+    });
+    await waitFor(() => expect(fromImage).toBeEnabled());
+    fireEvent.click(fromImage);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "This example is served as image/webp.",
+    );
+    fail = false;
+    fireEvent.click(fromImage);
+    await screen.findByText(/Remote CivitAI example prepared/);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(invokeMock).toHaveBeenCalledWith("use_civitai_example_as_source", {
+      url: expect.stringMatching(/^https:\/\/image\.civitai\.com\//),
+    });
+    expect(await screen.findByText("example.jpeg · 512 × 512")).toBeVisible();
+    expect(screen.getByLabelText(/Denoising strength/)).toHaveValue("0.75");
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "enqueue_generation",
+      expect.anything(),
+    );
+  });
+
   it("shows a continuous example strip and opens the clicked image without paging controls", async () => {
     const defaultInvoke = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (command, args) => {

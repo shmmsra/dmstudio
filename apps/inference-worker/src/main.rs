@@ -1,14 +1,15 @@
 use dmstudio_resolver::{detect_lora_safetensors_header, LoraDetectionOutcome};
 use dmstudio_worker::backend::Backend;
+use dmstudio_worker::fill::fill_from_surroundings;
 use dmstudio_worker::inpaint::{InpaintRegion, PaintedBounds};
 use dmstudio_worker::protocol::{
     read_frame, validate_image_to_image, validate_loras, validate_mask, validate_model_files,
-    write_frame, ComponentSlot, FeatherPlacement, ModelComponent, SamplingOptions, WorkerCommand,
-    WorkerEvent, WorkerEventKind, WorkerImageInput, WorkerLora, WorkerMaskInput, WorkerRequest,
-    IMAGE_TO_IMAGE_CAPABILITY, IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY,
-    IMAGE_TO_IMAGE_LORA_CAPABILITY, INPAINTING_CAPABILITY, INPAINTING_REGION_CAPABILITY,
-    LORA_CAPABILITY, MAX_INPAINT_FEATHER, MAX_SOURCE_IMAGE_BYTES, MAX_SOURCE_IMAGE_PIXELS,
-    PROTOCOL_VERSION,
+    write_frame, ComponentSlot, FeatherPlacement, MaskedContent, ModelComponent, SamplingOptions,
+    WorkerCommand, WorkerEvent, WorkerEventKind, WorkerImageInput, WorkerLora, WorkerMaskInput,
+    WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY, IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY,
+    IMAGE_TO_IMAGE_LORA_CAPABILITY, INPAINTING_CAPABILITY, INPAINTING_FILL_CAPABILITY,
+    INPAINTING_REGION_CAPABILITY, LORA_CAPABILITY, MAX_INPAINT_FEATHER, MAX_SOURCE_IMAGE_BYTES,
+    MAX_SOURCE_IMAGE_PIXELS, PROTOCOL_VERSION,
 };
 use dmstudio_worker::supervisor::{
     bytes_sha256, file_sha256, FlashAttentionMode, FLASH_ATTENTION_ENV,
@@ -664,6 +665,52 @@ fn prepare_region_input(
     ))
 }
 
+/// Starts the painted area from its surroundings instead of the source
+/// pixels. Around-mask jobs fill the full-resolution area, which is also what
+/// the result is blended into, and rescale it to the generation size.
+fn fill_masked_content(
+    prepared: &mut PreparedMaskedInput,
+    region: Option<(&mut RegionComposite, &MaskImage)>,
+) {
+    let Some((composite, mask)) = region else {
+        fill_from_surroundings(
+            &mut prepared.source.pixels,
+            &prepared.mask.pixels,
+            prepared.source.width,
+            prepared.source.height,
+        );
+        return;
+    };
+    let area = composite.region;
+    let (x0, y0) = (area.x as usize, area.y as usize);
+    let (area_width, area_height) = (area.width as usize, area.height as usize);
+    let source_width = composite.source.width as usize;
+    let mut pixels = Vec::with_capacity(area_width * area_height * 3);
+    let mut area_mask = Vec::with_capacity(area_width * area_height);
+    for y in y0..y0 + area_height {
+        let row = y * source_width;
+        pixels.extend_from_slice(
+            &composite.source.pixels[(row + x0) * 3..(row + x0 + area_width) * 3],
+        );
+        area_mask.extend_from_slice(&mask.pixels[row + x0..row + x0 + area_width]);
+    }
+    if !fill_from_surroundings(&mut pixels, &area_mask, area.width, area.height) {
+        return;
+    }
+    for y in 0..area_height {
+        let row = (y0 + y) * source_width;
+        composite.source.pixels[(row + x0) * 3..(row + x0 + area_width) * 3]
+            .copy_from_slice(&pixels[y * area_width * 3..(y + 1) * area_width * 3]);
+    }
+    prepared.source.pixels = resize_rgb(
+        &pixels,
+        area.width,
+        area.height,
+        prepared.source.width,
+        prepared.source.height,
+    );
+}
+
 fn read_ppm(path: &str) -> Result<SourceImage, String> {
     let bytes =
         std::fs::read(path).map_err(|error| format!("cannot read the generated image: {error}"))?;
@@ -976,7 +1023,7 @@ fn handle_generate(
             .as_ref()
             .ok_or("mask_image_changed:inpainting requires a source image")?;
         let decoded = decode_mask(mask)?;
-        let prepared = if let Some(region) = mask.region {
+        let mut prepared = if let Some(region) = mask.region {
             let source = source_image
                 .take()
                 .ok_or("mask_image_changed:inpainting requires a source image")?;
@@ -1001,6 +1048,14 @@ fn handle_generate(
                 mask.placement,
             )?
         };
+        if mask.content == MaskedContent::Surroundings {
+            fill_masked_content(
+                &mut prepared,
+                region_composite
+                    .as_mut()
+                    .map(|composite| (composite, &decoded)),
+            );
+        }
         source_image = Some(prepared.source);
         prepared_mask = Some((prepared.mask, prepared.alpha));
     }
@@ -1235,6 +1290,7 @@ fn run() -> Result<(), String> {
                 IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY.to_owned(),
                 INPAINTING_CAPABILITY.to_owned(),
                 INPAINTING_REGION_CAPABILITY.to_owned(),
+                INPAINTING_FILL_CAPABILITY.to_owned(),
             ],
         },
     )?;
@@ -1476,14 +1532,14 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        composite_region, decode_mask, decode_source_image, failure_code, prepare_masked_input,
-        prepare_region_input, read_ppm, resize_rgb, verify_lora_file, write_ppm_atomically,
-        MaskImage, ModelFiles, SourceImage,
+        composite_region, decode_mask, decode_source_image, failure_code, fill_masked_content,
+        prepare_masked_input, prepare_region_input, read_ppm, resize_rgb, verify_lora_file,
+        write_ppm_atomically, MaskImage, ModelFiles, SourceImage,
     };
     use dmstudio_worker::inpaint::InpaintRegion;
     use dmstudio_worker::protocol::{
-        ComponentSlot, FeatherPlacement, ModelComponent, WorkerImageInput, WorkerLora,
-        WorkerMaskInput,
+        ComponentSlot, FeatherPlacement, MaskedContent, ModelComponent, WorkerImageInput,
+        WorkerLora, WorkerMaskInput,
     };
     use dmstudio_worker::supervisor::file_sha256;
     use std::ffi::CStr;
@@ -1510,6 +1566,7 @@ mod tests {
             feather: 0,
             placement: FeatherPlacement::Inside,
             region: None,
+            content: MaskedContent::Original,
         }
     }
 
@@ -1539,6 +1596,7 @@ mod tests {
             feather: 0,
             placement: FeatherPlacement::Inside,
             region: None,
+            content: MaskedContent::Original,
         })
         .is_err());
         assert!(decode_mask(&WorkerMaskInput {
@@ -1633,6 +1691,44 @@ mod tests {
         assert!(prepared.alpha.iter().any(|value| *value != 0));
         assert_eq!(composite.alpha.len(), 200 * 100);
         assert_eq!(composite.source, source);
+    }
+
+    #[test]
+    fn surroundings_fill_replaces_the_painted_object_for_both_inpaint_areas() {
+        let (width, height) = (400u32, 300u32);
+        let mask = square_mask(width, height, 200, 100, 40);
+        let mut source = SourceImage {
+            width,
+            height,
+            pixels: [20u8, 80, 200].repeat((width * height) as usize),
+        };
+        for (index, painted) in mask.pixels.iter().enumerate() {
+            if *painted != 0 {
+                source.pixels[index * 3..index * 3 + 3].copy_from_slice(&[230, 10, 10]);
+            }
+        }
+        let no_object = |pixels: &[u8]| pixels.chunks(3).all(|pixel| pixel == [20, 80, 200]);
+
+        let mut whole =
+            prepare_masked_input(&source, &mask, 200, 150, 0, FeatherPlacement::Inside).unwrap();
+        assert!(!no_object(&whole.source.pixels));
+        fill_masked_content(&mut whole, None);
+        assert!(no_object(&whole.source.pixels));
+
+        let area = region(150, 50, 200, 200, (width, height));
+        let (mut prepared, mut composite) = prepare_region_input(
+            source.clone(),
+            &mask,
+            area,
+            64,
+            64,
+            0,
+            FeatherPlacement::Inside,
+        )
+        .unwrap();
+        fill_masked_content(&mut prepared, Some((&mut composite, &mask)));
+        assert!(no_object(&prepared.source.pixels));
+        assert!(no_object(&composite.source.pixels));
     }
 
     #[test]

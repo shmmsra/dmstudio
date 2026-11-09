@@ -2,7 +2,7 @@
 //! and retry. Jobs do not survive an app restart; saved outputs do.
 
 use crate::inpaint::{InpaintArea, InpaintRegion};
-use crate::protocol::{ComponentSlot, FeatherPlacement, Sampler, Scheduler};
+use crate::protocol::{ComponentSlot, FeatherPlacement, MaskedContent, Sampler, Scheduler};
 use crate::supervisor::{GenerationUpdate, WorkerError};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -93,6 +93,9 @@ pub struct InpaintingSpec {
     /// The context area of an "around mask" job, computed when it is queued.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region: Option<InpaintRegion>,
+    /// What the painted area starts from; omitted means the source pixels.
+    #[serde(default, skip_serializing_if = "MaskedContent::is_original")]
+    pub content: MaskedContent,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

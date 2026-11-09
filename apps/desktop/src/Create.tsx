@@ -11,6 +11,7 @@ import {
 import {
   cancelGeneration,
   checkGalleryRerun,
+  withSourceImage,
   enqueueGeneration,
   getGenerationImage,
   getGenerationMask,
@@ -989,7 +990,9 @@ export default function Create({
       setModelId(mapped.modelId);
       setSettings(mapped.settings);
       if (!preserveText) {
-        replaceInputSource(null);
+        replaceInputSource(
+          source.sourceImage ? { ...source.sourceImage, strength: 0.75 } : null,
+        );
         setSelectedLoras(null);
         setLoraRerun(null);
         setPrompt(mapped.prompt);
@@ -1066,6 +1069,9 @@ export default function Create({
         previous && changed(draft.modelId, previous.modelId)
           ? draft.modelId
           : request?.modelId;
+      const rerunSourceImage =
+        previousRerun?.sourceImage ??
+        (request as Partial<RerunRequest> | null)?.sourceImage;
       if (request) {
         const editedSource =
           previous &&
@@ -1083,11 +1089,16 @@ export default function Create({
             ? draft.inputSource
             : request.imageToImage
               ? {
-                  sha256: request.imageToImage.sourceSha256,
-                  name: "Saved PNG source",
-                  width: 0,
-                  height: 0,
-                  sizeBytes: 0,
+                  ...(rerunSourceImage?.sha256 ===
+                  request.imageToImage.sourceSha256
+                    ? rerunSourceImage
+                    : {
+                        sha256: request.imageToImage.sourceSha256,
+                        name: "Saved PNG source",
+                        width: 0,
+                        height: 0,
+                        sizeBytes: 0,
+                      }),
                   strength: request.imageToImage.strength,
                 }
               : null,
@@ -1345,7 +1356,9 @@ export default function Create({
         });
       }
       applySavedRerun(
-        check.request,
+        check.request && pendingRerun.sourceImage
+          ? withSourceImage(check.request, pendingRerun.sourceImage)
+          : check.request,
         response.models,
         differences,
         "gallery",
@@ -2370,6 +2383,8 @@ export default function Create({
                     For stronger replacements, try 0.65-0.85; prompt adherence
                     depends on the model. Intermediate masked previews are
                     approximate, blocky latent projections, not decoded images.
+                    {selectedMask?.content === "surroundings" &&
+                      " To remove an object with Fill from surroundings, describe only the background and use 0.9-1.0."}
                   </p>
                 )}
               </div>

@@ -209,9 +209,7 @@ pub(super) fn rerun_check(
                         &ready.components,
                     )
             } else {
-                !ready
-                    .model_sha256
-                    .eq_ignore_ascii_case(dmstudio_resolver::VALIDATED_SD15_INPAINTING_SHA256)
+                !ready.inpainting_only
             }
         })
         .collect::<Vec<_>>();
@@ -418,6 +416,14 @@ pub(super) fn rerun_check(
                     source_width: metadata.width,
                     source_height: metadata.height,
                 }),
+                content: match mask.content {
+                    gallery::MaskedContent::Original => {
+                        dmstudio_worker::protocol::MaskedContent::Original
+                    }
+                    gallery::MaskedContent::Surroundings => {
+                        dmstudio_worker::protocol::MaskedContent::Surroundings
+                    }
+                },
             }
         }),
         lora_confirmation: None,
@@ -882,6 +888,7 @@ mod tests {
             context_box: None,
             generation_width: None,
             generation_height: None,
+            content: gallery::MaskedContent::Original,
         });
         let (status, differences, request) = rerun_check(&recorded, &ready_setup(SHA), &runtime());
         assert_eq!(status, RerunStatus::Ready);
@@ -935,6 +942,18 @@ mod tests {
                 source_width: 1080,
                 source_height: 1920,
             })
+        );
+        assert!(mask.content.is_original());
+
+        recorded.version = gallery::MASKED_CONTENT_METADATA_VERSION;
+        if let Some(mask) = recorded.inpainting.as_mut() {
+            mask.content = gallery::MaskedContent::Surroundings;
+        }
+        let (status, _, request) = rerun_check(&recorded, &ready_setup(SHA), &runtime());
+        assert_eq!(status, RerunStatus::Ready);
+        assert_eq!(
+            request.unwrap().inpainting.unwrap().content,
+            dmstudio_worker::protocol::MaskedContent::Surroundings
         );
     }
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   checkCivitaiFiles,
+  retainCivitaiExampleAsSource,
   checkHuggingFaceFiles,
   confirmDependencyDownload,
   enqueueCivitaiDownload,
@@ -1049,6 +1050,27 @@ function CivitaiExampleFacts({
     rerun?.image === image && rerun.status === "ready"
       ? rerun.eligibility
       : null;
+  const [sourcing, setSourcing] = useState(false);
+  const [sourceError, setSourceError] = useState<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const prepareFromImage = async (prefill: CivitaiExampleRerunPrefill) => {
+    setSourcing(true);
+    setSourceError(null);
+    try {
+      const sourceImage = await retainCivitaiExampleAsSource(image.url);
+      if (mounted.current) onPrepareRerun({ ...prefill, sourceImage });
+    } catch (failure: unknown) {
+      if (mounted.current) setSourceError(errorMessage(failure));
+    } finally {
+      if (mounted.current) setSourcing(false);
+    }
+  };
   return (
     <>
       {metadata.warnings.length > 0 && (
@@ -1128,6 +1150,21 @@ function CivitaiExampleFacts({
         >
           Prepare re-run in Create
         </button>
+        <button
+          className="button-secondary"
+          disabled={!eligibility || sourcing}
+          onClick={() =>
+            eligibility && void prepareFromImage(eligibility.prefill)
+          }
+          type="button"
+        >
+          {sourcing ? "Downloading image…" : "Re-run from this image"}
+        </button>
+        {sourceError && (
+          <p className="dependency-error" role="alert">
+            {sourceError}
+          </p>
+        )}
         {rerun?.image === image && rerun.status === "loading" && (
           <p className="muted-copy" role="status">
             Checking available local models and settings…
@@ -2050,7 +2087,7 @@ export function LocalFileDetail({
         {(state === "ready" || state === "unusable") &&
           (item.inpaintingSupport?.supported &&
           item.inpaintingSupport.inpaintingOnly
-            ? "This verified checkpoint is ready for inpainting with a source image and painted mask. It cannot generate from text alone or use an unmasked source."
+            ? "This dedicated inpainting checkpoint is ready to use with a source image and painted mask. It cannot generate from text alone or use an unmasked source."
             : usabilityExplanation(item.usability))}
         {state === "adapter" &&
           `This SafeTensors LoRA can be selected in Create alongside a compatible model. ${item.architecture ? "Its detected family is a suggestion, not a guarantee." : "Its model family is unknown and requires confirmation."}`}
