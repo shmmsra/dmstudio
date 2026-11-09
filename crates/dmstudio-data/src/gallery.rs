@@ -19,7 +19,11 @@ pub const METADATA_VERSION: u32 = 1;
 pub const LORA_METADATA_VERSION: u32 = 2;
 pub const IMAGE_TO_IMAGE_METADATA_VERSION: u32 = 3;
 pub const IMAGE_TO_IMAGE_LORA_METADATA_VERSION: u32 = 4;
+pub const INPAINTING_METADATA_VERSION: u32 = 5;
+/// Inpainting that generated only a context area around the mask (ADR-037).
+pub const AROUND_MASK_METADATA_VERSION: u32 = 6;
 pub const MAX_LORAS: usize = 8;
+const MAX_INPAINT_FEATHER: u32 = 64;
 const MAX_OUTPUT_NAME_CHARS: usize = 128;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,6 +84,54 @@ pub struct ImageToImageInfo {
     pub strength: f32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FeatherPlacement {
+    Inside,
+    AcrossBoundary,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InpaintingInfo {
+    pub mask_sha256: String,
+    pub feather: u32,
+    pub placement: FeatherPlacement,
+    #[serde(default, skip_serializing_if = "InpaintArea::is_whole_image")]
+    pub area: InpaintArea,
+    /// The generated context area, in source pixels (around-mask only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_box: Option<ContextBox>,
+    /// The size the context area was generated at (around-mask only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation_width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation_height: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InpaintArea {
+    #[default]
+    WholeImage,
+    AroundMask,
+}
+
+impl InpaintArea {
+    fn is_whole_image(&self) -> bool {
+        *self == Self::WholeImage
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ContextBox {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
 /// Everything needed to understand and repeat a generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -127,21 +179,59 @@ pub struct GenerationMetadata {
     /// Present when the image was generated from a retained PNG source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_to_image: Option<ImageToImageInfo>,
+    /// Present only for a mask-aware generation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inpainting: Option<InpaintingInfo>,
 }
 
 pub(crate) fn valid_metadata(metadata: &GenerationMetadata) -> bool {
     if metadata.schema != METADATA_SCHEMA {
         return false;
     }
-    match (metadata.version, &metadata.loras, &metadata.image_to_image) {
-        (METADATA_VERSION, None, None) => true,
-        (LORA_METADATA_VERSION, Some(loras), None) => valid_loras(loras),
-        (IMAGE_TO_IMAGE_METADATA_VERSION, None, Some(image)) => valid_image_to_image(image),
-        (IMAGE_TO_IMAGE_LORA_METADATA_VERSION, Some(loras), Some(image)) => {
+    match (
+        metadata.version,
+        &metadata.loras,
+        &metadata.image_to_image,
+        &metadata.inpainting,
+    ) {
+        (METADATA_VERSION, None, None, None) => true,
+        (LORA_METADATA_VERSION, Some(loras), None, None) => valid_loras(loras),
+        (IMAGE_TO_IMAGE_METADATA_VERSION, None, Some(image), None) => valid_image_to_image(image),
+        (IMAGE_TO_IMAGE_LORA_METADATA_VERSION, Some(loras), Some(image), None) => {
             valid_loras(loras) && valid_image_to_image(image)
+        }
+        (INPAINTING_METADATA_VERSION, None, Some(image), Some(mask)) => {
+            valid_image_to_image(image)
+                && valid_inpainting(mask)
+                && mask.area == InpaintArea::WholeImage
+                && mask.context_box.is_none()
+                && mask.generation_width.is_none()
+                && mask.generation_height.is_none()
+        }
+        (AROUND_MASK_METADATA_VERSION, None, Some(image), Some(mask)) => {
+            valid_image_to_image(image)
+                && valid_inpainting(mask)
+                && mask.area == InpaintArea::AroundMask
+                && mask.generation_width.is_some_and(|width| width > 0)
+                && mask.generation_height.is_some_and(|height| height > 0)
+                && mask.context_box.is_some_and(|area| {
+                    area.width > 0
+                        && area.height > 0
+                        && u64::from(area.x) + u64::from(area.width) <= u64::from(metadata.width)
+                        && u64::from(area.y) + u64::from(area.height) <= u64::from(metadata.height)
+                })
         }
         _ => false,
     }
+}
+
+fn valid_inpainting(mask: &InpaintingInfo) -> bool {
+    mask.mask_sha256.len() == 64
+        && mask
+            .mask_sha256
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+        && mask.feather <= MAX_INPAINT_FEATHER
 }
 
 fn valid_loras(loras: &[LoraInfo]) -> bool {
@@ -389,7 +479,7 @@ fn parse_metadata(text: &str) -> MetadataState {
     let Ok(probe) = serde_json::from_str::<Probe>(text) else {
         return MetadataState::Malformed;
     };
-    if probe.schema.as_deref() != Some(METADATA_SCHEMA) || !matches!(probe.version, Some(1..=4)) {
+    if probe.schema.as_deref() != Some(METADATA_SCHEMA) || !matches!(probe.version, Some(1..=6)) {
         return MetadataState::Unsupported {
             version: probe.version,
         };
@@ -601,6 +691,7 @@ mod tests {
             },
             loras: None,
             image_to_image: None,
+            inpainting: None,
         }
     }
 
@@ -829,6 +920,103 @@ mod tests {
     }
 
     #[test]
+    fn inpainting_metadata_requires_a_valid_source_and_mask_without_loras() {
+        let mut metadata = serde_json::to_value(sample_metadata()).unwrap();
+        metadata["version"] = serde_json::json!(5);
+        metadata["imageToImage"] =
+            serde_json::json!({"sourceSha256": "a".repeat(64), "strength": 0.75});
+        metadata["inpainting"] = serde_json::json!({
+            "maskSha256": "b".repeat(64),
+            "feather": 12,
+            "placement": "across_boundary"
+        });
+        assert!(matches!(
+            parse_metadata(&metadata.to_string()),
+            MetadataState::Recorded { .. }
+        ));
+        let valid = metadata.clone();
+        for invalid in [
+            serde_json::json!({"maskSha256": "bad", "feather": 12, "placement": "inside"}),
+            serde_json::json!({"maskSha256": "b".repeat(64), "feather": 65, "placement": "inside"}),
+            serde_json::json!({"maskSha256": "b".repeat(64), "feather": 1, "placement": "unknown"}),
+        ] {
+            metadata["inpainting"] = invalid;
+            assert_eq!(
+                parse_metadata(&metadata.to_string()),
+                MetadataState::Malformed
+            );
+        }
+        metadata = valid.clone();
+        metadata.as_object_mut().unwrap().remove("imageToImage");
+        assert_eq!(
+            parse_metadata(&metadata.to_string()),
+            MetadataState::Malformed
+        );
+        metadata = valid.clone();
+        metadata["loras"] = serde_json::json!([]);
+        assert_eq!(
+            parse_metadata(&metadata.to_string()),
+            MetadataState::Malformed
+        );
+        metadata = valid;
+        metadata["version"] = serde_json::json!(3);
+        assert_eq!(
+            parse_metadata(&metadata.to_string()),
+            MetadataState::Malformed
+        );
+    }
+
+    #[test]
+    fn around_mask_metadata_records_a_context_box_inside_the_full_size_output() {
+        let mut metadata = serde_json::to_value(sample_metadata()).unwrap();
+        metadata["version"] = serde_json::json!(6);
+        metadata["width"] = serde_json::json!(1080);
+        metadata["height"] = serde_json::json!(1920);
+        metadata["imageToImage"] =
+            serde_json::json!({"sourceSha256": "a".repeat(64), "strength": 1.0});
+        let around = serde_json::json!({
+            "maskSha256": "b".repeat(64),
+            "feather": 25,
+            "placement": "inside",
+            "area": "around_mask",
+            "contextBox": {"x": 583, "y": 56, "width": 405, "height": 405},
+            "generationWidth": 512,
+            "generationHeight": 512
+        });
+        metadata["inpainting"] = around.clone();
+        let MetadataState::Recorded { metadata: parsed } = parse_metadata(&metadata.to_string())
+        else {
+            panic!("around-mask metadata must parse");
+        };
+        assert_eq!(serde_json::to_value(&parsed.inpainting).unwrap(), around);
+        let valid = metadata.clone();
+        for (field, value) in [
+            (
+                "contextBox",
+                serde_json::json!({"x": 900, "y": 0, "width": 405, "height": 405}),
+            ),
+            ("contextBox", serde_json::Value::Null),
+            ("generationWidth", serde_json::Value::Null),
+            ("area", serde_json::json!("whole_image")),
+        ] {
+            metadata = valid.clone();
+            metadata["inpainting"][field] = value;
+            assert_eq!(
+                parse_metadata(&metadata.to_string()),
+                MetadataState::Malformed,
+                "{field}"
+            );
+        }
+        metadata = valid;
+        metadata["version"] = serde_json::json!(5);
+        assert_eq!(
+            parse_metadata(&metadata.to_string()),
+            MetadataState::Malformed,
+            "whole-image metadata cannot carry an around-mask area"
+        );
+    }
+
+    #[test]
     fn combined_metadata_requires_and_preserves_a_valid_source_and_adapter_list() {
         let mut metadata = sample_metadata();
         metadata.version = IMAGE_TO_IMAGE_LORA_METADATA_VERSION;
@@ -934,10 +1122,12 @@ mod tests {
             read_png_metadata(&path).unwrap().1
         };
         let mut newer = serde_json::to_value(sample_metadata()).unwrap();
-        newer["version"] = 5.into();
+        newer["version"] = (AROUND_MASK_METADATA_VERSION + 1).into();
         assert_eq!(
             write_chunk("newer.png", &newer.to_string()),
-            MetadataState::Unsupported { version: Some(5) }
+            MetadataState::Unsupported {
+                version: Some(u64::from(AROUND_MASK_METADATA_VERSION + 1))
+            }
         );
         assert_eq!(
             write_chunk("other.png", r#"{"schema":"other","version":1}"#),

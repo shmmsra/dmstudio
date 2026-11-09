@@ -5,6 +5,27 @@ import ImageDetailDialog from "./ImageDetailDialog";
 afterEach(cleanup);
 
 describe("ImageDetailDialog", () => {
+  it("supports an interactive image stage and separately labeled controls", () => {
+    const onClose = vi.fn();
+    render(
+      <ImageDetailDialog
+        stage={<canvas aria-label="Paint image" tabIndex={0} />}
+        title="Paint a mask"
+        onClose={onClose}
+        closeLabel="Close mask editor"
+        infoLabel="Mask controls"
+      >
+        <button type="button">Save mask</button>
+      </ImageDetailDialog>,
+    );
+    expect(screen.getByRole("dialog", { name: "Paint a mask" })).toBeVisible();
+    expect(
+      screen.getByRole("complementary", { name: "Mask controls" }),
+    ).toContainElement(screen.getByRole("button", { name: "Save mask" }));
+    expect(screen.queryByRole("img")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close mask editor" }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
   it("escapes background scroll panes and restores document scrolling on close", () => {
     const bodyOverflow = document.body.style.overflow;
     const rootOverflow = document.documentElement.style.overflow;

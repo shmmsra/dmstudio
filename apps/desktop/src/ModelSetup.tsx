@@ -608,7 +608,10 @@ export default function ModelSetup({
         (item) => !before.has(item.sourcePath),
       );
       const ready = added.filter(
-        (item) => item.usability.status === "ready",
+        (item) =>
+          item.usability.status === "ready" ||
+          (item.inpaintingSupport?.supported &&
+            item.inpaintingSupport.inpaintingOnly),
       ).length;
       const adapters = added.filter(
         (item) => item.role === "lora" && item.available,

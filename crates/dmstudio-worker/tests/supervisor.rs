@@ -3,8 +3,10 @@ use dmstudio_resolver::{
     MemoryRequirement,
 };
 use dmstudio_worker::backend::Backend;
+use dmstudio_worker::inpaint::InpaintRegion;
 use dmstudio_worker::protocol::{
-    ComponentSlot, ModelComponent, Sampler, SamplingOptions, WorkerImageInput, WorkerLora,
+    ComponentSlot, FeatherPlacement, ModelComponent, Sampler, SamplingOptions, WorkerImageInput,
+    WorkerLora, WorkerMaskInput,
 };
 use dmstudio_worker::queue::GenerationFailure;
 use dmstudio_worker::supervisor::{
@@ -212,6 +214,83 @@ fn image_jobs_require_worker_capability_and_send_the_source_identity() {
         logged["generation"]["components"].as_array().unwrap().len(),
         4
     );
+}
+
+#[test]
+fn inpainting_requires_its_own_capability_and_sends_only_mask_identity() {
+    let image = WorkerImageInput {
+        path: format!("/images/{}.png", "a".repeat(64)),
+        sha256: "a".repeat(64),
+        strength: 0.75,
+    };
+    let mask = WorkerMaskInput {
+        path: format!("/masks/{}.png", "b".repeat(64)),
+        sha256: "b".repeat(64),
+        feather: 12,
+        placement: FeatherPlacement::Inside,
+        region: None,
+    };
+    let log = test_marker();
+    let mut configuration = config("legacy-no-mask", None);
+    configuration.environment.push((
+        OsString::from("DMS_FAKE_WORKER_REQUEST_LOG"),
+        log.clone().into_os_string(),
+    ));
+    let supervisor = WorkerSupervisor::new(configuration);
+    let error = supervisor
+        .generate_with_mask(&request(), &image, &mask, &AtomicBool::new(false), |_| {})
+        .unwrap_err();
+    assert!(
+        matches!(&error, WorkerError::Protocol(message) if message.contains("inpainting")),
+        "unexpected error: {error:?}"
+    );
+    assert!(!log.exists(), "an old worker must never receive the mask");
+
+    let log = test_marker();
+    let mut configuration = config("normal", None);
+    configuration.environment.push((
+        OsString::from("DMS_FAKE_WORKER_REQUEST_LOG"),
+        log.clone().into_os_string(),
+    ));
+    WorkerSupervisor::new(configuration)
+        .generate_with_mask(&request(), &image, &mask, &AtomicBool::new(false), |_| {})
+        .unwrap();
+    let logged = std::fs::read_to_string(log).unwrap();
+    assert!(logged.contains("\"generate_with_mask\""));
+    assert!(logged.contains(&mask.sha256));
+    assert!(logged.contains("\"feather\":12"));
+    assert!(logged.contains("\"placement\":\"inside\""));
+    assert!(!logged.contains("\"region\""));
+
+    let around = WorkerMaskInput {
+        region: Some(InpaintRegion {
+            x: 0,
+            y: 0,
+            width: 64,
+            height: 64,
+            source_width: 128,
+            source_height: 128,
+        }),
+        ..mask.clone()
+    };
+    let log = test_marker();
+    let mut configuration = config("legacy-no-region", None);
+    configuration.environment.push((
+        OsString::from("DMS_FAKE_WORKER_REQUEST_LOG"),
+        log.clone().into_os_string(),
+    ));
+    let supervisor = WorkerSupervisor::new(configuration);
+    let error = supervisor
+        .generate_with_mask(&request(), &image, &around, &AtomicBool::new(false), |_| {})
+        .unwrap_err();
+    assert!(
+        matches!(&error, WorkerError::Protocol(message) if message.contains("around the mask")),
+        "unexpected error: {error:?}"
+    );
+    assert!(!log.exists(), "an old worker must never receive a region");
+    supervisor
+        .generate_with_mask(&request(), &image, &mask, &AtomicBool::new(false), |_| {})
+        .expect("whole-image masks still work on workers without the region capability");
 }
 
 #[test]

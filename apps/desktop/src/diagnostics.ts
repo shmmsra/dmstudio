@@ -1,4 +1,9 @@
-import { invoke as nativeInvoke, isTauri } from "@tauri-apps/api/core";
+import {
+  invoke as nativeInvoke,
+  isTauri,
+  type InvokeArgs,
+  type InvokeOptions,
+} from "@tauri-apps/api/core";
 
 type UiEvent =
   | "started"
@@ -38,12 +43,14 @@ export async function reportDiagnostic(
 
 export async function invoke<T>(
   command: string,
-  args?: Record<string, unknown>,
+  args?: InvokeArgs,
+  options?: InvokeOptions,
 ): Promise<T> {
   const started = performance.now();
   try {
-    const result =
-      args === undefined
+    const result = options
+      ? await nativeInvoke<T>(command, args, options)
+      : args === undefined
         ? await nativeInvoke<T>(command)
         : await nativeInvoke<T>(command, args);
     void reportDiagnostic(

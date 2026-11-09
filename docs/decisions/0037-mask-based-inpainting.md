@@ -1,0 +1,155 @@
+# ADR-037: Mask-Based Inpainting and Bounded Feathering
+
+**Date**: 2026-11-08
+**Status**: Accepted; around-mask revision owner-tested 2026-11-09; ticket in progress
+**Decider**: Shivam Mishra + Copilot (owner-approved DMS-064 plan)
+
+## Context
+
+DMS-063 supplies retained reference images and image-to-image generation, but
+does not identify an area to edit. The owner requested testing the existing
+SD 1.5, SDXL, and FLUX.1 models and a dedicated inpainting checkpoint, with
+both Inside and Across boundary feathering. The pinned runtime rounds its
+mask before denoising, and raw masked outputs can change unpainted pixels.
+The [feasibility report](../research/dms-064-inpainting-feasibility.md)
+records the exact files, Metal runtime, M3 Max device, numeric criteria, and
+limitations. It does not establish support for all models or platforms.
+
+## Decision
+
+**Owner-approved revision after desktop feedback (2026-11-08):** Offer
+inpainting separately from image-to-image on Apple silicon macOS/Metal for
+ready standard SD 1.5 and SDXL checkpoints and complete, ready FLUX.1
+configurations. Family detection alone is insufficient: ordinary readiness
+and required component slots must pass. The exact Realistic Vision V5.1
+9-channel checkpoint retains its dedicated exception. Recheck SHA-256 identities
+of the selected file set
+at execution. Ordinary text/image-to-image readiness continues to exclude
+9-channel inpainting and 8-channel instruct-edit variants. The exact tested
+9-channel checkpoint has separate inpainting-only readiness; it is not
+advertised for unmasked generation. Native evidence is limited to the M3 Max;
+other Apple silicon devices remain best-effort. No LoRA-plus-inpainting or
+new first-release boundary is implied.
+
+Retain an opaque, nonempty, binary PNG mask matching the retained source,
+bounded to 64 MiB and 16,777,216 pixels. Store it by SHA-256, protect active,
+queued, and saved-image references, and reject missing, changed, corrupt,
+empty, or mismatched inputs. The editor paints and erases over the source;
+the image is in a modal stage with controls on the right. Save commits the
+draft and closes; Close or Escape discards changes, including local feather
+settings. The source thumbnail shows the saved red overlay, with Edit and
+Remove mask actions. Thumbnail validation must not depend on opening the
+editor. Generate is blocked while editing or when retained inputs are invalid,
+with the blocking reason beside it. Source and mask are center-cropped
+and resized together with the same nearest-neighbor geometry. A separate
+worker capability and bridge entry point ensure older components fail visibly
+instead of ignoring a mask.
+
+Show the exact integer output crop as an outline with excluded-area shading.
+Preflight draft masks on Save and saved masks when output dimensions change,
+using the worker's centered nearest-neighbor sampling, not merely bounding-box
+intersection. Validation results are keyed by source, mask and output dimensions;
+stale results cannot enable Generate for a different crop. Output changes do not
+reload canvases or erase drafts. Distinguish cropped/resized-away regions
+(`mask_region_outside_output`) and zero-opacity feathering
+(`mask_region_too_small`) from unavailable or changed bytes (`mask_image_changed`).
+
+Send a hard binary mask to the runtime. Composite the output and previews
+with a box-blurred alpha of 0–64 output pixels. Inside clips the alpha to the
+painted region, preserving every pixel outside the transformed mask; Across
+boundary permits blending within its bounded halo and preserves pixels
+beyond it. A painted area lost by cropping or rounded entirely to zero
+opacity fails explicitly.
+Fast projected step previews are smaller than output images; resize their
+RGB with nearest-neighbor sampling to output geometry before compositing.
+Final images must already match the requested dimensions. Do not switch to
+expensive per-step VAE decoding.
+
+Label masked intermediate images as approximate projections. Low strengths can
+mainly reconstruct the source and reduce actual denoising updates. Suggest
+0.65-0.85 for stronger replacements without changing any default or selected
+value; semantic prompt adherence is model-dependent, not guaranteed.
+
+Store mask checksum, feather, and placement alongside the source checksum
+and strength in PNG metadata v5. Gallery uses the existing transactional
+legacy sentinel and companion record so older readers cannot silently discard
+the mask. Gallery and session-history re-runs restore both inputs or block
+when their retained bytes are unavailable or changed.
+
+### Around-mask inpainting area (owner-approved revision, 2026-11-09)
+
+Whole-image inpainting resizes the entire source to the output size, so a small
+mask covers only a few latent cells: the owner's parrot-eye edit (135 × 132
+pixels in a 1080 × 1920 drawing) became about 64 × 64 output pixels and an
+incoherent eye on every model. A spike showed that generating a crop around the
+mask gives coherent eyes on all tested models (see the
+[quality spike](../research/dms-064-inpainting-feasibility.md#around-mask-quality-spike-2026-11-09)).
+
+Each saved mask records an inpainting **area**: `around_mask` (the default for
+new masks) or `whole_image` (the behavior above; masks saved before this revision
+keep it). For around mask, the app computes a context box when it queues the job:
+
+- pad the painted bounds by the larger of 96 source pixels and their longer side,
+  then clamp to the source;
+- choose a generation size with the model's native pixel count (its default
+  width × height), the box's aspect ratio limited to 1:2–2:1, rounded to the
+  model's dimension multiple and bounds;
+- grow the box along one axis, centered and shifted inside the source, to the
+  generation aspect ratio.
+
+The worker crops the box, resizes it with a tent filter (the mask with an
+"any painted" rule, so small strokes survive), generates at that size, and pastes
+the feathered result back into the full-resolution source. Pixels with zero
+alpha stay bit-identical, and the output keeps the source size. Width and Height
+are hidden in Create; the editor outlines the box and states its generation
+size. A separate worker capability (`inpainting_region_v1`) makes older engines
+fail visibly. Step previews show the generated area only.
+
+PNG metadata v6 records the area, the context box, and the generation size, and
+its width and height are the source size. Re-runs restore the generation size and
+recompute the box when queued; a different model or box is reported as a
+non-blocking change. The editor's TypeScript box preview mirrors the Rust
+geometry with shared test vectors; the app's computation is authoritative.
+
+## Rationale
+
+The initial exact-file gate blocked ready community checkpoints, including
+the owner's AbsoluteRealityV1.6525_pruned. The approved family/readiness policy
+distinguishes eligibility from representative evidence; it does not claim
+every fine-tune or component set has been individually tested. Post-generation
+compositing provides a precise preservation boundary despite raw runtime
+changes outside the mask. A separate protocol operation and versioned metadata
+prevent success-shaped fallback across independently updated components.
+
+## Alternatives rejected
+
+- **Blur the runtime input mask**: the pinned runtime rounds it, so it is not
+  continuous soft-mask denoising and does not guarantee unchanged surroundings.
+- **Trust detection without readiness**: recognition alone does not establish
+  a usable standard checkpoint or complete multi-file configuration.
+- **Keep the standard-model exact-hash allowlist**: superseded by the owner's
+  approved family/readiness policy after desktop testing.
+- **Enable every 9-channel checkpoint for ordinary generation**: this would
+  remove the existing variant safety gate without evidence.
+- **Combine masks with LoRAs or modify the pinned upstream sampler**: neither
+  combination was approved or validated for this ticket.
+- **Silently substitute a missing mask or store v5 only in a legacy index
+  column**: either could make an apparent re-run omit the selected region.
+- **Only raise the output resolution for small masks**: models lose coherence
+  far above their native size, and a full-image regeneration still spends most
+  of its latent cells outside the mask.
+- **Let users choose the around-mask generation size**: the native pixel count
+  gave coherent results on every tested model; manual sizes would add a
+  setting without evidence that it helps.
+
+## Consequences
+
+Only the selected model/runtime/device combinations have bounded feasibility
+evidence. Results may contain artifacts or fail to follow the prompt, and a
+feathered transition is not a quality guarantee. Input and output geometry,
+feather placement, and denoising strength all matter; low-step FLUX settings
+may produce identical outputs at different strengths. Retained source and mask
+files contain image data on local disk, while PNG metadata records identities
+and settings rather than the input bytes or original path. Native app-path
+tests bypass React and Tauri IPC; the owner's desktop walkthrough remains a
+separate gate, and Windows/Linux support remains unverified.

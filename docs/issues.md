@@ -1908,18 +1908,82 @@ representative app-path tests above.
   remains in progress until the owner desktop walkthrough is complete; family
   recognition does not mean every compatible checkpoint has been validated.
 
-#### DMS-064 · P3 · OPEN · Inpainting
+#### DMS-064 · P3 · IN PROGRESS · Inpainting
 
 **Edit a selected region of a source image using a mask**
 
 **Acceptance criteria**:
 
-- [ ] Before implementation, record feasibility evidence for at least one inpainting-capable model, pinned runtime/backend, and hardware combination; identify a test owner and define measurable exit criteria for this ticket, including expected behavior inside and outside the mask. Do not claim support for unverified combinations.
-- [ ] Let the user paint, erase, preview, and clear a mask over the source image, with the area to be edited clearly indicated. Keep the mask aligned with the image and explain how image and mask dimensions are handled.
-- [ ] Carry the source image and mask through the shared DMS-063 generation path to the native runtime. Validate the inputs, explicitly handle missing, empty, corrupt, or mismatched masks, and ensure queued jobs use the selected mask or fail explicitly if it changed. Do not log raw image or mask data.
-- [ ] Report compatibility for inpainting separately from other workflows. Support only validated models and variants; update detection and readiness for selected inpainting checkpoints without removing the existing exclusions for unverified variants.
-- [ ] Record privacy-conscious source and mask identities and generation settings for Gallery re-runs. Re-run the same workflow when its inputs are available, and explicitly handle missing or changed inputs instead of silently dropping the mask.
-- [ ] Add automated coverage and a native end-to-end test for the selected matrix, including mask alignment and region behavior, invalid inputs, re-runs, and regressions in image-to-image and text-to-image. Update offline Help and the manual runbook.
+- [x] Before implementation, record feasibility evidence for at least one inpainting-capable model, pinned runtime/backend, and hardware combination; identify a test owner and define measurable exit criteria for this ticket, including expected behavior inside and outside the mask. Do not claim support for unverified combinations.
+- [x] Let the user paint, erase, preview, and clear a mask over the source image, with the area to be edited clearly indicated. Keep the mask aligned with the image and explain how image and mask dimensions are handled.
+- [x] Carry the source image and mask through the shared DMS-063 generation path to the native runtime. Validate the inputs, explicitly handle missing, empty, corrupt, or mismatched masks, and ensure queued jobs use the selected mask or fail explicitly if it changed. Do not log raw image or mask data.
+- [x] Report compatibility for inpainting separately from other workflows. The owner-approved revision accepts ready standard SD 1.5/SDXL and complete FLUX.1 configurations on Apple silicon macOS/Metal, distinguishing representative validation from eligibility. Keep the exact dedicated-checkpoint exception and existing exclusions for other specialized variants.
+- [x] Record privacy-conscious source and mask identities and generation settings for Gallery re-runs. Re-run the same workflow when its inputs are available, and explicitly handle missing or changed inputs instead of silently dropping the mask.
+- [x] Add automated coverage and a native end-to-end test for the selected matrix, including mask alignment and region behavior, invalid inputs, re-runs, and regressions in image-to-image and text-to-image. Update offline Help and the manual runbook.
+
+On 2026-11-08 the owner approved testing the existing SD 1.5, SDXL, and
+FLUX.1 models and a dedicated inpainting checkpoint, with Inside and Across
+boundary feather placement. The
+[feasibility report](research/dms-064-inpainting-feasibility.md) records
+the test owner, exact files, Metal runtime and hardware, numeric region
+criteria, results, and visual limitations before product implementation.
+All four exact candidates met the bounded mask-response gate; raw runtime
+outputs also changed outside the mask, so the approved product approach uses
+post-generation compositing. The four native desktop-core/worker cases passed
+the region and preservation gates; the SD 1.5 unmasked image-to-image and
+text-to-image app-path regression also passed. No untested model variant or
+platform is claimed. The owner trial reported an overly narrow editor, missing
+step previews, and blocked downloaded checkpoints (AbsoluteRealityV1.6525_pruned).
+The approved revision moves draft editing into a dialog, commits only on Save,
+previews saved masks on the source thumbnail, resizes projected previews before
+compositing, and replaces the standard-model hash allowlist with readiness/family
+checks. Disabled Generate reasons remain visible beside the action. The original
+trial is not acceptance. The revised native five-model matrix, including the
+owner's AbsoluteReality checkpoint, passed with output-size step previews and
+exact preservation boundaries. The unmasked SD 1.5 regression also passed.
+The full gate passed 435 Rust and 341 UI tests (39 Rust tests ignored).
+Browser fixtures verified dialog geometry, Save, opaque binary encoding, and
+Escape/focus behavior; owner Tauri re-testing remains pending. Follow
+the [DMS-064 runbook](manual-testing.md#dms-064-mask-based-inpainting-native-macos)
+before closing the ticket.
+
+The next owner trial reports improved UX, but nearly reconstructed leaf outputs
+and a cropped-away bird-eye mask. Verification of the retained unmasked source
+confirms the leaf was green; its apparent brown color came from the red editor
+overlay. Direct native replay of the actual AbsoluteReality strength-0.20 run
+was pixel-identical. Raising strength to 0.65/0.85 produces new yellow leaves
+with the fixed yellow-leaf prompt on AbsoluteReality; SD 1.5 responds less
+reliably. The bird's masks lie above row 420, where the square crop begins,
+so the exact failure is reproduced without any missing/changed file.
+This exposes misleading crop error wording and absent output-crop visibility.
+The previous numeric mask-response gate is not evidence of semantic prompt
+success. [Verification and artifacts](research/dms-064-inpainting-feasibility.md#owner-result-verification-2026-11-08)
+are recorded. The owner approved the follow-up: the dialog now outlines the
+output crop and shades excluded areas; Save and saved-mask readiness use exact
+crop/nearest-resize preflight and revalidate output changes without losing drafts.
+Cropped/resized-away and feather-too-small regions have distinct worker recovery,
+not missing/changed-file advice. Low-strength guidance and approximate masked
+preview labels clarify the verified limitations without changing settings or
+samplers. `make check` passed with 437 Rust and 347 UI tests (39 ignored Rust
+tests). The native production crop-geometry replay and unmasked SD 1.5 app-path
+regression passed. A minimum-window browser fixture verified crop rejection,
+alignment and preserved draft strokes; owner Tauri acceptance remains pending.
+
+On 2026-11-09 the owner reported that small edits, such as a crayon parrot eye,
+were incoherent with their surroundings on every model. The
+[quality spike](research/dms-064-inpainting-feasibility.md#around-mask-quality-spike-2026-11-09)
+traced this to the whole-image resize leaving the eye only ~64 × 64 output pixels.
+The owner approved a selectable **Around mask** area, now the default for new
+masks: a padded context box shaped to the model's native size is generated and
+composited into the full-resolution source, with Width/Height hidden and
+metadata v6 for re-runs. Whole image keeps the previous behavior. The owner
+confirmed "manual test passed" for this revision
+([runbook step 9](manual-testing.md#dms-064-mask-based-inpainting-native-macos))
+on 2026-11-09 and approved committing it as an in-progress checkpoint. The
+owner extended this ticket, rather than opening new ones, to allow other
+dedicated inpainting checkpoints, add an object-removal path, and add Gallery
+and View larger actions that reuse an image as the image-to-image source.
+Further UX feedback is deferred until the quality work is complete.
 
 **Dependencies**: DMS-063 and an inpainting scope and validation decision
 recorded in this ticket.

@@ -13,6 +13,7 @@ import {
   checkGalleryRerun,
   enqueueGeneration,
   getGenerationImage,
+  getGenerationMask,
   getGenerationSourceImage,
   getGalleryImage,
   getGenerationOptions,
@@ -20,6 +21,7 @@ import {
   onGenerationQueueChanged,
   retryGeneration,
   pickGenerationSourceImage,
+  releaseGenerationMask,
   releaseGenerationSourceImage,
   resolveCivitaiExampleRerun,
   type GenerationJob,
@@ -30,6 +32,7 @@ import {
   type GenerationSchedulerOption,
   type GenerationSettings,
   type GenerationSourceImage,
+  type InpaintingSpec,
   type RerunDifference,
   type CivitaiExampleRerunPrefill,
   type GalleryRerunResponse,
@@ -47,6 +50,8 @@ import {
 import type { RerunRequest } from "./Gallery";
 import ImageContentRating from "./ImageContentRating";
 import ImageDetailDialog from "./ImageDetailDialog";
+import MaskEditor, { maskOverlayImage } from "./MaskEditor";
+import { sizeRules } from "./inpaint";
 import { architectureLabel } from "./modelLabels";
 
 /** A gallery re-run request; `nonce` distinguishes repeated requests. */
@@ -153,15 +158,49 @@ function CreateInfo({
   );
 }
 
+function maskOutputKey(aroundMask: boolean, width: number, height: number) {
+  return aroundMask ? "around_mask" : `${width}:${height}`;
+}
+
 function InputSourcePreview({
   source,
   onValidated,
+  onAbandonedSource,
+  mask,
+  onMaskValidated,
+  onAbandonedMask,
+  outputWidth,
+  outputHeight,
+  aroundMask,
 }: {
   source: SelectedSourceImage;
   onValidated: (sha256: string, ready: boolean) => void;
+  onAbandonedSource: (sha256: string) => void;
+  mask: InpaintingSpec | null;
+  outputWidth: number;
+  outputHeight: number;
+  /** Around-mask jobs keep the source size, so the output crop doesn't apply. */
+  aroundMask: boolean;
+  onMaskValidated: (
+    sourceSha256: string,
+    maskSha256: string,
+    outputKey: string,
+    issue: string | null,
+  ) => void;
+  onAbandonedMask: (sha256: string) => void;
 }) {
   const [loaded, setLoaded] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [overlay, setOverlay] = useState<{
+    maskSha256: string;
+    outputKey: string;
+    url: string;
+  } | null>(null);
+  const [maskError, setMaskError] = useState<{
+    maskSha256: string;
+    outputKey: string;
+    message: string;
+  } | null>(null);
   useEffect(() => {
     let current = true;
     void getGenerationSourceImage(source.sha256)
@@ -169,7 +208,7 @@ function InputSourcePreview({
         if (current) {
           setLoaded(image);
           onValidated(source.sha256, true);
-        }
+        } else onAbandonedSource(source.sha256);
       })
       .catch((failure: unknown) => {
         if (current) {
@@ -180,7 +219,54 @@ function InputSourcePreview({
     return () => {
       current = false;
     };
-  }, [source.sha256, onValidated]);
+  }, [source.sha256, onValidated, onAbandonedSource]);
+  const maskSha256 = mask?.maskSha256;
+  const outputKey = maskOutputKey(aroundMask, outputWidth, outputHeight);
+  useEffect(() => {
+    if (!loaded || !maskSha256) return;
+    let current = true;
+    void getGenerationMask(maskSha256)
+      .then((url) => {
+        if (!current) onAbandonedMask(maskSha256);
+        return maskOverlayImage(
+          loaded,
+          url,
+          aroundMask ? null : { width: outputWidth, height: outputHeight },
+        );
+      })
+      .then((url) => {
+        if (!current) return;
+        setOverlay({ maskSha256, outputKey, url });
+        setMaskError(null);
+        onMaskValidated(source.sha256, maskSha256, outputKey, null);
+      })
+      .catch((failure: unknown) => {
+        if (!current) return;
+        const message = errorText(
+          failure,
+          "The saved mask could not be loaded.",
+        );
+        setMaskError({
+          maskSha256,
+          outputKey,
+          message,
+        });
+        onMaskValidated(source.sha256, maskSha256, outputKey, message);
+      });
+    return () => {
+      current = false;
+    };
+  }, [
+    loaded,
+    maskSha256,
+    source.sha256,
+    onMaskValidated,
+    onAbandonedMask,
+    outputWidth,
+    outputHeight,
+    outputKey,
+    aroundMask,
+  ]);
   if (error)
     return (
       <p className="dependency-error" role="alert">
@@ -189,17 +275,50 @@ function InputSourcePreview({
     );
   if (!loaded) return <p role="status">Loading source image…</p>;
   return (
-    <div className="create-image-frame">
-      <img
-        className="create-image"
-        src={loaded}
-        alt="Source image for generation"
-        onError={() => {
-          setError("The source image could not be displayed.");
-          onValidated(source.sha256, false);
-        }}
-      />
-    </div>
+    <>
+      <div className="create-image-frame">
+        <img
+          className="create-image"
+          src={loaded}
+          alt="Source image for generation"
+          onError={() => {
+            setError("The source image could not be displayed.");
+            onValidated(source.sha256, false);
+          }}
+        />
+        {overlay &&
+          overlay.maskSha256 === maskSha256 &&
+          overlay.outputKey === outputKey && (
+            <img
+              className="create-mask-overlay"
+              src={overlay.url}
+              alt="Saved mask preview"
+              onError={() => {
+                if (maskSha256)
+                  setMaskError({
+                    maskSha256,
+                    outputKey,
+                    message: "The saved mask preview could not be displayed.",
+                  });
+                if (maskSha256)
+                  onMaskValidated(
+                    source.sha256,
+                    maskSha256,
+                    outputKey,
+                    "The saved mask preview could not be displayed.",
+                  );
+              }}
+            />
+          )}
+      </div>
+      {maskError &&
+        maskError.maskSha256 === maskSha256 &&
+        maskError.outputKey === outputKey && (
+          <p className="dependency-error" role="alert">
+            {maskError.message}
+          </p>
+        )}
+    </>
   );
 }
 
@@ -568,7 +687,11 @@ function JobResult({
             <strong>{jobStatusLabel(job)}</strong>
             {job.status === "running" &&
               job.previewStep !== null &&
-              " · preview"}
+              (job.spec.inpainting?.area === "around_mask"
+                ? " · approximate preview of the area around the mask"
+                : job.spec.inpainting
+                  ? " · approximate masked preview"
+                  : " · preview")}
           </p>
           {job.status === "running" && (
             <progress
@@ -709,30 +832,126 @@ export default function Create({
   const onSourceValidated = useCallback((sha256: string, ready: boolean) => {
     setValidatedSource({ sha256, ready });
   }, []);
+  const [maskMode, setMaskMode] = useState(false);
+  const [maskDirty, setMaskDirty] = useState(false);
+  const [maskEditorOpen, setMaskEditorOpen] = useState(false);
+  const maskEditorOpenRef = useRef(false);
+  const selectedMaskRef = useRef<InpaintingSpec | null>(null);
   const inputSourceRef = useRef<SelectedSourceImage | null>(null);
+  const [validatedMask, setValidatedMask] = useState<{
+    sourceSha256: string;
+    maskSha256: string;
+    outputKey: string;
+    issue: string | null;
+    ready: boolean;
+  } | null>(null);
+  const onMaskValidated = useCallback(
+    (
+      sourceSha256: string,
+      maskSha256: string,
+      outputKey: string,
+      issue: string | null,
+    ) => {
+      if (
+        inputSourceRef.current?.sha256 !== sourceSha256 ||
+        selectedMaskRef.current?.maskSha256 !== maskSha256
+      )
+        return;
+      setValidatedMask({
+        sourceSha256,
+        maskSha256,
+        outputKey,
+        issue,
+        ready: issue === null,
+      });
+    },
+    [],
+  );
+  const [selectedMask, setSelectedMask] = useState<InpaintingSpec | null>(null);
+  const [maskEditorRevision, setMaskEditorRevision] = useState(0);
+  const maskEditorRevisionRef = useRef(0);
+  const changeMaskMode = useCallback((enabled: boolean) => {
+    setMaskMode(enabled);
+  }, []);
+  const reloadMaskEditor = useCallback(() => {
+    maskEditorOpenRef.current = false;
+    setMaskEditorOpen(false);
+    maskEditorRevisionRef.current += 1;
+    setMaskEditorRevision(maskEditorRevisionRef.current);
+  }, []);
+  const openMaskEditor = () => {
+    reloadMaskEditor();
+    maskEditorOpenRef.current = true;
+    setMaskEditorOpen(true);
+    setMaskDirty(true);
+    changeMaskMode(true);
+  };
+  const closeMaskEditor = () => {
+    reloadMaskEditor();
+    changeMaskMode(selectedMaskRef.current !== null);
+    setMaskDirty(false);
+  };
+  const releaseUnusedMask = useCallback((sha256: string) => {
+    if (selectedMaskRef.current?.maskSha256 === sha256) return;
+    void releaseGenerationMask(sha256).catch((failure: unknown) => {
+      setFormError(errorText(failure, "The unused mask could not be removed."));
+    });
+  }, []);
+  const replaceSelectedMask = useCallback(
+    (mask: InpaintingSpec | null) => {
+      const previous = selectedMaskRef.current;
+      selectedMaskRef.current = mask;
+      if (previous?.maskSha256 !== mask?.maskSha256) setValidatedMask(null);
+      if (previous && previous.maskSha256 !== mask?.maskSha256) {
+        releaseUnusedMask(previous.maskSha256);
+      }
+      setSelectedMask(mask);
+    },
+    [releaseUnusedMask],
+  );
+  const onMaskDirtyChange = useCallback(
+    (dirty: boolean) => {
+      if (
+        maskEditorOpenRef.current &&
+        maskEditorRevisionRef.current === maskEditorRevision
+      )
+        setMaskDirty(dirty);
+    },
+    [maskEditorRevision],
+  );
+  const releaseUnusedSource = useCallback((sha256: string) => {
+    if (inputSourceRef.current?.sha256 === sha256) return;
+    void releaseGenerationSourceImage(sha256).catch((failure: unknown) => {
+      setFormError(
+        errorText(failure, "The unused source image could not be removed."),
+      );
+    });
+  }, []);
   const replaceInputSource = useCallback(
     (source: SelectedSourceImage | null, refresh = false) => {
       const previous = inputSourceRef.current;
-      if (previous && previous.sha256 !== source?.sha256) {
-        void releaseGenerationSourceImage(previous.sha256).catch(
-          (failure: unknown) => {
-            setFormError(
-              errorText(
-                failure,
-                "The unused source image could not be removed.",
-              ),
-            );
-          },
-        );
-      }
       inputSourceRef.current = source;
+      if (previous && previous.sha256 !== source?.sha256) {
+        releaseUnusedSource(previous.sha256);
+      }
+      if (previous?.sha256 !== source?.sha256 || !source) {
+        replaceSelectedMask(null);
+        changeMaskMode(false);
+        setMaskDirty(false);
+        reloadMaskEditor();
+      }
       if (refresh || previous?.sha256 !== source?.sha256) {
         setValidatedSource(null);
         setSourcePreviewRevision((value) => value + 1);
       }
       setInputSource(source);
     },
-    [],
+    [
+      replaceSelectedMask,
+      changeMaskMode,
+      reloadMaskEditor,
+      releaseUnusedSource,
+    ],
   );
   const [rerunNotice, setRerunNotice] = useState(false);
   const [rerunSource, setRerunSource] = useState<
@@ -811,6 +1030,10 @@ export default function Create({
     seed,
     selectedLoras,
     inputSource,
+    selectedMask,
+    maskMode,
+    maskDirty,
+    maskEditorOpen,
   };
   const draftRef = useRef<typeof formDraft & { nonce: number | null }>({
     ...formDraft,
@@ -870,6 +1093,18 @@ export default function Create({
               : null,
           previousRerun === undefined,
         );
+        const editedMask =
+          previous &&
+          (changed(draft.selectedMask, previous.inpainting ?? null) ||
+            draft.maskMode !== Boolean(previous.inpainting) ||
+            draft.maskDirty ||
+            draft.maskEditorOpen);
+        if (!editedMask) {
+          replaceSelectedMask(request.inpainting ?? null);
+          changeMaskMode(Boolean(request.inpainting));
+          setMaskDirty(false);
+          reloadMaskEditor();
+        }
         setModelId(selectedModelId ?? request.modelId);
         setSettings(
           previous && changed(draft.settings, previous.settings)
@@ -938,7 +1173,7 @@ export default function Create({
       setRerunNotice(true);
       advancedRef.current?.setAttribute("open", "");
     },
-    [replaceInputSource],
+    [replaceInputSource, replaceSelectedMask, changeMaskMode, reloadMaskEditor],
   );
   const pendingQueueChanges = useRef<Set<string> | null>(null);
   const recordJob = useCallback((job: GenerationJob) => {
@@ -1219,9 +1454,45 @@ export default function Create({
     (loraChanges && !loraSnapshot);
   const imageToImageBlocked =
     inputSource !== null &&
-    (!model?.imageToImageSupport.supported ||
+    (!(maskMode
+      ? model?.inpaintingSupport?.supported
+      : model?.imageToImageSupport.supported) ||
       validatedSource?.sha256 !== inputSource.sha256 ||
       !validatedSource.ready);
+  const aroundMask = maskMode && selectedMask?.area === "around_mask";
+  const currentMaskKey = maskOutputKey(
+    aroundMask,
+    settings?.width ?? 0,
+    settings?.height ?? 0,
+  );
+  const maskSizeRules = model ? sizeRules(model.options) : null;
+  const inpaintingBlocked =
+    maskEditorOpen ||
+    (model?.inpaintingOnly && !maskMode) ||
+    (maskMode &&
+      (!inputSource ||
+        !selectedMask ||
+        maskDirty ||
+        validatedMask?.sourceSha256 !== inputSource.sha256 ||
+        validatedMask?.maskSha256 !== selectedMask.maskSha256 ||
+        validatedMask?.outputKey !== currentMaskKey ||
+        !validatedMask.ready ||
+        !model?.inpaintingSupport?.supported ||
+        loras.length > 0));
+  const inpaintingReason = maskEditorOpen
+    ? "Save or close the mask editor before generating."
+    : model?.inpaintingOnly && (!inputSource || !selectedMask)
+      ? "This model requires a source image and a saved mask."
+      : maskMode && !model?.inpaintingSupport?.supported
+        ? (model?.inpaintingSupport?.reason ??
+          "Inpainting is unavailable for this model.")
+        : maskMode && loras.length > 0
+          ? "Remove LoRA adapters before generating with a mask."
+          : inpaintingBlocked
+            ? validatedMask?.outputKey === currentMaskKey && validatedMask.issue
+              ? validatedMask.issue
+              : "The saved mask is not ready. Edit or remove it before generating."
+            : null;
   const checkingRerun =
     active && rerun !== null && checkedRerun !== rerun.nonce;
   const advancedAvailable = !!model && !!settings;
@@ -1409,6 +1680,10 @@ export default function Create({
           }
         : null,
     );
+    replaceSelectedMask(job.spec.inpainting ?? null);
+    changeMaskMode(Boolean(job.spec.inpainting));
+    setMaskDirty(false);
+    reloadMaskEditor();
     setPreparingHistory(true);
     setRerunBlocked(true);
     setUnverifiedRerun(true);
@@ -1451,14 +1726,29 @@ export default function Create({
           outputName,
         );
       } else {
-        const exact = readyModels.find(
+        const eligible = readyModels.filter((candidate) =>
+          job.spec.inpainting
+            ? candidate.inpaintingSupport?.supported
+            : !candidate.inpaintingOnly,
+        );
+        const exact = eligible.find(
           (candidate) =>
             candidate.modelSha256 === job.spec.modelSha256 &&
             candidate.settings.kind === job.spec.settings.kind &&
             candidate.settings.id === job.spec.settings.id &&
-            candidate.settings.revision === job.spec.settings.revision,
+            candidate.settings.revision === job.spec.settings.revision &&
+            JSON.stringify(
+              [...(candidate.components ?? [])].sort((a, b) =>
+                a.slot.localeCompare(b.slot),
+              ),
+            ) ===
+              JSON.stringify(
+                [...(job.spec.components ?? [])].sort((a, b) =>
+                  a.slot.localeCompare(b.slot),
+                ),
+              ),
         );
-        const target = exact ?? readyModels[0];
+        const target = exact ?? eligible[0];
         const differences: RerunDifference[] = [];
         const recorded: GenerationSettings = {
           width: job.spec.width,
@@ -1508,6 +1798,7 @@ export default function Create({
                 settings: compatible ? recorded : target.options.defaults,
                 seed: job.spec.seed,
                 imageToImage: job.spec.imageToImage,
+                inpainting: job.spec.inpainting,
                 loras: job.spec.loras?.map(({ sha256, weight }) => ({
                   sha256,
                   weight,
@@ -1592,6 +1883,7 @@ export default function Create({
       unverifiedRerun ||
       loraBlocked ||
       imageToImageBlocked ||
+      inpaintingBlocked ||
       invalidSettings.length > 0
     )
       return;
@@ -1628,6 +1920,7 @@ export default function Create({
               },
             }
           : {}),
+        ...(maskMode && selectedMask ? { inpainting: selectedMask } : {}),
         ...(selectedLoras !== null ? { loras: selectedLoras } : {}),
         ...(unknownCompatibility && loraSnapshot
           ? { loraConfirmation: loraSnapshot }
@@ -1730,6 +2023,7 @@ export default function Create({
   const modelOption = (candidate: GenerationModel) => (
     <option key={candidate.id} value={candidate.id}>
       {candidate.displayName}
+      {candidate.inpaintingOnly ? " (inpainting only)" : ""}
     </option>
   );
   const runtimeBlocked = !options.runtime.available;
@@ -1956,6 +2250,7 @@ export default function Create({
           {model && (
             <p className="muted-copy" id="create-model-settings">
               Model family: {architectureLabel(model.architecture)}
+              {model.inpaintingOnly && " · Inpainting only"}
             </p>
           )}
           {model && invalidSettings.length > 0 && (
@@ -2008,7 +2303,11 @@ export default function Create({
             )}
             <button
               className="button-secondary"
-              disabled={!model?.imageToImageSupport.supported || pickingSource}
+              disabled={
+                (!model?.imageToImageSupport.supported &&
+                  !model?.inpaintingSupport?.supported) ||
+                pickingSource
+              }
               onClick={() => void chooseInputSource()}
               type="button"
             >
@@ -2020,7 +2319,14 @@ export default function Create({
                   <InputSourcePreview
                     key={`${inputSource.sha256}:${sourcePreviewRevision}`}
                     source={inputSource}
+                    outputWidth={settings?.width ?? 0}
+                    outputHeight={settings?.height ?? 0}
+                    aroundMask={aroundMask}
                     onValidated={onSourceValidated}
+                    onAbandonedSource={releaseUnusedSource}
+                    mask={selectedMask}
+                    onMaskValidated={onMaskValidated}
+                    onAbandonedMask={releaseUnusedMask}
                   />
                   <button
                     className="create-source-remove"
@@ -2056,8 +2362,84 @@ export default function Create({
                     })
                   }
                 />
+                {maskMode && (
+                  <p className="muted-copy">
+                    {inputSource.strength <= 0.3
+                      ? "Low strength mainly preserves or reconstructs the source, so masked edits may be subtle. "
+                      : ""}
+                    For stronger replacements, try 0.65-0.85; prompt adherence
+                    depends on the model. Intermediate masked previews are
+                    approximate, blocky latent projections, not decoded images.
+                  </p>
+                )}
               </div>
             )}
+            <div className="create-inpainting">
+              <strong>Inpainting</strong>
+              {model?.inpaintingSupport?.supported ? (
+                <p className="muted-copy">
+                  Paint a mask to edit only part of the source image.
+                </p>
+              ) : (
+                <p className="muted-copy" role="status">
+                  {model?.inpaintingSupport?.reason ??
+                    "Inpainting is unavailable for this model."}
+                </p>
+              )}
+              {inputSource && (
+                <button
+                  type="button"
+                  className="button-secondary"
+                  disabled={!model?.inpaintingSupport?.supported}
+                  onClick={openMaskEditor}
+                >
+                  {selectedMask ? "Edit mask" : "Paint a mask"}
+                </button>
+              )}
+              {inputSource && selectedMask && (
+                <button
+                  type="button"
+                  className="button-secondary"
+                  onClick={() => {
+                    changeMaskMode(false);
+                    setMaskDirty(false);
+                    reloadMaskEditor();
+                    replaceSelectedMask(null);
+                  }}
+                >
+                  Remove mask
+                </button>
+              )}
+              {inputSource && maskEditorOpen && (
+                <MaskEditor
+                  key={`${inputSource.sha256}:${maskEditorRevision}`}
+                  sourceSha256={inputSource.sha256}
+                  outputWidth={settings?.width ?? 0}
+                  outputHeight={settings?.height ?? 0}
+                  sizeRules={maskSizeRules}
+                  initialMask={selectedMask}
+                  onDirtyChange={onMaskDirtyChange}
+                  onAbandonedError={setFormError}
+                  onAbandonedMask={releaseUnusedMask}
+                  onAbandonedSource={releaseUnusedSource}
+                  onClose={closeMaskEditor}
+                  onSaved={(mask) => {
+                    if (
+                      !maskEditorOpenRef.current ||
+                      inputSourceRef.current?.sha256 !== inputSource.sha256 ||
+                      maskEditorRevisionRef.current !== maskEditorRevision
+                    ) {
+                      releaseUnusedMask(mask.maskSha256);
+                      return;
+                    }
+                    replaceSelectedMask(mask);
+                    setMaskDirty(false);
+                    reloadMaskEditor();
+                    changeMaskMode(true);
+                  }}
+                />
+              )}
+            </div>
           </fieldset>
 
           <label htmlFor="create-prompt">Prompt</label>
@@ -2095,7 +2477,17 @@ export default function Create({
               </p>
             </>
           )}
-          {settings && (
+          {settings && aroundMask && (
+            <p className="muted-copy" role="note">
+              Size: the area around the mask is generated at the model&apos;s
+              native size and blended back; the result keeps the source size
+              {inputSource && inputSource.width > 0
+                ? ` (${inputSource.width} × ${inputSource.height})`
+                : ""}
+              .
+            </p>
+          )}
+          {settings && !aroundMask && (
             <>
               <fieldset className="create-presets">
                 <legend>Size</legend>
@@ -2571,6 +2963,11 @@ export default function Create({
           )}
         </div>
         <footer className="create-controls-footer">
+          {inpaintingReason && (
+            <p className="dependency-error" role="status">
+              {inpaintingReason}
+            </p>
+          )}
           {formError && (
             <p className="dependency-error" role="alert">
               {formError}
@@ -2587,6 +2984,7 @@ export default function Create({
               unverifiedRerun ||
               loraBlocked ||
               imageToImageBlocked ||
+              inpaintingBlocked ||
               !model ||
               !settings ||
               invalidSettings.length > 0

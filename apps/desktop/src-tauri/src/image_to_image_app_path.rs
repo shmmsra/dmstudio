@@ -140,6 +140,7 @@ fn opaque_png_generates_with_image_strength_through_the_app() {
                     source_sha256: source_sha256.clone(),
                     strength,
                 }),
+                inpainting: None,
                 lora_confirmation: None,
                 lora_rerun: None,
             },

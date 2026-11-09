@@ -18,8 +18,10 @@ pub use dependency::{
 };
 pub use estimate::{estimate_memory, EstimateQuery, EstimateStatus, FitEstimate};
 pub use family::{
-    family_generation_options, file_usability, missing_required_components, parse_model_family,
-    DetectionProfile, FileUsability, ModelFamily,
+    family_generation_options, file_usability, inpainting_checkpoint_usability,
+    missing_required_components, parse_model_family, DetectionProfile, FileUsability,
+    InpaintingCheckpoint, ModelFamily, VALIDATED_SD15_INPAINTING_SHA256,
+    VALIDATED_SD15_STANDARD_SHA256, VALIDATED_SDXL_STANDARD_SHA256,
 };
 pub use fit::{
     estimate_fit, parse_measured_profiles, FitProfile, FitQuery, FitResult, FitStatus, GpuMemory,
@@ -424,6 +426,23 @@ fn detect_from_profiles(
                     ),
                 });
             }
+        }
+    }
+    if matches!(
+        architecture,
+        Architecture::StableDiffusion15 | Architecture::StableDiffusionXl
+    ) {
+        if let Some(tensor) = tensors
+            .iter()
+            .find(|tensor| tensor.name == "model.diffusion_model.input_blocks.0.0.weight")
+        {
+            evidence.push(Evidence {
+                rule_id: "unet-input-channels-v1".to_owned(),
+                tensor_name: tensor.name.clone(),
+                observed_dtype: tensor.dtype.clone(),
+                observed_shape: tensor.shape.clone(),
+                interpretation: "Recorded the checkpoint's UNet input shape.".to_owned(),
+            });
         }
     }
     let dtypes = tensors

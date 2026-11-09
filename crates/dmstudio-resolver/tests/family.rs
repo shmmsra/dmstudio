@@ -1,9 +1,10 @@
 use dmstudio_resolver::{
     detect_gguf_header_with, detect_safetensors_header_with, detect_tensor_signatures,
     detect_tensor_signatures_with, family_generation_options, file_usability, generation_options,
-    missing_required_components, parse_model_family, parse_recipe, Architecture, ComponentRole,
-    DetectionOutcome, DetectionProfile, FileFormat, FileUsability, ModelFamily, ModelSlot,
-    TensorSignature,
+    inpainting_checkpoint_usability, missing_required_components, parse_model_family, parse_recipe,
+    Architecture, ComponentRole, DetectionOutcome, DetectionProfile, FileFormat, FileUsability,
+    ModelFamily, ModelSlot, TensorSignature, VALIDATED_SD15_INPAINTING_SHA256,
+    VALIDATED_SD15_STANDARD_SHA256,
 };
 use serde::Deserialize;
 use std::fs;
@@ -605,6 +606,7 @@ fn inpainting_and_instruct_edit_variants_are_recognized_but_not_ready() {
             "{input_channels}-channel UNet"
         );
     }
+
     let sdxl_usability = |input_channels| {
         file_usability(
             &detect_tensor_signatures_with(
@@ -643,4 +645,57 @@ fn inpainting_and_instruct_edit_variants_are_recognized_but_not_ready() {
         file_usability(&outcome, &families),
         FileUsability::VariantNotSupported { .. }
     ));
+}
+
+#[test]
+fn inpainting_readiness_accepts_standard_checkpoints_but_only_the_validated_dedicated_variant() {
+    let families = families();
+    let profiles = profiles(&families);
+    let detect = |channels| {
+        detect_tensor_signatures_with(
+            "checkpoint.safetensors",
+            FileFormat::SafeTensors,
+            &complete_sd15_checkpoint(channels),
+            &profiles,
+        )
+    };
+    let standard = detect(4);
+    let dedicated = detect(9);
+    assert!(
+        !inpainting_checkpoint_usability(&standard, &families, &"a".repeat(64))
+            .unwrap()
+            .inpainting_only
+    );
+    let sdxl = detect_tensor_signatures_with(
+        "community.safetensors",
+        FileFormat::SafeTensors,
+        &complete_sdxl_checkpoint(4),
+        &profiles,
+    );
+    assert!(inpainting_checkpoint_usability(&sdxl, &families, &"b".repeat(64)).is_some());
+    assert!(
+        !inpainting_checkpoint_usability(&standard, &families, VALIDATED_SD15_STANDARD_SHA256)
+            .unwrap()
+            .inpainting_only
+    );
+    assert!(matches!(
+        file_usability(&dedicated, &families),
+        FileUsability::VariantNotSupported { .. }
+    ));
+    assert!(
+        inpainting_checkpoint_usability(&dedicated, &families, VALIDATED_SD15_INPAINTING_SHA256)
+            .unwrap()
+            .inpainting_only
+    );
+    assert!(inpainting_checkpoint_usability(&dedicated, &families, &"a".repeat(64)).is_none());
+    assert!(inpainting_checkpoint_usability(
+        &detect(8),
+        &families,
+        VALIDATED_SD15_INPAINTING_SHA256
+    )
+    .is_none());
+    assert!(
+        inpainting_checkpoint_usability(&detect(9), &families, VALIDATED_SD15_STANDARD_SHA256)
+            .is_none()
+    );
 }

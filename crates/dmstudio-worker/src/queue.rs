@@ -1,7 +1,8 @@
 //! In-memory text-to-image job queue: one active job, FIFO order, cancellation,
 //! and retry. Jobs do not survive an app restart; saved outputs do.
 
-use crate::protocol::{ComponentSlot, Sampler, Scheduler};
+use crate::inpaint::{InpaintArea, InpaintRegion};
+use crate::protocol::{ComponentSlot, FeatherPlacement, Sampler, Scheduler};
 use crate::supervisor::{GenerationUpdate, WorkerError};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -41,6 +42,31 @@ pub struct SpecComponent {
     pub sha256: String,
 }
 
+#[cfg(test)]
+mod mask_recovery_tests {
+    use super::*;
+    #[test]
+    fn cropped_and_tiny_regions_are_not_reported_as_changed_files() {
+        for code in ["mask_region_outside_output", "mask_region_too_small"] {
+            let failure = GenerationFailure::from_worker_error(&WorkerError::JobFailed {
+                code: code.to_owned(),
+                message: "region cannot be used".to_owned(),
+            })
+            .unwrap();
+            assert_eq!(failure.code, code);
+            assert!(!failure.message.contains("missing"));
+            assert!(!failure.message.contains("changed"));
+            assert!(failure.recovery.contains("output") || failure.recovery.contains("feather"));
+        }
+        let failure = GenerationFailure::from_worker_error(&WorkerError::JobFailed {
+            code: "mask_image_changed".to_owned(),
+            message: "bytes changed".to_owned(),
+        })
+        .unwrap();
+        assert!(failure.message.contains("missing, changed"));
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpecLora {
@@ -54,6 +80,19 @@ pub struct SpecLora {
 pub struct ImageToImageSpec {
     pub source_sha256: String,
     pub strength: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InpaintingSpec {
+    pub mask_sha256: String,
+    pub feather: u32,
+    pub placement: FeatherPlacement,
+    #[serde(default)]
+    pub area: InpaintArea,
+    /// The context area of an "around mask" job, computed when it is queued.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<InpaintRegion>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -74,6 +113,8 @@ pub struct GenerationSpec {
     pub loras: Option<Vec<SpecLora>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_to_image: Option<ImageToImageSpec>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inpainting: Option<InpaintingSpec>,
     pub prompt: String,
     pub negative_prompt: String,
     pub width: u32,
@@ -146,6 +187,21 @@ impl GenerationFailure {
                 "source_image_changed",
                 "The source image is missing, changed, or no longer valid.",
                 "Choose the image again in Create, then retry the image-to-image job.",
+            ),
+            WorkerError::JobFailed { code, .. } if code == "mask_image_changed" => (
+                "mask_image_changed",
+                "The mask is missing, changed, empty, or no longer matches the source image.",
+                "Paint and save the mask again in Create, then retry.",
+            ),
+            WorkerError::JobFailed { code, .. } if code == "mask_region_outside_output" => (
+                "mask_region_outside_output",
+                "The painted area does not survive the output crop or resizing.",
+                "Choose output dimensions that include the painted area, or paint a larger area inside the crop in Create, then retry.",
+            ),
+            WorkerError::JobFailed { code, .. } if code == "mask_region_too_small" => (
+                "mask_region_too_small",
+                "The painted area is too small for the selected feather.",
+                "Reduce feathering or paint a larger area at the selected output size in Create, then retry.",
             ),
             WorkerError::JobFailed { code, .. } if code == "source_image_worker_too_old" => (
                 "source_image_worker_too_old",

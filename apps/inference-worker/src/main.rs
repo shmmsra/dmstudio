@@ -1,11 +1,14 @@
 use dmstudio_resolver::{detect_lora_safetensors_header, LoraDetectionOutcome};
 use dmstudio_worker::backend::Backend;
+use dmstudio_worker::inpaint::{InpaintRegion, PaintedBounds};
 use dmstudio_worker::protocol::{
-    read_frame, validate_image_to_image, validate_loras, validate_model_files, write_frame,
-    ComponentSlot, ModelComponent, SamplingOptions, WorkerCommand, WorkerEvent, WorkerEventKind,
-    WorkerImageInput, WorkerLora, WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY,
-    IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY, IMAGE_TO_IMAGE_LORA_CAPABILITY, LORA_CAPABILITY,
-    MAX_SOURCE_IMAGE_BYTES, MAX_SOURCE_IMAGE_PIXELS, PROTOCOL_VERSION,
+    read_frame, validate_image_to_image, validate_loras, validate_mask, validate_model_files,
+    write_frame, ComponentSlot, FeatherPlacement, ModelComponent, SamplingOptions, WorkerCommand,
+    WorkerEvent, WorkerEventKind, WorkerImageInput, WorkerLora, WorkerMaskInput, WorkerRequest,
+    IMAGE_TO_IMAGE_CAPABILITY, IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY,
+    IMAGE_TO_IMAGE_LORA_CAPABILITY, INPAINTING_CAPABILITY, INPAINTING_REGION_CAPABILITY,
+    LORA_CAPABILITY, MAX_INPAINT_FEATHER, MAX_SOURCE_IMAGE_BYTES, MAX_SOURCE_IMAGE_PIXELS,
+    PROTOCOL_VERSION,
 };
 use dmstudio_worker::supervisor::{
     bytes_sha256, file_sha256, FlashAttentionMode, FLASH_ATTENTION_ENV,
@@ -58,6 +61,14 @@ struct NativeGenerationParams {
     init_image_height: i32,
     strength: f32,
 }
+/// Mirrors `dms_sd_mask_params` in `native/src/sd_cpp_bridge.h`.
+#[repr(C)]
+struct NativeMaskParams {
+    mask_data: *const u8,
+    blend_alpha: *const u8,
+    width: i32,
+    height: i32,
+}
 type Generate = unsafe extern "C" fn(
     *mut c_void,
     *const NativeGenerationParams,
@@ -72,6 +83,16 @@ type GenerateWithLoras = unsafe extern "C" fn(
     *const NativeGenerationParams,
     *const NativeLora,
     usize,
+    Option<ProgressCallback>,
+    Option<ProgressCallback>,
+    *mut c_void,
+    *mut c_char,
+    usize,
+) -> i32;
+type GenerateWithMask = unsafe extern "C" fn(
+    *mut c_void,
+    *const NativeGenerationParams,
+    *const NativeMaskParams,
     Option<ProgressCallback>,
     Option<ProgressCallback>,
     *mut c_void,
@@ -193,16 +214,34 @@ struct GenerationInput {
     preview_path: Option<String>,
     loras: Vec<WorkerLora>,
     image: Option<WorkerImageInput>,
+    mask: Option<WorkerMaskInput>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct SourceImage {
     width: u32,
     height: u32,
     pixels: Vec<u8>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct MaskImage {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+}
+
+struct PreparedMaskedInput {
+    source: SourceImage,
+    mask: MaskImage,
+    alpha: Vec<u8>,
+}
+
 fn decode_source_image(source: &WorkerImageInput) -> Result<SourceImage, String> {
+    decode_png_image(source, false)
+}
+
+fn decode_png_image(source: &WorkerImageInput, mask: bool) -> Result<SourceImage, String> {
     let path = std::path::Path::new(&source.path);
     let changed =
         || "source_image_changed:the source image is missing, changed, or invalid".to_owned();
@@ -236,6 +275,9 @@ fn decode_source_image(source: &WorkerImageInput) -> Result<SourceImage, String>
     }
     let mut decoded = vec![0; decoded_size];
     let frame = reader.next_frame(&mut decoded).map_err(|_| changed())?;
+    if mask && frame.bit_depth != png::BitDepth::Eight {
+        return Err(changed());
+    }
     let bytes = &decoded[..frame.buffer_size()];
     let (channels, grayscale, alpha) = match frame.color_type {
         png::ColorType::Rgb => (3, false, false),
@@ -278,6 +320,433 @@ fn decode_source_image(source: &WorkerImageInput) -> Result<SourceImage, String>
         height: frame.height,
         pixels,
     })
+}
+
+fn decode_mask(mask: &WorkerMaskInput) -> Result<MaskImage, String> {
+    let invalid =
+        || "mask_image_changed:the mask is missing, changed, empty, or invalid".to_owned();
+    let image = decode_png_image(
+        &WorkerImageInput {
+            path: mask.path.clone(),
+            sha256: mask.sha256.clone(),
+            strength: 1.0,
+        },
+        true,
+    )
+    .map_err(|_| invalid())?;
+    let mut pixels = Vec::with_capacity(image.pixels.len() / 3);
+    for pixel in image.pixels.chunks_exact(3) {
+        match pixel {
+            [0, 0, 0] => pixels.push(0),
+            [255, 255, 255] => pixels.push(255),
+            _ => return Err(invalid()),
+        }
+    }
+    if !pixels.contains(&255) {
+        return Err(invalid());
+    }
+    Ok(MaskImage {
+        width: image.width,
+        height: image.height,
+        pixels,
+    })
+}
+
+fn box_blur_mask(pixels: &[u8], width: usize, height: usize, radius: usize) -> Vec<u8> {
+    if radius == 0 {
+        return pixels.to_vec();
+    }
+    let diameter = 2 * radius + 1;
+    let mut horizontal = vec![0; pixels.len()];
+    let mut output = vec![0; pixels.len()];
+    for y in 0..height {
+        let row = &pixels[y * width..(y + 1) * width];
+        let mut sum = (0..diameter)
+            .map(|offset| u32::from(row[offset.saturating_sub(radius).min(width - 1)]))
+            .sum::<u32>();
+        for x in 0..width {
+            horizontal[y * width + x] = ((sum + (diameter / 2) as u32) / diameter as u32) as u8;
+            sum -= u32::from(row[x.saturating_sub(radius)]);
+            sum += u32::from(row[(x + radius + 1).min(width - 1)]);
+        }
+    }
+    for x in 0..width {
+        let mut sum = (0..diameter)
+            .map(|offset| {
+                u32::from(horizontal[offset.saturating_sub(radius).min(height - 1) * width + x])
+            })
+            .sum::<u32>();
+        for y in 0..height {
+            output[y * width + x] = ((sum + (diameter / 2) as u32) / diameter as u32) as u8;
+            sum -= u32::from(horizontal[y.saturating_sub(radius) * width + x]);
+            sum += u32::from(horizontal[(y + radius + 1).min(height - 1) * width + x]);
+        }
+    }
+    output
+}
+
+fn prepare_masked_input(
+    source: &SourceImage,
+    mask: &MaskImage,
+    width: u32,
+    height: u32,
+    feather: u32,
+    placement: FeatherPlacement,
+) -> Result<PreparedMaskedInput, String> {
+    let invalid = || "mask_image_changed:the mask does not match the source or output".to_owned();
+    let source_count = u64::from(source.width) * u64::from(source.height);
+    let output_count = u64::from(width) * u64::from(height);
+    if source.width == 0
+        || source.height == 0
+        || width == 0
+        || height == 0
+        || source_count > MAX_SOURCE_IMAGE_PIXELS
+        || output_count > MAX_SOURCE_IMAGE_PIXELS
+        || source.width != mask.width
+        || source.height != mask.height
+        || source.pixels.len() as u64 != source_count * 3
+        || mask.pixels.len() as u64 != source_count
+        || feather > MAX_INPAINT_FEATHER
+    {
+        return Err(invalid());
+    }
+    let (crop_width, crop_height) = if u64::from(source.width) * u64::from(height)
+        > u64::from(source.height) * u64::from(width)
+    {
+        (
+            (u64::from(source.height) * u64::from(width) / u64::from(height)).max(1) as u32,
+            source.height,
+        )
+    } else {
+        (
+            source.width,
+            (u64::from(source.width) * u64::from(height) / u64::from(width)).max(1) as u32,
+        )
+    };
+    let x_offset = (source.width - crop_width) / 2;
+    let y_offset = (source.height - crop_height) / 2;
+    let mut source_pixels = Vec::with_capacity(output_count as usize * 3);
+    let mut mask_pixels = Vec::with_capacity(output_count as usize);
+    for y in 0..height {
+        let sy = y_offset
+            + ((u64::from(2 * y + 1) * u64::from(crop_height)) / u64::from(2 * height)) as u32;
+        for x in 0..width {
+            let sx = x_offset
+                + ((u64::from(2 * x + 1) * u64::from(crop_width)) / u64::from(2 * width)) as u32;
+            let index = (u64::from(sy) * u64::from(source.width) + u64::from(sx)) as usize;
+            source_pixels.extend_from_slice(&source.pixels[index * 3..index * 3 + 3]);
+            mask_pixels.push(mask.pixels[index]);
+        }
+    }
+    if !mask_pixels.contains(&255) {
+        return Err(
+            "mask_region_outside_output:the painted area is empty after cropping or resizing"
+                .to_owned(),
+        );
+    }
+    let alpha = feather_alpha(&mask_pixels, width, height, feather, placement);
+    if !alpha.iter().any(|value| *value != 0) {
+        return Err(
+            "mask_region_too_small:the painted area is too small for the selected feather"
+                .to_owned(),
+        );
+    }
+    Ok(PreparedMaskedInput {
+        source: SourceImage {
+            width,
+            height,
+            pixels: source_pixels,
+        },
+        mask: MaskImage {
+            width,
+            height,
+            pixels: mask_pixels,
+        },
+        alpha,
+    })
+}
+
+/// Resamples an RGB image with a separable tent filter whose support widens
+/// when shrinking, so downscaling averages instead of skipping pixels.
+fn resize_rgb(pixels: &[u8], width: u32, height: u32, to_width: u32, to_height: u32) -> Vec<u8> {
+    fn weights(source: u32, target: u32) -> Vec<(usize, Vec<f32>)> {
+        let scale = f64::from(source) / f64::from(target);
+        let support = scale.max(1.0);
+        (0..target)
+            .map(|index| {
+                let center = (f64::from(index) + 0.5) * scale - 0.5;
+                let first = ((center - support).floor() + 1.0).max(0.0) as usize;
+                let last = ((center + support).ceil() - 1.0).min(f64::from(source) - 1.0) as usize;
+                let last = last.max(first);
+                let mut taps = (first..=last)
+                    .map(|tap| (1.0 - ((tap as f64 - center).abs() / support)).max(0.0) as f32)
+                    .collect::<Vec<_>>();
+                let total = taps.iter().sum::<f32>();
+                if total > 0.0 {
+                    taps.iter_mut().for_each(|tap| *tap /= total);
+                } else {
+                    taps = vec![0.0; taps.len()];
+                    let nearest =
+                        (center.round().clamp(first as f64, last as f64) as usize) - first;
+                    taps[nearest] = 1.0;
+                }
+                (first, taps)
+            })
+            .collect()
+    }
+    if width == to_width && height == to_height {
+        return pixels.to_vec();
+    }
+    let (width, height) = (width as usize, height as usize);
+    let columns = weights(width as u32, to_width);
+    let rows = weights(height as u32, to_height);
+    let mut horizontal = vec![0f32; to_width as usize * height * 3];
+    for y in 0..height {
+        for (x, (first, taps)) in columns.iter().enumerate() {
+            let mut sum = [0f32; 3];
+            for (offset, weight) in taps.iter().enumerate() {
+                let index = (y * width + first + offset) * 3;
+                for channel in 0..3 {
+                    sum[channel] += f32::from(pixels[index + channel]) * weight;
+                }
+            }
+            horizontal[(y * to_width as usize + x) * 3..][..3].copy_from_slice(&sum);
+        }
+    }
+    let mut output = vec![0u8; to_width as usize * to_height as usize * 3];
+    for (y, (first, taps)) in rows.iter().enumerate() {
+        for x in 0..to_width as usize {
+            for channel in 0..3 {
+                let value = taps
+                    .iter()
+                    .enumerate()
+                    .map(|(offset, weight)| {
+                        horizontal[((first + offset) * to_width as usize + x) * 3 + channel]
+                            * weight
+                    })
+                    .sum::<f32>();
+                output[(y * to_width as usize + x) * 3 + channel] =
+                    value.round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    output
+}
+
+fn feather_alpha(
+    mask: &[u8],
+    width: u32,
+    height: u32,
+    feather: u32,
+    placement: FeatherPlacement,
+) -> Vec<u8> {
+    let mut alpha = box_blur_mask(mask, width as usize, height as usize, feather as usize);
+    if placement == FeatherPlacement::Inside {
+        for (alpha, painted) in alpha.iter_mut().zip(mask) {
+            if *painted == 0 {
+                *alpha = 0;
+            }
+        }
+    }
+    alpha
+}
+
+/// What the worker needs after generation to paste the generated area back
+/// into the full-resolution source.
+struct RegionComposite {
+    source: SourceImage,
+    region: InpaintRegion,
+    /// Blend weights for the area, at source resolution.
+    alpha: Vec<u8>,
+}
+
+/// Crops the context area of an "around mask" job and scales it to the
+/// generation size. The area must belong to this source and contain every
+/// painted pixel, as computed by the app when it queued the job.
+fn prepare_region_input(
+    source: SourceImage,
+    mask: &MaskImage,
+    region: InpaintRegion,
+    width: u32,
+    height: u32,
+    feather: u32,
+    placement: FeatherPlacement,
+) -> Result<(PreparedMaskedInput, RegionComposite), String> {
+    let invalid =
+        || "mask_image_changed:the mask or inpainting area does not match the source".to_owned();
+    let source_count = u64::from(source.width) * u64::from(source.height);
+    if width == 0
+        || height == 0
+        || u64::from(width) * u64::from(height) > MAX_SOURCE_IMAGE_PIXELS
+        || source.width != mask.width
+        || source.height != mask.height
+        || source.pixels.len() as u64 != source_count * 3
+        || mask.pixels.len() as u64 != source_count
+        || region.source_width != source.width
+        || region.source_height != source.height
+        || !region.is_within_source()
+        || feather > MAX_INPAINT_FEATHER
+    {
+        return Err(invalid());
+    }
+    let painted =
+        PaintedBounds::of_mask(&mask.pixels, mask.width, mask.height).ok_or_else(invalid)?;
+    if !region.contains(&painted) {
+        return Err(invalid());
+    }
+    let (x0, y0) = (region.x as usize, region.y as usize);
+    let (region_width, region_height) = (region.width as usize, region.height as usize);
+    let mut area_pixels = Vec::with_capacity(region_width * region_height * 3);
+    let mut area_mask = Vec::with_capacity(region_width * region_height);
+    for y in y0..y0 + region_height {
+        let row = y * source.width as usize;
+        area_pixels
+            .extend_from_slice(&source.pixels[(row + x0) * 3..(row + x0 + region_width) * 3]);
+        area_mask.extend_from_slice(&mask.pixels[row + x0..row + x0 + region_width]);
+    }
+    let generated_pixels = resize_rgb(&area_pixels, region.width, region.height, width, height);
+    // A generated pixel is painted when any source pixel it covers is, so thin
+    // strokes survive downscaling.
+    let mut generated_mask = vec![0u8; width as usize * height as usize];
+    for y in 0..height as usize {
+        let top = y * region_height / height as usize;
+        let bottom = ((y + 1) * region_height)
+            .div_ceil(height as usize)
+            .max(top + 1);
+        for x in 0..width as usize {
+            let left = x * region_width / width as usize;
+            let right = ((x + 1) * region_width)
+                .div_ceil(width as usize)
+                .max(left + 1);
+            if (top..bottom.min(region_height)).any(|row| {
+                area_mask[row * region_width + left..row * region_width + right.min(region_width)]
+                    .contains(&255)
+            }) {
+                generated_mask[y * width as usize + x] = 255;
+            }
+        }
+    }
+    let scale = f64::from(width) / f64::from(region.width);
+    let generated_feather = (f64::from(feather) * scale).round() as u32;
+    let generated_alpha = feather_alpha(
+        &generated_mask,
+        width,
+        height,
+        generated_feather.min(MAX_INPAINT_FEATHER),
+        placement,
+    );
+    let alpha = feather_alpha(&area_mask, region.width, region.height, feather, placement);
+    if !alpha.iter().any(|value| *value != 0) || !generated_alpha.iter().any(|value| *value != 0) {
+        return Err(
+            "mask_region_too_small:the painted area is too small for the selected feather"
+                .to_owned(),
+        );
+    }
+    Ok((
+        PreparedMaskedInput {
+            source: SourceImage {
+                width,
+                height,
+                pixels: generated_pixels,
+            },
+            mask: MaskImage {
+                width,
+                height,
+                pixels: generated_mask,
+            },
+            alpha: generated_alpha,
+        },
+        RegionComposite {
+            source,
+            region,
+            alpha,
+        },
+    ))
+}
+
+fn read_ppm(path: &str) -> Result<SourceImage, String> {
+    let bytes =
+        std::fs::read(path).map_err(|error| format!("cannot read the generated image: {error}"))?;
+    let invalid = || "the generated image is not a valid PPM".to_owned();
+    let mut fields = Vec::new();
+    let mut offset = 0;
+    while fields.len() < 4 {
+        while bytes.get(offset).is_some_and(u8::is_ascii_whitespace) {
+            offset += 1;
+        }
+        let start = offset;
+        while bytes
+            .get(offset)
+            .is_some_and(|byte| !byte.is_ascii_whitespace())
+        {
+            offset += 1;
+        }
+        if start == offset {
+            return Err(invalid());
+        }
+        fields.push(std::str::from_utf8(&bytes[start..offset]).map_err(|_| invalid())?);
+    }
+    let parse = |field: &str| field.parse::<u32>().map_err(|_| invalid());
+    let (width, height) = (parse(fields[1])?, parse(fields[2])?);
+    if fields[0] != "P6" || parse(fields[3])? != 255 || width == 0 || height == 0 {
+        return Err(invalid());
+    }
+    let pixels = bytes.get(offset + 1..).ok_or_else(invalid)?;
+    if pixels.len() as u64 != u64::from(width) * u64::from(height) * 3 {
+        return Err(invalid());
+    }
+    Ok(SourceImage {
+        width,
+        height,
+        pixels: pixels.to_vec(),
+    })
+}
+
+/// Scales the generated area back to its source size and blends it into the
+/// full-resolution source; pixels with zero weight stay bit-identical.
+fn composite_region(composite: RegionComposite, generated: &SourceImage) -> SourceImage {
+    let RegionComposite {
+        mut source,
+        region,
+        alpha,
+    } = composite;
+    let area = resize_rgb(
+        &generated.pixels,
+        generated.width,
+        generated.height,
+        region.width,
+        region.height,
+    );
+    let (region_width, source_width) = (region.width as usize, source.width as usize);
+    for y in 0..region.height as usize {
+        for x in 0..region_width {
+            let weight = u32::from(alpha[y * region_width + x]);
+            if weight == 0 {
+                continue;
+            }
+            let target = ((region.y as usize + y) * source_width + region.x as usize + x) * 3;
+            let generated = (y * region_width + x) * 3;
+            for channel in 0..3 {
+                let original = u32::from(source.pixels[target + channel]);
+                let replacement = u32::from(area[generated + channel]);
+                source.pixels[target + channel] =
+                    ((original * (255 - weight) + replacement * weight + 127) / 255) as u8;
+            }
+        }
+    }
+    source
+}
+
+fn write_ppm_atomically(path: &str, image: &SourceImage) -> Result<(), String> {
+    let temporary = format!("{path}.region.tmp");
+    let mut bytes = format!("P6\n{} {}\n255\n", image.width, image.height).into_bytes();
+    bytes.extend_from_slice(&image.pixels);
+    std::fs::write(&temporary, bytes)
+        .and_then(|()| std::fs::rename(&temporary, path))
+        .map_err(|error| {
+            let _ = std::fs::remove_file(&temporary);
+            format!("cannot save the full-resolution image: {error}")
+        })
 }
 
 fn verify_lora_file(lora: &WorkerLora) -> Result<(), String> {
@@ -373,6 +842,14 @@ fn image_lora_generator(library: &Library) -> Result<GenerateWithLoras, String> 
         .map(|symbol| *symbol)
         .map_err(|error| {
             format!("bridge_incompatible:native inference bridge lacks image-to-image with LoRA support; rebuild it with `make native`: {error}")
+        })
+}
+
+fn mask_generator(library: &Library) -> Result<GenerateWithMask, String> {
+    unsafe { library.get::<GenerateWithMask>(b"dms_sd_generate_with_mask_v1\0") }
+        .map(|symbol| *symbol)
+        .map_err(|error| {
+            format!("bridge_incompatible:native inference bridge lacks inpainting support; rebuild it with `make native`: {error}")
         })
 }
 
@@ -487,11 +964,46 @@ fn handle_generate(
     for lora in &generation.loras {
         verify_lora_file(lora)?;
     }
-    let source_image = generation
+    let mut source_image = generation
         .image
         .as_ref()
         .map(decode_source_image)
         .transpose()?;
+    let mut prepared_mask = None;
+    let mut region_composite = None;
+    if let Some(mask) = &generation.mask {
+        let source = source_image
+            .as_ref()
+            .ok_or("mask_image_changed:inpainting requires a source image")?;
+        let decoded = decode_mask(mask)?;
+        let prepared = if let Some(region) = mask.region {
+            let source = source_image
+                .take()
+                .ok_or("mask_image_changed:inpainting requires a source image")?;
+            let (prepared, composite) = prepare_region_input(
+                source,
+                &decoded,
+                region,
+                generation.width,
+                generation.height,
+                mask.feather,
+                mask.placement,
+            )?;
+            region_composite = Some(composite);
+            prepared
+        } else {
+            prepare_masked_input(
+                source,
+                &decoded,
+                generation.width,
+                generation.height,
+                mask.feather,
+                mask.placement,
+            )?
+        };
+        source_image = Some(prepared.source);
+        prepared_mask = Some((prepared.mask, prepared.alpha));
+    }
     if loaded.as_ref().is_some_and(|model| {
         model.files != generation.files
             || model.backend != backend
@@ -590,8 +1102,31 @@ fn handle_generate(
     } else {
         model.generate_with_loras
     };
+    let native_mask = prepared_mask
+        .as_ref()
+        .map(|(mask, alpha)| NativeMaskParams {
+            mask_data: mask.pixels.as_ptr(),
+            blend_alpha: alpha.as_ptr(),
+            width: mask.width as i32,
+            height: mask.height as i32,
+        });
+    let mask_generator = native_mask
+        .as_ref()
+        .map(|_| mask_generator(&model.library))
+        .transpose()?;
     let status = unsafe {
-        if let Some(generate_with_loras) = lora_generator {
+        if let (Some(generate_with_mask), Some(mask)) = (mask_generator, native_mask.as_ref()) {
+            generate_with_mask(
+                model.context,
+                &params,
+                mask,
+                Some(write_progress),
+                preview_callback,
+                (&progress_sink as *const ProgressSink).cast_mut().cast(),
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        } else if let Some(generate_with_loras) = lora_generator {
             generate_with_loras(
                 model.context,
                 &params,
@@ -626,6 +1161,18 @@ fn handle_generate(
         } else {
             format!("generation failed: {message}")
         });
+    }
+    if let Some(composite) = region_composite {
+        let generated = read_ppm(&generation.output_path)
+            .map_err(|error| format!("generation failed: {error}"))?;
+        if (generated.width, generated.height) != (generation.width, generation.height) {
+            return Err("generation failed: the generated image has an unexpected size".to_owned());
+        }
+        write_ppm_atomically(
+            &generation.output_path,
+            &composite_region(composite, &generated),
+        )
+        .map_err(|error| format!("generation failed: {error}"))?;
     }
     emit(
         output,
@@ -686,6 +1233,8 @@ fn run() -> Result<(), String> {
                 IMAGE_TO_IMAGE_CAPABILITY.to_owned(),
                 IMAGE_TO_IMAGE_LORA_CAPABILITY.to_owned(),
                 IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY.to_owned(),
+                INPAINTING_CAPABILITY.to_owned(),
+                INPAINTING_REGION_CAPABILITY.to_owned(),
             ],
         },
     )?;
@@ -701,7 +1250,7 @@ fn run() -> Result<(), String> {
                 request.protocol_version
             ));
         }
-        let (command, loras, image) = match request.command {
+        let (command, loras, image, mask) = match request.command {
             WorkerCommand::GenerateWithLoras { generation, loras } => {
                 if !matches!(generation.as_ref(), WorkerCommand::Generate { .. }) {
                     return Err("LoRA command must contain one generation request".to_owned());
@@ -721,7 +1270,7 @@ fn run() -> Result<(), String> {
                     )?;
                     continue;
                 }
-                (*generation, loras, None)
+                (*generation, loras, None, None)
             }
             WorkerCommand::GenerateWithImage { generation, image } => {
                 let WorkerCommand::Generate { job_id, .. } = generation.as_ref() else {
@@ -739,7 +1288,7 @@ fn run() -> Result<(), String> {
                     )?;
                     continue;
                 }
-                (*generation, Vec::new(), Some(image))
+                (*generation, Vec::new(), Some(image), None)
             }
             WorkerCommand::GenerateWithImageAndLoras {
                 generation,
@@ -765,9 +1314,33 @@ fn run() -> Result<(), String> {
                     )?;
                     continue;
                 }
-                (*generation, loras, Some(image))
+                (*generation, loras, Some(image), None)
             }
-            command => (command, Vec::new(), None),
+            WorkerCommand::GenerateWithMask {
+                generation,
+                image,
+                mask,
+            } => {
+                let WorkerCommand::Generate { job_id, .. } = generation.as_ref() else {
+                    return Err("mask command must contain one generation request".to_owned());
+                };
+                if let Err(message) =
+                    validate_image_to_image(&image).and_then(|()| validate_mask(&mask))
+                {
+                    emit(
+                        &output,
+                        request.request_id,
+                        WorkerEventKind::Failed {
+                            job_id: job_id.clone(),
+                            code: "invalid_request".to_owned(),
+                            message: message.to_owned(),
+                        },
+                    )?;
+                    continue;
+                }
+                (*generation, Vec::new(), Some(image), Some(mask))
+            }
+            command => (command, Vec::new(), None, None),
         };
         match command {
             WorkerCommand::Generate {
@@ -832,6 +1405,7 @@ fn run() -> Result<(), String> {
                     preview_path,
                     loras,
                     image,
+                    mask,
                 };
                 if let Err(message) =
                     handle_generate(generation, backend, flash_attention, &mut loaded, &output)
@@ -862,6 +1436,9 @@ fn run() -> Result<(), String> {
             WorkerCommand::GenerateWithImageAndLoras { .. } => {
                 return Err("nested image and LoRA commands are unsupported".to_owned());
             }
+            WorkerCommand::GenerateWithMask { .. } => {
+                return Err("nested inpainting commands are unsupported".to_owned());
+            }
         }
     }
 }
@@ -875,6 +1452,9 @@ fn failure_code(message: &str) -> (&'static str, &str) {
         "bridge_incompatible",
         "lora_failed",
         "source_image_changed",
+        "mask_image_changed",
+        "mask_region_outside_output",
+        "mask_region_too_small",
     ] {
         if let Some(detail) = message
             .strip_prefix(code)
@@ -895,8 +1475,16 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_source_image, failure_code, verify_lora_file, ModelFiles, SourceImage};
-    use dmstudio_worker::protocol::{ComponentSlot, ModelComponent, WorkerImageInput, WorkerLora};
+    use super::{
+        composite_region, decode_mask, decode_source_image, failure_code, prepare_masked_input,
+        prepare_region_input, read_ppm, resize_rgb, verify_lora_file, write_ppm_atomically,
+        MaskImage, ModelFiles, SourceImage,
+    };
+    use dmstudio_worker::inpaint::InpaintRegion;
+    use dmstudio_worker::protocol::{
+        ComponentSlot, FeatherPlacement, ModelComponent, WorkerImageInput, WorkerLora,
+        WorkerMaskInput,
+    };
     use dmstudio_worker::supervisor::file_sha256;
     use std::ffi::CStr;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -912,6 +1500,360 @@ mod tests {
 
     fn source_png(color: png::ColorType, pixels: &[u8]) -> WorkerImageInput {
         source_png_with_depth(color, png::BitDepth::Eight, pixels)
+    }
+
+    fn mask_png(color: png::ColorType, pixels: &[u8]) -> WorkerMaskInput {
+        let image = source_png(color, pixels);
+        WorkerMaskInput {
+            path: image.path,
+            sha256: image.sha256,
+            feather: 0,
+            placement: FeatherPlacement::Inside,
+            region: None,
+        }
+    }
+
+    #[test]
+    fn masks_require_nonempty_binary_opaque_content_and_a_matching_identity() {
+        let white = mask_png(png::ColorType::Grayscale, &[255]);
+        assert_eq!(
+            decode_mask(&white).unwrap(),
+            MaskImage {
+                width: 1,
+                height: 1,
+                pixels: vec![255],
+            }
+        );
+        assert!(decode_mask(&mask_png(png::ColorType::Grayscale, &[0])).is_err());
+        assert!(decode_mask(&mask_png(png::ColorType::Grayscale, &[127])).is_err());
+        assert!(decode_mask(&mask_png(png::ColorType::Rgba, &[255, 255, 255, 254])).is_err());
+        assert!(decode_mask(&mask_png(png::ColorType::Rgb, &[255, 0, 0])).is_err());
+        let sixteen_bit = source_png_with_depth(
+            png::ColorType::Grayscale,
+            png::BitDepth::Sixteen,
+            &[255, 255],
+        );
+        assert!(decode_mask(&WorkerMaskInput {
+            path: sixteen_bit.path,
+            sha256: sixteen_bit.sha256,
+            feather: 0,
+            placement: FeatherPlacement::Inside,
+            region: None,
+        })
+        .is_err());
+        assert!(decode_mask(&WorkerMaskInput {
+            sha256: "a".repeat(64),
+            ..white
+        })
+        .is_err());
+    }
+
+    fn gradient_source(width: u32, height: u32) -> SourceImage {
+        SourceImage {
+            width,
+            height,
+            pixels: (0..width * height)
+                .flat_map(|index| {
+                    let (x, y) = (index % width, index / width);
+                    [
+                        (x * 7 % 256) as u8,
+                        (y * 5 % 256) as u8,
+                        ((x + y) % 256) as u8,
+                    ]
+                })
+                .collect(),
+        }
+    }
+
+    fn square_mask(width: u32, height: u32, x: u32, y: u32, size: u32) -> MaskImage {
+        MaskImage {
+            width,
+            height,
+            pixels: (0..width * height)
+                .map(|index| {
+                    let (px, py) = (index % width, index / width);
+                    if (x..x + size).contains(&px) && (y..y + size).contains(&py) {
+                        255
+                    } else {
+                        0
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    fn region(x: u32, y: u32, width: u32, height: u32, source: (u32, u32)) -> InpaintRegion {
+        InpaintRegion {
+            x,
+            y,
+            width,
+            height,
+            source_width: source.0,
+            source_height: source.1,
+        }
+    }
+
+    #[test]
+    fn tent_resampling_keeps_flat_colors_and_averages_when_shrinking() {
+        let flat = [10u8, 20, 30].repeat(12 * 8);
+        assert_eq!(resize_rgb(&flat, 12, 8, 5, 3), [10u8, 20, 30].repeat(15));
+        assert_eq!(
+            resize_rgb(&flat, 12, 8, 31, 17),
+            [10u8, 20, 30].repeat(31 * 17)
+        );
+        let stripes = (0..8)
+            .flat_map(|x| if x % 2 == 0 { [0u8; 3] } else { [255u8; 3] })
+            .collect::<Vec<_>>();
+        let shrunk = resize_rgb(&stripes, 8, 1, 2, 1);
+        assert!(
+            shrunk.iter().all(|value| (100..=155).contains(value)),
+            "{shrunk:?}"
+        );
+    }
+
+    #[test]
+    fn around_mask_input_crops_the_area_and_scales_it_to_the_generation_size() {
+        let source = gradient_source(400, 300);
+        let mask = square_mask(400, 300, 200, 100, 2);
+        let area = region(150, 50, 200, 100, (400, 300));
+        let (prepared, composite) = prepare_region_input(
+            source.clone(),
+            &mask,
+            area,
+            128,
+            64,
+            8,
+            FeatherPlacement::Inside,
+        )
+        .unwrap();
+        assert_eq!((prepared.source.width, prepared.source.height), (128, 64));
+        assert_eq!(prepared.source.pixels.len(), 128 * 64 * 3);
+        // A 2-pixel stroke still covers a generated pixel after shrinking.
+        assert!(prepared.mask.pixels.contains(&255));
+        assert!(prepared.alpha.iter().any(|value| *value != 0));
+        assert_eq!(composite.alpha.len(), 200 * 100);
+        assert_eq!(composite.source, source);
+    }
+
+    #[test]
+    fn around_mask_input_rejects_areas_that_do_not_match_the_mask_or_source() {
+        let source = gradient_source(400, 300);
+        let mask = square_mask(400, 300, 200, 100, 20);
+        let prepare = |area| {
+            prepare_region_input(
+                source.clone(),
+                &mask,
+                area,
+                64,
+                64,
+                0,
+                FeatherPlacement::Inside,
+            )
+            .err()
+            .unwrap()
+        };
+        for area in [
+            region(150, 50, 200, 100, (401, 300)),
+            region(250, 50, 100, 100, (400, 300)),
+            region(350, 250, 100, 100, (400, 300)),
+        ] {
+            assert!(prepare(area).starts_with("mask_image_changed:"), "{area:?}");
+        }
+    }
+
+    #[test]
+    fn around_mask_composite_is_full_resolution_and_preserves_unpainted_pixels() {
+        let source = gradient_source(400, 300);
+        let mask = square_mask(400, 300, 220, 110, 40);
+        let area = region(150, 50, 200, 200, (400, 300));
+        let (prepared, composite) = prepare_region_input(
+            source.clone(),
+            &mask,
+            area,
+            64,
+            64,
+            4,
+            FeatherPlacement::Inside,
+        )
+        .unwrap();
+        let generated = SourceImage {
+            width: 64,
+            height: 64,
+            pixels: [250u8, 0, 250].repeat(64 * 64),
+        };
+        assert_eq!(prepared.source.width, generated.width);
+        let output = composite_region(composite, &generated);
+        assert_eq!((output.width, output.height), (400, 300));
+        for (index, painted) in mask.pixels.iter().enumerate() {
+            let pixel = &output.pixels[index * 3..index * 3 + 3];
+            if *painted == 0 {
+                assert_eq!(
+                    pixel,
+                    &source.pixels[index * 3..index * 3 + 3],
+                    "pixel {index}"
+                );
+            }
+        }
+        let center = (130 * 400 + 240) * 3;
+        assert_eq!(&output.pixels[center..center + 3], &[250, 0, 250]);
+
+        let path = std::env::temp_dir().join(format!("dms-region-{}.ppm", std::process::id()));
+        let path = path.to_string_lossy().into_owned();
+        write_ppm_atomically(&path, &output).unwrap();
+        assert_eq!(read_ppm(&path).unwrap(), output);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn source_and_mask_share_crop_and_inside_feather_preserves_unpainted_pixels() {
+        let index = |x: usize, y: usize, width: usize| y * width + x;
+        let source = SourceImage {
+            width: 6,
+            height: 4,
+            pixels: (0..24).flat_map(|value| [value, value, value]).collect(),
+        };
+        let mut pixels = vec![0; 24];
+        pixels[index(3, 1, 6)] = 255;
+        let mask = MaskImage {
+            width: 6,
+            height: 4,
+            pixels,
+        };
+        let prepared =
+            prepare_masked_input(&source, &mask, 4, 4, 1, FeatherPlacement::Inside).unwrap();
+        assert_eq!((prepared.source.width, prepared.source.height), (4, 4));
+        assert_eq!(prepared.source.pixels[0], 1);
+        assert_eq!(prepared.source.pixels[index(2, 1, 4) * 3], 9);
+        assert_eq!(prepared.mask.pixels[index(2, 1, 4)], 255);
+        assert!(prepared
+            .alpha
+            .iter()
+            .zip(&prepared.mask.pixels)
+            .all(|(alpha, painted)| *painted != 0 || *alpha == 0));
+        assert!(prepared.alpha[index(2, 1, 4)] > 0);
+
+        let across =
+            prepare_masked_input(&source, &mask, 4, 4, 1, FeatherPlacement::AcrossBoundary)
+                .unwrap();
+        assert!(across.alpha[index(1, 1, 4)] > 0);
+        assert_eq!(across.alpha[index(0, 3, 4)], 0);
+        assert!(prepare_masked_input(
+            &source,
+            &MaskImage {
+                width: 5,
+                height: 4,
+                pixels: vec![255; 20],
+            },
+            4,
+            4,
+            0,
+            FeatherPlacement::Inside
+        )
+        .is_err());
+        let mut cropped_out = vec![0; 24];
+        cropped_out[0] = 255;
+        assert!(prepare_masked_input(
+            &source,
+            &MaskImage {
+                width: 6,
+                height: 4,
+                pixels: cropped_out,
+            },
+            4,
+            4,
+            0,
+            FeatherPlacement::Inside
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn source_and_mask_remain_aligned_when_resizing_and_changing_aspect_ratio() {
+        let source = SourceImage {
+            width: 6,
+            height: 4,
+            pixels: (0..24).flat_map(|value| [value, value, value]).collect(),
+        };
+        let mut pixels = vec![0; 24];
+        pixels[9] = 255;
+        pixels[15] = 255;
+        let mask = MaskImage {
+            width: 6,
+            height: 4,
+            pixels,
+        };
+        for (width, height, expected_painted) in [(8, 8, 8), (3, 2, 1), (4, 2, 1), (2, 4, 2)] {
+            let prepared =
+                prepare_masked_input(&source, &mask, width, height, 0, FeatherPlacement::Inside)
+                    .unwrap();
+            assert_eq!(
+                prepared
+                    .mask
+                    .pixels
+                    .iter()
+                    .filter(|pixel| **pixel == 255)
+                    .count(),
+                expected_painted
+            );
+            assert_eq!(prepared.alpha, prepared.mask.pixels);
+            for (rgb, painted) in prepared
+                .source
+                .pixels
+                .chunks_exact(3)
+                .zip(&prepared.mask.pixels)
+            {
+                assert_eq!(*painted == 255, matches!(rgb[0], 9 | 15));
+            }
+        }
+    }
+
+    #[test]
+    fn feather_rejects_a_painted_area_that_rounds_to_zero_opacity() {
+        let source = SourceImage {
+            width: 256,
+            height: 256,
+            pixels: vec![0; 256 * 256 * 3],
+        };
+        let mut pixels = vec![0; 256 * 256];
+        pixels[128 * 256 + 128] = 255;
+        let mask = MaskImage {
+            width: 256,
+            height: 256,
+            pixels,
+        };
+        assert!(
+            prepare_masked_input(&source, &mask, 256, 256, 64, FeatherPlacement::Inside)
+                .err()
+                .unwrap()
+                .starts_with("mask_region_too_small:")
+        );
+    }
+
+    #[test]
+    fn cropped_away_eye_has_specific_recovery_and_survives_portrait_output() {
+        let source = SourceImage {
+            width: 1080,
+            height: 1920,
+            pixels: vec![0; 1080 * 1920 * 3],
+        };
+        let mut pixels = vec![0; 1080 * 1920];
+        for y in 200..230 {
+            for x in 780..810 {
+                pixels[y * 1080 + x] = 255;
+            }
+        }
+        let mask = MaskImage {
+            width: 1080,
+            height: 1920,
+            pixels,
+        };
+        let failure = prepare_masked_input(&source, &mask, 512, 512, 0, FeatherPlacement::Inside)
+            .err()
+            .unwrap();
+        assert_eq!(failure_code(&failure).0, "mask_region_outside_output");
+        assert!(
+            prepare_masked_input(&source, &mask, 512, 768, 0, FeatherPlacement::Inside).is_ok()
+        );
     }
 
     fn source_png_with_depth(

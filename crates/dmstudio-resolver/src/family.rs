@@ -16,6 +16,12 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 const FAMILY_SCHEMA_VERSION: u32 = 1;
+pub const VALIDATED_SD15_STANDARD_SHA256: &str =
+    "6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa";
+pub const VALIDATED_SDXL_STANDARD_SHA256: &str =
+    "31e35c80fc4829d14f90153f4c74cd59c90b779f6afe05a74cd6120b893f7e5b";
+pub const VALIDATED_SD15_INPAINTING_SHA256: &str =
+    "dbcf026dd6498122e239b06fa83a2cecca9e3ce2a39f50bef000594bd2b28ad2";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -225,6 +231,66 @@ pub enum FileUsability {
         architecture: Architecture,
         requirement_id: String,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InpaintingCheckpoint {
+    pub architecture: Architecture,
+    pub family_id: String,
+    pub family_revision: u64,
+    pub inpainting_only: bool,
+}
+
+/// Standard checkpoint readiness, with an exact-file exception for the
+/// validated dedicated inpainting variant.
+pub fn inpainting_checkpoint_usability(
+    outcome: &DetectionOutcome,
+    families: &[ModelFamily],
+    sha256: &str,
+) -> Option<InpaintingCheckpoint> {
+    match file_usability(outcome, families) {
+        FileUsability::Ready {
+            architecture,
+            family_id,
+            family_revision,
+        } if matches!(
+            architecture,
+            Architecture::StableDiffusion15 | Architecture::StableDiffusionXl
+        ) =>
+        {
+            Some(InpaintingCheckpoint {
+                architecture,
+                family_id,
+                family_revision,
+                inpainting_only: false,
+            })
+        }
+        FileUsability::VariantNotSupported {
+            architecture: Architecture::StableDiffusion15,
+            ..
+        } if sha256.eq_ignore_ascii_case(VALIDATED_SD15_INPAINTING_SHA256) => {
+            let DetectionOutcome::Detected(detection) = outcome else {
+                return None;
+            };
+            if !detection.evidence.iter().any(|evidence| {
+                evidence.rule_id == "unet-input-channels-v1"
+                    && evidence.observed_shape.get(1) == Some(&9)
+            }) {
+                return None;
+            }
+            let family = families.iter().find(|family| {
+                family.architecture == Architecture::StableDiffusion15
+                    && family_generation_options(family).is_ok()
+            })?;
+            Some(InpaintingCheckpoint {
+                architecture: Architecture::StableDiffusion15,
+                family_id: family.id.clone(),
+                family_revision: family.revision,
+                inpainting_only: true,
+            })
+        }
+        _ => None,
+    }
 }
 
 /// The single rule deciding whether a file is ready to generate. My models,

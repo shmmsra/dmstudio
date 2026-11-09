@@ -153,6 +153,66 @@ it("discloses image-to-image input, model, platform, and retention limits", () =
   );
 });
 
+it("explains modal mask drafts, previews, readiness scope, and safe re-runs offline", () => {
+  render(<Help initialTopic="Inpainting" />);
+  expect(screen.getByRole("heading", { name: "Inpainting" })).toHaveFocus();
+  const explanation = screen.getByRole("region", {
+    name: "Concept explanation",
+  });
+  expect(explanation).toHaveTextContent(/Paint, Erase, Clear mask/i);
+  expect(explanation).toHaveTextContent(/arrow keys.*Space or Enter/i);
+  expect(explanation).toHaveTextContent(/Save mask before generating/i);
+  expect(explanation).toHaveTextContent(/center-cropped together/i);
+  expect(explanation).toHaveTextContent(
+    /Around mask.*context box around the painted area.*keeps the source size/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /outlined output crop.*shaded areas are excluded/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /changing output dimensions rechecks the saved mask/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /reduce feathering or paint a larger area/i,
+  );
+  expect(explanation).toHaveTextContent(/0\.20.*reconstruct.*0\.65-0\.85/i);
+  expect(explanation).toHaveTextContent(/0 to 64 output pixels/i);
+  expect(explanation).toHaveTextContent(
+    /Inside.*preserves every unpainted pixel/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /Across boundary.*surrounding feather halo/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /post-generation blends.*not soft-mask denoising/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /Apple silicon Macs with Metal.*ready standard SD 1\.5 and SDXL.*FLUX\.1/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /Close or Escape discards unsaved strokes and feather changes/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /source thumbnail shows the saved red mask preview/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /Intermediate step previews.*resized and blended/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /Individual checkpoints and component sets are not all tested/i,
+  );
+  expect(explanation).toHaveTextContent(/Realistic Vision V5\.1/i);
+  expect(explanation).toHaveTextContent(
+    /LoRAs cannot be combined with a mask/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /missing, changed, empty, corrupt, or mismatched mask/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /not the original path or image or mask bytes/i,
+  );
+});
+
 it("distinguishes denoising strength from LoRA weight and explains controlled comparisons", () => {
   render(<Help initialTopic="Denoising strength and LoRA weight" />);
   expect(

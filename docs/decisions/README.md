@@ -95,6 +95,7 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0034](0034-family-gated-image-to-image.md) | Family-gated image-to-image support | Accepted; amended by ADR-035 and ADR-036 |
 | [0035](0035-lora-image-to-image.md) | LoRAs in image-to-image workflows | Accepted; source formats amended by ADR-036; owner walkthrough pending |
 | [0036](0036-reference-image-formats.md) | Reference image formats and retained sources | Accepted; owner walkthrough pending |
+| [0037](0037-mask-based-inpainting.md) | Mask-based inpainting and bounded feathering | Accepted; owner walkthrough pending |
 
 *Add new rows as ADRs accumulate.*
 

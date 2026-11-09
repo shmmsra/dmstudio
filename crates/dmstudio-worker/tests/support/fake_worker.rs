@@ -1,7 +1,8 @@
 use dmstudio_worker::protocol::{
     read_frame, write_frame, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerRequest,
     IMAGE_TO_IMAGE_CAPABILITY, IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY,
-    IMAGE_TO_IMAGE_LORA_CAPABILITY, LORA_CAPABILITY, PROTOCOL_VERSION,
+    IMAGE_TO_IMAGE_LORA_CAPABILITY, INPAINTING_CAPABILITY, INPAINTING_REGION_CAPABILITY,
+    LORA_CAPABILITY, PROTOCOL_VERSION,
 };
 use std::io::{self, Write};
 use std::thread;
@@ -70,12 +71,29 @@ fn main() {
                     IMAGE_TO_IMAGE_CAPABILITY.to_owned(),
                     IMAGE_TO_IMAGE_LORA_CAPABILITY.to_owned(),
                 ]
+            } else if mode == "legacy-no-mask" {
+                vec![
+                    LORA_CAPABILITY.to_owned(),
+                    IMAGE_TO_IMAGE_CAPABILITY.to_owned(),
+                    IMAGE_TO_IMAGE_LORA_CAPABILITY.to_owned(),
+                    IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY.to_owned(),
+                ]
+            } else if mode == "legacy-no-region" {
+                vec![
+                    LORA_CAPABILITY.to_owned(),
+                    IMAGE_TO_IMAGE_CAPABILITY.to_owned(),
+                    IMAGE_TO_IMAGE_LORA_CAPABILITY.to_owned(),
+                    IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY.to_owned(),
+                    INPAINTING_CAPABILITY.to_owned(),
+                ]
             } else {
                 vec![
                     LORA_CAPABILITY.to_owned(),
                     IMAGE_TO_IMAGE_CAPABILITY.to_owned(),
                     IMAGE_TO_IMAGE_LORA_CAPABILITY.to_owned(),
                     IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY.to_owned(),
+                    INPAINTING_CAPABILITY.to_owned(),
+                    INPAINTING_REGION_CAPABILITY.to_owned(),
                 ]
             },
         },
@@ -115,9 +133,8 @@ fn main() {
             match command {
                 WorkerCommand::GenerateWithLoras { generation, .. }
                 | WorkerCommand::GenerateWithImage { generation, .. }
-                | WorkerCommand::GenerateWithImageAndLoras { generation, .. } => {
-                    command = *generation
-                }
+                | WorkerCommand::GenerateWithImageAndLoras { generation, .. }
+                | WorkerCommand::GenerateWithMask { generation, .. } => command = *generation,
                 command => break command,
             }
         };
@@ -251,6 +268,7 @@ fn main() {
             WorkerCommand::GenerateWithLoras { .. } => std::process::exit(89),
             WorkerCommand::GenerateWithImage { .. } => std::process::exit(90),
             WorkerCommand::GenerateWithImageAndLoras { .. } => std::process::exit(91),
+            WorkerCommand::GenerateWithMask { .. } => std::process::exit(92),
         }
     }
 }

@@ -52,6 +52,14 @@ typedef struct dms_sd_lora {
     float weight;
 } dms_sd_lora;
 
+/* Binary runtime mask and post-generation blend alpha at output dimensions. */
+typedef struct dms_sd_mask_params {
+    const uint8_t* mask_data;
+    const uint8_t* blend_alpha;
+    int width;
+    int height;
+} dms_sd_mask_params;
+
 DMS_SD_EXPORT dms_sd_context* dms_sd_create(
     const char* model_path,
     const char* backend,
@@ -120,6 +128,15 @@ DMS_SD_EXPORT int dms_sd_generate_with_image_and_loras(
     const dms_sd_generation_params* params,
     const dms_sd_lora* loras,
     size_t lora_count,
+    dms_sd_progress_callback progress,
+    dms_sd_preview_callback preview,
+    void* user_data,
+    char* error,
+    size_t error_capacity);
+DMS_SD_EXPORT int dms_sd_generate_with_mask_v1(
+    dms_sd_context* context,
+    const dms_sd_generation_params* params,
+    const dms_sd_mask_params* mask,
     dms_sd_progress_callback progress,
     dms_sd_preview_callback preview,
     void* user_data,

@@ -1,10 +1,10 @@
 use crate::backend::Backend;
 use crate::protocol::{
-    read_frame, validate_image_to_image, validate_loras, validate_model_files, write_frame,
-    ModelComponent, SamplingOptions, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerImageInput,
-    WorkerLora, WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY, IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY,
-    IMAGE_TO_IMAGE_LORA_CAPABILITY, LEGACY_MAX_SOURCE_IMAGE_BYTES, LORA_CAPABILITY,
-    PROTOCOL_VERSION,
+    read_frame, validate_image_to_image, validate_loras, validate_mask, validate_model_files,
+    write_frame, ModelComponent, SamplingOptions, WorkerCommand, WorkerEvent, WorkerEventKind,
+    WorkerImageInput, WorkerLora, WorkerMaskInput, WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY,
+    IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY, IMAGE_TO_IMAGE_LORA_CAPABILITY, INPAINTING_CAPABILITY,
+    INPAINTING_REGION_CAPABILITY, LEGACY_MAX_SOURCE_IMAGE_BYTES, LORA_CAPABILITY, PROTOCOL_VERSION,
 };
 use dmstudio_resolver::{FitQuery, ValidatedOffloadProfile};
 use sha2::{Digest, Sha256};
@@ -221,6 +221,12 @@ pub struct WorkerSupervisor {
     inner: Arc<Inner>,
 }
 
+#[derive(Clone, Copy)]
+struct WorkerImageInputs<'a> {
+    source: Option<&'a WorkerImageInput>,
+    mask: Option<&'a WorkerMaskInput>,
+}
+
 impl WorkerSupervisor {
     pub fn new(mut config: WorkerConfig) -> Self {
         let value = config
@@ -285,7 +291,7 @@ impl WorkerSupervisor {
         cancelled: &AtomicBool,
         mut on_update: impl FnMut(GenerationUpdate),
     ) -> Result<String, WorkerError> {
-        self.generate_internal(request, &[], None, cancelled, &mut on_update)
+        self.generate_internal(request, &[], None, None, cancelled, &mut on_update)
     }
 
     pub fn generate_with_image(
@@ -297,7 +303,28 @@ impl WorkerSupervisor {
     ) -> Result<String, WorkerError> {
         validate_image_to_image(image)
             .map_err(|error| WorkerError::Configuration(error.to_owned()))?;
-        self.generate_internal(request, &[], Some(image), cancelled, &mut on_update)
+        self.generate_internal(request, &[], Some(image), None, cancelled, &mut on_update)
+    }
+
+    pub fn generate_with_mask(
+        &self,
+        request: &GenerationRequest,
+        image: &WorkerImageInput,
+        mask: &WorkerMaskInput,
+        cancelled: &AtomicBool,
+        mut on_update: impl FnMut(GenerationUpdate),
+    ) -> Result<String, WorkerError> {
+        validate_image_to_image(image)
+            .map_err(|error| WorkerError::Configuration(error.to_owned()))?;
+        validate_mask(mask).map_err(|error| WorkerError::Configuration(error.to_owned()))?;
+        self.generate_internal(
+            request,
+            &[],
+            Some(image),
+            Some(mask),
+            cancelled,
+            &mut on_update,
+        )
     }
 
     pub fn generate_with_loras_and_updates(
@@ -308,7 +335,7 @@ impl WorkerSupervisor {
         mut on_update: impl FnMut(GenerationUpdate),
     ) -> Result<String, WorkerError> {
         validate_loras(loras).map_err(|error| WorkerError::Configuration(error.to_owned()))?;
-        self.generate_internal(request, loras, None, cancelled, &mut on_update)
+        self.generate_internal(request, loras, None, None, cancelled, &mut on_update)
     }
 
     pub fn generate_with_image_and_loras(
@@ -322,7 +349,7 @@ impl WorkerSupervisor {
         validate_image_to_image(image)
             .map_err(|error| WorkerError::Configuration(error.to_owned()))?;
         validate_loras(loras).map_err(|error| WorkerError::Configuration(error.to_owned()))?;
-        self.generate_internal(request, loras, Some(image), cancelled, &mut on_update)
+        self.generate_internal(request, loras, Some(image), None, cancelled, &mut on_update)
     }
 
     fn generate_internal(
@@ -330,11 +357,17 @@ impl WorkerSupervisor {
         request: &GenerationRequest,
         loras: &[WorkerLora],
         image: Option<&WorkerImageInput>,
+        mask: Option<&WorkerMaskInput>,
         cancelled: &AtomicBool,
         on_update: &mut impl FnMut(GenerationUpdate),
     ) -> Result<String, WorkerError> {
         if cancelled.load(Ordering::Relaxed) {
             return Err(WorkerError::Cancelled);
+        }
+        if mask.is_some() && (image.is_none() || !loras.is_empty()) {
+            return Err(WorkerError::Configuration(
+                "inpainting requires a source image and cannot use LoRA adapters".to_owned(),
+            ));
         }
         if !loras.is_empty()
             && (request.fit_query.workload.is_some() || request.offload_retry_profile.is_some())
@@ -406,10 +439,14 @@ impl WorkerSupervisor {
             .offload_retry_profile
             .as_ref()
             .is_some_and(ValidatedOffloadProfile::start_with_offload);
+        let images = WorkerImageInputs {
+            source: image,
+            mask,
+        };
         let result = self.generate_attempt(
             request,
             loras,
-            image,
+            images,
             start_with_offload,
             cancelled,
             on_update,
@@ -420,7 +457,7 @@ impl WorkerSupervisor {
                     && request.offload_retry_profile.is_some()
                     && !start_with_offload =>
             {
-                self.generate_attempt(request, loras, image, true, cancelled, on_update)
+                self.generate_attempt(request, loras, images, true, cancelled, on_update)
             }
             result => result,
         }
@@ -439,11 +476,15 @@ impl WorkerSupervisor {
         &self,
         request: &GenerationRequest,
         loras: &[WorkerLora],
-        image: Option<&WorkerImageInput>,
+        images: WorkerImageInputs<'_>,
         offload_to_cpu: bool,
         cancelled: &AtomicBool,
         on_update: &mut impl FnMut(GenerationUpdate),
     ) -> Result<String, WorkerError> {
+        let WorkerImageInputs {
+            source: image,
+            mask,
+        } = images;
         if cancelled.load(Ordering::Relaxed) {
             return Err(WorkerError::Cancelled);
         }
@@ -472,6 +513,28 @@ impl WorkerSupervisor {
         }
 
         let process = state.process.as_mut().expect("process was started");
+        if mask.is_some()
+            && !process
+                .capabilities
+                .iter()
+                .any(|capability| capability == INPAINTING_CAPABILITY)
+        {
+            return Err(WorkerError::Protocol(
+                "worker does not support inpainting; rebuild or reinstall the generation runtime"
+                    .to_owned(),
+            ));
+        }
+        if mask.is_some_and(|mask| mask.region.is_some())
+            && !process
+                .capabilities
+                .iter()
+                .any(|capability| capability == INPAINTING_REGION_CAPABILITY)
+        {
+            return Err(WorkerError::Protocol(
+                "worker does not support inpainting around the mask; rebuild or reinstall the generation runtime"
+                    .to_owned(),
+            ));
+        }
         if !loras.is_empty()
             && !process
                 .capabilities
@@ -547,21 +610,27 @@ impl WorkerSupervisor {
             preview_path: request.preview_path.clone(),
             components: request.components.clone(),
         };
-        let command = match (image, loras.is_empty()) {
-            (Some(image), true) => WorkerCommand::GenerateWithImage {
+        let command = match (image, mask, loras.is_empty()) {
+            (Some(image), Some(mask), true) => WorkerCommand::GenerateWithMask {
+                generation: Box::new(generation),
+                image: image.clone(),
+                mask: mask.clone(),
+            },
+            (Some(image), None, true) => WorkerCommand::GenerateWithImage {
                 generation: Box::new(generation),
                 image: image.clone(),
             },
-            (None, false) => WorkerCommand::GenerateWithLoras {
+            (None, None, false) => WorkerCommand::GenerateWithLoras {
                 generation: Box::new(generation),
                 loras: loras.to_vec(),
             },
-            (None, true) => generation,
-            (Some(image), false) => WorkerCommand::GenerateWithImageAndLoras {
+            (None, None, true) => generation,
+            (Some(image), None, false) => WorkerCommand::GenerateWithImageAndLoras {
                 generation: Box::new(generation),
                 image: image.clone(),
                 loras: loras.to_vec(),
             },
+            _ => unreachable!("mask requests were validated before worker startup"),
         };
         let protocol_request = WorkerRequest {
             protocol_version: PROTOCOL_VERSION.to_owned(),

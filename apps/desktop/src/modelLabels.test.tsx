@@ -48,6 +48,37 @@ describe("local adapter labels", () => {
       "File missing or changed",
     );
   });
+
+  it("labels a validated dedicated checkpoint as inpainting-only", () => {
+    const checkpoint: LocalImport = {
+      ...adapter,
+      role: "checkpoint",
+      usability: {
+        status: "variant_not_supported",
+        architecture: "stable-diffusion-1.5",
+        requirementId: "sd15-text-to-image-unet-input-v1",
+      },
+      inpaintingSupport: {
+        supported: true,
+        inpaintingOnly: true,
+        reason: null,
+      },
+    };
+    expect(fileState(checkpoint, [])).toBe("ready");
+    expect(fileStatusLabel(checkpoint, [])).toContain("inpainting only");
+    expect(
+      fileState(
+        {
+          ...checkpoint,
+          inpaintingSupport: {
+            ...checkpoint.inpaintingSupport!,
+            supported: false,
+          },
+        },
+        [],
+      ),
+    ).toBe("unusable");
+  });
 });
 
 describe("remoteStatusLabel", () => {
@@ -118,7 +149,7 @@ describe("remoteStatusLabel", () => {
       ),
     ).toEqual({
       tone: "warn",
-      text: "Not supported yet · Stable Diffusion 1.5 variant (for example inpainting).",
+      text: "Not supported for text-to-image · Stable Diffusion 1.5 variant. Only individually validated inpainting checkpoints can be used with a mask.",
     });
     expect(
       remoteStatusLabel(

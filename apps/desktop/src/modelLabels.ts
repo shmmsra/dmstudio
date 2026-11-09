@@ -105,7 +105,10 @@ export function fileState(
   if (!item.available) return "missing";
   if (usedBy.length > 0) return "used";
   if (item.role === "lora") return "adapter";
-  return item.usability.status === "ready" ? "ready" : "unusable";
+  return item.usability.status === "ready" ||
+    (item.inpaintingSupport?.supported && item.inpaintingSupport.inpaintingOnly)
+    ? "ready"
+    : "unusable";
 }
 
 function incompleteKind(architecture: string, role: string): string {
@@ -165,6 +168,11 @@ export function fileStatusLabel(
       return `Used by ${usedBy.map((recipe) => recipe.displayName).join(", ")}`;
     case "ready":
     case "unusable":
+      if (
+        item.inpaintingSupport?.supported &&
+        item.inpaintingSupport.inpaintingOnly
+      )
+        return "Ready for inpainting only · Stable Diffusion 1.5 checkpoint";
       return usabilityShortLabel(item.usability);
     case "adapter":
       return item.architecture
@@ -301,7 +309,7 @@ function remoteProblemLabel(usability: FileUsability): string {
     case "family_not_supported":
       return `Not supported yet · ${architectureLabel(usability.architecture)} generation isn't available.`;
     case "variant_not_supported":
-      return `Not supported yet · ${architectureLabel(usability.architecture)} variant (for example inpainting).`;
+      return `Not supported for text-to-image · ${architectureLabel(usability.architecture)} variant. Only individually validated inpainting checkpoints can be used with a mask.`;
     case "ambiguous":
       return "Not supported · DM Studio couldn't identify it confidently.";
     case "unrecognized":

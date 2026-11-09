@@ -315,6 +315,21 @@ function MetadataFacts({
             <dd>Not used</dd>
           </div>
         )}
+        {metadata.inpainting && (
+          <div className="gallery-fact-wide">
+            <dt>Inpainting mask</dt>
+            <dd>
+              {short(metadata.inpainting.maskSha256)} · feather{" "}
+              {metadata.inpainting.feather} px ·{" "}
+              {metadata.inpainting.placement === "inside"
+                ? "inside painted area"
+                : "across boundary"}
+              {metadata.inpainting.area === "around_mask" &&
+                metadata.inpainting.contextBox &&
+                ` · around mask (${metadata.inpainting.contextBox.width} × ${metadata.inpainting.contextBox.height} area generated at ${metadata.inpainting.generationWidth} × ${metadata.inpainting.generationHeight})`}
+            </dd>
+          </div>
+        )}
         <div>
           <dt>Size</dt>
           <dd>
@@ -374,7 +389,7 @@ function MetadataFacts({
           </dd>
         </div>
       </dl>
-      {componentFacts.length > 0 && (
+      {(componentFacts.length > 0 || metadata.inpainting) && (
         <details className="gallery-technical-details">
           <summary>Technical details</summary>
           <dl className="create-job-facts gallery-facts">
@@ -384,6 +399,14 @@ function MetadataFacts({
                 <dd className="gallery-checksum">{fact.sha256}</dd>
               </div>
             ))}
+            {metadata.inpainting && (
+              <div className="gallery-fact-wide">
+                <dt>Mask SHA-256</dt>
+                <dd className="gallery-checksum">
+                  {metadata.inpainting.maskSha256}
+                </dd>
+              </div>
+            )}
           </dl>
         </details>
       )}

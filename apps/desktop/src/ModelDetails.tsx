@@ -2048,12 +2048,23 @@ export function LocalFileDetail({
         {state === "used" &&
           `Part of the ${usedBy.map((recipe) => recipe.displayName).join(", ")} setup. Create images with it from that setup or the Create page.`}
         {(state === "ready" || state === "unusable") &&
-          usabilityExplanation(item.usability)}
+          (item.inpaintingSupport?.supported &&
+          item.inpaintingSupport.inpaintingOnly
+            ? "This verified checkpoint is ready for inpainting with a source image and painted mask. It cannot generate from text alone or use an unmasked source."
+            : usabilityExplanation(item.usability))}
         {state === "adapter" &&
           `This SafeTensors LoRA can be selected in Create alongside a compatible model. ${item.architecture ? "Its detected family is a suggestion, not a guarantee." : "Its model family is unknown and requires confirmation."}`}
         {state === "missing" &&
           "The file was moved, deleted, or changed since it was added. Download or import it again."}
       </p>
+      {item.available &&
+        item.inpaintingSupport?.supported &&
+        !item.inpaintingSupport.inpaintingOnly && (
+          <p className="muted-copy">
+            This checkpoint is also available for inpainting on this device.
+            Individual checkpoints are not all tested.
+          </p>
+        )}
       <dl className="detail-facts">
         <div>
           <dt>Size</dt>

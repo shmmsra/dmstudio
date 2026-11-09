@@ -214,6 +214,7 @@ impl Harness {
             }),
             loras,
             image_to_image: None,
+            inpainting: None,
             lora_rerun: None,
         }
     }

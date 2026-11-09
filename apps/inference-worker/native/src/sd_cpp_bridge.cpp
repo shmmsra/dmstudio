@@ -34,10 +34,18 @@ struct ProgressContext {
     void* user_data;
 };
 
+struct CompositeContext {
+    const uint8_t* source;
+    const uint8_t* alpha;
+    int width;
+    int height;
+};
+
 struct PreviewContext {
     dms_sd_preview_callback callback;
     void* user_data;
     const char* path;
+    const CompositeContext* composite;
 };
 
 bool contains_case_insensitive(const char* text, const char* phrase) {
@@ -92,8 +100,16 @@ void log_to_stderr(enum sd_log_level_t, const char* text, void*) {
     }
 }
 
-bool write_ppm(const sd_image_t& image, const char* output_path) {
+bool write_ppm(
+    const sd_image_t& image,
+    const char* output_path,
+    const CompositeContext* composite = nullptr) {
     if (image.data == nullptr || image.width <= 0 || image.height <= 0 || image.channel < 3) {
+        return false;
+    }
+    if (composite != nullptr &&
+        (composite->source == nullptr || composite->alpha == nullptr ||
+         composite->width <= 0 || composite->height <= 0)) {
         return false;
     }
 
@@ -101,18 +117,38 @@ bool write_ppm(const sd_image_t& image, const char* output_path) {
     if (!output) {
         return false;
     }
-    output << "P6\n" << image.width << " " << image.height << "\n255\n";
-    for (int pixel = 0; pixel < image.width * image.height; ++pixel) {
-        const uint8_t* source = image.data + pixel * image.channel;
-        output.write(reinterpret_cast<const char*>(source), 3);
+    const uint32_t width = composite == nullptr ? image.width : composite->width;
+    const uint32_t height = composite == nullptr ? image.height : composite->height;
+    output << "P6\n" << width << " " << height << "\n255\n";
+    for (size_t pixel = 0; pixel < size_t(width) * height; ++pixel) {
+        const uint32_t x = pixel % width;
+        const uint32_t y = pixel / width;
+        const size_t sx = ((uint64_t(x) * 2 + 1) * image.width) / (uint64_t(width) * 2);
+        const size_t sy = ((uint64_t(y) * 2 + 1) * image.height) / (uint64_t(height) * 2);
+        const uint8_t* source = image.data + (sy * image.width + sx) * image.channel;
+        if (composite == nullptr) {
+            output.write(reinterpret_cast<const char*>(source), 3);
+        } else {
+            const unsigned alpha = composite->alpha[pixel];
+            uint8_t blended[3];
+            for (int channel = 0; channel < 3; ++channel) {
+                blended[channel] = static_cast<uint8_t>(
+                    (unsigned(source[channel]) * alpha +
+                     unsigned(composite->source[pixel * 3 + channel]) * (255 - alpha) + 127) / 255);
+            }
+            output.write(reinterpret_cast<const char*>(blended), 3);
+        }
     }
     return output.good();
 }
 
 // Writes beside the destination and renames so readers never see a partial file.
-bool write_ppm_atomically(const sd_image_t& image, const char* path) {
+bool write_ppm_atomically(
+    const sd_image_t& image,
+    const char* path,
+    const CompositeContext* composite) {
     std::string temporary = std::string(path) + ".partial";
-    if (!write_ppm(image, temporary.c_str())) {
+    if (!write_ppm(image, temporary.c_str(), composite)) {
         std::remove(temporary.c_str());
         return false;
     }
@@ -125,7 +161,7 @@ void preview_callback(int step, int frame_count, sd_image_t* frames, bool, void*
     if (context == nullptr || context->callback == nullptr || frames == nullptr || frame_count < 1) {
         return;
     }
-    if (write_ppm_atomically(frames[0], context->path)) {
+    if (write_ppm_atomically(frames[0], context->path, context->composite)) {
         context->callback(step, sd_get_preview_info().total_steps, context->user_data);
     }
 }
@@ -383,6 +419,7 @@ static int generate_with_adapters(
     const dms_sd_generation_params* request,
     const dms_sd_lora* loras,
     size_t lora_count,
+    const dms_sd_mask_params* mask,
     dms_sd_progress_callback progress,
     dms_sd_preview_callback preview,
     void* user_data,
@@ -407,6 +444,16 @@ static int generate_with_adapters(
         set_error(error, error_capacity, "one to eight LoRA adapters are required");
         return 1;
     }
+    if (mask != nullptr &&
+        (lora_count != 0 || request->init_image_data == nullptr ||
+         mask->mask_data == nullptr || mask->blend_alpha == nullptr ||
+         mask->width <= 0 || mask->height <= 0 ||
+         mask->width != request->width || mask->height != request->height ||
+         request->init_image_width != request->width ||
+         request->init_image_height != request->height)) {
+        set_error(error, error_capacity, "inpainting requires aligned source and mask images");
+        return 1;
+    }
     try {
         std::vector<sd_lora_t> runtime_loras;
         runtime_loras.reserve(lora_count);
@@ -421,7 +468,13 @@ static int generate_with_adapters(
         }
         generation_out_of_memory.store(false);
         ProgressContext progress_context{progress, user_data};
-        PreviewContext preview_context{preview, user_data, request->preview_path};
+        const CompositeContext composite{
+            request->init_image_data,
+            mask == nullptr ? nullptr : mask->blend_alpha,
+            request->width,
+            request->height};
+        const CompositeContext* compositing = mask == nullptr ? nullptr : &composite;
+        PreviewContext preview_context{preview, user_data, request->preview_path, compositing};
         sd_set_progress_callback(progress_callback, &progress_context);
         if (request->preview_path != nullptr && preview != nullptr) {
             sd_set_preview_callback(preview_callback, PREVIEW_PROJ, 1, true, false, &preview_context);
@@ -456,6 +509,13 @@ static int generate_with_adapters(
             set_error(error, error_capacity, "source image data is missing");
             return 1;
         }
+        if (mask != nullptr) {
+            params.mask_image = {
+                static_cast<uint32_t>(mask->width),
+                static_cast<uint32_t>(mask->height),
+                1,
+                const_cast<uint8_t*>(mask->mask_data)};
+        }
         params.sample_params.sample_method = sample_method;
         params.sample_params.scheduler = scheduler;
         params.loras = runtime_loras.data();
@@ -477,7 +537,11 @@ static int generate_with_adapters(
                 : "generation failed or a selected LoRA could not be loaded or applied");
             return 1;
         }
-        const bool saved = result->count > 0 && write_ppm(result->items[0].image, request->output_path);
+        const bool saved = result->count > 0 &&
+            (compositing == nullptr ||
+             (result->items[0].image.width == static_cast<uint32_t>(request->width) &&
+              result->items[0].image.height == static_cast<uint32_t>(request->height))) &&
+            write_ppm(result->items[0].image, request->output_path, compositing);
         free_sd_image_generation_result(result);
         if (!saved) {
             set_error(error, error_capacity, "generation returned no image or the PPM could not be written");
@@ -508,7 +572,7 @@ extern "C" int dms_sd_generate_ex(
     char* error,
     size_t error_capacity) {
     return generate_with_adapters(
-        context, request, nullptr, 0, progress, preview, user_data, error, error_capacity);
+        context, request, nullptr, 0, nullptr, progress, preview, user_data, error, error_capacity);
 }
 
 extern "C" int dms_sd_generate_with_loras(
@@ -526,7 +590,7 @@ extern "C" int dms_sd_generate_with_loras(
         return 1;
     }
     return generate_with_adapters(
-        context, request, loras, lora_count, progress, preview, user_data, error, error_capacity);
+        context, request, loras, lora_count, nullptr, progress, preview, user_data, error, error_capacity);
 }
 
 extern "C" int dms_sd_generate_with_image_and_loras(
@@ -545,7 +609,24 @@ extern "C" int dms_sd_generate_with_image_and_loras(
         return 1;
     }
     return generate_with_adapters(
-        context, request, loras, lora_count, progress, preview, user_data, error, error_capacity);
+        context, request, loras, lora_count, nullptr, progress, preview, user_data, error, error_capacity);
+}
+
+extern "C" int dms_sd_generate_with_mask_v1(
+    dms_sd_context* context,
+    const dms_sd_generation_params* request,
+    const dms_sd_mask_params* mask,
+    dms_sd_progress_callback progress,
+    dms_sd_preview_callback preview,
+    void* user_data,
+    char* error,
+    size_t error_capacity) {
+    if (mask == nullptr) {
+        set_error(error, error_capacity, "an inpainting mask is required");
+        return 1;
+    }
+    return generate_with_adapters(
+        context, request, nullptr, 0, mask, progress, preview, user_data, error, error_capacity);
 }
 
 extern "C" void dms_sd_cancel(dms_sd_context* context) {

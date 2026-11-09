@@ -169,6 +169,15 @@ it meets every checkpoint requirement. The SD 1.5 card requires
 excludes inpainting (9) and instruct-pix2pix (8) variants.
 The SDXL card has the same requirement with its own rule id, which excludes
 SDXL inpainting (9 channels).
+These ordinary-generation requirements remain unchanged. DMS-064 adds a
+separate, exact-hash inpainting-only exception for the validated Realistic
+Vision V5.1 9-channel SD 1.x checkpoint; it does not make other 9-channel
+files, SDXL inpainting, or 8-channel instruct-edit variants ready. The
+separate inpainting gate accepts ready standard SD 1.5 and SDXL checkpoints
+or complete, ready FLUX.1 configurations on
+Apple silicon macOS/Metal; see [ADR-037](decisions/0037-mask-based-inpainting.md).
+This is a readiness policy, not an individual validation claim for every
+checkpoint. Execution still verifies the snapshotted SHA-256 identities.
 Bundled cards: `stable-diffusion-1-5` revision 1 (verified; settings,
 detection, and runtime identical to the SD 1.5 recipe revision 2), and
 `stable-diffusion-xl` revision 2 (DMS-039; verified; settings, detection, and

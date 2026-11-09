@@ -776,6 +776,73 @@ describe("Gallery", () => {
     });
   });
 
+  it("shows the recorded mask identity and feather placement", async () => {
+    const masked: GalleryImage = {
+      ...kite,
+      metadata: {
+        state: "recorded",
+        metadata: metadata({
+          version: 5,
+          imageToImage: { sourceSha256: "d".repeat(64), strength: 0.75 },
+          inpainting: {
+            maskSha256: "e".repeat(64),
+            feather: 12,
+            placement: "across_boundary",
+          },
+        }),
+      },
+    };
+    mockCore([masked]);
+    renderGallery();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    );
+    const details = within(
+      screen.getByRole("region", { name: "Image details" }),
+    );
+    expect(details.getByText("Inpainting mask").nextSibling).toHaveTextContent(
+      `${"e".repeat(12)} · feather 12 px · across boundary`,
+    );
+    fireEvent.click(details.getByText("Technical details"));
+    expect(details.getByText("Mask SHA-256").nextSibling).toHaveTextContent(
+      "e".repeat(64),
+    );
+  });
+
+  it("shows the generated area of an around-mask image", async () => {
+    mockCore([
+      {
+        ...kite,
+        metadata: {
+          state: "recorded",
+          metadata: metadata({
+            version: 6,
+            imageToImage: { sourceSha256: "d".repeat(64), strength: 0.75 },
+            inpainting: {
+              maskSha256: "e".repeat(64),
+              feather: 12,
+              placement: "inside",
+              area: "around_mask",
+              contextBox: { x: 583, y: 56, width: 405, height: 405 },
+              generationWidth: 512,
+              generationHeight: 512,
+            },
+          }),
+        },
+      },
+    ]);
+    renderGallery();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    );
+    const details = within(
+      screen.getByRole("region", { name: "Image details" }),
+    );
+    expect(details.getByText("Inpainting mask").nextSibling).toHaveTextContent(
+      "around mask (405 × 405 area generated at 512 × 512)",
+    );
+  });
+
   it("keeps the reference-use fact when its retained preview is unavailable", async () => {
     const imageToImage: GalleryImage = {
       ...kite,

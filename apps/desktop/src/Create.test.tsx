@@ -842,6 +842,600 @@ describe("Create", () => {
     );
   });
 
+  describe("inpainting", () => {
+    const source = {
+      sha256: "f".repeat(64),
+      name: "source.png",
+      width: 4,
+      height: 4,
+      sizeBytes: 123,
+    };
+    const mask = {
+      maskSha256: "e".repeat(64),
+      feather: 8,
+      placement: "inside" as const,
+    };
+    const supported = {
+      ...setupModel("ready"),
+      components: [],
+      inpaintingSupport: { supported: true, reason: null },
+    };
+    let paintedPixel = 40;
+
+    beforeEach(() => {
+      paintedPixel = 40;
+      class FakeImage {
+        naturalWidth = 4;
+        naturalHeight = 4;
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        set src(_value: string) {
+          queueMicrotask(() => this.onload?.());
+        }
+      }
+      vi.stubGlobal("Image", FakeImage);
+      const contexts = new WeakMap<HTMLCanvasElement, object>();
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+        function (this: HTMLCanvasElement) {
+          let context = contexts.get(this);
+          if (!context) {
+            const pixels = new Uint8ClampedArray(4 * 4 * 4);
+            const state = {
+              fillStyle: "#000",
+              strokeStyle: "#000",
+              globalCompositeOperation: "source-over",
+              lineWidth: 0,
+              lineCap: "round",
+              lineJoin: "round",
+              fillRect: vi.fn(() => {
+                pixels.fill(0);
+                for (let index = 3; index < pixels.length; index += 4)
+                  pixels[index] = 255;
+              }),
+              clearRect: vi.fn(),
+              beginPath: vi.fn(),
+              moveTo: vi.fn(),
+              lineTo: vi.fn(),
+              stroke: vi.fn(),
+              arc: vi.fn(),
+              fill: vi.fn(() => {
+                pixels[paintedPixel] = state.fillStyle === "#fff" ? 255 : 0;
+              }),
+              drawImage: vi.fn(() => {
+                pixels[paintedPixel] = 255;
+              }),
+              getImageData: vi.fn(() => ({ data: pixels })),
+              createImageData: vi.fn(() => ({
+                data: new Uint8ClampedArray(pixels.length),
+              })),
+              putImageData: vi.fn(),
+            };
+            context = state;
+            contexts.set(this, context);
+          }
+          return context as CanvasRenderingContext2D;
+        },
+      );
+      vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(
+        (callback) => {
+          callback({
+            arrayBuffer: async () => pngBytes.buffer,
+          } as Blob);
+        },
+      );
+      vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue(
+        "data:image/png;base64,overlay",
+      );
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+
+    function setup(
+      overrides: Record<
+        string,
+        (args: Record<string, unknown>) => unknown
+      > = {},
+      models: unknown[] = [supported],
+      loras: unknown[] = [],
+    ) {
+      mockCore(
+        {
+          pick_generation_source_image: () => source,
+          get_generation_mask: () => pngBytes.buffer,
+          save_generation_mask: () => ({
+            sha256: mask.maskSha256,
+            width: 4,
+            height: 4,
+            sizeBytes: pngBytes.length,
+          }),
+          release_generation_mask: () => null,
+          release_generation_source_image: () => null,
+          ...overrides,
+        },
+        { ...optionsResponse(), models, loras },
+      );
+    }
+
+    async function chooseAndPaint() {
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Choose source image" }),
+      );
+      await screen.findByAltText("Source image for generation");
+      fireEvent.click(screen.getByRole("button", { name: "Paint a mask" }));
+      const canvas = await screen.findByRole("application", {
+        name: "Mask painting area",
+      });
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Save mask" })).toBeEnabled(),
+      );
+      fireEvent.keyDown(canvas, { key: "Enter" });
+      return canvas;
+    }
+
+    it("requires a saved mask for an inpainting-only checkpoint and submits its settings", async () => {
+      const dedicated = {
+        ...fileModel,
+        inpaintingOnly: true,
+        inpaintingSupport: {
+          supported: true,
+          reason: null,
+          inpaintingOnly: true,
+        },
+      };
+      setup({}, [dedicated]);
+      renderCreate();
+      fireEvent.change(await screen.findByLabelText("Prompt"), {
+        target: { value: "replace the hat" },
+      });
+
+      expect(
+        screen.getByText(/inpainting only/i, { selector: "option" }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+      await chooseAndPaint();
+      fireEvent.change(screen.getByLabelText(/Feather \(/), {
+        target: { value: "12" },
+      });
+      fireEvent.change(screen.getByLabelText("Feather placement"), {
+        target: { value: "across_boundary" },
+      });
+      expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: "Save mask" }));
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+      await waitFor(() =>
+        expect(invokeMock).toHaveBeenCalledWith(
+          "enqueue_generation",
+          expect.objectContaining({
+            input: expect.objectContaining({
+              imageToImage: { sourceSha256: source.sha256, strength: 0.75 },
+              inpainting: {
+                ...mask,
+                feather: 12,
+                placement: "across_boundary",
+                area: "around_mask",
+              },
+            }),
+          }),
+        ),
+      );
+      expect(screen.queryByLabelText("Width")).toBeNull();
+      expect(
+        screen.getByText(/the result keeps the source size/i),
+      ).toBeVisible();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getByAltText("Saved mask preview")).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Edit mask" }));
+      const canvas = await screen.findByRole("application", {
+        name: "Mask painting area",
+      });
+      fireEvent.keyDown(canvas, { key: "Enter" });
+      expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    });
+
+    it("revalidates saved masks for changed output dimensions and recovers without repainting", async () => {
+      paintedPixel = 0;
+      setup();
+      renderCreate();
+      fireEvent.change(await screen.findByLabelText("Prompt"), {
+        target: { value: "yellow leaf" },
+      });
+      await chooseAndPaint();
+      fireEvent.click(screen.getByRole("radio", { name: "Whole image" }));
+      fireEvent.click(screen.getByRole("button", { name: "Save mask" }));
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
+      );
+      fireEvent.change(screen.getByLabelText("Width"), {
+        target: { value: "768" },
+      });
+      expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+      await screen.findAllByText(/painted area is outside the output crop/i);
+      fireEvent.click(screen.getByRole("button", { name: "Edit mask" }));
+      await screen.findByRole("application", { name: "Mask painting area" });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Close mask editor" }),
+      );
+      fireEvent.change(screen.getByLabelText("Width"), {
+        target: { value: "512" },
+      });
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
+      );
+      expect(screen.getByAltText("Saved mask preview")).toBeVisible();
+      expect(
+        invokeMock.mock.calls.filter(
+          ([name]) => name === "save_generation_mask",
+        ),
+      ).toHaveLength(1);
+      fireEvent.change(screen.getByLabelText(/Denoising strength/), {
+        target: { value: "0.2" },
+      });
+      expect(screen.getByText(/Low strength mainly preserves/)).toBeVisible();
+    });
+
+    it("rejects cropped-away drafts before retaining a mask", async () => {
+      paintedPixel = 0;
+      setup();
+      renderCreate();
+      await screen.findByLabelText("Prompt");
+      fireEvent.change(screen.getByLabelText("Width"), {
+        target: { value: "768" },
+      });
+      await chooseAndPaint();
+      fireEvent.click(screen.getByRole("radio", { name: "Whole image" }));
+      expect(
+        screen.getByRole("img", { name: /Output crop boundary/ }),
+      ).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Save mask" }));
+      await screen.findByText(/painted area is outside the output crop/i);
+      expect(screen.getByRole("dialog")).toBeVisible();
+      expect(
+        invokeMock.mock.calls.filter(
+          ([name]) => name === "save_generation_mask",
+        ),
+      ).toHaveLength(0);
+    });
+
+    it("labels masked intermediate previews as approximate without relabeling unmasked previews", async () => {
+      const masked = job({
+        status: "running",
+        step: 1,
+        totalSteps: 20,
+        previewStep: 1,
+        spec: {
+          ...job().spec,
+          imageToImage: { sourceSha256: source.sha256, strength: 0.65 },
+          inpainting: mask,
+        },
+      });
+      setup({
+        list_generation_jobs: () => ({ apiVersion: "1.0", jobs: [masked] }),
+      });
+      renderCreate();
+      await screen.findByText(/approximate masked preview/);
+      emit({ ...masked, updateSequence: 1, spec: job().spec });
+      await waitFor(() =>
+        expect(screen.queryByText(/approximate masked preview/)).toBeNull(),
+      );
+      expect(
+        screen.getByRole("region", { name: "Generation details" }),
+      ).toHaveTextContent("Step 1 of 20 · preview");
+    });
+
+    it("blocks unsupported models and LoRAs, and removes the mask when the source changes", async () => {
+      const adapter = {
+        sha256: "c".repeat(64),
+        displayName: "Style",
+        family: "stable-diffusion-1.5",
+        sizeBytes: 123,
+        available: true,
+      };
+      const replacement = {
+        ...source,
+        sha256: "a".repeat(64),
+        name: "other.png",
+      };
+      let chosen = source;
+      setup(
+        { pick_generation_source_image: () => chosen },
+        [supported, fileModel],
+        [adapter],
+      );
+      renderCreate();
+      fireEvent.change(await screen.findByLabelText("Prompt"), {
+        target: { value: "replace the hat" },
+      });
+      await chooseAndPaint();
+      fireEvent.click(screen.getByRole("button", { name: "Save mask" }));
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
+      );
+      fireEvent.change(screen.getByLabelText("Model"), {
+        target: { value: fileModel.id },
+      });
+      expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+      fireEvent.change(screen.getByLabelText("Model"), {
+        target: { value: supported.id },
+      });
+      addLora(adapter.sha256);
+      expect(
+        screen.getByText("Remove LoRA adapters before generating with a mask."),
+      ).toBeVisible();
+      expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: "Remove Style" }));
+      expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+      chosen = replacement;
+      fireEvent.click(
+        screen.getByRole("button", { name: "Choose source image" }),
+      );
+      await screen.findByText(/other\.png/);
+      expect(screen.queryByRole("region", { name: "Mask editor" })).toBeNull();
+      await waitFor(() =>
+        expect(invokeMock).toHaveBeenCalledWith("release_generation_mask", {
+          sha256: mask.maskSha256,
+        }),
+      );
+    });
+
+    it("keeps a missing saved mask blocked instead of generating without it", async () => {
+      const request = { ...imageRerun, inpainting: mask };
+      setup({
+        check_gallery_rerun: () => ({ ...imageCheck, request }),
+        get_generation_mask: () => {
+          throw new Error("The retained mask is missing or changed.");
+        },
+      });
+      render(
+        <Create
+          active
+          preferredModelId={null}
+          onOpenModels={vi.fn()}
+          rerun={request}
+        />,
+      );
+      expect(
+        (
+          await screen.findAllByText("The retained mask is missing or changed.")
+        )[0],
+      ).toBeVisible();
+      expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+      expect(invokeMock).not.toHaveBeenCalledWith(
+        "enqueue_generation",
+        expect.anything(),
+      );
+    });
+
+    it("restores a history mask and its feather settings without dropping the mask", async () => {
+      const imageToImage = { sourceSha256: source.sha256, strength: 0.65 };
+      const recorded = job({
+        spec: { ...job().spec, imageToImage, inpainting: mask },
+      });
+      setup({
+        list_generation_jobs: () => ({ apiVersion: "1.0", jobs: [recorded] }),
+      });
+      renderCreate();
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: /a red paper kite.*Waiting/,
+        }),
+      );
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
+      );
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getByAltText("Saved mask preview")).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+      await waitFor(() =>
+        expect(invokeMock).toHaveBeenCalledWith(
+          "enqueue_generation",
+          expect.objectContaining({
+            input: expect.objectContaining({ imageToImage, inpainting: mask }),
+          }),
+        ),
+      );
+    });
+
+    it("preserves feather edits while a Gallery rerun check is pending", async () => {
+      const request = { ...imageRerun, inpainting: mask };
+      const check = deferred<unknown>();
+      setup({ check_gallery_rerun: () => check.promise });
+      render(
+        <Create
+          active
+          preferredModelId={null}
+          onOpenModels={vi.fn()}
+          rerun={request}
+        />,
+      );
+      fireEvent.click(await screen.findByRole("button", { name: "Edit mask" }));
+      await screen.findByLabelText(/Feather \(/);
+      await waitFor(() =>
+        expect(screen.getByText("Mask saved.")).toBeVisible(),
+      );
+      fireEvent.change(screen.getByLabelText(/Feather \(/), {
+        target: { value: "22" },
+      });
+      fireEvent.change(screen.getByLabelText("Feather placement"), {
+        target: { value: "across_boundary" },
+      });
+      await act(async () => {
+        check.resolve({ ...imageCheck, request });
+        await check.promise;
+      });
+      expect(screen.getByLabelText(/Feather \(/)).toHaveValue("22");
+      expect(screen.getByLabelText("Feather placement")).toHaveValue(
+        "across_boundary",
+      );
+      expect(screen.getByRole("dialog", { name: "Edit mask" })).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Save mask" }));
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+      await waitFor(() =>
+        expect(invokeMock).toHaveBeenCalledWith(
+          "enqueue_generation",
+          expect.objectContaining({
+            input: expect.objectContaining({
+              inpainting: {
+                ...mask,
+                feather: 22,
+                placement: "across_boundary",
+                area: "whole_image",
+              },
+            }),
+          }),
+        ),
+      );
+    });
+
+    it("only substitutes an inpainting-supported model for an unfinished history job", async () => {
+      const recorded = job({
+        spec: {
+          ...job().spec,
+          modelSha256: "9".repeat(64),
+          imageToImage: { sourceSha256: source.sha256, strength: 0.65 },
+          inpainting: mask,
+        },
+      });
+      setup(
+        {
+          list_generation_jobs: () => ({ apiVersion: "1.0", jobs: [recorded] }),
+        },
+        [fileModel, supported],
+      );
+      renderCreate();
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: /a red paper kite.*Waiting/,
+        }),
+      );
+      await waitFor(() =>
+        expect(screen.getByLabelText("Model")).toHaveValue(supported.id),
+      );
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
+      );
+      expect(
+        screen.getByText(/original model\/settings are unavailable/i),
+      ).toBeInTheDocument();
+    });
+
+    it("discards new masks on Close and restores saved settings on Escape", async () => {
+      setup();
+      renderCreate();
+      fireEvent.change(await screen.findByLabelText("Prompt"), {
+        target: { value: "replace the hat" },
+      });
+      await chooseAndPaint();
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Remove mask" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+      fireEvent.click(screen.getByRole("button", { name: "Paint a mask" }));
+      const canvas = await screen.findByRole("application", {
+        name: "Mask painting area",
+      });
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Save mask" })).toBeEnabled(),
+      );
+      fireEvent.keyDown(canvas, { key: "Enter" });
+      fireEvent.click(screen.getByRole("button", { name: "Save mask" }));
+      await screen.findByAltText("Saved mask preview");
+      screen.getByRole("button", { name: "Edit mask" }).focus();
+      fireEvent.click(screen.getByRole("button", { name: "Edit mask" }));
+      await screen.findByRole("application", { name: "Mask painting area" });
+      fireEvent.change(screen.getByLabelText(/Feather \(/), {
+        target: { value: "22" },
+      });
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getByRole("button", { name: "Edit mask" })).toHaveFocus();
+      expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+      fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+      await waitFor(() =>
+        expect(invokeMock).toHaveBeenCalledWith(
+          "enqueue_generation",
+          expect.objectContaining({
+            input: expect.objectContaining({
+              inpainting: { ...mask, area: "around_mask" },
+            }),
+          }),
+        ),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Remove mask" }));
+      expect(screen.queryByAltText("Saved mask preview")).toBeNull();
+      expect(
+        screen.getByRole("button", { name: "Paint a mask" }),
+      ).toBeVisible();
+    });
+
+    it("releases a save completed after Close instead of silently committing it", async () => {
+      const save = deferred<unknown>();
+      setup({ save_generation_mask: () => save.promise });
+      renderCreate();
+      await screen.findByLabelText("Prompt");
+      await chooseAndPaint();
+      fireEvent.click(screen.getByRole("button", { name: "Save mask" }));
+      await waitFor(() =>
+        expect(screen.getByLabelText("Feather placement")).toBeDisabled(),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      await act(async () => {
+        save.resolve({
+          sha256: mask.maskSha256,
+          width: 4,
+          height: 4,
+          sizeBytes: pngBytes.length,
+        });
+        await save.promise;
+      });
+      expect(screen.queryByRole("button", { name: "Remove mask" })).toBeNull();
+      await waitFor(() =>
+        expect(invokeMock).toHaveBeenCalledWith("release_generation_mask", {
+          sha256: mask.maskSha256,
+        }),
+      );
+    });
+    it("releases a completed save after its source has been removed", async () => {
+      const save = deferred<unknown>();
+      setup({ save_generation_mask: () => save.promise });
+      renderCreate();
+      fireEvent.change(await screen.findByLabelText("Prompt"), {
+        target: { value: "replace the hat" },
+      });
+      await chooseAndPaint();
+      fireEvent.click(screen.getByRole("button", { name: "Save mask" }));
+      await waitFor(() =>
+        expect(screen.getByLabelText("Feather placement")).toBeDisabled(),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Remove source image" }),
+      );
+      await act(async () => {
+        save.resolve({
+          sha256: mask.maskSha256,
+          width: 4,
+          height: 4,
+          sizeBytes: pngBytes.length,
+        });
+        await save.promise;
+      });
+      expect(screen.queryByRole("region", { name: "Mask editor" })).toBeNull();
+      await waitFor(() =>
+        expect(invokeMock).toHaveBeenCalledWith("release_generation_mask", {
+          sha256: mask.maskSha256,
+        }),
+      );
+    });
+  });
+
   it.each(["reference.jpg", "reference.jpeg", "reference.bmp"])(
     "selects %s as a reference and uses its normalized identity",
     async (name) => {

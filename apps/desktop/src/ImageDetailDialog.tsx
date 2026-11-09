@@ -7,13 +7,21 @@ export default function ImageDetailDialog({
   onClose,
   src,
   title,
+  stage,
+  closeLabel = "Close image details",
+  infoLabel = "Image information",
+  className = "",
 }: {
-  alt: string;
   children: ReactNode;
   onClose: () => void;
-  src: string;
   title: string;
-}) {
+  closeLabel?: string;
+  infoLabel?: string;
+  className?: string;
+} & (
+  | { src: string; alt: string; stage?: never }
+  | { stage: ReactNode; src?: never; alt?: never }
+)) {
   const titleId = useId();
   const dialog = useRef<HTMLElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -76,13 +84,13 @@ export default function ImageDetailDialog({
       <section
         aria-labelledby={titleId}
         aria-modal="true"
-        className="image-detail-dialog"
+        className={`image-detail-dialog ${className}`.trim()}
         ref={dialog}
         role="dialog"
         tabIndex={-1}
       >
         <button
-          aria-label="Close image details"
+          aria-label={closeLabel}
           className="image-detail-close"
           onClick={onClose}
           ref={closeButton}
@@ -104,20 +112,22 @@ export default function ImageDetailDialog({
           </svg>
         </button>
         <div className="image-detail-stage">
-          {failedImageSrc === src ? (
+          {stage !== undefined ? (
+            stage
+          ) : failedImageSrc === src ? (
             <p className="dependency-error" role="alert">
               This image could not be loaded.
             </p>
           ) : (
             <img
               alt={alt}
-              onError={() => setFailedImageSrc(src)}
+              onError={() => setFailedImageSrc(src ?? null)}
               referrerPolicy="no-referrer"
               src={src}
             />
           )}
         </div>
-        <aside aria-label="Image information" className="image-detail-info">
+        <aside aria-label={infoLabel} className="image-detail-info">
           <h2 id={titleId}>{title}</h2>
           {children}
         </aside>

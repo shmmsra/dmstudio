@@ -181,6 +181,7 @@ fn the_flux_setup_generates_at_its_presets_through_the_app() {
         seed: Some(seed),
         loras: None,
         image_to_image: None,
+        inpainting: None,
         lora_confirmation: None,
         lora_rerun: None,
     };

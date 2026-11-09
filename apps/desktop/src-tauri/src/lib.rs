@@ -36,6 +36,8 @@ mod generation;
 mod hardware;
 #[cfg(test)]
 mod image_to_image_app_path;
+#[cfg(all(test, target_os = "macos"))]
+mod inpainting_app_path;
 mod logging;
 #[cfg(all(test, target_os = "macos"))]
 mod lora_app_path;
@@ -1972,9 +1974,19 @@ struct LocalImportFile {
     available: bool,
     /// Whether the file can generate on its own with its family's defaults.
     usability: FileUsability,
+    /// Mask-based readiness is independent of text-to-image readiness.
+    inpainting_support: LocalInpaintingSupport,
     /// When the file was first added to My models.
     #[serde(skip_serializing_if = "Option::is_none")]
     added_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LocalInpaintingSupport {
+    supported: bool,
+    inpainting_only: bool,
+    reason: Option<String>,
 }
 
 fn inspect_import_file(
@@ -1998,12 +2010,44 @@ fn inspect_import_file(
     if stored_lora_detection(&imported).is_some() {
         imported.role = Some("lora".to_owned());
     }
+    let inpainting = if let Some(sha256) = imported.sha256.as_deref() {
+        let outcome = if available
+            && sha256.eq_ignore_ascii_case(dmstudio_resolver::VALIDATED_SD15_INPAINTING_SHA256)
+        {
+            Some(detect_model_file_named(
+                &path,
+                &imported.display_name,
+                catalog,
+            )?)
+        } else {
+            serde_json::from_str::<DetectionOutcome>(&imported.detection_json).ok()
+        };
+        outcome.as_ref().and_then(|outcome| {
+            dmstudio_resolver::inpainting_checkpoint_usability(outcome, &catalog.families, sha256)
+        })
+    } else {
+        None
+    };
+    let supported =
+        available && inpainting.is_some() && generation::current_inpainting_backend_supported();
     Ok(LocalImportFile {
         file_path: path
             .to_str()
             .ok_or_else(|| "Stored model path cannot be represented as Unicode.".to_owned())?
             .to_owned(),
         usability: catalog.stored_usability(&imported.detection_json),
+        inpainting_support: LocalInpaintingSupport {
+            supported,
+            inpainting_only: inpainting.is_some_and(|checkpoint| checkpoint.inpainting_only),
+            reason: (!supported).then(|| {
+                if !available {
+                    "The model file is missing or changed.".to_owned()
+                } else {
+                    "Inpainting requires a ready standard SD 1.5 or SDXL checkpoint, or the validated dedicated checkpoint, on an Apple silicon Mac with Metal."
+                        .to_owned()
+                }
+            }),
+        },
         imported,
         available,
         added_at: None,
@@ -3629,6 +3673,9 @@ pub fn run() {
             generation::pick_generation_source_image,
             generation::get_generation_source_image,
             generation::release_generation_source_image,
+            generation::save_generation_mask,
+            generation::get_generation_mask,
+            generation::release_generation_mask,
             generation::enqueue_generation,
             generation::list_generation_jobs,
             generation::cancel_generation,

@@ -22,9 +22,65 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
-**Latest full-suite baseline**: The DMS-063 LoRA follow-up macOS `make check`
-passed on 2026-11-08 with **405 Rust tests and 315 UI tests**, with 32 ignored
-Rust tests. Its earlier gate passed with 405 Rust and 314 UI tests; the preceding
+**DMS-064 in progress (2026-11-08)**: Modal mask drafts, separate family/readiness
+Apple silicon macOS/Metal eligibility for ready standard SD 1.5/SDXL and
+complete FLUX.1 configurations, the exact dedicated-checkpoint exception, bounded Inside/Across feather
+compositing, queue snapshots, and Gallery/session re-runs are implemented. The
+[feasibility report](../research/dms-064-inpainting-feasibility.md) records
+the four tested model configurations and their limitations; [ADR-037](../decisions/0037-mask-based-inpainting.md)
+records the binary-mask and preservation boundary. All four native
+desktop-core/worker cases and the SD 1.5 unmasked app-path regression passed.
+LoRA-plus-inpainting, other variants and platforms, and any change to the
+first-release boundary are excluded. Owner feedback reported cramped inline
+editing, missing intermediate previews, and blocked downloaded checkpoints.
+The approved revision adds Save/Close draft semantics, masked source thumbnails,
+output-size projected-preview compositing, and visible disabled-Generate reasons.
+The original trial is not acceptance. The revised five-model native matrix
+(including the owner's AbsoluteReality checkpoint) passed preview delivery,
+output geometry, region response, and exact preservation checks. The unmasked
+SD 1.5 app-path regression also passed. Chromium fixture checks covered portrait/
+landscape alignment, Save/Close, binary encoding, and Escape focus restoration;
+they do not replace Tauri owner testing. Owner re-testing remains pending.
+
+**Latest DMS-064 revision (2026-11-09)**: The owner found small-region results
+incoherent with their surroundings (a crayon parrot eye) on every model. A
+[quality spike](../research/dms-064-inpainting-feasibility.md#around-mask-quality-spike-2026-11-09)
+showed the whole-image path gives the eye only ~64 × 64 output pixels; generating
+a context box around the mask produced a complete, fitting eye on both tested
+checkpoints. The owner approved a selectable **Around mask** area (default for
+new masks): the app computes a padded context box shaped to the model's native
+size, the worker crops, generates, and composites into the full-resolution
+source, and metadata v6 records the area for re-runs. Whole image is unchanged.
+The owner confirmed "manual test passed" on 2026-11-09 and approved an
+in-progress commit. The ticket remains open for owner-requested additions:
+other dedicated inpainting checkpoints, object removal, and image-as-source
+actions in Gallery and View larger. Further UX feedback is deferred.
+
+**Earlier DMS-064 owner feedback**: The dialog UX is better, but the owner
+reported source-like leaf results and a bird-eye crop failure. Direct replay
+of the actual AbsoluteReality inputs reproduced the strength-0.20 output exactly:
+it mainly reconstructs the original green leaf. With the same fixed yellow-leaf
+prompt, strengths 0.65/0.85 produce new yellow leaves on AbsoluteReality; SD 1.5
+follows the color request less reliably. The portrait bird's eye mask is entirely
+outside the square center crop, not missing or changed. Earlier pixel-response
+tests did not prove semantic editing quality. See the
+[owner-result verification](../research/dms-064-inpainting-feasibility.md#owner-result-verification-2026-11-08).
+The owner-approved follow-up implements crop outlines/excluded-area shading,
+draft and output-keyed saved-mask crop/resize preflight, distinct crop/feather
+recovery, and low-strength/approximate-preview guidance. Output changes preserve
+draft strokes; no settings defaults or sampler behavior change. Native production
+worker verification of the bird crop geometry and the unmasked SD 1.5 app-path
+regression passed. A Chromium fixture verified exact crop percentages, rejected
+excluded strokes, preserved 806 painted pixels on output changes, and image/overlay
+alignment at 960x640. Owner Tauri re-testing remains pending.
+
+**Latest full-suite baseline**: The DMS-064 around-mask revision macOS
+`make check` passed on 2026-11-09 with **452 Rust tests and 357 UI tests**, with
+39 ignored Rust tests; its five-case native matrix also passed. The crop
+follow-up passed 437 Rust and 347 UI tests. The preceding DMS-064 revision passed 435 Rust and 341 UI tests.
+The initial implementation passed 435 Rust and 335 UI tests, with 38 ignored.
+The DMS-063 LoRA follow-up gate passed with 405 Rust and 315 UI tests, with 32
+ignored Rust tests. Its earlier gate passed with 405 Rust and 314 UI tests; the preceding
 DMS-063 gate passed with 398 Rust and 307 UI tests, with 29 ignored. The DMS-077
 gate passed on 2026-11-06 with 387 Rust and 287 UI tests,
 with 28 ignored. The earlier DMS-020 gate passed with 387 Rust and 277 UI tests;
@@ -447,7 +503,8 @@ family decision is in
 [`ADR-034`](../decisions/0034-family-gated-image-to-image.md). Direct CLI
 feasibility and the selected-fixture app-path results are documented in
 [`docs/issues.md`](../issues.md#dms-063--p3--in-progress-implementation-native-owner-walkthrough-pending--image-to-image-generation).
-DMS-064 remains a later inpainting ticket depending on the DMS-063 foundation.
+DMS-064 builds separately on this foundation and remains in progress pending
+the owner's native inpainting walkthrough.
 
 **DMS-023 complete (2026-11-04; `f6e0bf6`) — project governance.**
 The owner retained the DM Studio name and MIT license, with no custom domain or

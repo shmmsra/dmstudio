@@ -43,6 +43,7 @@ Full ADRs in [`docs/decisions/`](../decisions/). Read the ADR before changing an
 | [ADR-034](../decisions/0034-family-gated-image-to-image.md) | Family-gated image-to-image | Opaque sources with strength on supported macOS/Metal families |
 | [ADR-035](../decisions/0035-lora-image-to-image.md) | LoRAs with image-to-image | Combined capability and metadata preserve both inputs; native evidence remains bounded |
 | [ADR-036](../decisions/0036-reference-image-formats.md) | Reference image formats | Preserve PNG identity; normalize opaque JPEG/BMP with bounded size and worker compatibility |
+| [ADR-037](../decisions/0037-mask-based-inpainting.md) | Mask-based inpainting | Ready standard SD 1.5/SDXL and complete FLUX.1 on Apple silicon macOS/Metal, exact dedicated exception, modal binary masks, bounded feathering |
 
 *Add new rows as ADRs accumulate.*
 

@@ -1,9 +1,10 @@
 use dmstudio_resolver::FitQuery;
 use dmstudio_worker::backend::Backend;
-use dmstudio_worker::protocol::{Sampler, SamplingOptions, Scheduler};
+use dmstudio_worker::inpaint::{InpaintArea, InpaintRegion};
+use dmstudio_worker::protocol::{FeatherPlacement, Sampler, SamplingOptions, Scheduler};
 use dmstudio_worker::queue::{
     GenerationExecutor, GenerationFailure, GenerationJob, GenerationJobStatus, GenerationQueue,
-    GenerationSpec, QueueError, SettingsKind, SettingsSource,
+    GenerationSpec, InpaintingSpec, QueueError, SettingsKind, SettingsSource,
 };
 use dmstudio_worker::supervisor::{
     GenerationRequest, GenerationUpdate, WorkerConfig, WorkerError, WorkerSupervisor,
@@ -42,6 +43,7 @@ fn spec(prompt: &str) -> GenerationSpec {
         components: Vec::new(),
         loras: None,
         image_to_image: None,
+        inpainting: None,
         prompt: prompt.to_owned(),
         negative_prompt: String::new(),
         width: 64,
@@ -52,6 +54,28 @@ fn spec(prompt: &str) -> GenerationSpec {
         scheduler: Scheduler::Discrete,
         seed: 42,
     }
+}
+
+#[test]
+fn queued_jobs_snapshot_mask_identity_and_feather_settings() {
+    let (executor, _) = scripted(|_, _, _| Ok("saved.png".to_owned()));
+    let queue = GenerationQueue::new(executor, |_| {});
+    let mut request = spec("edit");
+    request.inpainting = Some(InpaintingSpec {
+        mask_sha256: "a".repeat(64),
+        feather: 12,
+        placement: FeatherPlacement::AcrossBoundary,
+        area: InpaintArea::WholeImage,
+        region: None,
+    });
+    let job = queue.enqueue(request.clone());
+    request.inpainting.as_mut().unwrap().feather = 30;
+    let snapshot = queue.get(&job.id).unwrap();
+    assert_eq!(snapshot.spec.inpainting.unwrap().feather, 12);
+    assert_eq!(
+        serde_json::to_value(job).unwrap()["spec"]["inpainting"]["placement"],
+        "across_boundary"
+    );
 }
 
 /// Collects every observed snapshot and lets tests wait for a job state.
@@ -755,5 +779,42 @@ fn explains_worker_errors_with_actionable_recovery() {
     assert_eq!(
         GenerationFailure::from_worker_error(&WorkerError::Cancelled),
         None
+    );
+}
+
+#[test]
+fn inpainting_specs_default_to_whole_image_and_carry_an_around_mask_region() {
+    let legacy: InpaintingSpec = serde_json::from_value(serde_json::json!({
+        "maskSha256": "a".repeat(64),
+        "feather": 8,
+        "placement": "inside",
+    }))
+    .unwrap();
+    assert_eq!(legacy.area, InpaintArea::WholeImage);
+    assert_eq!(legacy.region, None);
+    assert!(serde_json::to_value(&legacy)
+        .unwrap()
+        .get("region")
+        .is_none());
+
+    let region = InpaintRegion {
+        x: 583,
+        y: 56,
+        width: 405,
+        height: 405,
+        source_width: 1080,
+        source_height: 1920,
+    };
+    let around = InpaintingSpec {
+        area: InpaintArea::AroundMask,
+        region: Some(region),
+        ..legacy
+    };
+    let json = serde_json::to_value(&around).unwrap();
+    assert_eq!(json["area"], "around_mask");
+    assert_eq!(json["region"]["sourceHeight"], 1920);
+    assert_eq!(
+        serde_json::from_value::<InpaintingSpec>(json).unwrap(),
+        around
     );
 }

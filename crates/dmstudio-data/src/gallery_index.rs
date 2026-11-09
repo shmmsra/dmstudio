@@ -44,6 +44,16 @@ fn integer(value: u64) -> Result<i64, DataError> {
     i64::try_from(value).map_err(|_| DataError::new("Image value exceeds registry limits."))
 }
 
+fn uses_companion(metadata: &gallery::GenerationMetadata) -> bool {
+    matches!(
+        metadata.version,
+        gallery::LORA_METADATA_VERSION
+            | gallery::IMAGE_TO_IMAGE_LORA_METADATA_VERSION
+            | gallery::INPAINTING_METADATA_VERSION
+            | gallery::AROUND_MASK_METADATA_VERSION
+    )
+}
+
 fn upsert(connection: &Connection, image: &GalleryImage) -> Result<(), DataError> {
     if let MetadataState::Recorded { metadata } = &image.metadata {
         if !gallery::valid_metadata(metadata) {
@@ -52,11 +62,7 @@ fn upsert(connection: &Connection, image: &GalleryImage) -> Result<(), DataError
     }
     let companion = matches!(
         &image.metadata,
-        MetadataState::Recorded { metadata }
-            if matches!(
-                metadata.version,
-                gallery::LORA_METADATA_VERSION | gallery::IMAGE_TO_IMAGE_LORA_METADATA_VERSION
-            )
+        MetadataState::Recorded { metadata } if uses_companion(metadata)
     );
     let legacy_metadata = if companion {
         MetadataState::Unsupported {
@@ -137,11 +143,7 @@ fn read_index(connection: &Connection, recovering: bool) -> Result<Vec<GalleryIm
         let unexpected_companion = matches!(
             &legacy,
             MetadataState::Recorded { metadata }
-                if matches!(
-                    metadata.version,
-                    gallery::LORA_METADATA_VERSION | gallery::IMAGE_TO_IMAGE_LORA_METADATA_VERSION
-                )
-                    || !gallery::valid_metadata(metadata)
+                if uses_companion(metadata) || !gallery::valid_metadata(metadata)
         );
         let metadata = if sentinel {
             let full = companion_json.as_deref().and_then(|json| {
@@ -151,12 +153,7 @@ fn read_index(connection: &Connection, recovering: bool) -> Result<Vec<GalleryIm
                         matches!(
                             state,
                             MetadataState::Recorded { metadata }
-                                if matches!(
-                                    metadata.version,
-                                    gallery::LORA_METADATA_VERSION
-                                        | gallery::IMAGE_TO_IMAGE_LORA_METADATA_VERSION
-                                )
-                                    && gallery::valid_metadata(metadata)
+                                if uses_companion(metadata) && gallery::valid_metadata(metadata)
                         )
                     })
             });
@@ -168,7 +165,7 @@ fn read_index(connection: &Connection, recovering: bool) -> Result<Vec<GalleryIm
                     continue;
                 }
                 return Err(DataError::new(
-                    "Gallery adapter metadata is missing or doesn't match the image; sync the Gallery folder to recover it.",
+                    "Gallery generation metadata is missing or doesn't match the image; sync the Gallery folder to recover it.",
                 ));
             }
             full.expect("companion was checked")
@@ -177,7 +174,7 @@ fn read_index(connection: &Connection, recovering: bool) -> Result<Vec<GalleryIm
                 continue;
             }
             return Err(DataError::new(
-                "Gallery adapter metadata doesn't match its index; sync the Gallery folder to recover it.",
+                "Gallery generation metadata doesn't match its index; sync the Gallery folder to recover it.",
             ));
         } else {
             legacy
@@ -547,6 +544,7 @@ mod tests {
                 source_sha256: "b".repeat(64),
                 strength: 0.75,
             }),
+            inpainting: None,
         };
         registry
             .publish_gallery_output(&outputs, "image-to-image.png", || {
@@ -655,6 +653,7 @@ mod tests {
             },
             loras: None,
             image_to_image: None,
+            inpainting: None,
         };
         gallery::save_png(
             &outputs.join("recorded.png"),
@@ -921,5 +920,87 @@ mod tests {
                 metadata: Box::new(metadata)
             }
         );
+    }
+
+    #[test]
+    fn inpainting_metadata_uses_the_legacy_sentinel_and_requires_matching_companion() {
+        let (outputs, registry) = fixture("v5-inpainting");
+        let json = serde_json::json!({
+            "schema": gallery::METADATA_SCHEMA,
+            "version": 5,
+            "app": {"name": "DM Studio", "version": "0.1.0"},
+            "createdAtUnixMs": 123,
+            "jobId": "job-v5",
+            "model": {
+                "displayName": "Model",
+                "architecture": "stable-diffusion-1.5",
+                "components": [{"role": "checkpoint", "sha256": "a".repeat(64)}]
+            },
+            "settings": {"kind": "family", "id": "sd15", "revision": 1},
+            "prompt": "test",
+            "negativePrompt": "",
+            "width": 1,
+            "height": 1,
+            "steps": 1,
+            "cfgScale": 1.0,
+            "sampler": "euler",
+            "scheduler": "discrete",
+            "seed": 1,
+            "runtime": {"name": "stable-diffusion.cpp", "version": "pinned", "backend": "metal", "bridgeSha256": null},
+            "imageToImage": {"sourceSha256": "b".repeat(64), "strength": 0.75},
+            "inpainting": {"maskSha256": "c".repeat(64), "feather": 12, "placement": "inside"}
+        });
+        let metadata: gallery::GenerationMetadata = serde_json::from_value(json.clone()).unwrap();
+        registry.list_gallery_index(&outputs).unwrap();
+        registry
+            .publish_gallery_output(&outputs, "inpaint.png", || {
+                gallery::save_png(
+                    &outputs.join("inpaint.png"),
+                    1,
+                    1,
+                    &[1, 2, 3],
+                    Some(&metadata),
+                )
+            })
+            .unwrap();
+        let connection = registry.connection().unwrap();
+        let legacy: String = connection
+            .query_row(
+                "SELECT metadata_json FROM gallery_images WHERE name = 'inpaint.png'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<gallery::MetadataState>(&legacy).unwrap(),
+            gallery::MetadataState::Unsupported { version: Some(2) }
+        );
+        let images = registry.list_gallery_index(&outputs).unwrap();
+        let gallery::MetadataState::Recorded { metadata } = &images[0].metadata else {
+            panic!("new readers must restore the mask metadata");
+        };
+        assert_eq!(
+            serde_json::to_value(metadata).unwrap()["inpainting"],
+            json["inpainting"]
+        );
+        connection
+            .execute(
+                "UPDATE gallery_lora_metadata SET size_bytes = size_bytes + 1",
+                [],
+            )
+            .unwrap();
+        assert!(registry.list_gallery_index(&outputs).is_err());
+        assert!(matches!(
+            registry.sync_gallery_index(&outputs).unwrap()[0].metadata,
+            gallery::MetadataState::Recorded { .. }
+        ));
+        connection
+            .execute("DELETE FROM gallery_lora_metadata", [])
+            .unwrap();
+        assert!(registry.list_gallery_index(&outputs).is_err());
+        assert!(matches!(
+            registry.sync_gallery_index(&outputs).unwrap()[0].metadata,
+            gallery::MetadataState::Recorded { .. }
+        ));
     }
 }

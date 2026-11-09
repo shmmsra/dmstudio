@@ -1,8 +1,11 @@
+use dmstudio_worker::inpaint::InpaintRegion;
 use dmstudio_worker::protocol::{
-    read_frame, validate_image_to_image, validate_loras, validate_model_files, write_frame,
-    ComponentSlot, ModelComponent, Sampler, SamplingOptions, Scheduler, WorkerCommand, WorkerEvent,
-    WorkerEventKind, WorkerImageInput, WorkerLora, WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY,
-    IMAGE_TO_IMAGE_LORA_CAPABILITY, MAX_FRAME_BYTES, MAX_SOURCE_IMAGE_BYTES, PROTOCOL_VERSION,
+    read_frame, validate_image_to_image, validate_loras, validate_mask, validate_model_files,
+    write_frame, ComponentSlot, FeatherPlacement, ModelComponent, Sampler, SamplingOptions,
+    Scheduler, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerImageInput, WorkerLora,
+    WorkerMaskInput, WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY, IMAGE_TO_IMAGE_LORA_CAPABILITY,
+    INPAINTING_CAPABILITY, INPAINTING_REGION_CAPABILITY, MAX_FRAME_BYTES, MAX_INPAINT_FEATHER,
+    MAX_SOURCE_IMAGE_BYTES, PROTOCOL_VERSION,
 };
 use std::io::Cursor;
 
@@ -174,6 +177,94 @@ fn image_to_image_command_binds_a_content_addressed_png_and_valid_strength() {
     write_frame(&mut bytes, &request).unwrap();
     let decoded: WorkerRequest = read_frame(&mut Cursor::new(bytes)).unwrap();
     assert_eq!(decoded, request);
+}
+
+#[test]
+fn inpainting_uses_a_distinct_command_and_validated_mask_snapshot() {
+    let sha256 = "b".repeat(64);
+    let mask = WorkerMaskInput {
+        path: format!("/app-data/generation-masks/{sha256}.png"),
+        sha256: sha256.clone(),
+        feather: 12,
+        placement: FeatherPlacement::AcrossBoundary,
+        region: None,
+    };
+    assert_eq!(INPAINTING_CAPABILITY, "inpainting_v1");
+    assert!(validate_mask(&mask).is_ok());
+    assert!(validate_mask(&WorkerMaskInput {
+        feather: MAX_INPAINT_FEATHER + 1,
+        ..mask.clone()
+    })
+    .is_err());
+    assert!(validate_mask(&WorkerMaskInput {
+        sha256: "not-a-hash".to_owned(),
+        ..mask.clone()
+    })
+    .is_err());
+    assert!(validate_mask(&WorkerMaskInput {
+        path: "/tmp/mask.png".to_owned(),
+        ..mask.clone()
+    })
+    .is_err());
+    assert_eq!(INPAINTING_REGION_CAPABILITY, "inpainting_region_v1");
+    let region = InpaintRegion {
+        x: 10,
+        y: 20,
+        width: 100,
+        height: 100,
+        source_width: 110,
+        source_height: 120,
+    };
+    let around = WorkerMaskInput {
+        region: Some(region),
+        ..mask.clone()
+    };
+    assert!(validate_mask(&around).is_ok());
+    assert_eq!(
+        serde_json::to_value(&around).unwrap()["region"]["sourceWidth"],
+        110
+    );
+    assert!(serde_json::to_value(&mask).unwrap().get("region").is_none());
+    assert!(validate_mask(&WorkerMaskInput {
+        region: Some(InpaintRegion {
+            width: 101,
+            ..region
+        }),
+        ..mask.clone()
+    })
+    .is_err());
+    let image = WorkerImageInput {
+        path: format!("/app-data/generation-sources/{}.png", "a".repeat(64)),
+        sha256: "a".repeat(64),
+        strength: 0.75,
+    };
+    let generation = WorkerCommand::Generate {
+        job_id: "job-inpaint".to_owned(),
+        model_path: "/models/inpaint.safetensors".to_owned(),
+        output_path: "/output/image.ppm".to_owned(),
+        prompt: "a red kite".to_owned(),
+        width: 512,
+        height: 512,
+        steps: 20,
+        seed: 42,
+        offload_to_cpu: false,
+        sampling: SamplingOptions::default(),
+        preview_path: None,
+        components: Vec::new(),
+    };
+    let command = WorkerCommand::GenerateWithMask {
+        generation: Box::new(generation),
+        image,
+        mask,
+    };
+    let value = serde_json::to_value(&command).unwrap();
+    assert_eq!(value["type"], "generate_with_mask");
+    assert_eq!(value["mask"]["placement"], "across_boundary");
+    assert_eq!(value["mask"]["sha256"], sha256);
+    assert_eq!(
+        serde_json::from_value::<WorkerCommand>(value).unwrap(),
+        command
+    );
 }
 
 #[test]

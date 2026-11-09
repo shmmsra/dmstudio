@@ -2361,9 +2361,11 @@ license suits your use before downloading. No credentials are needed.
    Select the relevant files, then choose **Check compatibility**.
    - `Realistic_Vision_V5.1_fp16-no-ema.safetensors` shows **Compatible ·
      ready to generate after download (Stable Diffusion 1.5 checkpoint)**.
-   - The `…-inpainting.safetensors` files show **Not supported yet · Stable
-     Diffusion 1.5 variant (for example inpainting)**. Selecting one shows
-     "1 selected file won't be ready to generate in DM Studio after download."
+   - The `…-inpainting.safetensors` files show **Not supported for
+     text-to-image** with a note that only individually validated inpainting
+     checkpoints can be used with a mask. The pre-download check does not
+     establish a file's final identity; the exact locally verified DMS-064
+     checkpoint has separate inpainting-only readiness after import.
 2. **Other reasons.** Check these repositories' files the same way (do not
    download them):
    - `Lykon/dreamshaper-8` → `unet/diffusion_pytorch_model.fp16.safetensors`:
@@ -2409,11 +2411,11 @@ Generation with the fine-tune produces an image. A load failure is explained
 with a next step and does not stop the next job with another model.
 
 **Fail indicators**: A compatible-labeled file is not ready after download; a
-VAE, UNet-only, FLUX.1, or inpainting file appears in Create; a ready file is
-missing from Create or the setup's own file appears twice; Create uses
-settings other than the SD 1.5 defaults for the fine-tune; a damaged file shows
-a generic error or later jobs keep failing; existing imports stay "Not
-supported"; console errors appear.
+VAE, UNet-only, standalone FLUX.1 file, or unverified inpainting file appears
+ready in Create; a ready file is missing from Create or the setup's own file
+appears twice; Create uses settings other than the SD 1.5 defaults for the
+fine-tune; a damaged file shows a generic error or later jobs keep failing;
+existing imports stay "Not supported"; console errors appear.
 
 **Coverage limits**: SD 1.5 and, since DMS-039, SDXL have verified family
 defaults; FLUX.1 files are recognized and explained only (the DMS-040 FLUX.1
@@ -2421,7 +2423,10 @@ schnell setup generates; a FLUX.1 file alone can't). Fine-tunes that
 need different settings (few-step or distilled models, v-prediction
 fine-tunes) still start from SD 1.5 defaults and may produce poor images; users
 can adjust Advanced settings. Inpainting and instruct-pix2pix variants are
-excluded by the 4-channel UNet requirement. GGUF SD 1.5 checkpoints follow the
+excluded from ordinary generation by the 4-channel UNet requirement. DMS-064
+separately allows one exact verified inpainting checkpoint with a source and
+mask; see [its runbook](#dms-064-mask-based-inpainting-native-macos).
+GGUF SD 1.5 checkpoints follow the
 same rules but none has been verified natively. A job records the checksum
 taken at download or import; a kept-in-place file changed without a size
 change is not re-hashed before generating.
@@ -4316,7 +4321,8 @@ require at least 5 GiB free disk and 15% system-wide free memory; run families
 sequentially and stop if resources are insufficient. Supported models must be
 recognized as standard SD 1.5, SDXL, or FLUX.1 architectures. Other families,
 specialized variants reported under other architecture IDs, non-macOS platforms,
-and inpainting are not supported. A specialized variant reported as one of the
+and inpainting are not part of this unmasked DMS-063 workflow; separately gated
+DMS-064 inpainting is described below. A specialized variant reported as one of the
 supported family IDs can pass the gate but is not individually tested. A family
 match does not mean every checkpoint has been validated or will produce good
 results.
@@ -4647,6 +4653,180 @@ discarded, or text-to-image behavior regresses. The documented FLUX
 0.75/four-step limitation is not evidence that every strength preserves the
 source. Do not infer Windows, Linux, untested architecture families, or
 per-checkpoint quality from these representative tests.
+
+---
+
+## DMS-064 mask-based inpainting (native macOS)
+
+**Status**: The owner confirmed "manual test passed" for the around-mask revision (step 9) on 2026-11-09; the ticket remains open for owner-requested additions. Standard SD 1.5/SDXL and complete FLUX.1 eligibility is family/readiness
+based; individual checkpoints are not all validated. Windows/Linux remain unsupported.
+
+**Test command(s)**, from the repository root:
+
+```sh
+make native
+npm run tauri dev
+```
+
+To reproduce the separate automated desktop-core/worker matrix, with the exact
+local files from the feasibility report and sufficient available memory:
+
+```sh
+export DMS_TEST_RUN_ID="dms064-owner-$(date +%Y%m%d-%H%M%S)-$$"
+export DMS_SD_MODEL="$PWD/tmp/dms063-lora-validation-20261107/inputs/sd15.safetensors"
+export DMS_SDXL_MODEL="$PWD/tmp/dms039/sd_xl_base_1.0.safetensors"
+export DMS_INPAINT_MODEL="$PWD/tmp/dms064-feasibility-20261108/dedicated.safetensors"
+export DMS_FLUX_DIR="$PWD/tmp/dms040"
+export DMS_COMMUNITY_MODEL="$HOME/Library/Application Support/com.dmstudio.desktop/components/sha256/be/be1d90c4abb7bb0183f267f899f38b44112ad6ef9a757a6723514ea4e9be15dc"
+cargo test -p dmstudio --lib inpainting_app_path:: \
+  -- --ignored --nocapture --test-threads=1
+```
+
+The test checks four reference configurations plus the owner's locally registered
+AbsoluteRealityV1.6525_pruned checkpoint (replace its path above if relocated).
+It checks preview delivery, output-size geometry, and exact preservation boundaries
+as well as final output for both inpainting areas. Around-mask cases also check
+the near-native generation size, a full source-size output, bit-identical pixels
+outside the painted area, and v6 metadata re-runs. It uses isolated app data in
+`tmp/$DMS_TEST_RUN_ID/`, and runs sequentially. The FLUX case needs its
+four pinned files and about 23 GB of model storage; do not run the cases
+concurrently. It exercises desktop core, queue, worker, bridge, saved
+metadata, and Gallery re-run logic, not React or Tauri IPC.
+
+**Setup**: Use the native M3 Max/macOS Metal device and sufficient free
+memory. In Models, have the tested SD 1.5, SDXL, and FLUX.1 Schnell setup
+files available; import the tested dedicated Realistic Vision V5.1
+inpainting checkpoint locally if it is not already present. The exact
+filenames and checksums are listed in the
+[feasibility report](research/dms-064-inpainting-feasibility.md). Select
+`recipes/parity/stable-diffusion-1-5/defaults-portrait.png` as the source.
+For the unavailable-mask check, create a unique disposable mask that no
+other output uses and restore it afterward; never alter a shared model file.
+
+**What to observe**:
+
+1. Select each reference model and the downloaded **AbsoluteRealityV1.6525_pruned**
+   checkpoint. Inpainting is offered separately
+   from image-to-image; the dedicated checkpoint says inpainting only and
+   cannot generate until a source and saved mask are supplied. Choose the
+   source and **Paint a mask**. Paint and erase, change brush size, hide and
+   show the red preview, and clear the mask. The editor opens in a dialog
+   with controls on the right; portrait and landscape sources fit without
+   stretching the overlay. Focus the canvas and use arrow keys, Shift+arrow,
+   Space, and Enter. Generate stays disabled while the dialog is open.
+   Save a nonempty mask: the dialog closes and the source thumbnail shows red.
+   Reopen with **Edit mask**, change feather and strokes, then **Close** or
+   Escape: the previous saved mask/settings remain. Closing a new draft restores
+   unmasked generation. Tab stays inside the dialog and focus returns to its opener.
+2. With a fixed seed and prompt, create an output with feather 12 and **Inside
+   painted area**; repeat with **Across boundary**, then move the painted
+   area and generate again. The mask stays aligned with the source as output
+   size/aspect ratio changes. Inside leaves the unpainted area of the
+   transformed source unchanged; Across may change the specified halo but
+   must leave pixels beyond it unchanged. The numeric checks in the automated
+   matrix independently verify these boundaries and mask-position response.
+   During denoising, step previews appear before the final image and preserve
+   the same unpainted boundaries; their edited area can look blocky.
+   Quality and prompt adherence can vary; feathering is not a seamlessness
+   guarantee.
+3. Add a LoRA in Advanced while a mask is active: Generate must be disabled
+   with an explanation. Remove the adapter to recover. Switch to an
+   model outside the supported families or a disallowed specialized variant:
+   Generate remains disabled with the mask retained and an explanation beside it.
+   A ready downloaded standard SD 1.5/SDXL checkpoint must not be blocked solely
+   because its checksum differs from a base model.
+   Remove the mask or source explicitly and verify ordinary image-to-image
+   and text-to-image still work on an ordinary supported model.
+4. Open the saved masked image in Gallery. Details show the mask, feather,
+   placement, and source strength; Technical details shows the full mask
+   SHA-256. Re-run it and select the completed job in This session: each
+   restores source, mask, strength, feather, and placement. Change a mask
+   setting in **Edit mask** while the Gallery check is pending; a late response
+   must not overwrite that draft. Save commits it; Close discards it. Re-runs show
+   the masked source thumbnail without automatically opening the dialog.
+5. To test a missing mask, copy the full checksum of the unique disposable
+   output, then run the following in a second terminal and paste it at the
+   prompt. The command refuses to overwrite an existing backup.
+
+   ```sh
+   read -r DMS_MASK_SHA
+   DMS_MASK_FILE="$HOME/Library/Application Support/com.dmstudio.desktop/generation-masks/$DMS_MASK_SHA.png"
+   test -f "$DMS_MASK_FILE" && test ! -e "$DMS_MASK_FILE.dms064-backup" && \
+     mv "$DMS_MASK_FILE" "$DMS_MASK_FILE.dms064-backup"
+   ```
+
+   Re-run that image from Gallery: an explicit missing/changed input error
+   must block the request, never switch it to unmasked generation. Restore
+   the original immediately, even if the check fails:
+
+   ```sh
+   test ! -e "$DMS_MASK_FILE" && \
+     mv "$DMS_MASK_FILE.dms064-backup" "$DMS_MASK_FILE"
+   ```
+
+6. In Help, search for **Inpainting** and verify mask controls, crop,
+   feather placement, family/readiness and dedicated/platform scope, LoRA
+   restriction, local
+   retention, and re-run failure behavior.
+
+7. Whole-image area: use the owner's 1080x1920 bird source, or another portrait
+   with its target near the top. In the mask dialog, select **Inpaint area →
+   Whole image** (new masks default to Around mask). At 512x512, the dialog's crop starts at source row 420 and
+   excludes the top target: it is shaded. Paint only that target and Save:
+   Save stays in the dialog with an outside-output-crop error, not a
+   missing/changed-file error. Close, choose 512x768, and paint/save the target:
+   this crop starts at row 150 and includes it. Generate must enable for a
+   valid prompt/model. Switch back to square: Generate disables immediately
+   and shows the crop reason. Restore portrait: it enables without repainting.
+   Edit and Close an invalid saved crop, then restore dimensions: no stale
+   validation or draft flag may keep generation enabled or blocked incorrectly.
+   A tiny region lost during nearest resizing must give larger-area/output
+   advice. If feathering rounds a region to zero opacity, worker recovery must
+   say to reduce feathering or enlarge the region, not that files changed.
+
+8. With the original green leaf and the saved leaf mask, fix a yellow-leaf
+   prompt, seed, model, size and sampling settings. Compare strength 0.20 with
+   0.65/0.85 on AbsoluteReality. Low strength shows source-reconstruction advice;
+   stronger values should allow visibly larger edits, not guarantee a color
+   match on every model. Running masked previews say **approximate masked
+   preview** and can be blocky; the final image has no approximate label.
+   Remove the mask and verify ordinary previews/generation are unchanged.
+   Help explains crop recovery, strength guidance and approximate projections.
+
+9. Around-mask area: choose the owner's 1080x1920 parrot drawing and paint only
+   one eye. New masks default to **Around mask**; the dialog outlines a blue
+   context box around the eye (about 405 × 405 source pixels), dims the rest
+   lightly, and states its generation size (512 × 512 on SD 1.5). Save: Width
+   and Height are hidden in Create and a note says the result keeps the source
+   size. With a fixed prompt such as "blue eyes of a parrot, drawn by crayons",
+   seed and strength 1.0, generate on SD 1.5 and AbsoluteReality. Step previews
+   show only the context area. The final image is 1080 × 1920 and the new eye is
+   complete and fits its socket and line work, unlike the same mask with
+   **Whole image**; the rest of the drawing is unchanged at full sharpness.
+   Gallery details show "around mask (… area generated at …)". Re-run it: the
+   mask and area are restored. Edit the saved mask, switch to Whole image, and
+   save: the crop outline and Width/Height return. Repeat once on SDXL or FLUX
+   if time permits; their context box is generated near 1024 × 1024.
+
+**Pass criteria**: Every available tested model completes the described
+masked runs; editor, model/LoRA gates, Gallery and history restore behavior,
+and missing-mask error match the observations. The automated matrix completes
+with at least 5/255 mean RGB change inside each selected region, measurable
+mask-position response, and exact preservation outside each allowed boundary.
+Around-mask outputs keep the source size, change only near the painted area,
+and give a visibly more coherent small-region edit than Whole image.
+Crop exclusion and tiny-region errors must have actionable region advice;
+restoring valid dimensions must recover without repainting. Approximate labels
+apply only to masked intermediate images, and strength defaults remain unchanged.
+Record any model or manual step not run as pending.
+
+**Fail indicators**: No step previews appear on the reference runs, a ready
+standard checkpoint is blocked solely by its hash, Close commits draft changes,
+Save does not close/show the masked thumbnail, a mask is silently dropped,
+empty/missing masks generate, the mask shifts relative to the source, pixels outside the allowed
+boundary change, an around-mask output is resized or softened outside the
+painted area, a rerun loses its mask, area or settings, an unsupported model or
+LoRA combination starts, or ordinary unmasked workflows regress.
 
 ---
 

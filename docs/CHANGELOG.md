@@ -6,6 +6,117 @@
 
 ---
 
+## 2026-11-09 — DMS-064 around-mask inpainting area
+
+The owner found small masked edits (a parrot eye) incoherent with their
+surroundings on every model. A spike showed the cause is resolution, not the
+model: the whole-image path resizes the source to the output size, leaving a
+small region only a few latent cells. Generating a context box around the mask
+fixed it on both tested checkpoints. The owner approved a selectable area:
+**Around mask** (default for new masks) computes a padded box shaped to the
+model's native size in the app, and the worker crops, generates, and composites
+into the full-resolution source so nothing outside the painted area is resized.
+Whole image is unchanged. Metadata v6 records the area, context box, and
+generation size so re-runs recompute the same region; older workers are blocked
+by a capability check. The mask dialog outlines the context box; Create hides
+Width/Height and Gallery shows the generated area. The five-case native
+app-path matrix passed for both areas; `make check` passed with 452 Rust and
+357 UI tests (39 ignored). The owner confirmed "manual test passed" on
+2026-11-09; DMS-064 stays in progress for owner-requested additions.
+
+## 2026-11-08 — DMS-064 crop and interpretation follow-up
+
+The owner-approved follow-up displays the exact output crop and shades excluded
+source areas. Save checks that painted pixels survive cropping and nearest
+resizing; saved-mask readiness rechecks output changes and rejects stale results
+without resetting drafts. Cropped/resized-away regions and feather-too-small
+regions now have distinct worker codes and recovery, preserving actual
+missing/changed-mask handling. Low-strength advice explains source reconstruction;
+masked intermediate previews are labeled approximate latent projections.
+Strength defaults, output choices, supported models, and the sampler are unchanged;
+per-step VAE decoding remains excluded. Regression coverage and offline Help
+describe these boundaries. `make native` and the unmasked SD 1.5 app-path
+regression passed; the production worker correctly classifies a synthetic mask
+with the owner's bird crop geometry before inference. A real-component Chromium
+fixture verified exact crop geometry, alignment, draft preservation and excluded
+region Save rejection at 960x640. `make check` passed with 437 Rust and 347 UI
+tests, with 39 ignored Rust tests. Owner Tauri re-testing remains pending.
+
+## 2026-11-08 — DMS-064 actual owner-result verification
+
+The owner reports improved dialog UX but source-like edits and an eye mask lost
+when cropping a portrait bird to square. The unmasked original leaf is green;
+the red editor overlay, not the original pixels, caused the apparent brown color.
+Direct production-worker replay of the owner's AbsoluteReality yellow-leaf run
+at strength 0.20 reproduced its pixels exactly. With the same prompt and seed,
+strengths 0.65/0.85 generate new yellow leaves on AbsoluteReality; SD 1.5 changes
+shape but follows the color request less reliably. The configured 20 steps yield
+5/14/18 denoising updates at these strengths. Blocky masked step images are
+projected previews, not full decoded results.
+
+The bird eye masks occupy source rows 150–362/155–354; square output keeps
+rows 420–1499. The worker reproduces the empty-after-crop failure: the files are
+intact, but the painted area never reaches inference. Current missing/changed-mask
+wording and the editor's lack of a crop boundary need correction.
+Earlier pixel-response/preservation tests did not prove semantic edit quality.
+Evidence is in `tmp/dms064-owner-results-20261108/` and the feasibility report.
+This investigation changed documentation only; the subsequent crop/interpretation
+follow-up was owner-approved. Owner acceptance remains pending.
+
+## 2026-11-08 — DMS-064 owner-feedback revision in progress
+
+The owner trial reported cramped inline editing, missing intermediate previews,
+and blocked downloaded models such as AbsoluteRealityV1.6525_pruned. The approved
+revision moves mask editing into the shared image dialog with controls on the
+right. Save commits and closes; Close/Escape discards only draft strokes/settings.
+The source thumbnail shows the saved red overlay with Edit/Remove actions.
+Generate stays blocked while editing or for invalid inputs, with a visible reason.
+
+Ready standard SD 1.5/SDXL checkpoints and complete, ready FLUX.1 configurations
+replace the standard-checkpoint hash allowlist on Apple silicon macOS/Metal.
+Individual checkpoints are not all tested. The exact dedicated 9-channel exception
+and exclusions for other specialized variants/LoRAs/platforms remain unchanged.
+Model/component SHA verification at execution is retained. Fast projected step
+previews are resized to output geometry before source/feather compositing; final
+images still require requested dimensions. Full-quality per-step VAE decoding
+and sampler changes were not introduced.
+
+The rebuilt native five-model matrix passed, including the owner's
+AbsoluteRealityV1.6525_pruned (`be1d90c4…`); each SD case delivered 16 composited
+previews per recorded run, and FLUX delivered four. Output-size previews and final
+images preserved the required unpainted boundaries exactly. The unmasked SD 1.5
+app-path regression passed. Chromium fixtures verified portrait/landscape geometry,
+Save closing, opaque binary PNG encoding, and Escape discard/focus restoration.
+The full `make check` passed with 435 Rust and 341 UI tests (39 ignored Rust tests).
+Evidence is retained under `tmp/dms064-revision-*`. Owner desktop re-testing is
+still required; DMS-064 remains in progress.
+
+## 2026-11-08 — DMS-064 initial inpainting implementation
+
+The owner approved testing standard SD 1.5, SDXL, and FLUX.1 Schnell plus a
+dedicated SD 1.x inpainting checkpoint, with Inside and Across boundary
+feathering. The [feasibility report](research/dms-064-inpainting-feasibility.md)
+records exact SHA-256 identities, M3 Max/Metal and runtime details, measured
+mask response, and visual limitations. Blurred runtime masks do not provide
+continuous soft-mask denoising with the pinned runtime.
+
+The Create editor paints, erases, previews, clears, and saves binary masks.
+Initially only the exact tested model/component identities received separate
+inpainting readiness on Apple silicon Macs with Metal; the validated
+dedicated checkpoint is inpainting-only.
+The worker receives aligned source/mask inputs and composites generated
+pixels with bounded Inside or Across feather alpha. Metadata v5 retains
+source/mask identities and settings for Gallery and session re-runs; missing
+or changed inputs fail rather than being dropped. Older workers require the
+new negotiated capability. LoRAs with masks, untested variants/platforms,
+and a first-release scope change remain excluded. See
+[ADR-037](decisions/0037-mask-based-inpainting.md). The four native
+desktop-core/worker cases passed the measured region and preservation gates,
+and an SD 1.5 app-path regression passed unmasked image-to-image and
+text-to-image. The macOS `make check` passed with 435 Rust and 335 UI tests
+(38 Rust tests ignored). The owner's native desktop walkthrough remains
+pending; the subsequent trial reported defects addressed by the revision above.
+
 ## 2026-11-08 — DMS-063 closed
 
 The owner tried several native desktop variations, including SD 1.5 and SDXL

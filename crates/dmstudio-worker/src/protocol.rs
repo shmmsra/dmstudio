@@ -8,6 +8,9 @@ pub const LORA_CAPABILITY: &str = "lora_v1";
 pub const IMAGE_TO_IMAGE_CAPABILITY: &str = "image_to_image_v1";
 pub const IMAGE_TO_IMAGE_LORA_CAPABILITY: &str = "image_to_image_lora_v1";
 pub const IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY: &str = "image_to_image_large_source_v1";
+pub const INPAINTING_CAPABILITY: &str = "inpainting_v1";
+pub const INPAINTING_REGION_CAPABILITY: &str = "inpainting_region_v1";
+pub const MAX_INPAINT_FEATHER: u32 = 64;
 pub const LEGACY_MAX_SOURCE_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_SOURCE_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_SOURCE_IMAGE_PIXELS: u64 = 16 * 1024 * 1024;
@@ -128,6 +131,50 @@ pub struct WorkerImageInput {
     pub path: String,
     pub sha256: String,
     pub strength: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FeatherPlacement {
+    Inside,
+    AcrossBoundary,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerMaskInput {
+    pub path: String,
+    pub sha256: String,
+    pub feather: u32,
+    pub placement: FeatherPlacement,
+    /// Present for "around mask" jobs: only this area of the full-resolution
+    /// source is generated, at the command's width and height, and pasted back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<crate::inpaint::InpaintRegion>,
+}
+
+pub fn validate_mask(mask: &WorkerMaskInput) -> Result<(), &'static str> {
+    if mask.sha256.len() != 64 || !mask.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("the mask requires a valid SHA-256 checksum");
+    }
+    if mask.path.is_empty() || mask.path.contains('\0') {
+        return Err("the mask path is invalid");
+    }
+    let expected_name = format!("{}.png", mask.sha256);
+    if !std::path::Path::new(&mask.path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case(&expected_name))
+    {
+        return Err("the mask must use its content-addressed PNG name");
+    }
+    if mask.feather > MAX_INPAINT_FEATHER {
+        return Err("mask feather must be between 0 and 64 output pixels");
+    }
+    if mask.region.is_some_and(|region| !region.is_within_source()) {
+        return Err("the inpainting area must lie inside the source image");
+    }
+    Ok(())
 }
 
 pub fn validate_image_to_image(image: &WorkerImageInput) -> Result<(), &'static str> {
@@ -264,6 +311,13 @@ pub enum WorkerCommand {
         generation: Box<WorkerCommand>,
         image: WorkerImageInput,
         loras: Vec<WorkerLora>,
+    },
+    /// Masked generation is a separate capability; old workers must fail
+    /// rather than silently treating it as ordinary image-to-image.
+    GenerateWithMask {
+        generation: Box<WorkerCommand>,
+        image: WorkerImageInput,
+        mask: WorkerMaskInput,
     },
     Shutdown,
 }

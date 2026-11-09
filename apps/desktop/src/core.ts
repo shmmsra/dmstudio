@@ -488,6 +488,7 @@ export interface LocalImport {
   filePath: string;
   available: boolean;
   usability: FileUsability;
+  inpaintingSupport?: InpaintingSupport;
   /** When the file was first added to My models (ISO 8601). */
   addedAt?: string;
 }
@@ -970,6 +971,8 @@ function isLocalImport(value: unknown): value is LocalImport {
     typeof value.filePath === "string" &&
     typeof value.available === "boolean" &&
     isFileUsability(value.usability) &&
+    (value.inpaintingSupport === undefined ||
+      isInpaintingSupport(value.inpaintingSupport)) &&
     (value.addedAt === undefined || typeof value.addedAt === "string")
   );
 }
@@ -1950,6 +1953,8 @@ export interface GenerationModel {
   message: string | null;
   options: GenerationOptions | null;
   imageToImageSupport: { supported: boolean; reason: string | null };
+  inpaintingSupport?: InpaintingSupport;
+  inpaintingOnly?: boolean;
   /** LoRAs a setup applies by default; Create starts with them. */
   defaultLoras?: RecipeLora[];
   samplePrompts?: RecipeSamplePrompt[];
@@ -2223,6 +2228,87 @@ export interface GenerationSourceImage {
   sizeBytes: number;
 }
 
+export interface InpaintingSupport {
+  supported: boolean;
+  reason: string | null;
+  inpaintingOnly?: boolean;
+}
+
+export type InpaintArea = "whole_image" | "around_mask";
+
+/** The context area of an around-mask job, in source pixels. */
+export interface InpaintRegion {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  sourceWidth: number;
+  sourceHeight: number;
+}
+
+export interface InpaintingSpec {
+  maskSha256: string;
+  feather: number;
+  placement: "inside" | "across_boundary";
+  /** Omitted means whole_image, as in requests saved before ADR-037's revision. */
+  area?: InpaintArea;
+  /** Computed by the app when an around-mask job is queued. */
+  region?: InpaintRegion;
+}
+
+export interface GenerationMask {
+  sha256: string;
+  width: number;
+  height: number;
+  sizeBytes: number;
+}
+
+function isInpaintingSupport(value: unknown): value is InpaintingSupport {
+  return (
+    isRecord(value) &&
+    typeof value.supported === "boolean" &&
+    isOptionalString(value.reason) &&
+    (value.inpaintingOnly === undefined ||
+      typeof value.inpaintingOnly === "boolean")
+  );
+}
+
+function isInpaintingSpec(value: unknown): value is InpaintingSpec {
+  return (
+    isRecord(value) &&
+    typeof value.maskSha256 === "string" &&
+    /^[a-f0-9]{64}$/i.test(value.maskSha256) &&
+    isCount(value.feather) &&
+    value.feather <= 64 &&
+    (value.placement === "inside" || value.placement === "across_boundary") &&
+    (value.area === undefined ||
+      value.area === "whole_image" ||
+      value.area === "around_mask") &&
+    (value.region === undefined ||
+      (value.area === "around_mask" && isInpaintRegion(value.region)))
+  );
+}
+
+function isInpaintRegion(value: unknown): value is InpaintRegion {
+  return (
+    isRecord(value) &&
+    [
+      value.x,
+      value.y,
+      value.width,
+      value.height,
+      value.sourceWidth,
+      value.sourceHeight,
+    ].every(isCount) &&
+    (value.width as number) > 0 &&
+    (value.height as number) > 0 &&
+    (value.x as number) + (value.width as number) <=
+      (value.sourceWidth as number) &&
+    (value.y as number) + (value.height as number) <=
+      (value.sourceHeight as number)
+  );
+}
+
 export type GenerationJobStatus =
   "queued" | "running" | "completed" | "failed" | "cancelled";
 
@@ -2346,6 +2432,7 @@ export interface GenerationJob {
     components?: SpecComponent[];
     loras?: RecordedLora[];
     imageToImage?: { sourceSha256: string; strength: number };
+    inpainting?: InpaintingSpec;
     prompt: string;
     negativePrompt: string;
     width: number;
@@ -2389,6 +2476,7 @@ export interface GenerationInput {
   seed: number | null;
   loras?: LoraSelection[];
   imageToImage?: { sourceSha256: string; strength: number };
+  inpainting?: InpaintingSpec;
   loraConfirmation?: LoraConfirmation;
   loraRerun?: LoraRerun;
 }
@@ -2509,6 +2597,10 @@ function isGenerationOptionsResponse(
         isRecord(model.imageToImageSupport) &&
         typeof model.imageToImageSupport.supported === "boolean" &&
         isOptionalString(model.imageToImageSupport.reason) &&
+        (model.inpaintingSupport === undefined ||
+          isInpaintingSupport(model.inpaintingSupport)) &&
+        (model.inpaintingOnly === undefined ||
+          typeof model.inpaintingOnly === "boolean") &&
         isRecipeLoras(model.defaultLoras) &&
         isRecipeSamplePrompts(model.samplePrompts),
     )
@@ -2536,6 +2628,10 @@ export function isGenerationJob(value: unknown): value is GenerationJob {
         Number.isFinite(spec.imageToImage.strength) &&
         spec.imageToImage.strength >= 0.05 &&
         spec.imageToImage.strength <= 1)) &&
+    (spec.inpainting === undefined ||
+      (isInpaintingSpec(spec.inpainting) &&
+        isImageToImageMetadata(spec.imageToImage) &&
+        spec.loras === undefined)) &&
     typeof spec.prompt === "string" &&
     typeof spec.negativePrompt === "string" &&
     isCount(spec.width) &&
@@ -2655,6 +2751,66 @@ export async function releaseGenerationSourceImage(
   }
 }
 
+export async function saveGenerationMask(
+  sourceSha256: string,
+  bytes: Uint8Array,
+): Promise<GenerationMask> {
+  let response: unknown;
+  try {
+    response = await invoke<unknown>("save_generation_mask", bytes, {
+      headers: { "x-source-sha256": sourceSha256 },
+    });
+  } catch (error: unknown) {
+    throw new DependencyRequestError(
+      typeof error === "string"
+        ? error
+        : error instanceof Error
+          ? error.message
+          : "The painted mask could not be saved.",
+    );
+  }
+  if (
+    !isRecord(response) ||
+    typeof response.sha256 !== "string" ||
+    !/^[a-f0-9]{64}$/i.test(response.sha256) ||
+    !isCount(response.width) ||
+    response.width === 0 ||
+    !isCount(response.height) ||
+    response.height === 0 ||
+    !isCount(response.sizeBytes) ||
+    response.sizeBytes === 0 ||
+    response.sizeBytes > 64 * 1024 * 1024
+  ) {
+    throw new DependencyRequestError(
+      "The desktop core returned invalid mask details.",
+    );
+  }
+  return {
+    sha256: response.sha256,
+    width: response.width,
+    height: response.height,
+    sizeBytes: response.sizeBytes,
+  };
+}
+
+export function getGenerationMask(sha256: string): Promise<string> {
+  return requestPngDataUrl("get_generation_mask", { sha256 });
+}
+
+export async function releaseGenerationMask(sha256: string): Promise<void> {
+  try {
+    await invoke("release_generation_mask", { sha256 });
+  } catch (error: unknown) {
+    throw new DependencyRequestError(
+      typeof error === "string"
+        ? error
+        : error instanceof Error
+          ? error.message
+          : "The unreferenced mask could not be removed.",
+    );
+  }
+}
+
 export function listGenerationJobs(): Promise<GenerationJobsResponse> {
   return requestDependency(
     "list_generation_jobs",
@@ -2735,6 +2891,7 @@ export interface GenerationMetadata {
   version: number;
   loras?: RecordedLora[];
   imageToImage?: { sourceSha256: string; strength: number };
+  inpainting?: InpaintingMetadata;
   app: { name: string; version: string };
   createdAtUnixMs: number;
   jobId: string;
@@ -2759,6 +2916,45 @@ export interface GenerationMetadata {
     backend: string;
     bridgeSha256: string | null;
   };
+}
+
+/** Version 6 adds the around-mask fields; width and height stay the source size. */
+export interface InpaintingMetadata {
+  maskSha256: string;
+  feather: number;
+  placement: "inside" | "across_boundary";
+  area?: InpaintArea;
+  contextBox?: { x: number; y: number; width: number; height: number };
+  generationWidth?: number;
+  generationHeight?: number;
+}
+
+function isInpaintingMetadata(
+  value: unknown,
+  version: number,
+): value is InpaintingMetadata {
+  if (!isRecord(value)) return false;
+  const { area, contextBox, generationWidth, generationHeight, ...spec } =
+    value;
+  if (!isInpaintingSpec(spec) || spec.area !== undefined) return false;
+  if (version === 5)
+    return (
+      (area === undefined || area === "whole_image") &&
+      contextBox === undefined &&
+      generationWidth === undefined &&
+      generationHeight === undefined
+    );
+  return (
+    area === "around_mask" &&
+    isRecord(contextBox) &&
+    [contextBox.x, contextBox.y, contextBox.width, contextBox.height].every(
+      isCount,
+    ) &&
+    isCount(generationWidth) &&
+    generationWidth > 0 &&
+    isCount(generationHeight) &&
+    generationHeight > 0
+  );
 }
 
 export type GalleryMetadataState =
@@ -2827,16 +3023,24 @@ function isGenerationMetadata(value: unknown): value is GenerationMetadata {
     typeof value.schema === "string" &&
     ((value.version === 1 &&
       value.loras === undefined &&
-      value.imageToImage === undefined) ||
+      value.imageToImage === undefined &&
+      value.inpainting === undefined) ||
       (value.version === 2 &&
         isLoraSelections(value.loras, true) &&
-        value.imageToImage === undefined) ||
+        value.imageToImage === undefined &&
+        value.inpainting === undefined) ||
       (value.version === 3 &&
         value.loras === undefined &&
-        isImageToImageMetadata(value.imageToImage)) ||
+        isImageToImageMetadata(value.imageToImage) &&
+        value.inpainting === undefined) ||
       (value.version === 4 &&
         isLoraSelections(value.loras, true) &&
-        isImageToImageMetadata(value.imageToImage))) &&
+        isImageToImageMetadata(value.imageToImage) &&
+        value.inpainting === undefined) ||
+      ((value.version === 5 || value.version === 6) &&
+        value.loras === undefined &&
+        isImageToImageMetadata(value.imageToImage) &&
+        isInpaintingMetadata(value.inpainting, value.version))) &&
     (value.contentRating === undefined ||
       isSourceContentRating(value.contentRating)) &&
     typeof app.name === "string" &&
@@ -3005,6 +3209,10 @@ function isGalleryRerunResponse(value: unknown): value is GalleryRerunResponse {
         typeof request.negativePrompt === "string" &&
         (request.imageToImage === undefined ||
           isImageToImageMetadata(request.imageToImage)) &&
+        (request.inpainting === undefined ||
+          (isInpaintingSpec(request.inpainting) &&
+            isImageToImageMetadata(request.imageToImage) &&
+            request.loras === undefined)) &&
         (request.loras === undefined ||
           (isLoraSelections(request.loras) &&
             isLoraRerun(request.loraRerun) &&

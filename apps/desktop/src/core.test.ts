@@ -10,6 +10,7 @@ import {
   listModelBookmarks,
   prepareCivitaiExampleRerun,
   pickGenerationSourceImage,
+  saveGenerationMask,
   resolveCivitaiExampleRerun,
   searchCivitaiModels,
   searchCivitaiLoras,
@@ -124,12 +125,53 @@ describe("Gallery folder synchronization", () => {
       ],
     });
     const imageToImage = { sourceSha256: "d".repeat(64), strength: 0.65 };
+    const inpainting = {
+      maskSha256: "e".repeat(64),
+      feather: 12,
+      placement: "across_boundary",
+    };
+    const aroundMask = {
+      ...inpainting,
+      area: "around_mask",
+      contextBox: { x: 583, y: 56, width: 405, height: 405 },
+      generationWidth: 512,
+      generationHeight: 512,
+    };
     for (const invalid of [
+      { ...metadata, version: 5, imageToImage, inpainting: aroundMask },
+      {
+        ...metadata,
+        version: 6,
+        imageToImage,
+        inpainting,
+      },
+      {
+        ...metadata,
+        version: 6,
+        imageToImage,
+        inpainting: { ...aroundMask, generationWidth: 0 },
+      },
+      {
+        ...metadata,
+        version: 6,
+        imageToImage,
+        inpainting: { ...aroundMask, contextBox: undefined },
+      },
       { ...metadata, loras: [] },
       { ...metadata, version: 2 },
       { ...metadata, version: 3, loras: [] },
       { ...metadata, version: 4, imageToImage },
       { ...metadata, version: 4, loras: [] },
+      { ...metadata, version: 5, imageToImage },
+      { ...metadata, version: 5, inpainting },
+      { ...metadata, version: 3, imageToImage, inpainting },
+      { ...metadata, version: 5, imageToImage, inpainting, loras: [] },
+      {
+        ...metadata,
+        version: 5,
+        imageToImage,
+        inpainting: { ...inpainting, feather: 65 },
+      },
       {
         ...metadata,
         version: 4,
@@ -145,6 +187,8 @@ describe("Gallery folder synchronization", () => {
       { ...metadata, version: 2, loras: [] },
       { ...metadata, version: 3, imageToImage },
       { ...metadata, version: 4, loras: [], imageToImage },
+      { ...metadata, version: 5, imageToImage, inpainting },
+      { ...metadata, version: 6, imageToImage, inpainting: aroundMask },
       {
         ...metadata,
         version: 4,
@@ -157,6 +201,25 @@ describe("Gallery folder synchronization", () => {
         images: [{ metadata: { state: "recorded" } }],
       });
     }
+  });
+
+  it("sends a mask as binary IPC with its source identity", async () => {
+    const bytes = new Uint8Array([137, 80, 78, 71]);
+    const sourceSha256 = "d".repeat(64);
+    invokeMock.mockResolvedValueOnce({
+      sha256: "e".repeat(64),
+      width: 10,
+      height: 12,
+      sizeBytes: bytes.length,
+    });
+    await expect(
+      saveGenerationMask(sourceSha256, bytes),
+    ).resolves.toMatchObject({
+      sha256: "e".repeat(64),
+    });
+    expect(invokeMock).toHaveBeenCalledWith("save_generation_mask", bytes, {
+      headers: { "x-source-sha256": sourceSha256 },
+    });
   });
 });
 

@@ -3,15 +3,17 @@
 //! SQLite index serves listings (ADR-032).
 
 use super::generation::{
-    generation_loras, generation_models, generation_spec, metadata_components, GenerationInput,
-    GenerationLora, GenerationModel, GenerationState, LoraRerun, LoraRerunSource, LoraSelection,
-    ReadyModel, MAX_SEED,
+    apply_around_mask_region, generation_loras, generation_models, generation_spec,
+    inpainting_backend_supported, inpainting_model_identity_supported, metadata_components,
+    validate_retained_mask, GenerationInput, GenerationLora, GenerationModel, GenerationPaths,
+    GenerationState, LoraRerun, LoraRerunSource, LoraSelection, ReadyModel, MAX_SEED,
 };
 use super::{StorageState, API_VERSION};
 use dmstudio_data::gallery::{
     self, ComponentInfo, GalleryError, GalleryImage, GenerationMetadata, RuntimeInfo,
 };
 use dmstudio_resolver::{validate_generation_settings, AllowedCategory, GenerationSettings};
+use dmstudio_worker::inpaint::{InpaintArea, InpaintRegion};
 use dmstudio_worker::queue::SettingsKind;
 use dmstudio_worker::supervisor::file_sha256;
 use serde::Serialize;
@@ -198,6 +200,20 @@ pub(super) fn rerun_check(
     let available = models
         .iter()
         .filter_map(|(model, ready)| Some((model, ready.as_ref()?)))
+        .filter(|(_, ready)| {
+            if metadata.inpainting.is_some() {
+                inpainting_backend_supported(&runtime.backend)
+                    && inpainting_model_identity_supported(
+                        &ready.architecture,
+                        &ready.model_sha256,
+                        &ready.components,
+                    )
+            } else {
+                !ready
+                    .model_sha256
+                    .eq_ignore_ascii_case(dmstudio_resolver::VALIDATED_SD15_INPAINTING_SHA256)
+            }
+        })
         .collect::<Vec<_>>();
     let candidates = available
         .iter()
@@ -275,13 +291,22 @@ pub(super) fn rerun_check(
         }
     }
 
+    let around_mask = metadata
+        .inpainting
+        .as_ref()
+        .filter(|mask| mask.area == gallery::InpaintArea::AroundMask);
     let recorded_settings = match (
         sampler_category(&metadata.sampler),
         scheduler_category(&metadata.scheduler),
     ) {
         (Some(sampler), Some(scheduler)) => Some(GenerationSettings {
-            width: metadata.width,
-            height: metadata.height,
+            // Around-mask images are saved at source size but generated smaller.
+            width: around_mask
+                .and_then(|mask| mask.generation_width)
+                .unwrap_or(metadata.width),
+            height: around_mask
+                .and_then(|mask| mask.generation_height)
+                .unwrap_or(metadata.height),
             steps: metadata.steps,
             cfg_scale: f64::from(metadata.cfg_scale),
             sampler,
@@ -369,6 +394,32 @@ pub(super) fn rerun_check(
                 strength: image.strength,
             }
         }),
+        inpainting: metadata.inpainting.as_ref().map(|mask| {
+            dmstudio_worker::queue::InpaintingSpec {
+                mask_sha256: mask.mask_sha256.clone(),
+                feather: mask.feather,
+                placement: match mask.placement {
+                    gallery::FeatherPlacement::Inside => {
+                        dmstudio_worker::protocol::FeatherPlacement::Inside
+                    }
+                    gallery::FeatherPlacement::AcrossBoundary => {
+                        dmstudio_worker::protocol::FeatherPlacement::AcrossBoundary
+                    }
+                },
+                area: match mask.area {
+                    gallery::InpaintArea::WholeImage => InpaintArea::WholeImage,
+                    gallery::InpaintArea::AroundMask => InpaintArea::AroundMask,
+                },
+                region: mask.context_box.map(|area| InpaintRegion {
+                    x: area.x,
+                    y: area.y,
+                    width: area.width,
+                    height: area.height,
+                    source_width: metadata.width,
+                    source_height: metadata.height,
+                }),
+            }
+        }),
         lora_confirmation: None,
         lora_rerun: None,
     };
@@ -391,6 +442,72 @@ pub(super) fn rerun_check(
         RerunStatus::Changed
     };
     (status, differences, Some(input))
+}
+
+pub(super) fn rerun_check_with_inputs(
+    metadata: &GenerationMetadata,
+    models: &[(GenerationModel, Option<ReadyModel>)],
+    runtime: &RuntimeInfo,
+    paths: &GenerationPaths,
+) -> (RerunStatus, Vec<RerunDifference>, Option<GenerationInput>) {
+    let (mut status, mut differences, mut request) = rerun_check(metadata, models, runtime);
+    if let (Some(mask), Some(source)) = (
+        metadata.inpainting.as_ref(),
+        metadata.image_to_image.as_ref(),
+    ) {
+        match validate_retained_mask(paths, &mask.mask_sha256, &source.source_sha256) {
+            Err(error) => {
+                status = RerunStatus::Blocked;
+                differences.push(difference(
+                    "mask_unavailable",
+                    true,
+                    format!(
+                        "The recorded mask or source is unavailable: {error} Select the source and paint a new mask in Create."
+                    ),
+                ));
+                request = None;
+            }
+            Ok(geometry) => {
+                let ready = request.as_ref().and_then(|input| {
+                    models
+                        .iter()
+                        .find(|(model, _)| model.id == input.model_id)
+                        .and_then(|(_, ready)| ready.as_ref())
+                });
+                if let (Some(input), Some(ready)) = (request.clone(), ready) {
+                    let mut placed = input.clone();
+                    match apply_around_mask_region(&mut placed, ready, Some(geometry)) {
+                        Err(error) => {
+                            status = RerunStatus::Blocked;
+                            differences.push(difference("setting_out_of_range", true, error));
+                            request = None;
+                        }
+                        Ok(())
+                            if placed.inpainting.as_ref().and_then(|mask| mask.region)
+                                != input.inpainting.as_ref().and_then(|mask| mask.region)
+                                || placed.settings.width != input.settings.width
+                                || placed.settings.height != input.settings.height =>
+                        {
+                            if status == RerunStatus::Ready {
+                                status = RerunStatus::Changed;
+                            }
+                            differences.push(difference(
+                                "inpainting_area_changed",
+                                false,
+                                format!(
+                                    "The area around the mask will be generated at {} × {} for this model instead of the recorded size.",
+                                    placed.settings.width, placed.settings.height
+                                ),
+                            ));
+                            request = Some(placed);
+                        }
+                        Ok(()) => {}
+                    }
+                }
+            }
+        }
+    }
+    (status, differences, request)
 }
 
 /// Whether two component lists name the same files in the same roles.
@@ -534,6 +651,7 @@ pub async fn check_gallery_rerun(
     generation: State<'_, GenerationState>,
 ) -> Result<GalleryRerunResponse, String> {
     let outputs_dir = generation.paths.outputs_dir.clone();
+    let generation_paths = generation.paths.clone();
     let registry = storage.registry.clone();
     let store = storage.component_store.clone();
     let runtime = std::sync::Arc::clone(&generation.runtime);
@@ -546,7 +664,7 @@ pub async fn check_gallery_rerun(
         };
         let models = generation_models(&registry, &store)?;
         let (mut status, mut differences, mut request) =
-            rerun_check(&metadata, &models, &runtime.info());
+            rerun_check_with_inputs(&metadata, &models, &runtime.info(), &generation_paths);
         if let (Some(input), Some(recorded)) = (request.as_mut(), metadata.loras.as_ref()) {
             differences.extend(recorded_lora_differences(
                 recorded,
@@ -684,6 +802,7 @@ mod tests {
             runtime: runtime(),
             loras: None,
             image_to_image: None,
+            inpainting: None,
         }
     }
 
@@ -744,6 +863,79 @@ mod tests {
         let image = request.unwrap().image_to_image.unwrap();
         assert_eq!(image.source_sha256, "d".repeat(64));
         assert_eq!(image.strength, 0.65);
+    }
+
+    #[test]
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    fn inpainting_reruns_restore_masks_and_explain_standard_checkpoint_replacements() {
+        let mut recorded = metadata();
+        recorded.version = gallery::INPAINTING_METADATA_VERSION;
+        recorded.image_to_image = Some(gallery::ImageToImageInfo {
+            source_sha256: "d".repeat(64),
+            strength: 0.75,
+        });
+        recorded.inpainting = Some(gallery::InpaintingInfo {
+            mask_sha256: "e".repeat(64),
+            feather: 12,
+            placement: gallery::FeatherPlacement::AcrossBoundary,
+            area: gallery::InpaintArea::WholeImage,
+            context_box: None,
+            generation_width: None,
+            generation_height: None,
+        });
+        let (status, differences, request) = rerun_check(&recorded, &ready_setup(SHA), &runtime());
+        assert_eq!(status, RerunStatus::Ready);
+        assert!(differences.is_empty());
+        let mask = request.unwrap().inpainting.unwrap();
+        assert_eq!(mask.mask_sha256, "e".repeat(64));
+        assert_eq!(mask.feather, 12);
+        assert_eq!(
+            mask.placement,
+            dmstudio_worker::protocol::FeatherPlacement::AcrossBoundary
+        );
+        let (status, differences, request) =
+            rerun_check(&recorded, &ready_setup(&"f".repeat(64)), &runtime());
+        assert_eq!(status, RerunStatus::Changed);
+        assert!(!differences.is_empty());
+        assert_eq!(
+            request.unwrap().inpainting.unwrap().mask_sha256,
+            mask.mask_sha256
+        );
+
+        recorded.version = gallery::AROUND_MASK_METADATA_VERSION;
+        recorded.width = 1080;
+        recorded.height = 1920;
+        if let Some(mask) = recorded.inpainting.as_mut() {
+            mask.area = gallery::InpaintArea::AroundMask;
+            mask.context_box = Some(gallery::ContextBox {
+                x: 583,
+                y: 56,
+                width: 405,
+                height: 405,
+            });
+            mask.generation_width = Some(512);
+            mask.generation_height = Some(512);
+        }
+        let (status, differences, request) = rerun_check(&recorded, &ready_setup(SHA), &runtime());
+        assert_eq!(status, RerunStatus::Ready, "{differences:?}");
+        let request = request.unwrap();
+        assert_eq!(
+            (request.settings.width, request.settings.height),
+            (512, 512)
+        );
+        let mask = request.inpainting.unwrap();
+        assert_eq!(mask.area, InpaintArea::AroundMask);
+        assert_eq!(
+            mask.region,
+            Some(InpaintRegion {
+                x: 583,
+                y: 56,
+                width: 405,
+                height: 405,
+                source_width: 1080,
+                source_height: 1920,
+            })
+        );
     }
 
     #[test]

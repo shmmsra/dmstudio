@@ -7,24 +7,28 @@ use super::{
     API_VERSION,
 };
 use dmstudio_data::gallery::{
-    self, AppInfo, ComponentInfo, GenerationMetadata, ImageToImageInfo, LoraInfo, ModelInfo,
-    RuntimeInfo, SettingsInfo,
+    self, AppInfo, ComponentInfo, GenerationMetadata, ImageToImageInfo, InpaintingInfo, LoraInfo,
+    ModelInfo, RuntimeInfo, SettingsInfo,
 };
 use dmstudio_data::{ComponentStore, Registry};
 use dmstudio_resolver::{
-    family_generation_options, generation_options, missing_required_components,
-    plan_catalog_dependencies, validate_generation_settings, AllowedCategory, ComponentRequirement,
-    DependencyPlanStatus, DependencyRole, FileUsability, GenerationOptions, GenerationSettings,
-    ModelSlot, Recipe,
+    family_generation_options, generation_options, inpainting_checkpoint_usability,
+    missing_required_components, plan_catalog_dependencies, validate_generation_settings,
+    AllowedCategory, ComponentRequirement, DependencyPlanStatus, DependencyRole, FileUsability,
+    GenerationOptions, GenerationSettings, ModelSlot, Recipe, VALIDATED_SD15_INPAINTING_SHA256,
 };
 use dmstudio_worker::backend::Backend;
+use dmstudio_worker::inpaint::{
+    around_mask_context, GenerationSizeRules, InpaintArea, PaintedBounds,
+};
 use dmstudio_worker::protocol::{
-    ComponentSlot, ModelComponent, Sampler, SamplingOptions, Scheduler, WorkerImageInput,
-    WorkerLora, MAX_LORAS, MAX_SOURCE_IMAGE_BYTES, MAX_SOURCE_IMAGE_PIXELS,
+    ComponentSlot, FeatherPlacement, ModelComponent, Sampler, SamplingOptions, Scheduler,
+    WorkerImageInput, WorkerLora, WorkerMaskInput, MAX_INPAINT_FEATHER, MAX_LORAS,
+    MAX_SOURCE_IMAGE_BYTES, MAX_SOURCE_IMAGE_PIXELS,
 };
 use dmstudio_worker::queue::{
     GenerationExecutor, GenerationJob, GenerationQueue, GenerationSpec, ImageToImageSpec,
-    SettingsKind, SettingsSource, SpecComponent, SpecLora,
+    InpaintingSpec, SettingsKind, SettingsSource, SpecComponent, SpecLora,
 };
 use dmstudio_worker::supervisor::{
     bytes_sha256, file_sha256, GenerationRequest, GenerationUpdate, WorkerError, WorkerSupervisor,
@@ -50,6 +54,20 @@ pub(super) const VALIDATED_IMAGE_TO_IMAGE_MODEL_SHA256: &str =
     "6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa";
 const IMAGE_TO_IMAGE_UNVERIFIED_REASON: &str =
     "Image-to-image is enabled only for supported model families on macOS with Metal. Text-to-image remains available.";
+const INPAINTING_UNVERIFIED_REASON: &str =
+    "Inpainting requires a ready standard SD 1.5, SDXL, or complete FLUX.1 model on an Apple silicon Mac with Metal. Other specialized variants are unsupported.";
+#[cfg(test)]
+const VALIDATED_FLUX_DIFFUSION_SHA256: &str =
+    "098c424cfa97526d9227da984563ad1509298f7573458ed210cd5ba0220ab635";
+#[cfg(test)]
+const VALIDATED_FLUX_CLIP_SHA256: &str =
+    "660c6f5b1abae9dc498ac2d21e1347d2abdb0cf6c0c0c8576cd796491d9a6cdd";
+#[cfg(test)]
+const VALIDATED_FLUX_T5_SHA256: &str =
+    "6e480b09fae049a72d2a8c5fbccb8d3e92febeb233bbe9dfe7256958a9167635";
+#[cfg(test)]
+const VALIDATED_FLUX_VAE_SHA256: &str =
+    "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38";
 /// Seeds are limited to 32 bits so they round-trip exactly through JavaScript.
 pub(crate) const MAX_SEED: u64 = u32::MAX as u64;
 const APP_NAME: &str = "DM Studio";
@@ -62,6 +80,8 @@ pub struct GenerationPaths {
     pub outputs_dir: PathBuf,
     /// Opaque, content-addressed PNG sources retained for re-runs.
     pub source_images_dir: PathBuf,
+    /// Opaque, binary masks retained for queued jobs and re-runs.
+    pub mask_images_dir: PathBuf,
 }
 
 impl GenerationPaths {
@@ -70,6 +90,7 @@ impl GenerationPaths {
             work_dir: cache_dir.join("generation"),
             outputs_dir: data_dir.join("outputs"),
             source_images_dir: data_dir.join("generation-sources"),
+            mask_images_dir: data_dir.join("generation-masks"),
         };
         if paths.work_dir.exists() {
             fs::remove_dir_all(&paths.work_dir)?;
@@ -77,7 +98,9 @@ impl GenerationPaths {
         fs::create_dir_all(&paths.work_dir)?;
         fs::create_dir_all(&paths.outputs_dir)?;
         fs::create_dir_all(&paths.source_images_dir)?;
+        fs::create_dir_all(&paths.mask_images_dir)?;
         prune_orphaned_source_images(&paths, &HashSet::new()).map_err(std::io::Error::other)?;
+        prune_orphaned_masks(&paths, &HashSet::new()).map_err(std::io::Error::other)?;
         Ok(paths)
     }
 
@@ -144,6 +167,7 @@ pub struct GenerationState {
     pub paths: GenerationPaths,
     pub runtime: Arc<RuntimeIdentity>,
     selected_source_images: Mutex<HashSet<String>>,
+    selected_masks: Arc<Mutex<HashSet<String>>>,
 }
 
 impl GenerationState {
@@ -170,6 +194,7 @@ impl GenerationState {
             paths,
             runtime,
             selected_source_images: Mutex::new(HashSet::new()),
+            selected_masks: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 }
@@ -206,7 +231,21 @@ impl GenerationExecutor for DesktopExecutor {
                 Ok::<_, String>((files, loras))
             })()
             .map_err(WorkerError::Configuration)?;
-            if job.spec.loras.is_some() {
+            if job.spec.inpainting.is_some()
+                && (!inpainting_backend_supported(self.runtime.backend.as_str())
+                    || job.spec.image_to_image.is_none()
+                    || job.spec.loras.is_some()
+                    || !inpainting_model_identity_supported(
+                        &job.spec.architecture,
+                        &job.spec.model_sha256,
+                        &job.spec.components,
+                    ))
+            {
+                return Err(WorkerError::Configuration(
+                    INPAINTING_UNVERIFIED_REASON.to_owned(),
+                ));
+            }
+            if job.spec.loras.is_some() || job.spec.inpainting.is_some() {
                 verify_job_model_identity(&files, &job.spec).map_err(WorkerError::Configuration)?;
             }
             let content_rating = job_content_rating(&self.registry, &job.spec)
@@ -235,22 +274,56 @@ impl GenerationExecutor for DesktopExecutor {
                     })
                 })
                 .transpose()?;
+            let mask = job
+                .spec
+                .inpainting
+                .as_ref()
+                .map(|mask| {
+                    let path = mask_image_path(&self.paths, &mask.mask_sha256).map_err(|_| {
+                        WorkerError::JobFailed {
+                            code: "mask_image_changed".to_owned(),
+                            message: "The selected mask identity is invalid.".to_owned(),
+                        }
+                    })?;
+                    if !file_sha256(&path)
+                        .is_ok_and(|actual| actual.eq_ignore_ascii_case(&mask.mask_sha256))
+                    {
+                        return Err(WorkerError::JobFailed {
+                            code: "mask_image_changed".to_owned(),
+                            message: "The selected mask is missing or changed.".to_owned(),
+                        });
+                    }
+                    Ok(WorkerMaskInput {
+                        path: path.to_string_lossy().into_owned(),
+                        sha256: mask.mask_sha256.clone(),
+                        feather: mask.feather,
+                        placement: mask.placement,
+                        region: mask.region,
+                    })
+                })
+                .transpose()?;
             let raw_output = self.paths.raw_output(&job.id);
             let preview = self.paths.preview(&job.id);
             let request = generation_request(job, files, &raw_output, &preview);
-            let generated = match (image.as_ref(), loras.is_empty()) {
-                (Some(image), false) => self
+            let generated = match (image.as_ref(), mask.as_ref(), loras.is_empty()) {
+                (Some(image), Some(mask), true) => self
+                    .supervisor
+                    .generate_with_mask(&request, image, mask, cancelled, on_update),
+                (Some(image), None, false) => self
                     .supervisor
                     .generate_with_image_and_loras(&request, image, &loras, cancelled, on_update),
-                (Some(image), true) => self
+                (Some(image), None, true) => self
                     .supervisor
                     .generate_with_image(&request, image, cancelled, on_update),
-                (None, false) => self
+                (None, None, false) => self
                     .supervisor
                     .generate_with_loras_and_updates(&request, &loras, cancelled, on_update),
-                (None, true) => self
+                (None, None, true) => self
                     .supervisor
                     .generate_with_updates(&request, cancelled, on_update),
+                _ => Err(WorkerError::Configuration(
+                    "Inpainting requires a source image and cannot use LoRAs.".to_owned(),
+                )),
             };
             let result = generated.and_then(|_| {
                 let saved = self.paths.saved_output(&job.id);
@@ -316,14 +389,17 @@ fn output_metadata(
     created_at: SystemTime,
 ) -> GenerationMetadata {
     let spec = &job.spec;
+    let region = spec.inpainting.as_ref().and_then(|mask| mask.region);
     GenerationMetadata {
         content_rating: gallery::ContentRating::Unknown,
         schema: gallery::METADATA_SCHEMA.to_owned(),
-        version: match (&spec.loras, &spec.image_to_image) {
-            (Some(_), Some(_)) => gallery::IMAGE_TO_IMAGE_LORA_METADATA_VERSION,
-            (Some(_), None) => gallery::LORA_METADATA_VERSION,
-            (None, Some(_)) => gallery::IMAGE_TO_IMAGE_METADATA_VERSION,
-            (None, None) => gallery::METADATA_VERSION,
+        version: match (&spec.loras, &spec.image_to_image, &spec.inpainting) {
+            (_, _, Some(mask)) if mask.region.is_some() => gallery::AROUND_MASK_METADATA_VERSION,
+            (_, _, Some(_)) => gallery::INPAINTING_METADATA_VERSION,
+            (Some(_), Some(_), None) => gallery::IMAGE_TO_IMAGE_LORA_METADATA_VERSION,
+            (Some(_), None, None) => gallery::LORA_METADATA_VERSION,
+            (None, Some(_), None) => gallery::IMAGE_TO_IMAGE_METADATA_VERSION,
+            (None, None, None) => gallery::METADATA_VERSION,
         },
         app: AppInfo {
             name: APP_NAME.to_owned(),
@@ -350,8 +426,8 @@ fn output_metadata(
         },
         prompt: spec.prompt.clone(),
         negative_prompt: spec.negative_prompt.clone(),
-        width: spec.width,
-        height: spec.height,
+        width: region.map_or(spec.width, |region| region.source_width),
+        height: region.map_or(spec.height, |region| region.source_height),
         steps: spec.steps,
         cfg_scale: spec.cfg_scale,
         sampler: job_sampler_name(spec.sampler).to_owned(),
@@ -361,6 +437,27 @@ fn output_metadata(
         image_to_image: spec.image_to_image.as_ref().map(|image| ImageToImageInfo {
             source_sha256: image.source_sha256.clone(),
             strength: image.strength,
+        }),
+        inpainting: spec.inpainting.as_ref().map(|mask| InpaintingInfo {
+            mask_sha256: mask.mask_sha256.clone(),
+            feather: mask.feather,
+            placement: match mask.placement {
+                FeatherPlacement::Inside => gallery::FeatherPlacement::Inside,
+                FeatherPlacement::AcrossBoundary => gallery::FeatherPlacement::AcrossBoundary,
+            },
+            area: if mask.region.is_some() {
+                gallery::InpaintArea::AroundMask
+            } else {
+                gallery::InpaintArea::WholeImage
+            },
+            context_box: mask.region.map(|region| gallery::ContextBox {
+                x: region.x,
+                y: region.y,
+                width: region.width,
+                height: region.height,
+            }),
+            generation_width: mask.region.map(|_| spec.width),
+            generation_height: mask.region.map(|_| spec.height),
         }),
         loras: spec.loras.as_ref().map(|loras| {
             loras
@@ -451,7 +548,7 @@ fn verify_job_model_identity(files: &JobFiles, spec: &GenerationSpec) -> Result<
             .map_err(|error| format!("Cannot verify model file {}: {error}", path.display()))?;
         if !actual.eq_ignore_ascii_case(sha256) {
             return Err(format!(
-                "The model file {} changed since adapter compatibility was checked. Refresh the model and review the adapters again.",
+                "The model file {} changed since the job was prepared. Refresh the model and review the request again.",
                 path.display()
             ));
         }
@@ -598,10 +695,84 @@ pub struct ImageToImageSupport {
 }
 
 fn image_to_image_support(model: &GenerationModel, metal_on_macos: bool) -> ImageToImageSupport {
-    let supported = metal_on_macos && image_to_image_architecture_supported(&model.architecture);
+    let supported = metal_on_macos
+        && !model.inpainting_only
+        && image_to_image_architecture_supported(&model.architecture);
     ImageToImageSupport {
         supported,
-        reason: (!supported).then(|| IMAGE_TO_IMAGE_UNVERIFIED_REASON.to_owned()),
+        reason: (!supported).then(|| {
+            if model.inpainting_only {
+                "This checkpoint can only generate with a painted mask.".to_owned()
+            } else {
+                IMAGE_TO_IMAGE_UNVERIFIED_REASON.to_owned()
+            }
+        }),
+    }
+}
+
+fn inpainting_platform_supported(os: &str, arch: &str, backend: &str) -> bool {
+    os == "macos" && arch == "aarch64" && backend == "metal"
+}
+
+pub(crate) fn inpainting_backend_supported(backend: &str) -> bool {
+    inpainting_platform_supported(std::env::consts::OS, std::env::consts::ARCH, backend)
+}
+
+pub(crate) fn current_inpainting_backend_supported() -> bool {
+    Backend::for_current_platform()
+        .is_ok_and(|backend| inpainting_backend_supported(backend.as_str()))
+}
+
+fn checkpoint_readiness(
+    inpainting_only: bool,
+    backend_supported: bool,
+) -> (GenerationReadiness, Option<String>) {
+    if !inpainting_only {
+        (GenerationReadiness::Ready, None)
+    } else if backend_supported {
+        (
+            GenerationReadiness::Ready,
+            Some("This checkpoint requires a painted mask.".to_owned()),
+        )
+    } else {
+        (
+            GenerationReadiness::Unavailable,
+            Some(INPAINTING_UNVERIFIED_REASON.to_owned()),
+        )
+    }
+}
+
+pub(crate) fn inpainting_model_identity_supported(
+    architecture: &str,
+    model_sha256: &str,
+    components: &[SpecComponent],
+) -> bool {
+    let valid_hash =
+        |hash: &str| hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit());
+    if !valid_hash(model_sha256)
+        || components
+            .iter()
+            .any(|component| !valid_hash(&component.sha256))
+    {
+        return false;
+    }
+    match architecture {
+        "stable-diffusion-1.5" | "stable-diffusion-xl" if components.is_empty() => true,
+        "flux.1" if components.len() == 4 => [
+            ComponentSlot::DiffusionModel,
+            ComponentSlot::ClipL,
+            ComponentSlot::T5xxl,
+            ComponentSlot::Vae,
+        ]
+        .into_iter()
+        .all(|slot| {
+            components.iter().any(|component| {
+                component.slot == slot
+                    && (slot != ComponentSlot::DiffusionModel
+                        || component.sha256.eq_ignore_ascii_case(model_sha256))
+            })
+        }),
+        _ => false,
     }
 }
 
@@ -633,6 +804,8 @@ pub struct GenerationModel {
     message: Option<String>,
     options: Option<GenerationOptions>,
     image_to_image_support: ImageToImageSupport,
+    inpainting_support: ImageToImageSupport,
+    inpainting_only: bool,
     /// LoRAs a setup applies by default; Create starts with them (DMS-020).
     pub(crate) default_loras: Vec<RecipeLora>,
     /// Example prompts a setup suggests.
@@ -694,6 +867,8 @@ pub struct GenerationInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) image_to_image: Option<ImageToImageSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) inpainting: Option<InpaintingSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) lora_confirmation: Option<LoraConfirmation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) lora_rerun: Option<LoraRerun>,
@@ -704,6 +879,15 @@ pub struct GenerationInput {
 pub struct GenerationSourceImageResponse {
     pub(super) sha256: String,
     name: String,
+    width: u32,
+    height: u32,
+    size_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerationMaskResponse {
+    sha256: String,
     width: u32,
     height: u32,
     size_bytes: u64,
@@ -938,6 +1122,231 @@ fn read_retained_source_image(paths: &GenerationPaths, sha256: &str) -> Result<V
     Ok(bytes)
 }
 
+fn mask_image_path(paths: &GenerationPaths, sha256: &str) -> Result<PathBuf, String> {
+    if sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("The mask identity is invalid.".to_owned());
+    }
+    Ok(paths.mask_images_dir.join(format!("{sha256}.png")))
+}
+
+fn validate_mask_png_bytes(bytes: &[u8]) -> Result<SourceImageDimensions, String> {
+    mask_png_shape(bytes).map(|(dimensions, _)| dimensions)
+}
+
+/// The dimensions of a valid mask PNG and the bounds of its painted pixels.
+fn mask_png_shape(bytes: &[u8]) -> Result<(SourceImageDimensions, PaintedBounds), String> {
+    let invalid = || "The mask must be an opaque, nonempty black-and-white PNG.".to_owned();
+    if bytes.is_empty() || bytes.len() > MAX_SOURCE_IMAGE_BYTES {
+        return Err(invalid());
+    }
+    let mut decoder = png::Decoder::new(Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::EXPAND);
+    let mut reader = decoder.read_info().map_err(|_| invalid())?;
+    let pixel_count =
+        source_pixel_count(reader.info().width, reader.info().height).ok_or_else(invalid)?;
+    let size = reader.output_buffer_size().ok_or_else(invalid)?;
+    if size > pixel_count.checked_mul(4).ok_or_else(invalid)? {
+        return Err(invalid());
+    }
+    let mut decoded = vec![0; size];
+    let frame = reader.next_frame(&mut decoded).map_err(|_| invalid())?;
+    if frame.bit_depth != png::BitDepth::Eight {
+        return Err(invalid());
+    }
+    let (channels, grayscale, alpha) = match frame.color_type {
+        png::ColorType::Rgb => (3, false, false),
+        png::ColorType::Rgba => (4, false, true),
+        png::ColorType::Grayscale => (1, true, false),
+        png::ColorType::GrayscaleAlpha => (2, true, true),
+        _ => return Err(invalid()),
+    };
+    let pixels = &decoded[..frame.buffer_size()];
+    if pixels.len() != pixel_count.checked_mul(channels).ok_or_else(invalid)? {
+        return Err(invalid());
+    }
+    let mut values = Vec::with_capacity(pixel_count);
+    for pixel in pixels.chunks_exact(channels) {
+        let value = pixel[0];
+        if !matches!(value, 0 | 255)
+            || (!grayscale && (pixel[1] != value || pixel[2] != value))
+            || (alpha && pixel[channels - 1] != 255)
+        {
+            return Err(invalid());
+        }
+        values.push(value);
+    }
+    let painted = PaintedBounds::of_mask(&values, frame.width, frame.height).ok_or_else(invalid)?;
+    Ok((
+        SourceImageDimensions {
+            width: frame.width,
+            height: frame.height,
+        },
+        painted,
+    ))
+}
+
+fn read_retained_mask(paths: &GenerationPaths, sha256: &str) -> Result<Vec<u8>, String> {
+    let path = mask_image_path(paths, sha256)?;
+    let unavailable = || "The retained mask is missing, changed, or invalid.".to_owned();
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .map_err(|_| unavailable())?
+        .take((MAX_SOURCE_IMAGE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| unavailable())?;
+    if bytes.len() > MAX_SOURCE_IMAGE_BYTES
+        || !bytes_sha256(&bytes).eq_ignore_ascii_case(sha256)
+        || validate_mask_png_bytes(&bytes).is_err()
+    {
+        return Err(unavailable());
+    }
+    Ok(bytes)
+}
+
+/// The source size and painted area of a retained mask, used to place an
+/// around-mask context area.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MaskGeometry {
+    pub(crate) source_width: u32,
+    pub(crate) source_height: u32,
+    pub(crate) painted: PaintedBounds,
+}
+
+pub(crate) fn validate_retained_mask(
+    paths: &GenerationPaths,
+    mask_sha256: &str,
+    source_sha256: &str,
+) -> Result<MaskGeometry, String> {
+    let mask = read_retained_mask(paths, mask_sha256)?;
+    let source = read_retained_source_image(paths, source_sha256)?;
+    let (dimensions, painted) = mask_png_shape(&mask)?;
+    if dimensions != validate_source_png_bytes(&source)? {
+        return Err("The mask dimensions no longer match the source image.".to_owned());
+    }
+    Ok(MaskGeometry {
+        source_width: dimensions.width,
+        source_height: dimensions.height,
+        painted,
+    })
+}
+
+/// Places the context area of an around-mask request for `ready`'s native
+/// size and sets the request's generation size to match. Whole-image requests
+/// are unchanged.
+pub(crate) fn apply_around_mask_region(
+    input: &mut GenerationInput,
+    ready: &ReadyModel,
+    geometry: Option<MaskGeometry>,
+) -> Result<(), String> {
+    let Some(mask) = input.inpainting.as_mut() else {
+        return Ok(());
+    };
+    if mask.area != InpaintArea::AroundMask {
+        mask.region = None;
+        return Ok(());
+    }
+    let geometry = geometry
+        .ok_or_else(|| "The mask must be checked before inpainting around it.".to_owned())?;
+    let options = &ready.options;
+    let bound = |value: f64| value.clamp(0.0, f64::from(u32::MAX)) as u32;
+    let context = around_mask_context(
+        geometry.source_width,
+        geometry.source_height,
+        geometry.painted,
+        GenerationSizeRules {
+            native_width: options.defaults.width,
+            native_height: options.defaults.height,
+            multiple: options.dimension_multiple,
+            min_width: bound(options.width.minimum.ceil()),
+            max_width: bound(options.width.maximum.floor()),
+            min_height: bound(options.height.minimum.ceil()),
+            max_height: bound(options.height.maximum.floor()),
+        },
+    )
+    .ok_or_else(|| "The painted area can't be placed in this source image.".to_owned())?;
+    mask.region = Some(context.region);
+    input.settings.width = context.width;
+    input.settings.height = context.height;
+    Ok(())
+}
+
+pub(super) fn store_generation_mask(
+    paths: &GenerationPaths,
+    source_sha256: &str,
+    bytes: &[u8],
+) -> Result<GenerationMaskResponse, String> {
+    let dimensions = validate_mask_png_bytes(bytes)?;
+    let source = read_retained_source_image(paths, source_sha256)?;
+    if dimensions != validate_source_png_bytes(&source)? {
+        return Err("The mask dimensions must match the source image.".to_owned());
+    }
+    let sha256 = bytes_sha256(bytes);
+    let destination = mask_image_path(paths, &sha256)?;
+    if destination.exists() {
+        read_retained_mask(paths, &sha256)?;
+    } else {
+        let temporary = paths.mask_images_dir.join(format!(
+            ".mask-{}-{}.partial",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or_default()
+        ));
+        let result = (|| {
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temporary)
+                .map_err(|error| format!("Cannot stage the painted mask: {error}"))?;
+            file.write_all(bytes)
+                .and_then(|()| file.sync_all())
+                .map_err(|error| format!("Cannot stage the painted mask: {error}"))?;
+            drop(file);
+            fs::rename(&temporary, &destination)
+                .map_err(|error| format!("Cannot retain the painted mask: {error}"))
+        })();
+        if result.is_err() && temporary.exists() {
+            fs::remove_file(&temporary)
+                .map_err(|error| format!("Cannot clean up the staged mask: {error}"))?;
+        }
+        result?;
+    }
+    Ok(GenerationMaskResponse {
+        sha256,
+        width: dimensions.width,
+        height: dimensions.height,
+        size_bytes: bytes.len() as u64,
+    })
+}
+
+fn store_selected_mask(
+    paths: &GenerationPaths,
+    selected_masks: &Mutex<HashSet<String>>,
+    source_sha256: &str,
+    bytes: &[u8],
+) -> Result<GenerationMaskResponse, String> {
+    let mut selected = selected_masks
+        .lock()
+        .map_err(|_| "Mask selection state is unavailable.".to_owned())?;
+    let mask = store_generation_mask(paths, source_sha256, bytes)?;
+    selected.insert(mask.sha256.clone());
+    Ok(mask)
+}
+
+fn read_selected_mask(
+    paths: &GenerationPaths,
+    selected_masks: &Mutex<HashSet<String>>,
+    sha256: &str,
+) -> Result<Vec<u8>, String> {
+    let mut selected = selected_masks
+        .lock()
+        .map_err(|_| "Mask selection state is unavailable.".to_owned())?;
+    let bytes = read_retained_mask(paths, sha256)?;
+    selected.insert(sha256.to_owned());
+    Ok(bytes)
+}
+
 #[tauri::command]
 pub async fn pick_generation_source_image(
     app: AppHandle,
@@ -993,6 +1402,79 @@ pub async fn get_generation_source_image(
 }
 
 #[tauri::command]
+pub async fn save_generation_mask(
+    request: tauri::ipc::Request<'_>,
+    generation: State<'_, GenerationState>,
+) -> Result<GenerationMaskResponse, String> {
+    let source_sha256 = request
+        .headers()
+        .get("x-source-sha256")
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| "The mask's source image identity is missing.".to_owned())?
+        .to_owned();
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) if bytes.len() <= MAX_SOURCE_IMAGE_BYTES => {
+            bytes.clone()
+        }
+        _ => return Err("The mask must be sent as a bounded PNG image.".to_owned()),
+    };
+    let paths = generation.paths.clone();
+    let selected_masks = Arc::clone(&generation.selected_masks);
+    let mask = tauri::async_runtime::spawn_blocking(move || {
+        store_selected_mask(&paths, &selected_masks, &source_sha256, &bytes)
+    })
+    .await
+    .map_err(|error| format!("Mask save task failed: {error}"))??;
+    Ok(mask)
+}
+
+#[tauri::command]
+pub async fn get_generation_mask(
+    sha256: String,
+    generation: State<'_, GenerationState>,
+) -> Result<tauri::ipc::Response, String> {
+    let paths = generation.paths.clone();
+    let expected = sha256.clone();
+    let selected_masks = Arc::clone(&generation.selected_masks);
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        read_selected_mask(&paths, &selected_masks, &expected)
+    })
+    .await
+    .map_err(|error| format!("Mask preview task failed: {error}"))??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+pub fn release_generation_mask(
+    sha256: String,
+    generation: State<'_, GenerationState>,
+) -> Result<(), String> {
+    let path = mask_image_path(&generation.paths, &sha256)?;
+    let mut selected = generation
+        .selected_masks
+        .lock()
+        .map_err(|_| "Mask selection state is unavailable.".to_owned())?;
+    selected.remove(&sha256);
+    if mask_is_referenced(&generation.paths.outputs_dir, &sha256)?
+        || generation.queue.list().iter().any(|job| {
+            job.status != dmstudio_worker::queue::GenerationJobStatus::Completed
+                && job
+                    .spec
+                    .inpainting
+                    .as_ref()
+                    .is_some_and(|mask| mask.mask_sha256.eq_ignore_ascii_case(&sha256))
+        })
+    {
+        return Ok(());
+    }
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("Cannot remove the unreferenced mask: {error}")),
+    }
+}
+
+#[tauri::command]
 pub fn release_generation_source_image(
     sha256: String,
     generation: State<'_, GenerationState>,
@@ -1024,7 +1506,17 @@ pub fn release_generation_source_image(
     }
 }
 
-fn source_is_referenced(outputs_dir: &Path, sha256: &str) -> Result<bool, String> {
+#[derive(Clone, Copy)]
+enum RetainedImageKind {
+    Source,
+    Mask,
+}
+
+fn retained_image_is_referenced(
+    outputs_dir: &Path,
+    sha256: &str,
+    kind: RetainedImageKind,
+) -> Result<bool, String> {
     for entry in fs::read_dir(outputs_dir).map_err(|error| error.to_string())? {
         let entry = entry.map_err(|error| error.to_string())?;
         if !entry.file_type().is_ok_and(|file_type| file_type.is_file())
@@ -1044,26 +1536,66 @@ fn source_is_referenced(outputs_dir: &Path, sha256: &str) -> Result<bool, String
             | gallery::MetadataState::Malformed
             | gallery::MetadataState::Unreadable => return Ok(true),
         };
-        if metadata
-            .image_to_image
-            .as_ref()
-            .is_some_and(|image| image.source_sha256.eq_ignore_ascii_case(sha256))
-        {
+        let referenced = match kind {
+            RetainedImageKind::Source => metadata
+                .image_to_image
+                .as_ref()
+                .is_some_and(|image| image.source_sha256.eq_ignore_ascii_case(sha256)),
+            RetainedImageKind::Mask => metadata
+                .inpainting
+                .as_ref()
+                .is_some_and(|mask| mask.mask_sha256.eq_ignore_ascii_case(sha256)),
+        };
+        if referenced {
             return Ok(true);
         }
     }
     Ok(false)
 }
 
+fn source_is_referenced(outputs_dir: &Path, sha256: &str) -> Result<bool, String> {
+    retained_image_is_referenced(outputs_dir, sha256, RetainedImageKind::Source)
+}
+
+fn mask_is_referenced(outputs_dir: &Path, sha256: &str) -> Result<bool, String> {
+    retained_image_is_referenced(outputs_dir, sha256, RetainedImageKind::Mask)
+}
+
 fn prune_orphaned_source_images(
     paths: &GenerationPaths,
     protected_hashes: &HashSet<String>,
 ) -> Result<(), String> {
-    for entry in fs::read_dir(&paths.source_images_dir)
-        .map_err(|error| format!("Cannot inspect retained source images: {error}"))?
+    prune_orphaned_images(
+        &paths.source_images_dir,
+        &paths.outputs_dir,
+        protected_hashes,
+        RetainedImageKind::Source,
+    )
+}
+
+fn prune_orphaned_masks(
+    paths: &GenerationPaths,
+    protected_hashes: &HashSet<String>,
+) -> Result<(), String> {
+    prune_orphaned_images(
+        &paths.mask_images_dir,
+        &paths.outputs_dir,
+        protected_hashes,
+        RetainedImageKind::Mask,
+    )
+}
+
+fn prune_orphaned_images(
+    directory: &Path,
+    outputs_dir: &Path,
+    protected_hashes: &HashSet<String>,
+    kind: RetainedImageKind,
+) -> Result<(), String> {
+    for entry in fs::read_dir(directory)
+        .map_err(|error| format!("Cannot inspect retained generation inputs: {error}"))?
     {
         let entry =
-            entry.map_err(|error| format!("Cannot inspect retained source images: {error}"))?;
+            entry.map_err(|error| format!("Cannot inspect retained generation inputs: {error}"))?;
         if !entry.file_type().is_ok_and(|file_type| file_type.is_file())
             || !entry
                 .path()
@@ -1082,12 +1614,12 @@ fn prune_orphaned_source_images(
         if protected_hashes
             .iter()
             .any(|protected| protected.eq_ignore_ascii_case(sha256))
-            || source_is_referenced(&paths.outputs_dir, sha256)?
+            || retained_image_is_referenced(outputs_dir, sha256, kind)?
         {
             continue;
         }
         fs::remove_file(entry.path())
-            .map_err(|error| format!("Cannot remove an unreferenced source image: {error}"))?;
+            .map_err(|error| format!("Cannot remove an unreferenced generation input: {error}"))?;
     }
     Ok(())
 }
@@ -1106,7 +1638,23 @@ pub(crate) fn prune_generation_source_images(generation: &GenerationState) -> Re
             .filter(|job| job.status != dmstudio_worker::queue::GenerationJobStatus::Completed)
             .filter_map(|job| job.spec.image_to_image.map(|image| image.source_sha256)),
     );
-    prune_orphaned_source_images(&generation.paths, &protected)
+    prune_orphaned_source_images(&generation.paths, &protected)?;
+    let selected_masks = generation
+        .selected_masks
+        .lock()
+        .map_err(|_| "Mask selection state is unavailable.".to_owned())?;
+    let mut protected_masks = selected_masks.clone();
+    protected_masks.extend(
+        generation
+            .queue
+            .list()
+            .into_iter()
+            .filter(|job| job.status != dmstudio_worker::queue::GenerationJobStatus::Completed)
+            .filter_map(|job| job.spec.inpainting.map(|mask| mask.mask_sha256)),
+    );
+    let result = prune_orphaned_masks(&generation.paths, &protected_masks);
+    drop(selected_masks);
+    result
 }
 
 pub(super) fn store_source_image(
@@ -1223,7 +1771,7 @@ pub enum GenerationImageKind {
 #[derive(Clone)]
 pub(crate) struct ReadyModel {
     display_name: String,
-    architecture: String,
+    pub(crate) architecture: String,
     pub(crate) settings: SettingsSource,
     pub(crate) options: GenerationOptions,
     /// The checkpoint, or the diffusion model of a multi-file setup.
@@ -1268,6 +1816,11 @@ fn setup_readiness(
             supported: false,
             reason: Some(IMAGE_TO_IMAGE_UNVERIFIED_REASON.to_owned()),
         },
+        inpainting_support: ImageToImageSupport {
+            supported: false,
+            reason: Some(INPAINTING_UNVERIFIED_REASON.to_owned()),
+        },
+        inpainting_only: false,
         default_loras: recipe_loras(recipe),
         sample_prompts: recipe_sample_prompts(recipe),
     };
@@ -1312,7 +1865,12 @@ fn setup_readiness(
                 .and_then(|sha| model_file(store, registry, sha).map(|_| sha.to_owned()));
             return Ok(match (plan.status, present) {
                 (DependencyPlanStatus::Complete, Some(model_sha256)) if loras_present => {
-                    model.readiness = GenerationReadiness::Ready;
+                    model.inpainting_only =
+                        model_sha256.eq_ignore_ascii_case(VALIDATED_SD15_INPAINTING_SHA256);
+                    (model.readiness, model.message) = checkpoint_readiness(
+                        model.inpainting_only,
+                        current_inpainting_backend_supported(),
+                    );
                     model.model_sha256 = Some(model_sha256.clone());
                     let ready = ReadyModel {
                         display_name: recipe.display_name.clone(),
@@ -1444,24 +2002,50 @@ fn file_models(
             continue;
         }
         let file = inspect_import_file(imported, store, catalog)?;
-        let FileUsability::Ready {
-            architecture,
-            family_id,
-            family_revision,
-        } = &file.usability
-        else {
+        if !file.available {
             continue;
+        }
+        let (architecture, family_id, family_revision, inpainting_only) = match &file.usability {
+            FileUsability::Ready {
+                architecture,
+                family_id,
+                family_revision,
+            } => (
+                architecture.clone(),
+                family_id.clone(),
+                *family_revision,
+                false,
+            ),
+            FileUsability::VariantNotSupported { .. }
+                if sha256.eq_ignore_ascii_case(VALIDATED_SD15_INPAINTING_SHA256) =>
+            {
+                // Older stored detections predate the UNet input-shape evidence.
+                let outcome = super::detect_model_file_named(
+                    Path::new(&file.file_path),
+                    &file.imported.display_name,
+                    catalog,
+                )?;
+                let Some(checkpoint) =
+                    inpainting_checkpoint_usability(&outcome, &catalog.families, &sha256)
+                else {
+                    continue;
+                };
+                (
+                    checkpoint.architecture,
+                    checkpoint.family_id,
+                    checkpoint.family_revision,
+                    checkpoint.inpainting_only,
+                )
+            }
+            _ => continue,
         };
         let Some(family) = catalog
             .families
             .iter()
-            .find(|family| family.id == *family_id && family.revision == *family_revision)
+            .find(|family| family.id == family_id && family.revision == family_revision)
         else {
             continue;
         };
-        if !file.available {
-            continue;
-        }
         let Ok(options) = family_generation_options(family) else {
             continue;
         };
@@ -1472,6 +2056,8 @@ fn file_models(
             revision: family.revision,
         };
         let display_name = file.imported.display_name.clone();
+        let (readiness, message) =
+            checkpoint_readiness(inpainting_only, current_inpainting_backend_supported());
         models.push((
             GenerationModel {
                 id: file_id(&sha256),
@@ -1483,13 +2069,18 @@ fn file_models(
                 model_sha256: Some(sha256.clone()),
                 components: Vec::new(),
                 weight_bytes: Some(file.imported.size_bytes),
-                readiness: GenerationReadiness::Ready,
-                message: None,
+                readiness,
+                message,
                 options: Some(options.clone()),
                 image_to_image_support: ImageToImageSupport {
                     supported: false,
                     reason: Some(IMAGE_TO_IMAGE_UNVERIFIED_REASON.to_owned()),
                 },
+                inpainting_support: ImageToImageSupport {
+                    supported: false,
+                    reason: Some(INPAINTING_UNVERIFIED_REASON.to_owned()),
+                },
+                inpainting_only,
                 default_loras: Vec::new(),
                 sample_prompts: Vec::new(),
             },
@@ -1594,12 +2185,22 @@ pub fn get_generation_options(
 ) -> Result<GenerationOptionsResponse, String> {
     let metal_on_macos =
         cfg!(target_os = "macos") && matches!(Backend::for_current_platform(), Ok(Backend::Metal));
+    let inpainting_backend = current_inpainting_backend_supported();
     let mut models = generation_models(&storage.registry, &storage.component_store)?
         .into_iter()
         .map(|(model, _)| model)
         .collect::<Vec<_>>();
     for model in &mut models {
         model.image_to_image_support = image_to_image_support(model, metal_on_macos);
+        let supported = inpainting_backend
+            && model.readiness == GenerationReadiness::Ready
+            && model.model_sha256.as_deref().is_some_and(|sha256| {
+                inpainting_model_identity_supported(&model.architecture, sha256, &model.components)
+            });
+        model.inpainting_support = ImageToImageSupport {
+            supported,
+            reason: (!supported).then(|| INPAINTING_UNVERIFIED_REASON.to_owned()),
+        };
     }
     Ok(GenerationOptionsResponse {
         api_version: API_VERSION,
@@ -1659,6 +2260,42 @@ pub(crate) fn generation_spec(
     if seed > MAX_SEED {
         return Err(format!("Seed must be from 0 to {MAX_SEED}."));
     }
+    if let Some(mask) = &input.inpainting {
+        if input.image_to_image.is_none() {
+            return Err("Choose a source image before painting a mask.".to_owned());
+        }
+        if mask.mask_sha256.len() != 64
+            || !mask
+                .mask_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+            || mask.feather > MAX_INPAINT_FEATHER
+        {
+            return Err("The mask identity or feather setting is invalid.".to_owned());
+        }
+        if input.loras.as_ref().is_some_and(|loras| !loras.is_empty()) {
+            return Err("LoRAs cannot be combined with inpainting in this version.".to_owned());
+        }
+        match (mask.area, mask.region) {
+            (InpaintArea::WholeImage, None) => {}
+            (InpaintArea::AroundMask, Some(region)) if region.is_within_source() => {}
+            _ => return Err("The inpainting area is invalid. Save the mask again.".to_owned()),
+        }
+        if !current_inpainting_backend_supported()
+            || !inpainting_model_identity_supported(
+                &ready.architecture,
+                &ready.model_sha256,
+                &ready.components,
+            )
+        {
+            return Err(INPAINTING_UNVERIFIED_REASON.to_owned());
+        }
+    } else if ready
+        .model_sha256
+        .eq_ignore_ascii_case(VALIDATED_SD15_INPAINTING_SHA256)
+    {
+        return Err("This checkpoint can only generate with a painted mask.".to_owned());
+    }
     if let Some(image) = &input.image_to_image {
         validate_image_to_image_spec(image)?;
         if !cfg!(target_os = "macos")
@@ -1679,6 +2316,7 @@ pub(crate) fn generation_spec(
         components: ready.components.clone(),
         loras: None,
         image_to_image: input.image_to_image,
+        inpainting: input.inpainting,
         prompt: prompt.to_owned(),
         negative_prompt: input.negative_prompt.trim().to_owned(),
         width: settings.width,
@@ -1863,29 +2501,49 @@ pub fn enqueue_generation(
         .transpose()?;
     Ok(GenerationJobResponse {
         api_version: API_VERSION,
-        job: if let Some(recorded) = recorded {
-            enqueue_job_with_recorded_loras(
-                input,
-                &storage.registry,
-                &storage.component_store,
-                &worker,
-                &generation.queue,
-                Some(&recorded),
-            )?
-        } else {
-            enqueue_job(
-                input,
-                &storage.registry,
-                &storage.component_store,
-                &worker,
-                &generation.queue,
-            )?
-        },
+        job: enqueue_masked_job(
+            input,
+            &generation.paths,
+            &storage.registry,
+            &storage.component_store,
+            &worker,
+            &generation.queue,
+            recorded.as_deref(),
+        )?,
     })
+}
+
+/// Checks a request's retained mask, then queues it; around-mask requests get
+/// their context area from the mask's painted pixels.
+pub(crate) fn enqueue_masked_job(
+    input: GenerationInput,
+    paths: &GenerationPaths,
+    registry: &Registry,
+    store: &ComponentStore,
+    worker: &WorkerSupervisor,
+    queue: &GenerationQueue,
+    recorded: Option<&[LoraSelection]>,
+) -> Result<GenerationJob, String> {
+    let geometry = match &input.inpainting {
+        Some(mask) => {
+            let source = input
+                .image_to_image
+                .as_ref()
+                .ok_or_else(|| "Choose a source image before painting a mask.".to_owned())?;
+            Some(validate_retained_mask(
+                paths,
+                &mask.mask_sha256,
+                &source.source_sha256,
+            )?)
+        }
+        None => None,
+    };
+    enqueue_job_with_recorded_loras(input, registry, store, worker, queue, recorded, geometry)
 }
 
 /// Validates a Create request against the model's current readiness and settings
 /// and queues it.
+#[cfg(test)]
 pub(crate) fn enqueue_job(
     input: GenerationInput,
     registry: &Registry,
@@ -1893,16 +2551,17 @@ pub(crate) fn enqueue_job(
     worker: &WorkerSupervisor,
     queue: &GenerationQueue,
 ) -> Result<GenerationJob, String> {
-    enqueue_job_with_recorded_loras(input, registry, store, worker, queue, None)
+    enqueue_job_with_recorded_loras(input, registry, store, worker, queue, None, None)
 }
 
 fn enqueue_job_with_recorded_loras(
-    input: GenerationInput,
+    mut input: GenerationInput,
     registry: &Registry,
     store: &ComponentStore,
     worker: &WorkerSupervisor,
     queue: &GenerationQueue,
     recorded: Option<&[LoraSelection]>,
+    geometry: Option<MaskGeometry>,
 ) -> Result<GenerationJob, String> {
     let runtime = runtime_status(worker);
     if !runtime.available {
@@ -1925,10 +2584,15 @@ fn enqueue_job_with_recorded_loras(
             .unwrap_or_else(|| "This model isn't ready to generate.".to_owned())
     })?;
     let seed = input.seed.unwrap_or_else(random_seed);
+    apply_around_mask_region(&mut input, &ready, geometry)?;
     validate_lora_rerun(&input, &ready, recorded)?;
     let loras = resolve_lora_selections(&input, &ready, &generation_loras(registry, store)?)?;
     let mut spec = generation_spec(input, &ready, seed)?;
-    spec.loras = loras;
+    spec.loras = if spec.inpainting.is_some() {
+        None
+    } else {
+        loras
+    };
     Ok(queue.enqueue(spec))
 }
 
@@ -2072,6 +2736,18 @@ fn ppm_file_to_png(
 #[cfg(test)]
 pub(crate) mod tests_support {
     use super::*;
+    pub(crate) fn read_preview(
+        paths: &GenerationPaths,
+        job_id: &str,
+    ) -> dmstudio_resolver::RgbImage {
+        let image = parse_ppm(&fs::read(paths.preview(job_id)).expect("read emitted preview"))
+            .expect("decode emitted preview");
+        dmstudio_resolver::RgbImage {
+            width: image.width,
+            height: image.height,
+            pixels: image.pixels,
+        }
+    }
 
     fn ready_model(
         id: String,
@@ -2099,6 +2775,11 @@ pub(crate) mod tests_support {
                     supported: false,
                     reason: Some(IMAGE_TO_IMAGE_UNVERIFIED_REASON.to_owned()),
                 },
+                inpainting_support: ImageToImageSupport {
+                    supported: false,
+                    reason: Some(INPAINTING_UNVERIFIED_REASON.to_owned()),
+                },
+                inpainting_only: false,
                 default_loras: Vec::new(),
                 sample_prompts: Vec::new(),
             },
@@ -2431,6 +3112,7 @@ mod tests {
             seed: None,
             loras: None,
             image_to_image: None,
+            inpainting: None,
             lora_confirmation: None,
             lora_rerun: None,
         }
@@ -2911,6 +3593,134 @@ mod tests {
     }
 
     #[test]
+    fn masks_are_binary_nonempty_content_addressed_and_match_the_source() {
+        let (root, paths) = source_test_paths("mask-validation");
+        let png = |width, height, pixels: &[u8]| {
+            let mut bytes = Vec::new();
+            {
+                let mut encoder = png::Encoder::new(&mut bytes, width, height);
+                encoder.set_color(png::ColorType::Rgb);
+                encoder.set_depth(png::BitDepth::Eight);
+                encoder
+                    .write_header()
+                    .unwrap()
+                    .write_image_data(pixels)
+                    .unwrap();
+            }
+            bytes
+        };
+        let source_path = root.join("source.png");
+        fs::write(&source_path, png(2, 1, &[1, 2, 3, 4, 5, 6])).unwrap();
+        let source = store_source_image(&paths, &source_path).unwrap();
+        let bytes = png(2, 1, &[0, 0, 0, 255, 255, 255]);
+        let mask = store_generation_mask(&paths, &source.sha256, &bytes).unwrap();
+        assert_eq!(mask.sha256, bytes_sha256(&bytes));
+        assert_eq!(read_retained_mask(&paths, &mask.sha256).unwrap(), bytes);
+        assert!(validate_retained_mask(&paths, &mask.sha256, &source.sha256).is_ok());
+        assert!(store_generation_mask(&paths, &source.sha256, &png(1, 1, &[255; 3])).is_err());
+        assert!(store_generation_mask(&paths, &source.sha256, &png(2, 1, &[0; 6])).is_err());
+        assert!(store_generation_mask(&paths, &source.sha256, &png(2, 1, &[128; 6])).is_err());
+        assert!(store_generation_mask(&paths, &source.sha256, b"not a PNG").is_err());
+        fs::write(mask_image_path(&paths, &mask.sha256).unwrap(), b"changed").unwrap();
+        assert!(validate_retained_mask(&paths, &mask.sha256, &source.sha256).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn saving_and_previewing_a_mask_are_serialized_with_pruning() {
+        let (root, paths) = source_test_paths("mask-selection-lock");
+        let encode = |pixels: &[u8]| {
+            let mut bytes = Vec::new();
+            {
+                let mut encoder = png::Encoder::new(&mut bytes, 2, 1);
+                encoder.set_color(png::ColorType::Rgb);
+                encoder.set_depth(png::BitDepth::Eight);
+                encoder
+                    .write_header()
+                    .unwrap()
+                    .write_image_data(pixels)
+                    .unwrap();
+            }
+            bytes
+        };
+        let source_path = root.join("source.png");
+        fs::write(&source_path, encode(&[1, 2, 3, 4, 5, 6])).unwrap();
+        let source = store_source_image(&paths, &source_path).unwrap();
+        let bytes = encode(&[0, 0, 0, 255, 255, 255]);
+        let selected = Arc::new(Mutex::new(HashSet::new()));
+        let guard = selected.lock().unwrap();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let thread_paths = paths.clone();
+        let thread_selected = Arc::clone(&selected);
+        let thread_bytes = bytes.clone();
+        let thread = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            let result = store_selected_mask(
+                &thread_paths,
+                &thread_selected,
+                &source.sha256,
+                &thread_bytes,
+            );
+            done_tx.send(result).unwrap();
+        });
+        started_rx.recv().unwrap();
+        assert!(done_rx
+            .recv_timeout(std::time::Duration::from_millis(50))
+            .is_err());
+        prune_orphaned_masks(&paths, &guard).unwrap();
+        drop(guard);
+        let mask = done_rx.recv().unwrap().unwrap();
+        thread.join().unwrap();
+        let guard = selected.lock().unwrap();
+        prune_orphaned_masks(&paths, &guard).unwrap();
+        assert!(mask_image_path(&paths, &mask.sha256).unwrap().exists());
+        drop(guard);
+        assert_eq!(
+            read_selected_mask(&paths, &selected, &mask.sha256).unwrap(),
+            bytes
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn mask_pruning_preserves_recorded_and_protected_masks() {
+        let (root, paths) = source_test_paths("mask-retention");
+        let sha256 = "b".repeat(64);
+        let path = mask_image_path(&paths, &sha256).unwrap();
+        fs::write(&path, b"mask").unwrap();
+        let protected = [sha256.clone()].into_iter().collect();
+        prune_orphaned_masks(&paths, &protected).unwrap();
+        assert!(path.exists());
+
+        let mut spec = generation_spec(input("kite"), &ready_sd15(), 42).unwrap();
+        spec.image_to_image = Some(ImageToImageSpec {
+            source_sha256: "a".repeat(64),
+            strength: 0.75,
+        });
+        spec.inpainting = Some(InpaintingSpec {
+            mask_sha256: sha256,
+            feather: 8,
+            placement: FeatherPlacement::Inside,
+            area: dmstudio_worker::inpaint::InpaintArea::WholeImage,
+            region: None,
+        });
+        let metadata = output_metadata(
+            &completed_job(spec),
+            RuntimeIdentity::new(Backend::Metal, None).info(),
+            SystemTime::now(),
+        );
+        let saved = paths.outputs_dir.join("masked.png");
+        gallery::save_png(&saved, 1, 1, &[1, 2, 3], Some(&metadata)).unwrap();
+        prune_orphaned_masks(&paths, &HashSet::new()).unwrap();
+        assert!(path.exists());
+        fs::remove_file(saved).unwrap();
+        prune_orphaned_masks(&paths, &HashSet::new()).unwrap();
+        assert!(!path.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn source_image_pruning_preserves_protected_combined_and_unreadable_output_sources() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../../tmp/dms063-desktop-tests")
@@ -3316,6 +4126,251 @@ mod tests {
     }
 
     #[test]
+    fn inpainting_platform_requires_apple_silicon_macos_and_metal() {
+        assert!(inpainting_platform_supported("macos", "aarch64", "metal"));
+        assert!(!inpainting_platform_supported("macos", "x86_64", "metal"));
+        assert!(!inpainting_platform_supported("macos", "aarch64", "cuda"));
+        assert!(!inpainting_platform_supported(
+            "windows", "aarch64", "metal"
+        ));
+        assert_eq!(
+            checkpoint_readiness(true, false),
+            (
+                GenerationReadiness::Unavailable,
+                Some(INPAINTING_UNVERIFIED_REASON.to_owned())
+            )
+        );
+        assert_eq!(
+            checkpoint_readiness(true, true),
+            (
+                GenerationReadiness::Ready,
+                Some("This checkpoint requires a painted mask.".to_owned())
+            )
+        );
+        assert_eq!(
+            checkpoint_readiness(false, false),
+            (GenerationReadiness::Ready, None)
+        );
+    }
+
+    #[test]
+    fn inpainting_support_accepts_ready_families_and_requires_complete_component_slots() {
+        assert!(inpainting_model_identity_supported(
+            "stable-diffusion-1.5",
+            dmstudio_resolver::VALIDATED_SD15_STANDARD_SHA256,
+            &[],
+        ));
+        assert!(inpainting_model_identity_supported(
+            "stable-diffusion-1.5",
+            dmstudio_resolver::VALIDATED_SD15_INPAINTING_SHA256,
+            &[],
+        ));
+        assert!(inpainting_model_identity_supported(
+            "stable-diffusion-1.5",
+            &"a".repeat(64),
+            &[],
+        ));
+        assert!(inpainting_model_identity_supported(
+            "stable-diffusion-xl",
+            &"a".repeat(64),
+            &[]
+        ));
+        assert!(!inpainting_model_identity_supported(
+            "other",
+            &"a".repeat(64),
+            &[]
+        ));
+        assert!(!inpainting_model_identity_supported(
+            "stable-diffusion-1.5",
+            "invalid",
+            &[]
+        ));
+        let components = vec![
+            SpecComponent {
+                slot: ComponentSlot::DiffusionModel,
+                sha256: VALIDATED_FLUX_DIFFUSION_SHA256.to_owned(),
+            },
+            SpecComponent {
+                slot: ComponentSlot::ClipL,
+                sha256: VALIDATED_FLUX_CLIP_SHA256.to_owned(),
+            },
+            SpecComponent {
+                slot: ComponentSlot::T5xxl,
+                sha256: VALIDATED_FLUX_T5_SHA256.to_owned(),
+            },
+            SpecComponent {
+                slot: ComponentSlot::Vae,
+                sha256: VALIDATED_FLUX_VAE_SHA256.to_owned(),
+            },
+        ];
+        assert!(inpainting_model_identity_supported(
+            "flux.1",
+            VALIDATED_FLUX_DIFFUSION_SHA256,
+            &components,
+        ));
+        let mut changed = components.clone();
+        changed[2].sha256 = "b".repeat(64);
+        assert!(inpainting_model_identity_supported(
+            "flux.1",
+            VALIDATED_FLUX_DIFFUSION_SHA256,
+            &changed,
+        ));
+        changed.pop();
+        assert!(!inpainting_model_identity_supported(
+            "flux.1",
+            VALIDATED_FLUX_DIFFUSION_SHA256,
+            &changed
+        ));
+        changed = components.clone();
+        changed[0].sha256 = "b".repeat(64);
+        assert!(!inpainting_model_identity_supported(
+            "flux.1",
+            VALIDATED_FLUX_DIFFUSION_SHA256,
+            &changed
+        ));
+        changed = components.clone();
+        changed.push(components[0].clone());
+        assert!(!inpainting_model_identity_supported(
+            "flux.1",
+            VALIDATED_FLUX_DIFFUSION_SHA256,
+            &changed,
+        ));
+    }
+
+    #[test]
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    fn inpainting_requests_require_a_source_validated_model_and_no_loras() {
+        let mut ready = ready_sd15();
+        ready.model_sha256 = dmstudio_resolver::VALIDATED_SD15_STANDARD_SHA256.to_owned();
+        let mut request = input("replace the sky");
+        request.inpainting = Some(InpaintingSpec {
+            mask_sha256: "b".repeat(64),
+            feather: 8,
+            placement: dmstudio_worker::protocol::FeatherPlacement::Inside,
+            area: dmstudio_worker::inpaint::InpaintArea::WholeImage,
+            region: None,
+        });
+        assert!(generation_spec(request.clone(), &ready, 1).is_err());
+        request.image_to_image = Some(ImageToImageSpec {
+            source_sha256: "c".repeat(64),
+            strength: 0.75,
+        });
+        assert!(generation_spec(request.clone(), &ready, 1)
+            .unwrap()
+            .inpainting
+            .is_some());
+        let mut unplaced = request.clone();
+        unplaced.inpainting.as_mut().unwrap().area = InpaintArea::AroundMask;
+        assert!(generation_spec(unplaced, &ready, 1).is_err());
+        request.loras = Some(vec![LoraSelection {
+            sha256: "d".repeat(64),
+            weight: 1.0,
+        }]);
+        assert!(generation_spec(request.clone(), &ready, 1).is_err());
+        request.loras = None;
+        ready.model_sha256 = "a".repeat(64);
+        assert!(generation_spec(request.clone(), &ready, 1).is_ok());
+        ready.model_sha256 = dmstudio_resolver::VALIDATED_SD15_INPAINTING_SHA256.to_owned();
+        assert!(generation_spec(request.clone(), &ready, 1).is_ok());
+        request.inpainting = None;
+        assert!(generation_spec(request, &ready, 1).is_err());
+    }
+
+    #[test]
+    fn around_mask_requests_get_a_context_area_and_the_native_generation_size() {
+        let ready = ready_sd15();
+        let geometry = MaskGeometry {
+            source_width: 1080,
+            source_height: 1920,
+            painted: PaintedBounds {
+                x: 718,
+                y: 192,
+                width: 135,
+                height: 132,
+            },
+        };
+        let mut request = input("a parrot eye");
+        request.settings.width = 768;
+        request.inpainting = Some(InpaintingSpec {
+            mask_sha256: "b".repeat(64),
+            feather: 25,
+            placement: FeatherPlacement::Inside,
+            area: InpaintArea::AroundMask,
+            region: None,
+        });
+        assert!(apply_around_mask_region(&mut request.clone(), &ready, None).is_err());
+        let mut around = request.clone();
+        apply_around_mask_region(&mut around, &ready, Some(geometry)).unwrap();
+        assert_eq!((around.settings.width, around.settings.height), (512, 512));
+        assert_eq!(
+            around.inpainting.as_ref().unwrap().region,
+            Some(dmstudio_worker::inpaint::InpaintRegion {
+                x: 583,
+                y: 56,
+                width: 405,
+                height: 405,
+                source_width: 1080,
+                source_height: 1920,
+            })
+        );
+
+        let mut whole = request.clone();
+        whole.inpainting.as_mut().unwrap().area = InpaintArea::WholeImage;
+        whole.inpainting.as_mut().unwrap().region = around.inpainting.as_ref().unwrap().region;
+        apply_around_mask_region(&mut whole, &ready, Some(geometry)).unwrap();
+        assert_eq!(whole.settings.width, 768);
+        assert_eq!(whole.inpainting.as_ref().unwrap().region, None);
+
+        let mut spec = generation_spec(input("kite"), &ready, 42).unwrap();
+        spec.image_to_image = Some(ImageToImageSpec {
+            source_sha256: "a".repeat(64),
+            strength: 1.0,
+        });
+        spec.width = 512;
+        spec.height = 512;
+        spec.inpainting = around.inpainting.clone();
+        let metadata = output_metadata(
+            &completed_job(spec.clone()),
+            RuntimeIdentity::new(Backend::Metal, None).info(),
+            SystemTime::now(),
+        );
+        assert_eq!(metadata.version, gallery::AROUND_MASK_METADATA_VERSION);
+        assert_eq!((metadata.width, metadata.height), (1080, 1920));
+        let info = metadata.inpainting.as_ref().unwrap();
+        assert_eq!(info.area, gallery::InpaintArea::AroundMask);
+        assert_eq!(
+            info.context_box,
+            Some(gallery::ContextBox {
+                x: 583,
+                y: 56,
+                width: 405,
+                height: 405,
+            })
+        );
+        assert_eq!(
+            (info.generation_width, info.generation_height),
+            (Some(512), Some(512))
+        );
+        assert!(gallery::save_png(
+            &std::env::temp_dir().join(format!("dms-around-{}.png", std::process::id())),
+            1,
+            1,
+            &[1, 2, 3],
+            Some(&metadata),
+        )
+        .is_ok());
+
+        spec.inpainting = whole.inpainting;
+        let metadata = output_metadata(
+            &completed_job(spec),
+            RuntimeIdentity::new(Backend::Metal, None).info(),
+            SystemTime::now(),
+        );
+        assert_eq!(metadata.version, gallery::INPAINTING_METADATA_VERSION);
+        assert_eq!((metadata.width, metadata.height), (512, 512));
+    }
+
+    #[test]
     fn rejects_empty_prompts_oversized_inputs_bad_seeds_and_out_of_range_settings() {
         let ready = ready_sd15();
         assert!(generation_spec(input("   "), &ready, 1).is_err());
@@ -3442,6 +4497,7 @@ mod tests {
                 seed: None,
                 loras: None,
                 image_to_image: None,
+                inpainting: None,
                 lora_confirmation: None,
                 lora_rerun: None,
             },
@@ -3605,6 +4661,7 @@ mod tests {
                 seed: Some(1),
                 loras: None,
                 image_to_image: None,
+                inpainting: None,
                 lora_confirmation: None,
                 lora_rerun: None,
             },
@@ -3895,6 +4952,7 @@ mod tests {
                 seed: Some(1),
                 loras: None,
                 image_to_image: None,
+                inpainting: None,
                 lora_confirmation: None,
                 lora_rerun: None,
             },
