@@ -5328,7 +5328,9 @@ describe("application shell", () => {
       /appearance could not be saved/i,
     );
     expect(within(theme).getByRole("radio", { name: "System" })).toBeChecked();
-    expect(document.documentElement.dataset.theme).toBe("system");
+    await waitFor(() =>
+      expect(document.documentElement.dataset.theme).toBe("system"),
+    );
   });
 
   it("starts with the last applied theme when saved settings are unreadable", async () => {

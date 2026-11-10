@@ -311,6 +311,15 @@ function openAdvanced() {
   if (!summary.closest("details")!.open) fireEvent.click(summary);
 }
 
+async function chooseSourceImage() {
+  const button = await screen.findByRole("button", {
+    name: "Choose source image",
+  });
+  // Model options load asynchronously; the button stays disabled until then.
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+}
+
 function addLora(sha256: string) {
   openAdvanced();
   fireEvent.change(
@@ -852,9 +861,7 @@ describe("Create", () => {
     fireEvent.change(await screen.findByLabelText("Prompt"), {
       target: { value: "a red paper kite" },
     });
-    fireEvent.click(
-      screen.getByRole("button", { name: "Choose source image" }),
-    );
+    await chooseSourceImage();
     expect(
       await screen.findByAltText(/source image for generation/i),
     ).toBeVisible();
@@ -1021,9 +1028,7 @@ describe("Create", () => {
     }
 
     async function chooseAndPaint() {
-      fireEvent.click(
-        await screen.findByRole("button", { name: "Choose source image" }),
-      );
+      await chooseSourceImage();
       await screen.findByAltText("Source image for generation");
       fireEvent.click(screen.getByRole("button", { name: "Paint a mask" }));
       const canvas = await screen.findByRole("application", {
@@ -1294,7 +1299,7 @@ describe("Create", () => {
       setup();
       renderCreate();
       await screen.findByLabelText("Prompt");
-      fireEvent.change(screen.getByLabelText("Width"), {
+      fireEvent.change(await screen.findByLabelText("Width"), {
         target: { value: "768" },
       });
       await chooseAndPaint();
@@ -1661,9 +1666,7 @@ describe("Create", () => {
       fireEvent.change(await screen.findByLabelText("Prompt"), {
         target: { value: "a red paper kite" },
       });
-      fireEvent.click(
-        screen.getByRole("button", { name: "Choose source image" }),
-      );
+      await chooseSourceImage();
       expect(
         await screen.findByAltText("Source image for generation"),
       ).toBeVisible();
@@ -1719,9 +1722,7 @@ describe("Create", () => {
     fireEvent.change(await screen.findByLabelText("Prompt"), {
       target: { value: "a fox" },
     });
-    fireEvent.click(
-      screen.getByRole("button", { name: "Choose source image" }),
-    );
+    await chooseSourceImage();
     await screen.findByAltText("Source image for generation");
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
@@ -2259,9 +2260,7 @@ describe("Create", () => {
     fireEvent.change(await screen.findByLabelText("Prompt"), {
       target: { value: "a kite" },
     });
-    fireEvent.click(
-      screen.getByRole("button", { name: "Choose source image" }),
-    );
+    await chooseSourceImage();
     await screen.findByAltText("Source image for generation");
     openAdvanced();
     addLora(adapter.sha256);
