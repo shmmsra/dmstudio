@@ -2835,6 +2835,7 @@ fn ppm_file_to_png(
 #[cfg(test)]
 pub(crate) mod tests_support {
     use super::*;
+    #[cfg(target_os = "macos")]
     pub(crate) fn read_preview(
         paths: &GenerationPaths,
         job_id: &str,
