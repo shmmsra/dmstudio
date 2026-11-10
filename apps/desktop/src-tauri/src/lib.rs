@@ -57,6 +57,7 @@ const BUNDLED_RECIPES: &[&str] = &[
     include_str!("../../../../recipes/flux-1-schnell.yaml"),
     include_str!("../../../../recipes/stable-diffusion-1-5-stickers.yaml"),
     include_str!("../../../../recipes/stable-diffusion-xl-pixel-art.yaml"),
+    include_str!("../../../../recipes/stable-diffusion-xl-inpainting.yaml"),
 ];
 
 /// Per-family generation settings cards compiled into the app (DMS-043),

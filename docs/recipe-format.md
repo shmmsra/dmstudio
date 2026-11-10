@@ -101,6 +101,24 @@ given, which avoids fp16 overflow. The recipe has no parity record, so it
 stays `experimental`.
 
 The experimental
+[`stable-diffusion-xl-inpainting.yaml`](../recipes/stable-diffusion-xl-inpainting.yaml)
+(DMS-064, revision 1) pins the tested SDXL Inpainting 0.1 single-file conversion
+from `benjamin-paine/sd-xl-alternative-bases` at
+`2c65165f0d5c3d93f671ef7613f3a94f4b3ec30a`, SHA-256
+`fe1b97fe6544814eb6fc8ce53f04ad8d339ec6946b58b0afd566fcc47813fa8a`,
+6,938,069,944 bytes, license hint `openrail++`. Its verified portrait defaults
+are 832×1216, 20 steps, CFG 7, `euler_a` and `normal`, with the same bounded
+dimensions and sampling choices as the ordinary SDXL setup. It requires a
+source and saved mask; it is not text-to-image or unmasked image-to-image.
+Single-checkpoint setups inspect the actual header before becoming ready,
+derive the dedicated 9-channel flag for both UI and execution, and visibly
+reject unsupported or unreadable layouts. Standard checkpoints retain ordinary
+readiness. No recipe schema extension or family-readiness relaxation is used.
+The approximately 6.46 GiB model is a quality-oriented experimental candidate,
+not lightweight or a guarantee of correct anatomy, pose or identity. See the
+[bounded clothing comparison](research/dms-064-inpainting-feasibility.md#sdxl-candidate-provenance).
+
+The experimental
 [`flux-1-schnell.yaml`](../recipes/flux-1-schnell.yaml) (DMS-040, revision 1)
 is the first multi-file setup
 ([ADR-025](decisions/0025-multi-file-model-components.md)). It pins four
@@ -169,10 +187,10 @@ it meets every checkpoint requirement. The SD 1.5 card requires
 excludes inpainting (9) and instruct-pix2pix (8) variants.
 The SDXL card has the same requirement with its own rule id, which excludes
 SDXL inpainting (9 channels).
-These ordinary-generation requirements remain unchanged. DMS-064 adds a
-separate, exact-hash inpainting-only exception for the validated Realistic
-Vision V5.1 9-channel SD 1.x checkpoint; it does not make other 9-channel
-files, SDXL inpainting, or 8-channel instruct-edit variants ready. The
+These ordinary-generation requirements remain unchanged. DMS-064 adds
+separate inpainting-only readiness for detected 9-channel SD 1.5 and SDXL
+checkpoints, including the bundled SDXL Inpainting 0.1 setup; 8-channel
+instruct-edit and other unsupported layouts remain unavailable. The
 separate inpainting gate accepts ready standard SD 1.5 and SDXL checkpoints
 or complete, ready FLUX.1 configurations on
 Apple silicon macOS/Metal; see [ADR-037](decisions/0037-mask-based-inpainting.md).

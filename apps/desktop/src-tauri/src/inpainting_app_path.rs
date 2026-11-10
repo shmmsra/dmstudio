@@ -201,7 +201,38 @@ fn run_case(label: &str, variable: &str, flux: bool, queued_failure: bool) {
     } else {
         input_path
     };
-    let (setup_id, model_hash) = if flux {
+    let (setup_id, model_hash) = if label == "sdxl-inpainting" {
+        let bundled = bundled_recipes()
+            .unwrap()
+            .into_iter()
+            .find(|bundled| bundled.recipe.id == "stable-diffusion-xl-inpainting")
+            .unwrap();
+        let hash = register_in_place(&registry, &catalog, &input_path);
+        let requirement = &bundled.recipe.dependencies[0];
+        let Some(SourceReference::HuggingFace {
+            sha256: Some(expected),
+            ..
+        }) = &requirement.source
+        else {
+            panic!("inpainting setup must pin its checkpoint");
+        };
+        assert_eq!(&hash, expected);
+        let revision = registry
+            .register_recipe_revision(
+                &bundled.recipe.id,
+                bundled.recipe.revision,
+                bundled.yaml,
+                "bundled",
+            )
+            .unwrap();
+        registry
+            .associate_recipe_component(&revision, &hash, requirement.role.as_str(), "verified")
+            .unwrap();
+        (
+            Some("setup:stable-diffusion-xl-inpainting".to_owned()),
+            None,
+        )
+    } else if flux {
         (Some(register_flux(&registry, &input_path, &catalog)), None)
     } else {
         (
@@ -228,8 +259,9 @@ fn run_case(label: &str, variable: &str, flux: bool, queued_failure: bool) {
         &ready.model_sha256,
         &ready.components
     ));
-    if label == "dedicated" {
+    if label == "dedicated" || label == "sdxl-inpainting" {
         assert_eq!(serde_json::to_value(model).unwrap()["inpaintingOnly"], true);
+        assert!(ready.inpainting_only);
     }
 
     let executable = worker_executable();
@@ -337,6 +369,20 @@ fn run_case(label: &str, variable: &str, flux: bool, queued_failure: bool) {
     let enqueue =
         |request| enqueue_job(request, &registry, &store, &worker, &generation.queue).unwrap();
     let left_request = input(&left, FeatherPlacement::Inside);
+    if ready.inpainting_only {
+        for keep_source in [false, true] {
+            let mut unmasked = left_request.clone();
+            unmasked.inpainting = None;
+            if !keep_source {
+                unmasked.image_to_image = None;
+            }
+            assert!(
+                enqueue_job(unmasked, &registry, &store, &worker, &generation.queue,)
+                    .unwrap_err()
+                    .contains("mask")
+            );
+        }
+    }
     let left_job = enqueue(left_request.clone());
     if queued_failure {
         let right_request = input(&right, FeatherPlacement::AcrossBoundary);
@@ -416,6 +462,8 @@ fn run_case(label: &str, variable: &str, flux: bool, queued_failure: bool) {
         panic!("masked output has no supported metadata");
     };
     assert_eq!(metadata.version, 5);
+    assert_eq!(metadata.settings.id, ready.settings.id);
+    assert_eq!(metadata.settings.revision, ready.settings.revision);
     assert_eq!(
         metadata.image_to_image.as_ref().unwrap().source_sha256,
         source_sha256
@@ -655,6 +703,12 @@ fn flux_masked_generation() {
 #[ignore = "requires make native and the validated macOS/Metal inpainting checkpoint"]
 fn dedicated_checkpoint_masked_generation() {
     run_case("dedicated", "DMS_INPAINT_MODEL", false, false);
+}
+
+#[test]
+#[ignore = "requires make native and the pinned macOS/Metal SDXL inpainting checkpoint"]
+fn sdxl_inpainting_setup_masked_generation() {
+    run_case("sdxl-inpainting", "DMS_SDXL_INPAINT_MODEL", false, false);
 }
 
 #[test]

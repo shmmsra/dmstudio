@@ -72,6 +72,12 @@
       "id": "flux-1",
       "revision": 2,
       "sha256": "a559e1a8f03c4e38142ceed5cf7de69c8f12b051e171d47debe42f8314e166b0"
+    },
+    {
+      "kind": "recipe",
+      "id": "stable-diffusion-xl-inpainting",
+      "revision": 1,
+      "sha256": "9d8db066db3813fab43874848f85d0fb70f03ce8ac7aa3b338c30facfe826198"
     }
   ]
 }

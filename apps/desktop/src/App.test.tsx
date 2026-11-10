@@ -3183,6 +3183,70 @@ describe("application shell", () => {
     expect(mature).toBeChecked();
   });
 
+  it.each(["hugging_face", "civitai"])(
+    "does not call supported %s inpainting-only downloads unusable",
+    async (provider) => {
+      const defaultInvoke = invokeMock.getMockImplementation()!;
+      invokeMock.mockImplementation(async (command, args) => {
+        if (command === `check_${provider}_files`)
+          return {
+            apiVersion: "1.0",
+            checks: [
+              {
+                filePath:
+                  provider === "civitai" ? "93211" : "model.safetensors",
+                fileId: 93211,
+                status: "detected",
+                architecture: "stable-diffusion-xl",
+                role: "checkpoint",
+                code: null,
+                reason: null,
+                inpaintingOnly: true,
+                usability: {
+                  status: "variant_not_supported",
+                  architecture: "stable-diffusion-xl",
+                  requirementId: "sdxl-text-to-image-unet-input-v1",
+                },
+              },
+            ],
+          };
+        if (provider === "civitai") {
+          const handled = civitaiCommands(command, args);
+          if (handled !== null) return handled;
+        }
+        return defaultInvoke(command, args);
+      });
+      render(<App />);
+      await openSearch();
+      fireEvent.click(screen.getByRole("button", { name: "Search" }));
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name:
+            provider === "hugging_face" ? /^owner\/sdxl-model/ : /^DreamShaper/,
+        }),
+      );
+      fireEvent.click(
+        await screen.findByRole("checkbox", {
+          name:
+            provider === "hugging_face"
+              ? "Select model.safetensors for download"
+              : "Select dreamshaper_8.safetensors for download",
+        }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Check compatibility" }),
+      );
+      expect(
+        await screen.findByText(/Compatible · inpainting only after download/),
+      ).toBeVisible();
+      expect(
+        screen.queryByText(
+          /won't be ready to generate in DM Studio after download/,
+        ),
+      ).toBeNull();
+    },
+  );
+
   it("warns before downloading files whose headers DM Studio cannot use", async () => {
     const defaultInvoke = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (command, args) => {
@@ -4360,6 +4424,113 @@ describe("application shell", () => {
       screen.getByText("The image engine isn't installed on this device yet."),
     ).toBeVisible();
     expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+  });
+
+  it("opens the experimental SDXL inpainting setup but blocks generation without a mask", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const id = "stable-diffusion-xl-inpainting";
+    const displayName = "SDXL Inpainting 0.1";
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_catalog_recipes") {
+        return {
+          ...catalog,
+          recipes: [
+            {
+              ...catalog.recipes[0],
+              id,
+              displayName,
+              architecture: "stable-diffusion-xl",
+              licenseHint: "openrail++",
+            },
+          ],
+        };
+      }
+      if (command === "get_dependency_plan") {
+        return {
+          apiVersion: "1.0",
+          plan: {
+            ...checkpointPlan("cached"),
+            recipeId: id,
+            architecture: "stable-diffusion-xl",
+          },
+        };
+      }
+      if (command === "get_generation_options") {
+        return {
+          apiVersion: "1.0",
+          runtime: { available: true, message: null, recovery: null },
+          models: [
+            {
+              id: `setup:${id}`,
+              kind: "setup",
+              displayName,
+              architecture: "stable-diffusion-xl",
+              settings: { kind: "setup", id, revision: 1 },
+              settingsName: displayName,
+              modelSha256: "a".repeat(64),
+              components: [],
+              weightBytes: 6938069944,
+              readiness: "ready",
+              message: "Requires a source image and painted mask.",
+              inpaintingOnly: true,
+              imageToImageSupport: {
+                supported: false,
+                reason: "Requires a painted mask.",
+              },
+              inpaintingSupport: { supported: true, reason: null },
+              options: {
+                defaults: {
+                  width: 832,
+                  height: 1216,
+                  steps: 20,
+                  cfgScale: 7,
+                  sampler: "euler_a",
+                  scheduler: "normal",
+                },
+                presets: [{ label: "Portrait", width: 832, height: 1216 }],
+                steps: { minimum: 1, maximum: 100 },
+                cfgScale: { minimum: 1, maximum: 20 },
+                width: { minimum: 512, maximum: 1536 },
+                height: { minimum: 512, maximum: 1536 },
+                dimensionMultiple: 64,
+                samplers: ["euler_a"],
+                schedulers: ["normal"],
+              },
+            },
+          ],
+        };
+      }
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: /^SDXL Inpainting 0\.1, Setup/,
+      }),
+    );
+    expect(await screen.findByText(/openrail\+\+/i)).toBeVisible();
+    expect(screen.getAllByText(/experimental/i).length).toBeGreaterThan(0);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Create with this model/ }),
+    );
+    expect(await screen.findByLabelText("Model")).toHaveValue(`setup:${id}`);
+    expect(
+      screen.getByText(/inpainting only/i, { selector: "option" }),
+    ).toBeVisible();
+    fireEvent.change(screen.getByLabelText("Prompt"), {
+      target: { value: "a black dress" },
+    });
+    expect(
+      screen.getByText("This model requires a source image and a saved mask."),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Choose source image" }),
+    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "enqueue_generation",
+      expect.anything(),
+    );
   });
 
   it("opens a setup's sample prompt in Create with its LoRA", async () => {

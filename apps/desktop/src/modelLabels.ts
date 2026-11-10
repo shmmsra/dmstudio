@@ -252,6 +252,15 @@ export const retryableJobStatuses: DownloadJobStatus[] = [
   "cancelled",
 ];
 
+export function isInpaintingOnlyCheck(
+  check: RemoteFileCompatibility | undefined,
+): boolean {
+  return (
+    check?.usability?.status === "variant_not_supported" &&
+    check.inpaintingOnly === true
+  );
+}
+
 export function remoteStatusLabel(
   check: RemoteFileCompatibility | undefined,
   checking: boolean,
@@ -277,7 +286,7 @@ export function remoteStatusLabel(
   }
   if (
     check.usability?.status === "variant_not_supported" &&
-    check.inpaintingOnly
+    isInpaintingOnlyCheck(check)
   ) {
     return {
       tone: "ok",

@@ -588,7 +588,7 @@ describe("Create", () => {
     );
     restored = true;
     fireEvent.click(
-      screen.getByRole("button", { name: "Choose source image" }),
+      screen.getByRole("button", { name: "Replace source image" }),
     );
     expect(
       await screen.findByAltText("Source image for generation"),
@@ -900,6 +900,27 @@ describe("Create", () => {
       components: [],
       inpaintingSupport: { supported: true, reason: null },
     };
+    const sdxlInpainting = {
+      ...supported,
+      id: "setup:stable-diffusion-xl-inpainting",
+      displayName: "SDXL Inpainting 0.1",
+      architecture: "stable-diffusion-xl",
+      settings: {
+        kind: "setup",
+        id: "stable-diffusion-xl-inpainting",
+        revision: 1,
+      },
+      settingsName: "SDXL Inpainting 0.1",
+      weightBytes: 6_938_069_944,
+      imageToImageSupport: { supported: false, reason: "Requires a mask." },
+      inpaintingOnly: true,
+      options: {
+        ...sd15Options,
+        defaults: { ...sd15Options.defaults, width: 832, height: 1216 },
+        width: { minimum: 512, maximum: 1536 },
+        height: { minimum: 512, maximum: 1536 },
+      },
+    };
     let paintedPixel = 40;
 
     beforeEach(() => {
@@ -1078,6 +1099,9 @@ describe("Create", () => {
       ).toBeVisible();
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(screen.getByAltText("Saved mask preview")).toBeVisible();
+      expect(
+        screen.getByRole("button", { name: "Edit mask" }).parentElement,
+      ).toBe(screen.getByRole("button", { name: "Remove mask" }).parentElement);
       fireEvent.click(screen.getByRole("button", { name: "Edit mask" }));
       const canvas = await screen.findByRole("application", {
         name: "Mask painting area",
@@ -1085,6 +1109,136 @@ describe("Create", () => {
       fireEvent.keyDown(canvas, { key: "Enter" });
       expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
     });
+
+    it("uses the model size around a mask while retaining whole-image dimensions", async () => {
+      setup({}, [supported, sdxlInpainting]);
+      renderCreate();
+      fireEvent.change(await screen.findByLabelText("Prompt"), {
+        target: { value: "a black dress" },
+      });
+      fireEvent.change(screen.getByLabelText("Width"), {
+        target: { value: "384" },
+      });
+      fireEvent.change(screen.getByLabelText("Height"), {
+        target: { value: "448" },
+      });
+      await chooseAndPaint();
+      fireEvent.click(screen.getByRole("button", { name: "Save mask" }));
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
+      );
+      fireEvent.change(screen.getByLabelText("Model"), {
+        target: { value: sdxlInpainting.id },
+      });
+      expect(screen.queryByLabelText("Width")).toBeNull();
+      expect(screen.queryByLabelText("Height")).toBeNull();
+      expect(screen.queryByText(/Update these settings/)).toBeNull();
+      expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+
+      fireEvent.click(screen.getByText("Advanced"));
+      fireEvent.change(screen.getByLabelText("Steps"), {
+        target: { value: "101" },
+      });
+      expect(
+        screen.getByText(
+          "Update these settings for SDXL Inpainting 0.1: Steps.",
+        ),
+      ).toBeVisible();
+      expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+      fireEvent.change(screen.getByLabelText("Steps"), {
+        target: { value: "20" },
+      });
+      await waitFor(() =>
+        expect(invokeMock).toHaveBeenCalledWith("estimate_model_fit", {
+          queries: [
+            {
+              architecture: "stable-diffusion-xl",
+              weightBytes: 6_938_069_944,
+              width: 832,
+              height: 1216,
+            },
+          ],
+        }),
+      );
+      expect(
+        screen.getByText(/around-mask dimensions vary with the painted area/i),
+      ).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+      await waitFor(() =>
+        expect(invokeMock).toHaveBeenCalledWith(
+          "enqueue_generation",
+          expect.objectContaining({
+            input: expect.objectContaining({
+              modelId: sdxlInpainting.id,
+              settings: expect.objectContaining({
+                width: 832,
+                height: 1216,
+                steps: 20,
+              }),
+              inpainting: expect.objectContaining({ area: "around_mask" }),
+            }),
+          }),
+        ),
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "Edit mask" }));
+      await screen.findByRole("application", { name: "Mask painting area" });
+      fireEvent.click(screen.getByRole("radio", { name: "Whole image" }));
+      fireEvent.click(screen.getByRole("button", { name: "Save mask" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(screen.getByLabelText("Width")).toHaveValue(384);
+      expect(screen.getByLabelText("Height")).toHaveValue(448);
+      expect(
+        screen.getByText(
+          "Update these settings for SDXL Inpainting 0.1: Width, Height.",
+        ),
+      ).toBeVisible();
+      expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+      fireEvent.change(screen.getByLabelText("Width"), {
+        target: { value: "512" },
+      });
+      fireEvent.change(screen.getByLabelText("Height"), {
+        target: { value: "512" },
+      });
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
+      );
+    });
+
+    it.each(["-64", "383.5"])(
+      "does not send an invalid hidden width of %s to the worker",
+      async (width) => {
+        setup({}, [supported, sdxlInpainting]);
+        renderCreate();
+        fireEvent.change(await screen.findByLabelText("Prompt"), {
+          target: { value: "a black dress" },
+        });
+        fireEvent.change(screen.getByLabelText("Width"), {
+          target: { value: width },
+        });
+        await chooseAndPaint();
+        fireEvent.click(screen.getByRole("button", { name: "Save mask" }));
+        fireEvent.change(screen.getByLabelText("Model"), {
+          target: { value: sdxlInpainting.id },
+        });
+        await waitFor(() =>
+          expect(
+            screen.getByRole("button", { name: "Generate" }),
+          ).toBeEnabled(),
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+        await waitFor(() =>
+          expect(invokeMock).toHaveBeenCalledWith(
+            "enqueue_generation",
+            expect.objectContaining({
+              input: expect.objectContaining({
+                settings: expect.objectContaining({ width: 832, height: 1216 }),
+              }),
+            }),
+          ),
+        );
+      },
+    );
 
     it("revalidates saved masks for changed output dimensions and recovers without repainting", async () => {
       paintedPixel = 0;
@@ -1124,6 +1278,9 @@ describe("Create", () => {
       fireEvent.change(screen.getByLabelText(/Denoising strength/), {
         target: { value: "0.2" },
       });
+      fireEvent.click(
+        screen.getByRole("button", { name: "About denoising strength" }),
+      );
       expect(screen.getByText(/Low strength mainly preserves/)).toBeVisible();
     });
 
@@ -1220,7 +1377,7 @@ describe("Create", () => {
       expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
       chosen = replacement;
       fireEvent.click(
-        screen.getByRole("button", { name: "Choose source image" }),
+        screen.getByRole("button", { name: "Replace source image" }),
       );
       await screen.findByText(/other\.png/);
       expect(screen.queryByRole("region", { name: "Mask editor" })).toBeNull();
@@ -1596,6 +1753,63 @@ describe("Create", () => {
     expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
   });
 
+  it("replaces a selected source through an accessible image action", async () => {
+    mockCore({
+      check_gallery_rerun: () => imageCheck,
+      pick_generation_source_image: () => null,
+    });
+    render(
+      <Create
+        active
+        preferredModelId={null}
+        onOpenModels={vi.fn()}
+        rerun={imageRerun}
+      />,
+    );
+    await screen.findByAltText("Source image for generation");
+    expect(
+      screen.queryByRole("button", { name: "Choose source image" }),
+    ).toBeNull();
+    expect(screen.queryByText("Saved PNG source")).toBeNull();
+    const replace = screen.getByRole("button", {
+      name: "Replace source image",
+    });
+    expect(replace).toBeEnabled();
+    fireEvent.click(replace);
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("pick_generation_source_image"),
+    );
+    expect(screen.getByAltText("Source image for generation")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+  });
+
+  it("keeps strength and inpainting guidance in accessible info overlays", async () => {
+    mockCore();
+    render(
+      <Create
+        active
+        preferredModelId={null}
+        onOpenModels={vi.fn()}
+        rerun={imageRerun}
+      />,
+    );
+    const strength = await screen.findByRole("button", {
+      name: "About denoising strength",
+    });
+    expect(screen.queryByText(/For stronger replacements, try/)).toBeNull();
+    fireEvent.click(strength);
+    expect(
+      screen.getByRole("region", { name: "Denoising strength guidance" }),
+    ).toHaveTextContent(/approximate, blocky latent projections/);
+    fireEvent.keyDown(strength, { key: "Escape" });
+    expect(strength).toHaveAttribute("aria-expanded", "false");
+    const inpainting = screen.getByRole("button", { name: "About inpainting" });
+    fireEvent.focus(inpainting);
+    expect(
+      screen.getByRole("region", { name: "Inpainting guidance" }),
+    ).toHaveTextContent("Paint a mask to edit only part of the source image.");
+  });
+
   it("keeps source PNG guidance in an accessible info overlay", async () => {
     mockCore();
     renderCreate();
@@ -1657,7 +1871,9 @@ describe("Create", () => {
     frame.append(image);
     const remove = document.createElement("button");
     remove.className = "create-source-remove";
-    source.append(frame, remove);
+    const replace = document.createElement("button");
+    replace.className = "create-source-replace";
+    source.append(frame, remove, replace);
     const result = document.createElement("div");
     result.className = "create-result-preview";
     const resultFrame = frame.cloneNode(true) as HTMLDivElement;
@@ -1672,6 +1888,12 @@ describe("Create", () => {
       expect(getComputedStyle(remove).right).toBe("6px");
       expect(getComputedStyle(remove).opacity).toBe("0");
       expect(getComputedStyle(remove).pointerEvents).toBe("none");
+      expect(getComputedStyle(replace).position).toBe("absolute");
+      expect(getComputedStyle(replace).right).toBe("40px");
+      expect(getComputedStyle(replace).opacity).toBe("0");
+      expect(style.textContent).toContain(
+        ".create-source-preview:focus-within .create-source-replace",
+      );
       expect(style.textContent).toContain(
         ".create-source-preview:hover .create-source-remove",
       );

@@ -1912,12 +1912,30 @@ representative app-path tests above.
 
 **Edit a selected region of a source image using a mask**
 
+**2026-11-10 revision:** Owner-approved compact source/mask controls and matching
+Hugging Face/CivitAI inpainting-only download summaries are implemented. The
+clothing-edit comparison led to the owner-approved experimental **SDXL Inpainting
+0.1** recipe with pinned conversion identity, license and tested defaults.
+Setup readiness now inspects actual headers and enforces the same
+inpainting-only source/mask requirement as local files. Unsupported or unreadable
+layouts stay unavailable. These additions remain part of DMS-064, not new
+tickets. Anatomy quality is not established by download eligibility or creator
+examples; the SDXL comparison is one fixed-seed case, not a lightweight or
+perfection claim. A reported Width error on the new setup revealed that
+Around mask validated hidden retained dimensions after model changes. Create
+now uses safe model-default placeholders for Around mask, preserves the
+whole-image dimensions, and continues validating all other settings. Its
+memory estimate states that actual mask dimensions vary. The owner confirmed
+the focused native model-switch, masked-generation and Whole image recovery
+walkthrough passed; the broader compact-controls and recipe walkthroughs and
+remaining hidden-size checks have not been separately confirmed.
+
 **Acceptance criteria**:
 
 - [x] Before implementation, record feasibility evidence for at least one inpainting-capable model, pinned runtime/backend, and hardware combination; identify a test owner and define measurable exit criteria for this ticket, including expected behavior inside and outside the mask. Do not claim support for unverified combinations.
 - [x] Let the user paint, erase, preview, and clear a mask over the source image, with the area to be edited clearly indicated. Keep the mask aligned with the image and explain how image and mask dimensions are handled.
 - [x] Carry the source image and mask through the shared DMS-063 generation path to the native runtime. Validate the inputs, explicitly handle missing, empty, corrupt, or mismatched masks, and ensure queued jobs use the selected mask or fail explicitly if it changed. Do not log raw image or mask data.
-- [x] Report compatibility for inpainting separately from other workflows. The owner-approved revision accepts ready standard SD 1.5/SDXL and complete FLUX.1 configurations on Apple silicon macOS/Metal, distinguishing representative validation from eligibility. Keep the exact dedicated-checkpoint exception and existing exclusions for other specialized variants.
+- [x] Report compatibility for inpainting separately from other workflows. The owner-approved revision accepts ready standard SD 1.5/SDXL and complete FLUX.1 configurations on Apple silicon macOS/Metal, distinguishing representative validation from eligibility. Ready 9-channel SD 1.5/SDXL checkpoints and the bundled experimental SDXL Inpainting 0.1 setup are inpainting only; preserve exclusions for other specialized variants.
 - [x] Record privacy-conscious source and mask identities and generation settings for Gallery re-runs. Re-run the same workflow when its inputs are available, and explicitly handle missing or changed inputs instead of silently dropping the mask.
 - [x] Add automated coverage and a native end-to-end test for the selected matrix, including mask alignment and region behavior, invalid inputs, re-runs, and regressions in image-to-image and text-to-image. Update offline Help and the manual runbook.
 

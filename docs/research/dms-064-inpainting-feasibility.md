@@ -1,7 +1,7 @@
 # DMS-064 — Inpainting feasibility on macOS Metal
 
 **Status:** Bounded runtime feasibility and the native product-path matrix
-passed on 2026-11-08. The owner's desktop walkthrough remains pending. Test
+passed on 2026-11-08. The owner's full desktop walkthrough remains pending. Test
 owner: Shivam Mishra. The comparisons below were run by the agent; their
 results are not an owner acceptance or a claim about other models, versions,
 devices, operating systems, prompts, or settings.
@@ -389,3 +389,133 @@ check was Ready. Mean absolute RGB change inside the box:
 checkpoint side by side. This fixture's prompt asks for sunglasses, so it checks
 the pipeline and preservation boundary, not object-removal quality; object
 removal quality is model- and image-dependent and is left to owner testing.
+
+## Clothing-edit quality comparison (2026-11-10)
+
+The owner reported a third arm with ZenityX and requested a lightweight recipe
+comparable to the creator's clothing-swap examples. Examples do not disclose
+the complete mask, seeds, candidate selection, or possible postprocessing, so
+they are not a reproducible quality benchmark.
+
+The actual saved clothing edit used a 2000 × 3000 source, a mask bounding box
+`(236,1093)`–`(1141,2506)` (exclusive upper bounds), and an around-mask context
+box spanning the entire source. Its SD 1.5 generation size was 448 × 640,
+20 Euler a steps, CFG 7, normal/discrete schedule, strength 1.0, seed 11915399,
+and prompt `indian, one piece black dress, sling bag`, without a negative
+prompt. The mask includes the crossed forearms as well as clothing and bag.
+Those arms are therefore eligible for regeneration; compositing preserves
+unpainted pixels but cannot enforce anatomy within the painted region.
+
+The production native worker and current Metal bridge replayed that edit
+exactly: ZenityX at strength 1.0 matched the owner's output pixel-for-pixel,
+including the unwanted extra arm. This is a semantic generation failure,
+not evidence of a source/mask alignment or preservation failure.
+
+With the same source, mask, seed, prompt, and sampling settings, compare:
+
+| Model | Checkpoint bytes | Strengths | End-to-end seconds |
+| --- | ---: | --- | --- |
+| ZenityX mix inpainting | 3,177,185,330 | 1.0 / 0.9 / 0.75 | 24.09 / 22.52 / 21.00 |
+| Realistic Vision V5.1 inpainting | 2,132,679,782 | 1.0 / 0.9 / 0.75 | 23.12 / 22.12 / 20.76 |
+
+Every result kept 2000 × 3000 dimensions and every unpainted pixel exactly.
+Realistic Vision is smaller, but these runs do not establish it as better:
+both models exhibit anatomy/pose problems or miss the requested black dress
+at lower strength. Raising strength is not an anatomy-quality fix. A larger
+native-resolution model and/or preserving existing arms in the mask is a more
+promising next comparison than declaring another SD 1.5 merge the best.
+One source and one seed per setting cannot rank general inpainting quality.
+
+Evidence: `tmp/dms064-clothing-benchmark.py`,
+`tmp/dms064-clothing-benchmark/metrics.json`, `comparison.png`, `mask-overlay.png`,
+and per-run event/worker logs. The script reads retained sources and writes
+only ignored evidence; it does not change the app registry or Gallery.
+
+### SDXL candidate provenance
+
+The official [SDXL Inpainting 0.1 model card](https://huggingface.co/diffusers/stable-diffusion-xl-1.0-inpainting-0.1)
+describes dedicated 9-channel conditioning, 1024-pixel training, human-anatomy
+limitations, and degraded sharpness at strength 1.0 (its example uses 0.99).
+The official repository distributes separate Diffusers components, not a
+drop-in single checkpoint. For native comparison, use the original converter's
+single-file distribution rather than claiming the app directly loads that
+Diffusers directory:
+
+- Repository: `benjamin-paine/sd-xl-alternative-bases`
+- Revision: `2c65165f0d5c3d93f671ef7613f3a94f4b3ec30a`
+- File: `sd_xl_base_1.0_inpainting_0.1.safetensors`
+- SHA-256: `fe1b97fe6544814eb6fc8ce53f04ad8d339ec6946b58b0afd566fcc47813fa8a`
+- Size: 6,938,069,944 bytes (6.46 GiB); repository license hint `openrail++`
+
+The downloaded bytes match the published checksum. Its SafeTensors header has
+UNet input shape `[320,9,3,3]`, the expected dedicated inpainting layout.
+The owner subsequently approved an experimental recipe using these exact bytes;
+this is not a guarantee of clothing/identity/pose preservation.
+
+The same native production worker completed three 832 × 1216 SDXL runs at
+strengths 0.99, 0.90 and 0.75, using the same actual source, mask, full-source
+context box, prompt, seed, 20 steps and CFG 7 as above. End-to-end times were
+73.97, 73.52 and 81.34 seconds, respectively. All retained the 2000 × 3000
+output size and every unpainted pixel exactly. The larger model and resolution
+are intentionally a different quality/cost configuration, not an equal-compute
+model-only comparison.
+
+Visual inspection: 0.99 generated a black dress and sling bag with two arms
+and hands; 0.90 also generated the black outfit without the third-arm defect.
+Both change the arm pose, because the mask includes the original arms. At 0.75
+the result remained anatomically more coherent than the reported SD 1.5 result
+but did not follow the requested black color. This establishes a useful next
+recipe candidate for this image, not a best-model ranking or Photoshop-level
+perfection. Preserve the existing arms/hands in the mask if their exact pixels
+and pose must remain; a pose-conditioned workflow would be separate work.
+
+Evidence: `tmp/dms064-clothing-benchmark-sdxl/metrics.json`, `comparison.png`,
+per-run event/worker logs, and the same benchmark script with
+`DMS_QUALITY_SDXL=1`. No personal source image or mask was uploaded. SDXL
+Inpainting 0.1 is the owner-approved quality-oriented experimental setup; Realistic
+Vision V5.1 remains a smaller baseline, not a demonstrated quality upgrade.
+
+### Compact-control verification
+
+The real Create component and stylesheet were exercised in a browser fixture
+with mocked Tauri and synthetic source/mask images at 1200 and 960 pixels wide.
+Replace/Remove appeared on keyboard focus, the source caption and Choose CTA
+were absent after selection, cancelling Replace retained the saved mask, the
+info overlay stayed within the viewport and dismissed with Escape, and both
+mask buttons occupied the same row at equal height. This is not native Tauri
+owner acceptance. Evidence: `tmp/dms064-compact-browser-results.json`,
+`tmp/dms064-compact-ui-1200.png`, targeted UI logs and
+`tmp/dms064-compact-make-check-final.log`. The gate passed with 460 Rust and
+366 UI tests; no runtime behavior was changed in this revision.
+
+### Experimental setup integration (2026-11-10)
+
+The approved recipe pins the original conversion above, its license hint, and
+the tested 832×1216/20-step/CFG 7/Euler a/Normal defaults. It is bundled and
+hash-locked as `stable-diffusion-xl-inpainting`, revision 1, with experimental
+status and no parity claim. Setup readiness inspects the actual header and
+derives the 9-channel inpainting-only flag rather than treating every recipe
+checkpoint as text-to-image. The flag is carried into Create and execution;
+text-only and unmasked source requests are rejected. Unsupported and corrupt
+headers remain visibly unavailable, and standard setups retain ordinary
+readiness. No recipe schema expansion, runtime replacement, automatic strength
+adjustment, pose control or personal app-registry writes were introduced.
+
+Regression coverage includes the catalog/Create handoff, Help, recipe lock,
+dedicated/unsupported/corrupt setup layouts, and unchanged standard/LoRA-backed
+setup readiness. The isolated native app-path case uses the checksum-verified
+candidate as a recipe dependency and exercises previews, both mask areas,
+Inside/Across preservation, filled content, PNG setup identity and Gallery
+re-run. The broader owner native UI walkthrough remains pending.
+
+The separate native SDXL setup case passed on the same macOS/Metal M3 Max in
+234.94 seconds. It completed four generations, delivered 16 composited previews
+for each whole-image case, preserved the required unpainted boundaries exactly,
+and restored setup identity and retained inputs through Gallery. Around-mask
+generation used a 492×434 source context at 1088×960 and returned the original
+640×512 source size. Mean in-region response was 11.324/255 for Around mask
+and 14.325/255 for surroundings fill; these establish generation response,
+not semantic quality. Text-only and unmasked-source requests were rejected.
+Evidence: `tmp/dms064-sdxl-recipe-native.log` and its isolated
+`tmp/sdxl-inpainting-recipe-*/` app data. The full gate passed with 461 Rust
+and 367 UI tests, 40 ignored Rust tests (`tmp/dms064-recipe-make-check.log`).

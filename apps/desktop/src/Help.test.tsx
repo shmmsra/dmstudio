@@ -4,6 +4,23 @@ import Help from "./Help";
 
 afterEach(cleanup);
 
+it("explains compact source actions and inpainting-only downloads offline", () => {
+  render(<Help initialTopic="Inpainting" />);
+  const explanation = screen.getByRole("region", {
+    name: "Concept explanation",
+  });
+  expect(explanation).toHaveTextContent(
+    "Edit mask and Remove mask share a row",
+  );
+  expect(explanation).toHaveTextContent("not text-to-image readiness");
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "Replace source image" },
+  });
+  expect(
+    screen.getByRole("region", { name: "Concept explanation" }),
+  ).toHaveTextContent("hover or keyboard focus");
+});
+
 it("opens and focuses the requested LoRA reference topic", () => {
   render(<Help initialTopic="LoRA" />);
   expect(screen.getByRole("heading", { name: "LoRA" })).toHaveFocus();
@@ -167,6 +184,12 @@ it("explains modal mask drafts, previews, readiness scope, and safe re-runs offl
     /Around mask.*context box around the painted area.*keeps the source size/i,
   );
   expect(explanation).toHaveTextContent(
+    /Around mask ignores retained Width and Height.*Whole image.*review and correct/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /memory estimate.*default size.*actual.*depends on the painted area/i,
+  );
+  expect(explanation).toHaveTextContent(
     /outlined output crop.*shaded areas are excluded/i,
   );
   expect(explanation).toHaveTextContent(
@@ -202,6 +225,12 @@ it("explains modal mask drafts, previews, readiness scope, and safe re-runs offl
     /Individual checkpoints and component sets are not all tested/i,
   );
   expect(explanation).toHaveTextContent(/Realistic Vision V5\.1/i);
+  expect(explanation).toHaveTextContent(
+    /SDXL Inpainting 0\.1.*experimental.*6\.46 GiB.*not lightweight/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /does not guarantee.*anatomy.*pose.*identity/i,
+  );
   expect(explanation).toHaveTextContent(
     /Dedicated SD 1\.5 and SDXL inpainting checkpoints.*mask and masked image as extra inputs.*inpainting only/i,
   );

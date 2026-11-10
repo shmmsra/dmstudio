@@ -1,0 +1,98 @@
+schema_version: 2
+id: stable-diffusion-xl-inpainting
+revision: 1
+display_name: SDXL Inpainting 0.1
+status: experimental
+architecture: stable-diffusion-xl
+resolver_compatibility:
+  min: 0.1.0
+  max: 0.1.0
+runtime_compatibility:
+  runtime: stable-diffusion-cpp
+  versions:
+    - e41fbcf455e0fbb45e08bd535b00d6cba865e921
+sources:
+  - kind: hugging_face
+    repo_id: benjamin-paine/sd-xl-alternative-bases
+    file: sd_xl_base_1.0_inpainting_0.1.safetensors
+    revision: 2c65165f0d5c3d93f671ef7613f3a94f4b3ec30a
+    sha256: fe1b97fe6544814eb6fc8ce53f04ad8d339ec6946b58b0afd566fcc47813fa8a
+dependencies:
+  - id: sdxl-inpainting-checkpoint
+    role: checkpoint
+    source:
+      kind: hugging_face
+      repo_id: benjamin-paine/sd-xl-alternative-bases
+      file: sd_xl_base_1.0_inpainting_0.1.safetensors
+      revision: 2c65165f0d5c3d93f671ef7613f3a94f4b3ec30a
+      sha256: fe1b97fe6544814eb6fc8ce53f04ad8d339ec6946b58b0afd566fcc47813fa8a
+    size_bytes: 6938069944
+provenance:
+  basis: >-
+    Original single-file conversion of the Diffusers SDXL Inpainting 0.1 model,
+    pinned by Hugging Face commit, LFS SHA-256 and size on 2026-11-10.
+    This dedicated 9-channel checkpoint requires a source image and painted
+    mask; it is not a text-to-image setup. Native Metal worker tests on an
+    M3 Max with 48 GiB used 832x1216, 20 steps, CFG 7, Euler a and Normal.
+    Three fixed-seed clothing edits completed in 74-81 seconds and preserved
+    every unpainted source pixel. Strengths 0.90 and 0.99 produced the black
+    outfit with more coherent anatomy than the tested SD 1.5 checkpoints;
+    0.75 missed the requested color. These are bounded observations, not a
+    model ranking or a guarantee of clothing, pose or identity preservation.
+    The 6.46 GiB checkpoint is a quality-oriented candidate, not lightweight.
+    Experimental: no reference parity or other-device validation.
+  references:
+    - https://huggingface.co/benjamin-paine/sd-xl-alternative-bases/tree/2c65165f0d5c3d93f671ef7613f3a94f4b3ec30a
+    - https://huggingface.co/diffusers/stable-diffusion-xl-1.0-inpainting-0.1
+    - docs/research/dms-064-inpainting-feasibility.md
+license_hint: openrail++
+deprecation: null
+detection:
+  minimum_matches: 2
+  rules:
+    - id: sdxl-cross-attention-key-v1
+      all:
+        - kind: tensor_name_suffix
+          value: .attn2.to_k.weight
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 2048
+    - id: sdxl-cross-attention-value-v1
+      all:
+        - kind: tensor_name_suffix
+          value: .attn2.to_v.weight
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 2048
+parameters:
+  numeric:
+    steps:
+      minimum: 1
+      maximum: 100
+    cfg_scale:
+      minimum: 1
+      maximum: 20
+    width:
+      minimum: 512
+      maximum: 1536
+    height:
+      minimum: 512
+      maximum: 1536
+  categorical:
+    sampler: [euler_a, euler, heun, dpmpp2m]
+    scheduler: [normal, karras, exponential, sgm_uniform]
+generation:
+  status: verified
+  defaults:
+    sampler: euler_a
+    scheduler: normal
+    steps: 20
+    cfg_scale: 7
+    width: 832
+    height: 1216
+    flow_shift: null
+runtime_flags: []
+validation: null
+sample_prompts:
+  - prompt: a one-piece black dress with a sling bag, matching the surrounding photograph
+    negative_prompt: extra arms, extra hands, deformed anatomy

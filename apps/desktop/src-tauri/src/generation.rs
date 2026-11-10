@@ -15,7 +15,7 @@ use dmstudio_resolver::{
     family_generation_options, generation_options, missing_required_components,
     plan_catalog_dependencies, validate_generation_settings, AllowedCategory, ComponentRequirement,
     DependencyPlanStatus, DependencyRole, FileUsability, GenerationOptions, GenerationSettings,
-    ModelSlot, Recipe,
+    ModelSlot, Recipe, SourceReference,
 };
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::inpaint::{
@@ -1934,12 +1934,48 @@ fn setup_readiness(
     });
     if let [checkpoint] = model_components.as_slice() {
         if checkpoint.role == DependencyRole::Checkpoint {
-            let present = checkpoint
-                .local_sha256
-                .as_deref()
-                .and_then(|sha| model_file(store, registry, sha).map(|_| sha.to_owned()));
+            let present = checkpoint.local_sha256.as_deref().and_then(|sha| {
+                model_file(store, registry, sha).map(|path| (sha.to_owned(), path))
+            });
             return Ok(match (plan.status, present) {
-                (DependencyPlanStatus::Complete, Some(model_sha256)) if loras_present => {
+                (DependencyPlanStatus::Complete, Some((model_sha256, path))) if loras_present => {
+                    let Some(SourceReference::HuggingFace { file, .. }) = &checkpoint.source else {
+                        model.message = Some(
+                            "This setup's checkpoint has no format-bearing source filename."
+                                .to_owned(),
+                        );
+                        return Ok((model, None));
+                    };
+                    let inspected =
+                        super::detect_model_file_named(&path, file, catalog).and_then(|outcome| {
+                            if let FileUsability::Ready { architecture, .. } =
+                                catalog.usability(&outcome)
+                            {
+                                if architecture == recipe.architecture {
+                                    return Ok(false);
+                                }
+                            }
+                            dmstudio_resolver::inpainting_checkpoint_usability(
+                                &outcome,
+                                &catalog.families,
+                            )
+                            .filter(|checkpoint| {
+                                checkpoint.inpainting_only
+                                    && checkpoint.architecture == recipe.architecture
+                            })
+                            .map(|_| true)
+                            .ok_or_else(|| {
+                                "The checkpoint layout is not supported by this setup.".to_owned()
+                            })
+                        });
+                    model.inpainting_only = match inspected {
+                        Ok(inpainting_only) => inpainting_only,
+                        Err(reason) => {
+                            model.message =
+                                Some(format!("This setup's checkpoint is unavailable: {reason}"));
+                            return Ok((model, None));
+                        }
+                    };
                     (model.readiness, model.message) = checkpoint_readiness(
                         model.inpainting_only,
                         current_inpainting_backend_supported(),
@@ -1952,7 +1988,7 @@ fn setup_readiness(
                         options,
                         model_sha256,
                         components: Vec::new(),
-                        inpainting_only: false,
+                        inpainting_only: model.inpainting_only,
                     };
                     (model, Some(ready))
                 }
@@ -4373,6 +4409,14 @@ mod tests {
         let mut around = request.clone();
         apply_around_mask_region(&mut around, &ready, Some(geometry)).unwrap();
         assert_eq!((around.settings.width, around.settings.height), (512, 512));
+        let mut invalid_dimensions = request.clone();
+        invalid_dimensions.settings.width = 0;
+        invalid_dimensions.settings.height = u32::MAX;
+        assert!(
+            validate_generation_settings(&ready.options, &invalid_dimensions.settings).is_err()
+        );
+        apply_around_mask_region(&mut invalid_dimensions, &ready, Some(geometry)).unwrap();
+        assert!(validate_generation_settings(&ready.options, &invalid_dimensions.settings).is_ok());
         assert_eq!(
             around.inpainting.as_ref().unwrap().region,
             Some(dmstudio_worker::inpaint::InpaintRegion {
@@ -4662,14 +4706,125 @@ mod tests {
                     GenerationReadiness::NeedsFiles,
                     false
                 ),
+                (
+                    "setup:stable-diffusion-xl-inpainting".to_owned(),
+                    GenerationReadiness::NeedsFiles,
+                    false
+                ),
                 (file_id(&fine_tune), GenerationReadiness::Ready, true),
             ]
         );
-        let json = serde_json::to_value(&models[5].0).unwrap();
+        let json = serde_json::to_value(&models[6].0).unwrap();
         assert_eq!(json["kind"], "file");
         assert_eq!(json["modelSha256"], fine_tune);
         assert_eq!(json["settings"]["kind"], "family");
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_dedicated_setup_requires_a_mask_and_rejects_other_variants() {
+        for channels in [9, 8] {
+            let (root, registry, store) = storage(&format!("inpainting-setup-{channels}"));
+            let bundled = bundled_recipes()
+                .unwrap()
+                .into_iter()
+                .find(|bundled| bundled.recipe.id == "stable-diffusion-xl-inpainting")
+                .unwrap();
+            let catalog = DetectionCatalog::bundled().unwrap();
+            assert_eq!(
+                bundled.recipe.status,
+                dmstudio_resolver::RecipeStatus::Experimental
+            );
+            assert_eq!(bundled.recipe.license_hint.as_deref(), Some("openrail++"));
+            let (missing, ready) =
+                setup_readiness(&bundled.recipe, &catalog, &registry, &store).unwrap();
+            assert_eq!(missing.readiness, GenerationReadiness::NeedsFiles);
+            assert!(ready.is_none());
+            assert_eq!(missing.weight_bytes, Some(6_938_069_944));
+            let defaults = missing.options.unwrap().defaults;
+            assert_eq!(
+                (
+                    defaults.width,
+                    defaults.height,
+                    defaults.steps,
+                    defaults.cfg_scale
+                ),
+                (832, 1216, 20, 7.0)
+            );
+            assert_eq!(
+                (defaults.sampler, defaults.scheduler),
+                (AllowedCategory::EulerA, AllowedCategory::Normal)
+            );
+            let mut header: serde_json::Value = serde_json::from_slice(SDXL_BASE).unwrap();
+            header["model.diffusion_model.input_blocks.0.0.weight"]["shape"][1] =
+                serde_json::json!(channels);
+            let header = serde_json::to_vec(&header).unwrap();
+            let hash = import_checkpoint(&registry, &root, "inpaint.safetensors", &header);
+            let stored = store
+                .import_local_copy(&root.join("inpaint.safetensors"))
+                .unwrap();
+            let yaml = bundled
+                .yaml
+                .replace(
+                    "fe1b97fe6544814eb6fc8ce53f04ad8d339ec6946b58b0afd566fcc47813fa8a",
+                    &hash,
+                )
+                .replace(
+                    "size_bytes: 6938069944",
+                    &format!("size_bytes: {}", stored.size_bytes),
+                );
+            let recipe = dmstudio_resolver::parse_recipe(&yaml).unwrap();
+            let revision = registry
+                .register_recipe_revision(&recipe.id, recipe.revision, &yaml, "bundled")
+                .unwrap();
+            super::super::record_setup_component(
+                &store,
+                &revision,
+                &recipe.dependencies[0],
+                &stored,
+            )
+            .unwrap();
+            let (model, ready) = setup_readiness(&recipe, &catalog, &registry, &store).unwrap();
+            if channels == 8 {
+                assert_eq!(model.readiness, GenerationReadiness::Unavailable);
+                assert!(ready.is_none());
+                assert!(model.message.unwrap().contains("layout is not supported"));
+            } else {
+                assert!(model.inpainting_only);
+                if current_inpainting_backend_supported() {
+                    let ready = ready.unwrap();
+                    assert!(ready.inpainting_only);
+                    assert!(!image_to_image_support(&model, true).supported);
+                    assert!(generation_spec(
+                        GenerationInput {
+                            model_id: model.id,
+                            prompt: "a black dress".to_owned(),
+                            negative_prompt: String::new(),
+                            settings: ready.options.defaults.clone(),
+                            seed: Some(42),
+                            loras: None,
+                            image_to_image: None,
+                            inpainting: None,
+                            lora_confirmation: None,
+                            lora_rerun: None,
+                        },
+                        &ready,
+                        42,
+                    )
+                    .unwrap_err()
+                    .contains("mask"));
+                } else {
+                    assert_eq!(model.readiness, GenerationReadiness::Unavailable);
+                }
+                let path = model_file(&store, &registry, &hash).unwrap();
+                fs::write(path, b"broken checkpoint header").unwrap();
+                let (model, ready) = setup_readiness(&recipe, &catalog, &registry, &store).unwrap();
+                assert_eq!(model.readiness, GenerationReadiness::Unavailable);
+                assert!(ready.is_none());
+                assert!(model.message.unwrap().contains("checkpoint is unavailable"));
+            }
+            fs::remove_dir_all(root).unwrap();
+        }
     }
 
     #[test]
@@ -4721,7 +4876,7 @@ mod tests {
 
         // A stand-in file takes the place of the 6.9 GB pinned checkpoint.
         let original = root.join("sd_xl_base_1.0.safetensors");
-        fs::write(&original, b"sdxl stand-in").unwrap();
+        import_checkpoint(&registry, &root, "sd_xl_base_1.0.safetensors", SDXL_BASE);
         let stored = store.import_local_copy(&original).unwrap();
         let pinned = "31e35c80fc4829d14f90153f4c74cd59c90b779f6afe05a74cd6120b893f7e5b";
         let recipe =
@@ -4870,7 +5025,12 @@ mod tests {
 
         // Stand-ins replace the pinned checkpoint and adapter.
         let checkpoint = root.join("v1-5-pruned-emaonly.safetensors");
-        fs::write(&checkpoint, b"sd15 stand-in").unwrap();
+        import_checkpoint(
+            &registry,
+            &root,
+            "v1-5-pruned-emaonly.safetensors",
+            REALISTIC_VISION,
+        );
         let stored = store.import_local_copy(&checkpoint).unwrap();
         let adapter = root.join("stickers.safetensors");
         fs::write(&adapter, b"adapter stand-in").unwrap();

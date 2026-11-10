@@ -6,6 +6,78 @@
 
 ---
 
+## 2026-11-10 — DMS-064 around-mask hidden-size validation
+
+The owner reported a Width warning when using the SDXL inpainting setup.
+Create retained the previous model's width and height, hid them for Around
+mask, but still blocked the request if they were outside the new model's
+range. Around-mask generation already calculates its actual dimensions from
+the mask and model in the native core. Create now validates and sends the
+model's safe default dimensions as placeholders, without changing the saved
+whole-image settings. Switching back to Whole image restores those dimensions
+and their normal validation; steps, sampler, guidance and other checks remain
+active. The memory estimate explicitly uses the model's default size because
+the actual around-mask dimensions depend on the painted area. The owner
+confirmed the focused native model-switch, masked-generation and Whole image
+recovery walkthrough passed on 2026-11-10; the broader walkthrough remains
+pending.
+
+`make check` passed with 461 Rust and 370 UI tests (40 ignored Rust tests).
+Targeted regression coverage exercises model switching, hidden invalid sizes,
+other settings validation, request dimensions and Whole image restoration.
+A browser fixture also confirmed the UI handoff, but mocked native IPC.
+
+## 2026-11-10 — DMS-064 experimental SDXL inpainting setup
+
+The owner approved bundling the compared SDXL Inpainting 0.1 conversion as an
+experimental setup within DMS-064. The recipe pins its original conversion
+commit, SHA-256, 6,938,069,944-byte size and OpenRAIL++ license, with tested
+832×1216, 20-step, CFG 7, Euler a/Normal defaults. It is not lightweight and
+does not promise correct anatomy or Photoshop-level editing.
+
+Single-checkpoint setups previously assumed ordinary generation readiness.
+They now inspect their checkpoint header, retain ordinary readiness for
+standard layouts, and mark supported 9-channel checkpoints inpainting only
+in both Create and execution. Unsupported/unreadable layouts fail visibly.
+A source and saved mask are mandatory, including for direct generation
+requests. No recipe schema expansion, ordinary family-gate relaxation,
+automatic strength adjustment, pose control or runtime upgrade is introduced.
+Help and the runbook explain installation, usage, costs and bounded evidence.
+The broader native recipe walkthrough remains pending.
+
+`make check` passed with 461 Rust and 367 UI tests (40 ignored Rust tests).
+The separately invoked native SDXL setup case passed in 234.94 seconds,
+covering four masked generations, projected previews, both mask areas,
+Inside/Across preservation, filled content, recorded setup identity and
+Gallery re-runs. Text-only and unmasked-source requests were rejected.
+The broader owner walkthrough of the Tauri controls remains pending.
+
+## 2026-11-10 — DMS-064 compact controls and accurate download summaries
+
+The owner requested a smaller source/mask panel. Once a source is selected,
+Replace moves to an accessible thumbnail icon next to Remove, the redundant
+Saved PNG source caption is hidden, strength and mask explanations move to info
+overlays, and Edit/Remove mask share a row. Real filenames and dimensions remain
+visible. Unsupported-model and invalid-input errors remain inline.
+
+Both Hugging Face and CivitAI summaries counted dedicated inpainting variants
+as unusable because they checked only text-to-image readiness, contradicting
+their positive per-file inpainting labels. The summaries now use the same
+recognized inpainting-only classification as those labels; genuine incompatible
+files still warn. No model restriction or runtime setting changes. A local
+clothing-edit comparison informs the next recipe proposal; no recipe or
+perfection claim is introduced here. Owner native UI acceptance remains pending.
+
+`make check` passed with 460 Rust and 366 UI tests. A real-component browser
+fixture verified keyboard access, cancellation, equal-height mask actions and
+contained info overlays. Actual native clothing replays reproduced ZenityX's
+extra-arm result exactly; Realistic Vision was smaller but not a reliable
+anatomy upgrade. Dedicated SDXL Inpainting 0.1 at 0.99/0.90 produced a black
+outfit with two arms/hands in the same fixed-seed case, taking about 74 seconds
+versus 21–24 seconds for the SD 1.5 runs. Its 6.46 GiB checkpoint is not the
+lightweight option, and the masked pose still changes. The proposed next
+experimental recipe is based on that bounded evidence, not creator examples.
+
 ## 2026-11-09 — DMS-064 dedicated checkpoints, object removal, image sources
 
 The owner extended DMS-064 instead of opening new tickets. A ZenityX inpainting

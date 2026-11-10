@@ -54,6 +54,7 @@ import {
   fileState,
   formatBytes,
   isDownloadedFile,
+  isInpaintingOnlyCheck,
   planDownloadBytes,
   remoteStatusLabel,
   usabilityExplanation,
@@ -689,7 +690,8 @@ export function HuggingFaceDetail({
     return (
       usability !== undefined &&
       usability !== null &&
-      usability.status !== "ready"
+      usability.status !== "ready" &&
+      !isInpaintingOnlyCheck(checks[file.path])
     );
   }).length;
 
@@ -1435,7 +1437,8 @@ export function CivitaiDetail({
       (check?.role === "lora" && check.status === "unsupported") ||
       (usability !== undefined &&
         usability !== null &&
-        usability.status !== "ready")
+        usability.status !== "ready" &&
+        !isInpaintingOnlyCheck(check))
     );
   }).length;
   const sortedFiles = [...files].sort(

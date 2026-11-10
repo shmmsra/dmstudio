@@ -1,6 +1,6 @@
 # DM Studio — Current Status & Backlog
 
-> Updated: 2026-11-08
+> Updated: 2026-11-10
 > For the full feature history see [`docs/CHANGELOG.md`](../CHANGELOG.md).
 > For per-ticket detail see [`docs/issues.md`](../issues.md).
 > For the full phase breakdown see [`docs/requirements.md`](../requirements.md).
@@ -21,6 +21,32 @@
 | 7 — Resolver ecosystem and expansion      | 📋 Planned     |
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
+
+**DMS-064 compact-controls revision (2026-11-10)**: Owner approved
+thumbnail Replace/Remove icons, removal of the Saved PNG source caption, info
+overlays for strength/inpainting guidance, and side-by-side mask actions.
+Hugging Face and CivitAI download summaries now agree with per-file
+inpainting-only compatibility instead of claiming such downloads are unusable.
+The owner's ZenityX clothing edit was reproduced exactly and compared locally
+with Realistic Vision V5.1 and dedicated SDXL Inpainting 0.1. SDXL at 0.99/0.90
+gave a black outfit without the third arm in this fixed-seed test, but changes
+pose and costs about 74 seconds versus 21–24 seconds for SD 1.5. SDXL is the
+quality-oriented experimental recipe, not a lightweight/perfection
+claim. The owner approved bundling it: **SDXL Inpainting 0.1** now pins the
+tested conversion and 832×1216/20-step/CFG 7/Euler a/Normal defaults.
+Single-checkpoint setups inspect their headers and carry inpainting-only
+readiness into UI and execution, rejecting unsupported/unreadable layouts.
+Dedicated setups require a source and saved mask; ordinary setup behavior and
+strength defaults remain unchanged. The owner's reported Width warning exposed
+an Around-mask bug: hidden dimensions retained from another model were still
+validated even though the native core replaces them from the mask. Create now
+uses the model defaults as safe request/estimate placeholders for Around mask
+and preserves the previously entered dimensions for Whole image; non-size
+checks remain active. The owner confirmed the focused native model-switch,
+masked-generation and Whole image recovery walkthrough passed. The broader
+compact-controls and recipe walkthroughs and remaining hidden-size checks have
+not been separately confirmed. The prior additions were
+committed as `eef37e4`; the initial inpainting work is `25ee16d`.
 
 **DMS-064 in progress (2026-11-08)**: Modal mask drafts, separate family/readiness
 Apple silicon macOS/Metal eligibility for ready standard SD 1.5/SDXL and
@@ -56,7 +82,7 @@ in-progress commit. The ticket remains open for owner-requested additions:
 other dedicated inpainting checkpoints, object removal, and image-as-source
 actions in Gallery and View larger. Further UX feedback is deferred.
 
-**DMS-064 owner-requested additions (2026-11-09, uncommitted, pending owner test)**:
+**DMS-064 owner-requested additions (2026-11-09, committed `eef37e4`, full owner walkthrough pending)**:
 Any ready 9-channel SD 1.5/SDXL inpainting checkpoint is eligible as inpainting
 only, replacing the exact-file exception (only Realistic Vision V5.1 is natively
 validated). **Masked content → Fill from surroundings** pre-fills the painted
@@ -85,7 +111,24 @@ regression passed. A Chromium fixture verified exact crop percentages, rejected
 excluded strokes, preserved 806 painted pixels on output changes, and image/overlay
 alignment at 960x640. Owner Tauri re-testing remains pending.
 
-**Latest full-suite baseline**: The DMS-064 owner-requested additions passed
+**Latest full-suite baseline**: The DMS-064 hidden-size correction passed macOS
+`make check` on 2026-11-10 with **461 Rust and 370 UI tests**, with 40 ignored
+Rust tests. Its browser fixture confirmed Around-mask model switching and safe
+request dimensions; the owner confirmed the focused native walkthrough passed.
+The experimental SDXL recipe revision
+passed macOS `make check` on 2026-11-10 with **461 Rust and 367 UI tests**, with
+40 ignored Rust tests. Its separately invoked native SDXL inpainting setup
+case passed in 234.94 seconds: four generations, composited previews, both
+mask areas, Inside/Across preservation, filled content, setup metadata and
+Gallery re-runs, plus rejection of text-only/unmasked requests.
+Evidence: `tmp/dms064-recipe-make-check.log` and
+`tmp/dms064-sdxl-recipe-native.log`. The broader owner Tauri walkthrough remains
+pending.
+The DMS-064 compact-controls revision passed
+macOS `make check` on 2026-11-10 with **460 Rust and 366 UI tests**, with
+39 ignored Rust tests. Browser fixtures checked layout/focus/cancellation;
+native worker comparisons covered the owner's actual clothing source/mask.
+The DMS-064 owner-requested additions passed
 macOS `make check` on 2026-11-09 with **460 Rust tests and 360 UI tests**, with
 39 ignored Rust tests. The around-mask revision passed 452 Rust and 357 UI tests
 and its five-case native matrix. The crop

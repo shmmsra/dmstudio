@@ -1407,8 +1407,19 @@ export default function Create({
   );
   const model =
     readyModels.find((candidate) => candidate.id === modelId) ?? null;
+  const aroundMask = maskMode && selectedMask?.area === "around_mask";
+  const effectiveSettings =
+    aroundMask && settings && model
+      ? {
+          ...settings,
+          width: model.options.defaults.width,
+          height: model.options.defaults.height,
+        }
+      : settings;
   const invalidSettings =
-    model && settings ? incompatibleSettings(settings, model.options) : [];
+    model && effectiveSettings
+      ? incompatibleSettings(effectiveSettings, model.options)
+      : [];
   const loraInventory = options?.loras ?? [];
   const loras = selectedLoras ?? [];
   const selectedAdapters = loras.map((selection) => ({
@@ -1472,7 +1483,6 @@ export default function Create({
       : model?.imageToImageSupport.supported) ||
       validatedSource?.sha256 !== inputSource.sha256 ||
       !validatedSource.ready);
-  const aroundMask = maskMode && selectedMask?.area === "around_mask";
   const currentMaskKey = maskOutputKey(
     aroundMask,
     settings?.width ?? 0,
@@ -1523,13 +1533,13 @@ export default function Create({
     model === null || model.options.cfgScale.maximum > 1;
   const [fitEstimate] =
     useFitEstimates(
-      model && settings && loras.length === 0
+      model && effectiveSettings && loras.length === 0
         ? [
             {
               architecture: model.architecture,
               weightBytes: model.weightBytes,
-              width: settings.width,
-              height: settings.height,
+              width: effectiveSettings.width,
+              height: effectiveSettings.height,
             },
           ]
         : [],
@@ -1890,6 +1900,7 @@ export default function Create({
     if (
       !model ||
       !settings ||
+      !effectiveSettings ||
       optionsError ||
       checkingRerun ||
       rerunBlocked ||
@@ -1923,7 +1934,7 @@ export default function Create({
         modelId: model.id,
         prompt,
         negativePrompt: usesNegativePrompt ? negativePrompt : "",
-        settings,
+        settings: effectiveSettings,
         seed: randomSeed ? null : seedValue,
         ...(inputSource
           ? {
@@ -2314,18 +2325,20 @@ export default function Create({
                 {model.imageToImageSupport.reason}
               </p>
             )}
-            <button
-              className="button-secondary"
-              disabled={
-                (!model?.imageToImageSupport.supported &&
-                  !model?.inpaintingSupport?.supported) ||
-                pickingSource
-              }
-              onClick={() => void chooseInputSource()}
-              type="button"
-            >
-              {pickingSource ? "Choosing…" : "Choose source image"}
-            </button>
+            {!inputSource && (
+              <button
+                className="button-secondary"
+                disabled={
+                  (!model?.imageToImageSupport.supported &&
+                    !model?.inpaintingSupport?.supported) ||
+                  pickingSource
+                }
+                onClick={() => void chooseInputSource()}
+                type="button"
+              >
+                {pickingSource ? "Choosing…" : "Choose source image"}
+              </button>
+            )}
             {inputSource && (
               <div className="create-image-to-image-source">
                 <div className="create-source-preview">
@@ -2342,6 +2355,22 @@ export default function Create({
                     onAbandonedMask={releaseUnusedMask}
                   />
                   <button
+                    className="create-source-replace"
+                    disabled={
+                      (!model?.imageToImageSupport.supported &&
+                        !model?.inpaintingSupport?.supported) ||
+                      pickingSource
+                    }
+                    onClick={() => void chooseInputSource()}
+                    type="button"
+                    aria-label="Replace source image"
+                    title={pickingSource ? "Choosing…" : "Replace source image"}
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 24 24">
+                      <path d="M4 10a8 8 0 0 1 13-4l3 3M20 3v6h-6M20 14a8 8 0 0 1-13 4l-3-3M4 21v-6h6" />
+                    </svg>
+                  </button>
+                  <button
                     className="create-source-remove"
                     onClick={() => replaceInputSource(null)}
                     type="button"
@@ -2353,14 +2382,35 @@ export default function Create({
                     </svg>
                   </button>
                 </div>
-                <p className="muted-copy">
-                  {inputSource.name}
-                  {inputSource.width > 0 &&
-                    ` · ${inputSource.width} × ${inputSource.height}`}
-                </p>
-                <label htmlFor="create-image-strength">
-                  Denoising strength ({inputSource.strength.toFixed(2)})
-                </label>
+                {inputSource.name !== "Saved PNG source" && (
+                  <p className="muted-copy">
+                    {inputSource.name}
+                    {inputSource.width > 0 &&
+                      ` · ${inputSource.width} × ${inputSource.height}`}
+                  </p>
+                )}
+                <div className="create-control-heading">
+                  <label htmlFor="create-image-strength">
+                    Denoising strength ({inputSource.strength.toFixed(2)})
+                  </label>
+                  <CreateInfo
+                    id="create-strength-info"
+                    label="About denoising strength"
+                    guidanceLabel="Denoising strength guidance"
+                  >
+                    {() => (
+                      <span>
+                        Low strength mainly preserves or reconstructs the
+                        source, so masked edits may be subtle. For stronger
+                        replacements, try 0.65-0.85; prompt adherence depends on
+                        the model. Intermediate masked previews are approximate,
+                        blocky latent projections, not decoded images. To remove
+                        an object with Fill from surroundings, describe only the
+                        background and try 0.9-1.0.
+                      </span>
+                    )}
+                  </CreateInfo>
+                </div>
                 <input
                   id="create-image-strength"
                   type="range"
@@ -2375,55 +2425,54 @@ export default function Create({
                     })
                   }
                 />
-                {maskMode && (
-                  <p className="muted-copy">
-                    {inputSource.strength <= 0.3
-                      ? "Low strength mainly preserves or reconstructs the source, so masked edits may be subtle. "
-                      : ""}
-                    For stronger replacements, try 0.65-0.85; prompt adherence
-                    depends on the model. Intermediate masked previews are
-                    approximate, blocky latent projections, not decoded images.
-                    {selectedMask?.content === "surroundings" &&
-                      " To remove an object with Fill from surroundings, describe only the background and use 0.9-1.0."}
-                  </p>
-                )}
               </div>
             )}
             <div className="create-inpainting">
-              <strong>Inpainting</strong>
-              {model?.inpaintingSupport?.supported ? (
-                <p className="muted-copy">
-                  Paint a mask to edit only part of the source image.
-                </p>
-              ) : (
+              <div className="create-control-heading">
+                <strong>Inpainting</strong>
+                <CreateInfo
+                  id="create-inpainting-info"
+                  label="About inpainting"
+                  guidanceLabel="Inpainting guidance"
+                >
+                  {() => (
+                    <span>
+                      Paint a mask to edit only part of the source image.
+                    </span>
+                  )}
+                </CreateInfo>
+              </div>
+              {!model?.inpaintingSupport?.supported && (
                 <p className="muted-copy" role="status">
                   {model?.inpaintingSupport?.reason ??
                     "Inpainting is unavailable for this model."}
                 </p>
               )}
               {inputSource && (
-                <button
-                  type="button"
-                  className="button-secondary"
-                  disabled={!model?.inpaintingSupport?.supported}
-                  onClick={openMaskEditor}
-                >
-                  {selectedMask ? "Edit mask" : "Paint a mask"}
-                </button>
-              )}
-              {inputSource && selectedMask && (
-                <button
-                  type="button"
-                  className="button-secondary"
-                  onClick={() => {
-                    changeMaskMode(false);
-                    setMaskDirty(false);
-                    reloadMaskEditor();
-                    replaceSelectedMask(null);
-                  }}
-                >
-                  Remove mask
-                </button>
+                <div className="create-mask-actions">
+                  <button
+                    type="button"
+                    className="button-secondary"
+                    disabled={!model?.inpaintingSupport?.supported}
+                    onClick={openMaskEditor}
+                  >
+                    {selectedMask ? "Edit mask" : "Paint a mask"}
+                  </button>
+                  {selectedMask && (
+                    <button
+                      type="button"
+                      className="button-secondary"
+                      onClick={() => {
+                        changeMaskMode(false);
+                        setMaskDirty(false);
+                        reloadMaskEditor();
+                        replaceSelectedMask(null);
+                      }}
+                    >
+                      Remove mask
+                    </button>
+                  )}
+                </div>
               )}
               {inputSource && maskEditorOpen && (
                 <MaskEditor
@@ -2924,6 +2973,12 @@ export default function Create({
               {describeFitEstimate(fitEstimate) && (
                 <span className="create-fit-detail">
                   {describeFitEstimate(fitEstimate)}
+                </span>
+              )}
+              {aroundMask && (
+                <span className="create-fit-detail">
+                  Around-mask dimensions vary with the painted area; this
+                  estimate uses the model&apos;s default size.
                 </span>
               )}
             </p>

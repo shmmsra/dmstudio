@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { LocalImport, RemoteFileCompatibility } from "./core";
-import { fileState, fileStatusLabel, remoteStatusLabel } from "./modelLabels";
+import {
+  fileState,
+  fileStatusLabel,
+  isInpaintingOnlyCheck,
+  remoteStatusLabel,
+} from "./modelLabels";
 
 const check = (
   usability: RemoteFileCompatibility["usability"],
@@ -12,6 +17,22 @@ const check = (
   code: null,
   reason: null,
   usability,
+});
+
+it("requires a recognized inpainting variant before suppressing download warnings", () => {
+  const variant = check({
+    status: "variant_not_supported",
+    architecture: "stable-diffusion-xl",
+    requirementId: "sdxl-text-to-image-unet-input-v1",
+  });
+  expect(isInpaintingOnlyCheck(variant)).toBe(false);
+  expect(isInpaintingOnlyCheck({ ...variant, inpaintingOnly: true })).toBe(
+    true,
+  );
+  expect(isInpaintingOnlyCheck({ ...check(null), inpaintingOnly: true })).toBe(
+    false,
+  );
+  expect(isInpaintingOnlyCheck(undefined)).toBe(false);
 });
 
 describe("local adapter labels", () => {

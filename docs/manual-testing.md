@@ -4658,7 +4658,7 @@ per-checkpoint quality from these representative tests.
 
 ## DMS-064 mask-based inpainting (native macOS)
 
-**Status**: The owner confirmed "manual test passed" for the around-mask revision (step 9) on 2026-11-09. Steps 10–12 (other dedicated checkpoints, Fill from surroundings, and Re-run from this image) are pending owner testing. Standard SD 1.5/SDXL and complete FLUX.1 eligibility is family/readiness
+**Status**: The owner confirmed "manual test passed" for the around-mask revision (step 9) on 2026-11-09. On 2026-11-10 the owner confirmed the focused hidden-size model-switch, masked-generation and Whole image recovery walkthrough passed. The memory-estimate and invalid non-size settings checks in step 17 and steps 10–16 have not been separately confirmed. Standard SD 1.5/SDXL and complete FLUX.1 eligibility is family/readiness
 based; individual checkpoints are not all validated. Windows/Linux remain unsupported.
 
 **Test command(s)**, from the repository root:
@@ -4676,14 +4676,18 @@ export DMS_TEST_RUN_ID="dms064-owner-$(date +%Y%m%d-%H%M%S)-$$"
 export DMS_SD_MODEL="$PWD/tmp/dms063-lora-validation-20261107/inputs/sd15.safetensors"
 export DMS_SDXL_MODEL="$PWD/tmp/dms039/sd_xl_base_1.0.safetensors"
 export DMS_INPAINT_MODEL="$PWD/tmp/dms064-feasibility-20261108/dedicated.safetensors"
+export DMS_SDXL_INPAINT_MODEL="$PWD/tmp/dms064-sdxl-inpainting.safetensors"
 export DMS_FLUX_DIR="$PWD/tmp/dms040"
 export DMS_COMMUNITY_MODEL="$HOME/Library/Application Support/com.dmstudio.desktop/components/sha256/be/be1d90c4abb7bb0183f267f899f38b44112ad6ef9a757a6723514ea4e9be15dc"
 cargo test -p dmstudio --lib inpainting_app_path:: \
   -- --ignored --nocapture --test-threads=1
 ```
 
-The test checks four reference configurations plus the owner's locally registered
-AbsoluteRealityV1.6525_pruned checkpoint (replace its path above if relocated).
+The test checks four reference configurations, the owner's locally registered
+AbsoluteRealityV1.6525_pruned checkpoint (replace its path above if relocated),
+and the pinned experimental SDXL Inpainting 0.1 setup. The latter is associated
+with its recipe in isolated app data and must reject both text-only and unmasked
+image-to-image requests before inference.
 It checks preview delivery, output-size geometry, and exact preservation boundaries
 as well as final output for both inpainting areas. Around-mask cases also check
 the near-native generation size, a full source-size output, bit-identical pixels
@@ -4789,7 +4793,8 @@ other output uses and restore it afterward; never alter a shared model file.
 
 8. With the original green leaf and the saved leaf mask, fix a yellow-leaf
    prompt, seed, model, size and sampling settings. Compare strength 0.20 with
-   0.65/0.85 on AbsoluteReality. Low strength shows source-reconstruction advice;
+   0.65/0.85 on AbsoluteReality. The info button beside Denoising strength shows
+   source-reconstruction advice;
    stronger values should allow visibly larger edits, not guarantee a color
    match on every model. Running masked previews say **approximate masked
    preview** and can be blocky; the final image has no approximate label.
@@ -4824,7 +4829,7 @@ other output uses and restore it afterward; never alter a shared model file.
     beyond its outline including any shadow. In the mask dialog choose **Masked
     content → Fill from surroundings**, keep Around mask, and Save. Write a
     prompt describing only the background (for example "empty grass field"),
-    fix a seed, and use strength 0.85–1.00; Create shows removal guidance below
+    fix a seed, and use strength 0.85–1.00; Create shows removal guidance in the info overlay beside
     Denoising strength. Generate on a dedicated inpainting checkpoint and on
     AbsoluteReality, then repeat the same seed with **Keep original**. Fill from
     surroundings should replace the object with background more often; Keep
@@ -4845,6 +4850,71 @@ other output uses and restore it afterward; never alter a shared model file.
     shows an error in the dialog and Create is unchanged. Neither action starts
     generation.
 
+13. Compact source controls: run `npm run tauri dev` and choose an image in
+    Create. The Choose source image button disappears; hover over or Tab into
+    the thumbnail to reveal separate Replace source image and Remove source
+    image icons. Replacing opens the file picker; cancelling preserves the
+    source and saved mask. Selecting another image clears the old mask. Remove
+    restores Choose source image. Both icons remain visible on touch devices.
+    Gallery-restored sources have no redundant Saved PNG source caption;
+    selected filenames and dimensions remain visible. Info buttons beside
+    Denoising strength and Inpainting show their guidance on hover, focus or
+    click and dismiss with Escape or focus leaving the overlay. Edit mask and
+    Remove mask occupy one row without overlapping.
+
+14. Check a dedicated SDXL inpainting file in both CivitAI and Hugging Face.
+    A file labeled Compatible · inpainting only must not contribute to the
+    selected-files-won't-be-ready warning. The label still states that a source
+    and painted mask are required. Select a genuinely unsupported checkpoint
+    too: that file still warns. Inpainting-only is not text-to-image readiness
+    or a guarantee of edit quality.
+
+15. Quality comparison (optional): select the experimental **SDXL Inpainting
+    0.1** setup in Models and download its files, or import the already verified
+    `tmp/dms064-sdxl-inpainting.safetensors` to avoid another download.
+    This is the pinned single-file conversion recorded in the feasibility
+    report, not the official Diffusers directory. Re-run the clothing edit with the same
+    source/mask, prompt, seed 11915399, 20 steps, CFG 7, Euler a/Normal,
+    Around mask, Keep original, and strength 0.99, then 0.90. Expect a black
+    outfit and bag with more coherent anatomy than the reproduced ZenityX
+    result; do not treat that single case as a guarantee for other images.
+    Face, background and all unpainted pixels must stay unchanged. Arm pose
+    can change where arms are masked. To preserve pose exactly, exclude
+    existing arms/hands from the mask. Lower strength may miss the color.
+
+16. Recipe readiness: open **SDXL Inpainting 0.1** in Models. It must show
+    Experimental, the `openrail++` license and the approximately 6.46 GiB pinned
+    checkpoint. Download/import it, then choose **Create with this model**.
+    Create must select the setup and label it Inpainting only. A fresh session
+    using its recommended settings has 832×1216, 20 steps, CFG 7, Euler a
+    and Normal; switching an existing session preserves its current settings.
+    Enter a prompt before checking
+    the blocking reason: without a source/mask, Generate is disabled and says
+    “This model requires a source image and a saved mask.” Choose a source;
+    Generate must remain disabled until you paint and Save a nonempty mask.
+    Use Around mask and Keep original with strength 0.90 or 0.99 explicitly
+    for clothing replacement; no strength is silently changed by choosing the
+    setup. Generation must complete with step previews and full source-size
+    output. With Inside feather placement, all unpainted pixels must remain
+    unchanged. Gallery **Re-run with these settings** restores the setup,
+    source, mask and settings; removing the mask blocks generation again.
+    Switch to the ordinary SDXL setup and remove the source: text-to-image
+    remains available. This recipe does not promise flawless anatomy or
+    preservation of arms/hands painted inside the mask.
+
+17. Hidden-size regression: with an SD 1.5 model selected, set Width to 384 and
+    Height to 448. Choose a source and paint a centered region that also falls
+    inside the 384×448 whole-image crop. Save it as **Around mask**, then switch
+    to **SDXL Inpainting 0.1**. Width and Height are hidden and
+    there must be no “Update these settings … Width” warning; Generate is
+    enabled when the remaining settings and inputs are valid. The memory
+    estimate says the actual around-mask dimensions vary. Generate and confirm
+    the result retains the source size. Edit the mask and choose **Whole
+    image**: after saving, the retained 384×448 inputs reappear, the Width and
+    Height warning is shown, and Generate is disabled. Change both to 512 and
+    wait for mask validation: the size warning clears. Invalid Steps or other
+    settings must still block generation in either area.
+
 **Pass criteria**: Every available tested model completes the described
 masked runs; editor, model/LoRA gates, Gallery and history restore behavior,
 and missing-mask error match the observations. The automated matrix completes
@@ -4859,7 +4929,8 @@ Other ready 9-channel SD 1.5/SDXL inpainting checkpoints download and run with a
 mask. Fill from surroundings changes only the painted area and is restored by
 re-runs. Re-run from this image prefills Create with the image as an unmasked
 source and never starts generation. Record any model or manual step not run as
-pending.
+pending. The experimental SDXL recipe must remain mask-only, preserve its
+recorded setup identity on re-run, and leave ordinary unmasked setups available.
 
 **Fail indicators**: No step previews appear on the reference runs, a ready
 standard checkpoint is blocked solely by its hash, Close commits draft changes,

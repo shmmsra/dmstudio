@@ -1801,7 +1801,8 @@ html:has(.main-content-models) {
   max-height: 200px;
   object-fit: contain;
 }
-.create-source-remove {
+.create-source-remove,
+.create-source-replace {
   position: absolute;
   top: 6px;
   right: 6px;
@@ -1821,15 +1822,38 @@ html:has(.main-content-models) {
   pointer-events: none;
 }
 .create-source-preview:hover .create-source-remove,
-.create-source-preview:focus-within .create-source-remove {
+.create-source-preview:focus-within .create-source-remove,
+.create-source-preview:hover .create-source-replace,
+.create-source-preview:focus-within .create-source-replace {
   opacity: 1;
   pointer-events: auto;
 }
 @media (hover: none) {
-  .create-source-remove {
+  .create-source-remove,
+  .create-source-replace {
     opacity: 1;
     pointer-events: auto;
   }
+}
+.create-source-replace {
+  right: 40px;
+}
+.create-control-heading,
+.create-mask-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.create-control-heading {
+  position: relative;
+}
+.create-mask-actions > button {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 8px;
+}
+.create-mask-actions {
+  align-items: stretch;
 }
 .create-inpainting,
 .mask-editor {
@@ -1969,6 +1993,7 @@ html:has(.main-content-models) {
 }
 .create-info-button svg,
 .create-source-remove svg,
+.create-source-replace svg,
 .create-lora-icon-button svg {
   width: 18px;
   height: 18px;
@@ -2004,6 +2029,11 @@ html:has(.main-content-models) {
   left: 12px;
   width: auto;
   max-width: 300px;
+}
+.create-image-to-image .create-control-heading .create-info-overlay {
+  top: 100%;
+  right: 0;
+  left: 0;
 }
 .create-lora-icon-button {
   display: inline-flex;

@@ -102,8 +102,14 @@ The worker crops the box, resizes it with a tent filter (the mask with an
 the feathered result back into the full-resolution source. Pixels with zero
 alpha stay bit-identical, and the output keeps the source size. Width and Height
 are hidden in Create; the editor outlines the box and states its generation
-size. A separate worker capability (`inpainting_region_v1`) makes older engines
-fail visibly. Step previews show the generated area only.
+size. Retained whole-image dimensions are not validated for Around mask:
+Create sends the selected model's default dimensions as safe placeholders,
+then the native core replaces them with the computed context size before
+validation. Switching to Whole image restores the retained dimensions and
+validates them normally. The advisory memory estimate uses the model's default
+size and states that the actual around-mask dimensions vary. A separate worker
+capability (`inpainting_region_v1`) makes older engines fail visibly. Step
+previews show the generated area only.
 
 PNG metadata v6 records the area, the context box, and the generation size, and
 its width and height are the source size. Re-runs restore the generation size and
@@ -145,6 +151,33 @@ saved image as the source and no mask. CivitAI example dialogs offer the same
 action: the core downloads only `https://image.civitai.com` URLs, follows at most
 five redirects within CivitAI hosts, accepts PNG/JPEG/BMP within 64 MiB, and
 rejects other formats with an explicit error. Neither action starts generation.
+
+### Experimental SDXL inpainting setup (owner-approved revision, 2026-11-10)
+
+Bundle SDXL Inpainting 0.1 as an experimental, inpainting-only setup using the
+checksum-verified single-file conversion and exact commit documented in the
+[feasibility report](../research/dms-064-inpainting-feasibility.md#sdxl-candidate-provenance).
+The official Diffusers directory is not directly supported. The recipe retains
+the tested 832×1216, 20-step, CFG 7, Euler a/Normal defaults and OpenRAIL++
+license hint. It has no reference parity record and no other-device claim.
+
+Single-checkpoint setup readiness must inspect the real checkpoint header,
+not assume every recipe is text-to-image. Derive inpainting-only from the same
+9-channel layout rule used for local files and carry it into the UI and
+execution snapshot. Unknown, unsupported and unreadable layouts are visibly
+unavailable; neither text-to-image nor unmasked image-to-image can use a
+dedicated setup. The recipe schema and ordinary family requirements are
+unchanged. This also preserves normal SDXL/SD 1.5 and LoRA-backed setup behavior.
+
+The owner's ZenityX result was reproduced exactly, including its extra arm.
+Realistic Vision V5.1 was smaller but not a reliable anatomy improvement.
+The dedicated SDXL candidate produced two arms/hands and the black outfit at
+0.99/0.90 in this one fixed-seed comparison, while changing masked pose. Its
+6.46 GiB download and approximately 74-second cost are explicitly not a
+lightweight/perfection claim. Strength remains a user choice, not a new
+automatic default. Paint only clothing when existing arms/hands must remain
+unchanged. Pose conditioning, runtime upgrades and Photoshop-level guarantees
+are outside this revision.
 
 ## Rationale
 
