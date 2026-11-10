@@ -1183,6 +1183,11 @@ describe("Create", () => {
 
       fireEvent.click(screen.getByRole("button", { name: "Edit mask" }));
       await screen.findByRole("application", { name: "Mask painting area" });
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Clear mask" }),
+        ).toBeEnabled(),
+      );
       fireEvent.click(screen.getByRole("radio", { name: "Whole image" }));
       fireEvent.click(screen.getByRole("button", { name: "Save mask" }));
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -3571,7 +3576,7 @@ describe("Create", () => {
     };
     mockCore({}, optionsResponse({ files: [larger] }));
     renderCreate();
-    await screen.findByLabelText("Prompt");
+    await screen.findByRole("option", { name: larger.displayName });
     fireEvent.change(screen.getByLabelText("Model"), {
       target: { value: larger.id },
     });

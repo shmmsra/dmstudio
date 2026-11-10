@@ -47,6 +47,7 @@ secrets/
 
 # ── Project-specific (add new entries below this line) ───────────────────────
 /tmp/
+/.playwright-mcp/
 /apps/desktop/node_modules/
 /apps/desktop/dist/
 /apps/desktop/src-tauri/target/
