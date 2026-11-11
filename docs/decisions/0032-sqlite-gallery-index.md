@@ -59,6 +59,30 @@ direction is a separate visible button, not a hidden repeated-selection gesture.
 Equal keys use newest creation time and filename for deterministic ordering.
 Unknown/unmarked never means assessed safe.
 
+### Responsive previews amendment (2026-11-11)
+
+The owner reported delayed Gallery tab switches and approved independent card
+and detail loading. Cards now request JPEG thumbnails bounded to 256 pixels
+on their longest side, without upscaling. PNG decoding/resizing/encoding runs
+on the native blocking pool, with 64 MiB encoded and 128 MiB decoded limits.
+The inventory remains metadata-only; no pixels or thumbnails enter SQLite.
+
+Cards within two viewport heights above and below the visible area request
+and retain thumbnails. This owner-requested buffer replaces the initial
+240-pixel margin to avoid repeated loaders during nearby back-scrolling,
+and updates when the pane or window resizes. The observer root is the
+Gallery results scrolling pane, not the outer window: a window-root margin
+does not bypass the nested pane's clipping. A Gallery-local queue permits three
+image requests at once; leaving this buffer or hiding Gallery drops queued
+requests and ignores/releases in-flight results.
+Cards and selected details own blob URLs rather than encoding full PNGs as
+base64 on the UI thread. URLs are revoked when their view leaves, changes,
+or unmounts. There is no unbounded cross-view image cache; buffered components
+retain their own previews. Full originals load only for details/View larger.
+Sync folder remounts image views so changed files cannot reuse stale previews.
+Loading placeholders preserve geometry, show progress through image decoding,
+and report read/display errors locally instead of blocking navigation.
+
 ## Rationale
 
 Database listings avoid repeated filesystem/PNG-header work while preserving
@@ -77,9 +101,9 @@ image reads, details, re-run checks, and deletion.
 - **Automatic filesystem watchers**: additional lifecycle/dependency scope,
   unnecessary for app-managed outputs and explicit external synchronization.
 - **Collapsed NSFW groups**: superseded by the owner's filter/sort UX.
-- **SQL-side filtering/pagination and a thumbnail cache**: not required for this
-  bounded change; the existing frontend loads inventory metadata and lazily
-  requests PNGs for rendered images.
+- **SQL-side filtering/pagination and a persistent thumbnail cache**: deferred.
+  The responsive-previews amendment replaces full PNG card reads with on-demand
+  bounded thumbnails without adding cache files or database image bytes.
 
 ## Consequences
 
@@ -92,4 +116,4 @@ image reads, details, re-run checks, and deletion.
   recovery creates a new uninitialized index, allowing a fresh initial import.
 - Model/source-rating changes remain independent of PNG bytes and cached metadata.
 - Persistent job/session history (DMS-070), SQL-side browsing, filesystem watching,
-  storage relocation, and thumbnail caching remain separate work.
+  storage relocation, and persistent thumbnail caching remain separate work.

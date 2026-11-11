@@ -6,6 +6,44 @@
 
 ---
 
+## 2026-11-11 — Responsive Gallery previews
+
+The owner reported a slow Gallery tab and requested independent card loaders,
+not an app-wide wait. The inventory was already asynchronous, but all rendered
+cards requested full-resolution originals, synchronously base64-encoded them,
+and kept an unbounded image cache. Cards now request native JPEG thumbnails
+bounded to 256 pixels only near the viewport. Following owner feedback about
+repeated spinners on back-scrolling, thumbnails now load and remain in memory
+within two viewport heights above and below the visible area. The buffer
+tracks window resizing. Three requests may run at once; cards beyond that
+buffer and hidden views cancel queued work and release completed blob URLs.
+Details and View larger still use the original PNG, without main-thread
+base64 conversion. Stable placeholders cover fetching and decoding; read and
+display failures stay local to the image.
+
+The first buffer revision incorrectly used the outer browser viewport:
+Gallery's nested scrolling pane still clipped offscreen cards immediately.
+Reproduced the repeated loaders in a constrained browser fixture and fixed
+the observer root to the Gallery results pane, with a buffer measured from
+that pane's height and updated on pane/window resizing. Previously loaded
+cards retained their decoded image URLs during nearby round-trip scrolling.
+
+No dependencies, database image bytes, disk thumbnail cache, model behavior,
+or Gallery workflow changes were introduced. Spinners alone were rejected
+because they would leave full-image transfer/encoding/decoding work unchanged.
+`make check` passed with the in-progress masked-LoRA changes also present:
+470 Rust and 383 UI tests (45 Rust tests ignored).
+A real 2000x3000 retained source produced a 171x256, 19,617-byte thumbnail
+through the native helper. A 5,000-entry Chromium fixture using that thumbnail
+and delayed mocked IPC switched in about 8 ms; request concurrency stayed at
+three, full details retained 2000x3000 dimensions, and hiding Gallery released
+all image URLs and closed its zoom dialog. This is bounded component/native
+helper evidence, not an end-to-end Tauri or cross-platform performance claim.
+The owner confirmed improved native macOS performance and approved the
+corrected buffered back-scrolling. Other runbook checks and other platforms
+were not separately confirmed.
+See the [ADR-032 amendment](decisions/0032-sqlite-gallery-index.md#responsive-previews-amendment-2026-11-11).
+
 ## 2026-11-10 — DMS-064 around-mask hidden-size validation
 
 The owner reported a Width warning when using the SDXL inpainting setup.

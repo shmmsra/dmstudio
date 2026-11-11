@@ -182,6 +182,7 @@ function mockCore(
       case "list_gallery_images":
         return { apiVersion: "1.0", images };
       case "get_gallery_image":
+      case "get_gallery_thumbnail":
         return pngBytes.buffer;
       case "check_gallery_rerun":
         return rerunResponse((args as { name: string }).name);
@@ -219,6 +220,209 @@ function deferred<T>() {
 }
 
 describe("Gallery", () => {
+  it("limits requests to three and drops queued hidden-tab work", async () => {
+    const finish: (() => void)[] = [];
+    const cards = Array.from({ length: 20 }, (_, index) => ({
+      ...kite,
+      name: `gen-${index}-1.png`,
+    }));
+    mockCore(cards, {
+      get_gallery_thumbnail: () =>
+        new Promise((resolve) => {
+          finish.push(() => resolve(pngBytes.buffer));
+        }),
+    });
+    const { setActive } = renderGallery();
+    await screen.findByRole("list", { name: "Gallery images" });
+    await waitFor(() => expect(finish).toHaveLength(3));
+    setActive(false);
+    await act(async () => finish.forEach((resolve) => resolve()));
+    expect(finish).toHaveLength(3);
+    expect(URL.revokeObjectURL).toHaveBeenCalled();
+    setActive(true);
+    await waitFor(() => expect(finish).toHaveLength(6));
+  });
+
+  it("prioritizes selected originals over queued thumbnail prefetches", async () => {
+    const finish: (() => void)[] = [];
+    mockCore(
+      Array.from({ length: 10 }, (_, index) => ({
+        ...kite,
+        name: `gen-${index}-1.png`,
+      })),
+      {
+        get_gallery_thumbnail: () =>
+          new Promise((resolve) => {
+            finish.push(() => resolve(pngBytes.buffer));
+          }),
+      },
+    );
+    renderGallery();
+    const list = await screen.findByRole("list", { name: "Gallery images" });
+    await waitFor(() => expect(finish).toHaveLength(3));
+    const tile = within(list).getAllByRole("button")[0];
+    fireEvent.click(tile);
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "get_gallery_image",
+      expect.anything(),
+    );
+    await act(async () => finish[0]());
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("get_gallery_image", {
+        name: "gen-9-1.png",
+      }),
+    );
+    expect(
+      await screen.findByRole("img", { name: "Saved image: a red paper kite" }),
+    ).toHaveAttribute("src", expect.stringMatching(/^blob:/));
+  });
+
+  it("retains thumbnails within two viewport heights and releases them beyond the buffer", async () => {
+    const intersections: ((visible: boolean) => void)[] = [];
+    const margins: (string | undefined)[] = [];
+    const roots: (Element | Document | null | undefined)[] = [];
+    const disconnect = vi.fn();
+    const resizes: (() => void)[] = [];
+    const observeSize = vi.fn();
+    const disconnectSize = vi.fn();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          resizes.push(callback);
+        }
+        observe = observeSize;
+        disconnect = disconnectSize;
+      },
+    );
+    const paneHeight = vi
+      .spyOn(HTMLElement.prototype, "clientHeight", "get")
+      .mockReturnValue(600);
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(
+          callback: IntersectionObserverCallback,
+          options?: IntersectionObserverInit,
+        ) {
+          margins.push(options?.rootMargin);
+          roots.push(options?.root);
+          intersections.push((visible) =>
+            callback(
+              [{ isIntersecting: visible } as IntersectionObserverEntry],
+              this as unknown as IntersectionObserver,
+            ),
+          );
+        }
+        observe() {}
+        disconnect = disconnect;
+      },
+    );
+    mockCore();
+    const { setActive } = renderGallery();
+    await screen.findByRole("list", { name: "Gallery images" });
+    const list = screen.getByRole("list", { name: "Gallery images" });
+    const pane = list.closest(".model-browser-results");
+    expect(roots).toEqual(Array(3).fill(pane));
+    expect(margins).toEqual(Array(3).fill("1200px 0px"));
+    expect(observeSize).toHaveBeenCalledWith(pane);
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "get_gallery_thumbnail",
+      expect.anything(),
+    );
+    await act(async () => intersections[0](true));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("get_gallery_thumbnail", {
+        name: kite.name,
+      }),
+    );
+    const tile = within(
+      screen.getByRole("list", { name: "Gallery images" }),
+    ).getAllByRole("button")[0];
+    await waitFor(() => expect(tile.querySelector("img")).not.toBeNull());
+    const url = tile.querySelector("img")!.src;
+    fireEvent.load(tile.querySelector("img")!);
+    await act(async () => intersections[0](true));
+    expect(tile.querySelector("img")).toHaveAttribute("src", url);
+    expect(tile.querySelector("[aria-busy]")).toHaveAttribute(
+      "aria-busy",
+      "false",
+    );
+    expect(URL.revokeObjectURL).not.toHaveBeenCalledWith(url);
+    const reads = invokeMock.mock.calls.filter(
+      ([command]) => command === "get_gallery_thumbnail",
+    ).length;
+    paneHeight.mockReturnValue(800);
+    fireEvent(window, new Event("resize"));
+    expect(disconnect).toHaveBeenCalledTimes(3);
+    expect(margins).toHaveLength(6);
+    expect(margins.slice(3)).toEqual(Array(3).fill("1600px 0px"));
+    await act(async () => intersections[3](true));
+    expect(tile.querySelector("img")).toHaveAttribute("src", url);
+    expect(
+      invokeMock.mock.calls.filter(
+        ([command]) => command === "get_gallery_thumbnail",
+      ),
+    ).toHaveLength(reads);
+    await act(async () => intersections[3](false));
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith(url);
+    expect(tile.querySelector("img")).toBeNull();
+    paneHeight.mockReturnValue(500);
+    await act(async () => resizes.forEach((resize) => resize()));
+    expect(margins.slice(6)).toEqual(Array(3).fill("1000px 0px"));
+    setActive(false);
+    expect(disconnectSize).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps a card loading through decode and reports display failures locally", async () => {
+    mockCore();
+    renderGallery();
+    const list = await screen.findByRole("list", { name: "Gallery images" });
+    const tile = within(list).getAllByRole("button")[0];
+    await waitFor(() => expect(tile.querySelector("img")).not.toBeNull());
+    expect(tile.querySelector("[aria-busy]")).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
+    fireEvent.load(tile.querySelector("img")!);
+    expect(tile.querySelector("[aria-busy]")).toHaveAttribute(
+      "aria-busy",
+      "false",
+    );
+    fireEvent.error(tile.querySelector("img")!);
+    expect(within(tile).getByRole("status")).toHaveTextContent(
+      "The saved image could not be displayed.",
+    );
+    expect(within(list).getAllByRole("button")).toHaveLength(3);
+  });
+
+  it("shows failed thumbnail reads without blocking other cards", async () => {
+    mockCore(undefined, {
+      get_gallery_thumbnail: ({ name }) => {
+        if (name === kite.name) throw new Error("Cannot read this image");
+        return pngBytes.buffer;
+      },
+    });
+    renderGallery();
+    expect(await screen.findByText("Cannot read this image")).toBeVisible();
+    const list = screen.getByRole("list", { name: "Gallery images" });
+    await waitFor(() => expect(list.querySelectorAll("img")).toHaveLength(2));
+  });
+
+  it("requests small thumbnails rather than originals for cards", async () => {
+    mockCore();
+    renderGallery();
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("get_gallery_thumbnail", {
+        name: kite.name,
+      }),
+    );
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "get_gallery_image",
+      expect.anything(),
+    );
+  });
+
   it("anchors the model popup to its button and constrains it within a resized toolbar", async () => {
     mockCore();
     renderGallery();
@@ -693,6 +897,7 @@ describe("Gallery", () => {
   });
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
     queueListeners.length = 0;
   });
 
@@ -729,7 +934,7 @@ describe("Gallery", () => {
       await within(details).findByRole("img", {
         name: "Saved image: a red paper kite",
       }),
-    ).toHaveAttribute("src", expect.stringMatching(/^data:image\/png;base64,/));
+    ).toHaveAttribute("src", expect.stringMatching(/^blob:/));
     fireEvent.click(
       within(details).getByRole("button", { name: "Open image details" }),
     );

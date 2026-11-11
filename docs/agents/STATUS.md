@@ -1,6 +1,6 @@
 # DM Studio — Current Status & Backlog
 
-> Updated: 2026-11-10
+> Updated: 2026-11-11
 > For the full feature history see [`docs/CHANGELOG.md`](../CHANGELOG.md).
 > For per-ticket detail see [`docs/issues.md`](../issues.md).
 > For the full phase breakdown see [`docs/requirements.md`](../requirements.md).
@@ -21,6 +21,27 @@
 | 7 — Resolver ecosystem and expansion      | 📋 Planned     |
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
+
+**Gallery responsiveness revision (2026-11-11; focused owner checks passed)**:
+Cards previously fetched full PNGs for all 48 rendered entries, converted
+them to base64 on the UI thread, and retained them in an unbounded cache.
+Cards now load native 256-pixel thumbnails near the viewport, with at most
+three concurrent requests and independent loading/error states. Full-size
+details use owned blob URLs, not base64; offscreen/hidden views release image
+memory and queued work beyond a two-viewport-height buffer above and below
+the visible area. The owner confirmed improved native performance but
+reported repeated loaders on back-scrolling. The initial window-root buffer
+was ineffective inside the nested scrolling pane; the corrected pane-root
+observer retains images during browser round-trip scrolling and follows pane
+as well as window resizing. The owner approved the corrected back-scrolling
+behavior on native macOS.
+Inventory, filters, ratings, re-runs and Sync folder
+semantics are unchanged. See the [ADR-032 amendment](../decisions/0032-sqlite-gallery-index.md#responsive-previews-amendment-2026-11-11).
+`make check` passed with the in-progress masked-LoRA changes also present:
+470 Rust and 383 UI tests (45 Rust tests ignored).
+A 5,000-entry browser fixture verified bounded requests and image URL release;
+native thumbnail sizing/encoding was also checked on a real retained source.
+Other Gallery runbook checks and other platforms were not separately confirmed.
 
 **DMS-064 compact-controls revision (2026-11-10)**: Owner approved
 thumbnail Replace/Remove icons, removal of the Saved PNG source caption, info

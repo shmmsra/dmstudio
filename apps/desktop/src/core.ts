@@ -3324,6 +3324,42 @@ export function getGalleryImage(name: string): Promise<string> {
   return requestPngDataUrl("get_gallery_image", { name });
 }
 
+/** The caller owns this URL and must revoke it when the preview is released. */
+export async function getGalleryImageUrl(
+  name: string,
+  thumbnail: boolean,
+): Promise<string> {
+  const command = thumbnail ? "get_gallery_thumbnail" : "get_gallery_image";
+  let response: unknown;
+  try {
+    response = await invoke<unknown>(command, { name });
+  } catch (error: unknown) {
+    throw new DependencyRequestError(
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+  const bytes =
+    response instanceof ArrayBuffer
+      ? new Uint8Array(response)
+      : response instanceof Uint8Array
+        ? response
+        : Array.isArray(response) &&
+            response.every(
+              (byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255,
+            )
+          ? Uint8Array.from(response as number[])
+          : null;
+  if (!bytes?.length)
+    throw new DependencyRequestError(
+      "The desktop core returned an invalid image.",
+    );
+  return URL.createObjectURL(
+    new Blob([new Uint8Array(bytes)], {
+      type: thumbnail ? "image/jpeg" : "image/png",
+    }),
+  );
+}
+
 export function checkGalleryRerun(name: string): Promise<GalleryRerunResponse> {
   return requestDependency(
     "check_gallery_rerun",

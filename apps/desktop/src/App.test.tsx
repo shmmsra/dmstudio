@@ -1766,7 +1766,10 @@ describe("application shell", () => {
             },
           ],
         };
-      if (command === "get_gallery_image")
+      if (
+        command === "get_gallery_image" ||
+        command === "get_gallery_thumbnail"
+      )
         return new Uint8Array([137, 80, 78, 71]).buffer;
       return defaultInvoke(command, args);
     });
@@ -4963,6 +4966,7 @@ describe("application shell", () => {
             ],
           };
         case "get_gallery_image":
+        case "get_gallery_thumbnail":
           return new Uint8Array([137, 80, 78, 71]).buffer;
         case "check_gallery_rerun":
           if (checkDelay) await checkDelay;

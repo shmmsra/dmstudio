@@ -717,6 +717,54 @@ comparison was faster (about 22 s) but still slower than StabilityMatrix
 (about 12 s, same prompt and parameters); the owner approved closure. The
 remaining gap is DMS-062. Windows CUDA validation is pending.
 
+## Gallery responsiveness follow-up (2026-11-11)
+
+**Status**: The owner confirmed improved native macOS performance and
+approved the corrected buffered back-scrolling. Other steps below and other
+platforms were not separately confirmed.
+
+**Test command(s)**: `npm run tauri dev` from the repository root.
+
+**Setup**: Use an existing Gallery containing several pages of portrait and
+landscape images, including large outputs. Do not remove or modify retained
+test fixtures. Rebuild/relaunch the desktop core to register the new thumbnail
+command. Other-platform verification remains pending.
+
+**What to observe**:
+
+1. Switch repeatedly between Models/Create and Gallery. Navigation and other
+   controls should respond without waiting for image reads. On the first visit,
+   an inventory loader may appear; each nearby card then loads independently
+   without shifting its square layout.
+2. Scroll and use Show more. Newly nearby cards load; unrelated controls remain
+   usable. After thumbnails finish loading, scroll inside the Gallery cards
+   pane down one or two pane heights and back: retained thumbnails must appear
+   without another spinner, including when that pane has its own scrollbar.
+   Resize the window and repeat; the two-viewport buffer above and below must
+   follow the new viewport height. Cards farther away may reload on return.
+   Leave Gallery while cards are loading, then return: no broken/revoked
+   images or stale error messages should appear. Repeated browsing must not
+   keep every previously viewed full-resolution PNG alive.
+3. Select a portrait and a landscape image. The details preview should use the
+   original resolution, show its own loader, and preserve proportions. View
+   larger should show its loading label while preparing, then open the full
+   original. Closing or switching tabs must not leave a dialog or loading state.
+4. Verify model/date/rating filters, sorting, Show more, thumbnail blurring,
+   detail ratings, both re-run actions, deletion and Sync folder still work.
+   Sync must reload previews for changed files, not reuse old image URLs.
+5. To exercise a missing-file error, use a disposable generated output, move
+   just that PNG outside the output directory using the file manager, then
+   revisit Gallery before Sync. Its card must show an error without blocking
+   other cards. Restore the disposable file and Sync folder to recover.
+
+**Pass criteria**: Navigation paints without waiting for card/detail loading;
+nearby cards show independent progress, full details remain sharp, errors stay
+local, and existing Gallery actions work.
+
+**Fail indicators**: App-wide freezes, every card fetching originals, blank
+cards after tab switches, indefinite loaders, distorted/blurred full details,
+or broken filters/re-runs/Sync.
+
 ## DMS-054–060 Help, settings, gallery, catalog details, and diagnostics
 
 **Test command(s)** (repository root, current native OS):

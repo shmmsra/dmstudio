@@ -9,7 +9,7 @@ import {
 import {
   checkGalleryRerun,
   deleteGalleryImage,
-  getGalleryImage,
+  getGalleryImageUrl,
   getGenerationSourceImage,
   retainGalleryImageAsSource,
   withSourceImage,
@@ -117,22 +117,58 @@ function short(value: string): string {
   return value.slice(0, 12);
 }
 
-/** Caches saved image sources until explicit folder synchronization. */
+type ImageLoader = (
+  name: string,
+  thumbnail?: boolean,
+  signal?: AbortSignal,
+) => Promise<string>;
+
+/** Bound disk/IPC work; queued requests are cancelled when their view leaves. */
 function useImageSources() {
-  const cache = useRef(new Map<string, Promise<string>>());
-  const load = useCallback((name: string) => {
-    let source = cache.current.get(name);
-    if (!source) {
-      source = getGalleryImage(name);
-      void source.catch(() => {
-        if (cache.current.get(name) === source) cache.current.delete(name);
-      });
-      cache.current.set(name, source);
-    }
-    return source;
-  }, []);
-  const invalidate = useCallback(() => cache.current.clear(), []);
-  return { load, invalidate };
+  const pending = useRef<(() => void)[]>([]);
+  const running = useRef(0);
+  const load = useCallback<ImageLoader>(
+    (name, thumbnail = false, signal) =>
+      new Promise((resolve, reject) => {
+        const aborted = () =>
+          reject(new DOMException("Image request cancelled.", "AbortError"));
+        const start = () => {
+          signal?.removeEventListener("abort", cancel);
+          if (signal?.aborted) {
+            aborted();
+            return;
+          }
+          running.current += 1;
+          void getGalleryImageUrl(name, thumbnail)
+            .then((source) => {
+              if (signal?.aborted) {
+                URL.revokeObjectURL(source);
+                aborted();
+              } else resolve(source);
+            }, reject)
+            .finally(() => {
+              running.current -= 1;
+              pending.current.shift()?.();
+            });
+        };
+        const cancel = () => {
+          const index = pending.current.indexOf(start);
+          if (index >= 0) pending.current.splice(index, 1);
+          aborted();
+        };
+        if (signal?.aborted) {
+          aborted();
+        } else if (running.current < 3) {
+          start();
+        } else {
+          if (thumbnail) pending.current.push(start);
+          else pending.current.unshift(start);
+          signal?.addEventListener("abort", cancel, { once: true });
+        }
+      }),
+    [],
+  );
+  return load;
 }
 
 function SavedImage({
@@ -142,62 +178,142 @@ function SavedImage({
   className,
   width,
   height,
+  active,
+  thumbnail = false,
 }: {
   name: string;
-  load: (name: string) => Promise<string>;
+  load: ImageLoader;
   alt: string;
   className: string;
   width: number | null;
   height: number | null;
+  active: boolean;
+  thumbnail?: boolean;
 }) {
+  const frame = useRef<HTMLSpanElement>(null);
+  const [nearViewport, setNearViewport] = useState(
+    typeof IntersectionObserver === "undefined",
+  );
   const [loaded, setLoaded] = useState<{
     name: string;
     source: string | null;
     error: string | null;
+    decoded: boolean;
   } | null>(null);
 
   useEffect(() => {
-    let active = true;
-    void load(name)
+    if (!thumbnail || !active || !frame.current) return;
+    if (typeof IntersectionObserver === "undefined") return;
+    const element = frame.current;
+    const root = element.closest(".model-browser-results");
+    let observer: IntersectionObserver;
+    const observe = () => {
+      observer?.disconnect();
+      observer = new IntersectionObserver(
+        ([entry]) => setNearViewport(entry.isIntersecting),
+        {
+          root,
+          rootMargin: `${(root?.clientHeight ?? window.innerHeight) * 2}px 0px`,
+        },
+      );
+      observer.observe(element);
+    };
+    observe();
+    const resizeObserver =
+      root && typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(observe)
+        : null;
+    if (root) resizeObserver?.observe(root);
+    window.addEventListener("resize", observe);
+    return () => {
+      window.removeEventListener("resize", observe);
+      resizeObserver?.disconnect();
+      observer.disconnect();
+    };
+  }, [active, thumbnail]);
+
+  const enabled = active && (!thumbnail || nearViewport);
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    let url: string | null = null;
+    void load(name, thumbnail, controller.signal)
       .then((source) => {
-        if (active) setLoaded({ name, source, error: null });
+        if (controller.signal.aborted) URL.revokeObjectURL(source);
+        else {
+          url = source;
+          setLoaded({ name, source, error: null, decoded: false });
+        }
       })
       .catch((failure: unknown) => {
-        if (active)
-          setLoaded({ name, source: null, error: errorMessage(failure) });
+        if (!controller.signal.aborted)
+          setLoaded({
+            name,
+            source: null,
+            error: errorMessage(failure),
+            decoded: false,
+          });
       });
     return () => {
-      active = false;
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+      setLoaded(null);
     };
-  }, [load, name]);
+  }, [enabled, load, name, thumbnail]);
 
-  const current = loaded?.name === name ? loaded : null;
-  if (current?.error) {
-    return (
-      <span className={`${className} gallery-image-error`}>
-        {current.error}
-      </span>
-    );
-  }
-  if (!current?.source) {
-    return (
-      <span
-        aria-hidden="true"
-        className={`${className} gallery-image-placeholder`}
-        style={
-          width && height ? { aspectRatio: `${width} / ${height}` } : undefined
-        }
-      />
-    );
-  }
+  const current = enabled && loaded?.name === name ? loaded : null;
   return (
-    <img
-      alt={alt}
-      className={className}
-      height={height ?? undefined}
-      src={current.source}
-      width={width ?? undefined}
-    />
+    <span
+      ref={frame}
+      className={`${className} gallery-image-frame`}
+      style={
+        width && height ? { aspectRatio: `${width} / ${height}` } : undefined
+      }
+      aria-busy={enabled && !current?.decoded && !current?.error}
+    >
+      {current?.error ? (
+        <span className="gallery-image-error" role="status">
+          {current.error}
+        </span>
+      ) : (
+        <>
+          {!current?.decoded && enabled && (
+            <span className="gallery-image-loading" role="status">
+              <span className="gallery-spinner" aria-hidden="true" />
+              <span className="visually-hidden">Loading image…</span>
+            </span>
+          )}
+          {current?.source && (
+            <img
+              alt={alt}
+              className="gallery-image-pixels"
+              decoding="async"
+              height={height ?? undefined}
+              src={current.source}
+              width={width ?? undefined}
+              onLoad={() =>
+                setLoaded((value) =>
+                  value?.source === current.source
+                    ? { ...value, decoded: true }
+                    : value,
+                )
+              }
+              onError={() =>
+                setLoaded((value) =>
+                  value?.source === current.source
+                    ? {
+                        ...value,
+                        source: null,
+                        error: "The saved image could not be displayed.",
+                      }
+                    : value,
+                )
+              }
+            />
+          )}
+        </>
+      )}
+    </span>
   );
 }
 
@@ -431,7 +547,7 @@ function ImageDetails({
 }: {
   active: boolean;
   image: GalleryImage;
-  load: (name: string) => Promise<string>;
+  load: ImageLoader;
   onClose: () => void;
   onRerun: (request: RerunRequest) => void;
   onDeleted: (name: string) => void;
@@ -449,7 +565,19 @@ function ImageDetails({
   const [error, setError] = useState<string | null>(null);
   const [zoomSrc, setZoomSrc] = useState<string | null>(null);
   const [zoomError, setZoomError] = useState<string | null>(null);
+  const [zoomLoading, setZoomLoading] = useState(false);
   const mounted = useRef(true);
+  const zoomRequest = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => zoomRequest.current?.abort();
+  }, [active]);
+
+  useEffect(() => {
+    return () => {
+      if (zoomSrc) URL.revokeObjectURL(zoomSrc);
+    };
+  }, [zoomSrc]);
 
   useEffect(() => {
     mounted.current = true;
@@ -462,6 +590,10 @@ function ImageDetails({
   if (checkScope.active !== active || checkScope.recorded !== recorded) {
     setCheckScope({ active, recorded });
     setCheck(null);
+    if (!active) {
+      setZoomSrc(null);
+      setZoomLoading(false);
+    }
   }
 
   useEffect(() => {
@@ -526,12 +658,20 @@ function ImageDetails({
   };
 
   const openZoom = async () => {
+    zoomRequest.current?.abort();
+    const controller = new AbortController();
+    zoomRequest.current = controller;
+    setZoomLoading(true);
     setZoomError(null);
     try {
-      const source = await load(image.name);
-      if (mounted.current) setZoomSrc(source);
+      const source = await load(image.name, false, controller.signal);
+      if (mounted.current && !controller.signal.aborted) setZoomSrc(source);
+      else URL.revokeObjectURL(source);
     } catch (failure: unknown) {
-      if (mounted.current) setZoomError(errorMessage(failure));
+      if (mounted.current && !controller.signal.aborted)
+        setZoomError(errorMessage(failure));
+    } finally {
+      if (mounted.current && !controller.signal.aborted) setZoomLoading(false);
     }
   };
 
@@ -552,6 +692,7 @@ function ImageDetails({
       </button>
       <div className="gallery-detail-stage">
         <SavedImage
+          active={active}
           alt={
             recorded
               ? `Saved image: ${imageLabel(image)}`
@@ -566,10 +707,11 @@ function ImageDetails({
         <button
           aria-label="Open image details"
           className="image-zoom-button"
+          disabled={zoomLoading}
           onClick={() => void openZoom()}
           type="button"
         >
-          View larger
+          {zoomLoading ? "Loading image…" : "View larger"}
         </button>
       </div>
 
@@ -708,7 +850,7 @@ function ImageDetails({
           Could not open image details: {zoomError}
         </p>
       )}
-      {zoomSrc && (
+      {active && zoomSrc && (
         <ImageDetailDialog
           alt={
             recorded
@@ -803,7 +945,7 @@ export default function Gallery({
   const [syncError, setSyncError] = useState<string | null>(null);
   const [sourceRevision, setSourceRevision] = useState(0);
   const modelDropdown = useRef<HTMLDetailsElement>(null);
-  const { load, invalidate } = useImageSources();
+  const load = useImageSources();
   const imageRevision = useRef(0);
   const includeNsfw = includeNsfwOverride ?? !blurMatureImages;
   const modelOptions = useMemo(() => {
@@ -859,7 +1001,6 @@ export default function Gallery({
       const response = await syncGalleryImages();
       const unchanged = revision === imageRevision.current;
       imageRevision.current += 1;
-      invalidate();
       setSourceRevision((value) => value + 1);
       setListError(null);
       setNotice("Folder synchronized.");
@@ -1194,6 +1335,8 @@ export default function Gallery({
                 type="button"
               >
                 <SavedImage
+                  active={active}
+                  thumbnail
                   key={`${image.name}-${sourceRevision}`}
                   alt=""
                   className="gallery-thumbnail"

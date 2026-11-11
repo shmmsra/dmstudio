@@ -3718,6 +3718,7 @@ pub fn run() {
             gallery::get_gallery_image_details,
             gallery::set_gallery_image_content_rating,
             gallery::get_gallery_image,
+            gallery::get_gallery_thumbnail,
             gallery::check_gallery_rerun,
             gallery::reveal_gallery_image,
             gallery::delete_gallery_image

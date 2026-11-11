@@ -5,6 +5,7 @@ import {
   getCivitaiModel,
   checkGalleryRerun,
   listGalleryImages,
+  getGalleryImageUrl,
   CivitaiVisibilityError,
   getHuggingFaceModel,
   listModelBookmarks,
@@ -31,6 +32,40 @@ const invokeMock = vi.mocked(invoke);
 const checkpointSha = "a".repeat(64);
 
 describe("Gallery folder synchronization", () => {
+  it("uses owned blob URLs for thumbnails and full-resolution previews", async () => {
+    const bytes = new Uint8Array([137, 80, 78, 71]);
+    invokeMock.mockResolvedValue(bytes.buffer);
+    await expect(getGalleryImageUrl("saved.png", true)).resolves.toMatch(
+      /^blob:/,
+    );
+    expect(invokeMock).toHaveBeenLastCalledWith("get_gallery_thumbnail", {
+      name: "saved.png",
+    });
+    expect(URL.createObjectURL).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: "image/jpeg", size: 4 }),
+    );
+    await getGalleryImageUrl("saved.png", false);
+    expect(invokeMock).toHaveBeenLastCalledWith("get_gallery_image", {
+      name: "saved.png",
+    });
+    expect(URL.createObjectURL).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: "image/png", size: 4 }),
+    );
+  });
+
+  it("surfaces preview read failures and invalid image responses", async () => {
+    invokeMock.mockRejectedValueOnce("Cannot read saved image");
+    await expect(getGalleryImageUrl("saved.png", true)).rejects.toThrow(
+      "Cannot read saved image",
+    );
+    for (const response of [[], [300], {}, new ArrayBuffer(0)]) {
+      invokeMock.mockResolvedValueOnce(response);
+      await expect(getGalleryImageUrl("saved.png", true)).rejects.toThrow(
+        "invalid image",
+      );
+    }
+  });
+
   it("uses the typed synchronization command", async () => {
     invokeMock.mockResolvedValueOnce({ apiVersion: "1.0", images: [] });
     expect(await syncGalleryImages()).toEqual({

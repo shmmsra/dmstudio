@@ -1271,6 +1271,23 @@ need a distinct action identity rather than relying on an ID change.
 
 #### DMS-067 · P2 · DONE (2026-11-06; `0192779`) · Gallery filtering, sorting, and SQLite inventory
 
+**2026-11-11 responsiveness correction (focused owner checks passed)**:
+Owner reported slow tab switching and approved bounded native thumbnails,
+viewport-triggered reads, a three-request queue, independent loading/error
+states, and owned/revoked blob URLs instead of full-PNG base64 card reads.
+The implementation removes the unbounded cross-view image cache; full
+originals remain available for details/View larger. No image bytes enter
+SQLite, no disk cache or dependency was added, and filtering/rating/re-run/
+Sync folder behavior is retained. Owner confirmed improved native performance
+but reported repeated loaders on back-scrolling. Thumbnails now remain within
+two viewport heights above and below the visible area, adjusting on resize;
+release beyond the buffer and on tab hiding is unchanged. The observer is
+rooted in the Gallery scrolling pane to avoid ancestor clipping defeating
+the buffer; pane resizing also updates its height.
+The owner approved the corrected buffered back-scrolling on native macOS.
+The original ticket's acceptance is not retracted; other follow-up runbook
+checks and other platforms were not separately confirmed.
+
 **Browse saved outputs with clear filters and sorting without routine folder scans**
 
 The owner-approved revision replaces collapsed NSFW groups with an Include

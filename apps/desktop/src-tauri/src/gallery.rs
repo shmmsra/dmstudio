@@ -650,6 +650,67 @@ pub async fn get_gallery_image(
     Ok(tauri::ipc::Response::new(bytes))
 }
 
+fn gallery_thumbnail(input: impl std::io::BufRead + std::io::Seek) -> Result<Vec<u8>, String> {
+    let mut decoder = png::Decoder::new_with_limits(
+        input,
+        png::Limits {
+            bytes: 128 * 1024 * 1024,
+        },
+    );
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().map_err(|error| error.to_string())?;
+    let size = reader
+        .output_buffer_size()
+        .filter(|size| *size <= 128 * 1024 * 1024)
+        .ok_or("The saved image is too large to preview.")?;
+    let mut pixels = vec![0; size];
+    let info = reader
+        .next_frame(&mut pixels)
+        .map_err(|error| error.to_string())?;
+    pixels.truncate(info.buffer_size());
+    let image = match info.color_type {
+        png::ColorType::Rgb => image::RgbImage::from_raw(info.width, info.height, pixels)
+            .map(image::DynamicImage::ImageRgb8),
+        png::ColorType::Rgba => image::RgbaImage::from_raw(info.width, info.height, pixels)
+            .map(image::DynamicImage::ImageRgba8),
+        png::ColorType::Grayscale => image::GrayImage::from_raw(info.width, info.height, pixels)
+            .map(image::DynamicImage::ImageLuma8),
+        png::ColorType::GrayscaleAlpha => {
+            image::GrayAlphaImage::from_raw(info.width, info.height, pixels)
+                .map(image::DynamicImage::ImageLumaA8)
+        }
+        png::ColorType::Indexed => None,
+    }
+    .ok_or("The saved image could not be decoded.")?;
+    let thumbnail = image
+        .thumbnail(info.width.min(256), info.height.min(256))
+        .to_rgb8();
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 85)
+        .encode_image(&thumbnail)
+        .map_err(|error| error.to_string())?;
+    Ok(bytes)
+}
+
+#[tauri::command]
+pub async fn get_gallery_thumbnail(
+    name: String,
+    generation: State<'_, GenerationState>,
+) -> Result<tauri::ipc::Response, String> {
+    let outputs = generation.paths.outputs_dir.clone();
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        let path = gallery::output_path(&outputs, &name).map_err(gallery_error)?;
+        let file = fs::File::open(path).map_err(|error| error.to_string())?;
+        if file.metadata().map_err(|error| error.to_string())?.len() > 64 * 1024 * 1024 {
+            return Err("The saved image is too large to preview.".to_owned());
+        }
+        gallery_thumbnail(std::io::BufReader::new(file))
+    })
+    .await
+    .map_err(|error| format!("Thumbnail task failed: {error}"))??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 #[tauri::command]
 pub async fn check_gallery_rerun(
     name: String,
@@ -762,6 +823,77 @@ mod tests {
     use dmstudio_worker::queue::SpecComponent;
 
     const SHA: &str = "6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa";
+
+    #[test]
+    fn thumbnails_bound_dimensions_preserve_aspect_and_do_not_upscale() {
+        for (width, height, expected) in [
+            (2000, 3000, (171, 256)),
+            (3000, 2000, (256, 171)),
+            (32, 16, (32, 16)),
+        ] {
+            let mut png = Vec::new();
+            {
+                let mut encoder = png::Encoder::new(&mut png, width, height);
+                encoder.set_color(png::ColorType::Rgb);
+                encoder.set_depth(png::BitDepth::Eight);
+                encoder
+                    .write_header()
+                    .unwrap()
+                    .write_image_data(&vec![120; (width * height * 3) as usize])
+                    .unwrap();
+            }
+            let bytes = gallery_thumbnail(std::io::Cursor::new(png)).unwrap();
+            let decoded = image::load_from_memory(&bytes).unwrap();
+            assert_eq!((decoded.width(), decoded.height()), expected);
+            assert!(bytes.len() < 64 * 1024);
+        }
+    }
+
+    #[test]
+    fn thumbnails_reject_invalid_or_oversized_images() {
+        assert!(gallery_thumbnail(std::io::Cursor::new(b"not a PNG")).is_err());
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, 100_000, 100_000);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.write_header().unwrap().finish().unwrap();
+        assert!(gallery_thumbnail(std::io::Cursor::new(bytes)).is_err());
+    }
+
+    #[test]
+    fn thumbnails_normalize_png_color_formats() {
+        for color in [
+            png::ColorType::Rgb,
+            png::ColorType::Rgba,
+            png::ColorType::Grayscale,
+            png::ColorType::GrayscaleAlpha,
+            png::ColorType::Indexed,
+        ] {
+            let mut bytes = Vec::new();
+            {
+                let mut encoder = png::Encoder::new(&mut bytes, 2, 1);
+                encoder.set_color(color);
+                encoder.set_depth(png::BitDepth::Eight);
+                if color == png::ColorType::Indexed {
+                    encoder.set_palette(vec![120, 120, 120]);
+                }
+                encoder
+                    .write_header()
+                    .unwrap()
+                    .write_image_data(&vec![
+                        if color == png::ColorType::Indexed {
+                            0
+                        } else {
+                            120
+                        };
+                        2 * color.samples()
+                    ])
+                    .unwrap();
+            }
+            let jpeg = gallery_thumbnail(std::io::Cursor::new(bytes)).unwrap();
+            let decoded = image::load_from_memory(&jpeg).unwrap();
+            assert_eq!((decoded.width(), decoded.height()), (2, 1));
+        }
+    }
 
     fn runtime() -> RuntimeInfo {
         RuntimeInfo {
