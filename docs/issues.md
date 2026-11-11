@@ -1947,6 +1947,18 @@ the focused native model-switch, masked-generation and Whole image recovery
 walkthrough passed; the broader compact-controls and recipe walkthroughs and
 remaining hidden-size checks have not been separately confirmed.
 
+**2026-11-10 LoRA revision:** The owner requested LoRAs with masked inpainting
+as part of this ticket. Selected and setup-default adapters, their weights,
+source and mask now survive queued jobs and Gallery/session re-runs. An
+explicitly removed setup default remains empty; missing, changed or
+incompatible inputs and older runtimes fail visibly. Five representative
+macOS/Metal desktop-core combinations passed, including dedicated SD 1.5 and
+SDXL inpainting checkpoints. These do not exercise React or Tauri IPC or
+establish quality for other pairs. The owner tried Pixel Art XL with NextGen
+Pony and SDXL Inpainting 0.1 and reported the latter worked better. The
+[LoRA owner walkthrough](manual-testing.md#dms-064-mask-based-inpainting-native-macos)
+and the broader outstanding walkthrough remain pending; DMS-064 stays open.
+
 **Acceptance criteria**:
 
 - [x] Before implementation, record feasibility evidence for at least one inpainting-capable model, pinned runtime/backend, and hardware combination; identify a test owner and define measurable exit criteria for this ticket, including expected behavior inside and outside the mask. Do not claim support for unverified combinations.
@@ -1955,6 +1967,8 @@ remaining hidden-size checks have not been separately confirmed.
 - [x] Report compatibility for inpainting separately from other workflows. The owner-approved revision accepts ready standard SD 1.5/SDXL and complete FLUX.1 configurations on Apple silicon macOS/Metal, distinguishing representative validation from eligibility. Ready 9-channel SD 1.5/SDXL checkpoints and the bundled experimental SDXL Inpainting 0.1 setup are inpainting only; preserve exclusions for other specialized variants.
 - [x] Record privacy-conscious source and mask identities and generation settings for Gallery re-runs. Re-run the same workflow when its inputs are available, and explicitly handle missing or changed inputs instead of silently dropping the mask.
 - [x] Add automated coverage and a native end-to-end test for the selected matrix, including mask alignment and region behavior, invalid inputs, re-runs, and regressions in image-to-image and text-to-image. Update offline Help and the manual runbook.
+- [x] Support selected and setup-default LoRAs with inpainting, retaining the source, mask, adapter identities, and weights for queued jobs and Gallery/session re-runs. Fail explicitly for missing, changed, incompatible, or unsupported inputs and runtimes. Owner desktop walkthrough pending.
+- [x] Validate representative LoRA/inpainting combinations on the native macOS/Metal device, including a dedicated inpainting checkpoint; update Help, the runbook, and [compatibility evidence](research/dms-064-inpainting-feasibility.md#loras-with-inpainting-2026-11-10) without implying every model/adapter pair is tested.
 
 On 2026-11-08 the owner approved testing the existing SD 1.5, SDXL, and
 FLUX.1 models and a dedicated inpainting checkpoint, with Inside and Across

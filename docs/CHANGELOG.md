@@ -44,6 +44,31 @@ corrected buffered back-scrolling. Other runbook checks and other platforms
 were not separately confirmed.
 See the [ADR-032 amendment](decisions/0032-sqlite-gallery-index.md#responsive-previews-amendment-2026-11-11).
 
+## 2026-11-10 — DMS-064 LoRAs with inpainting
+
+The owner requested LoRAs with masked inpainting within the still-open DMS-064
+ticket. Create now permits selected or setup-default adapters with the existing
+supported models and masks, preserving normal compatibility and confirmation
+checks. Removing a setup default records an explicit empty selection instead
+of restoring it during a model switch or re-run.
+
+A distinct worker capability and native bridge entry point prevent older
+components from silently dropping an adapter or mask. Metadata v8 and the
+legacy-safe Gallery companion preserve source, mask, area, content, adapter
+identities and weights; missing or changed inputs fail visibly. Existing
+mask-only and unmasked workflows remain separate. Base-model measured
+fit/offload profiles are not applied to adapter jobs.
+
+Five fixed-seed native macOS/Metal desktop-core comparisons passed, including
+dedicated SD 1.5 and SDXL inpainting checkpoints; they showed an adapter
+effect, preserved the unpainted boundary, and restored the combined inputs.
+The result is not a quality guarantee and does not exercise React or Tauri
+IPC. The full macOS `make check` passed with 467 Rust and 375 UI tests
+(45 ignored Rust tests). The [owner walkthrough](manual-testing.md#dms-064-mask-based-inpainting-native-macos)
+remains pending, and DMS-064 is not closed. See the
+[measured evidence](research/dms-064-inpainting-feasibility.md#loras-with-inpainting-2026-11-10)
+and [ADR-037](decisions/0037-mask-based-inpainting.md).
+
 ## 2026-11-10 — DMS-064 around-mask hidden-size validation
 
 The owner reported a Width warning when using the SDXL inpainting setup.
@@ -235,8 +260,9 @@ The worker receives aligned source/mask inputs and composites generated
 pixels with bounded Inside or Across feather alpha. Metadata v5 retains
 source/mask identities and settings for Gallery and session re-runs; missing
 or changed inputs fail rather than being dropped. Older workers require the
-new negotiated capability. LoRAs with masks, untested variants/platforms,
-and a first-release scope change remain excluded. See
+new negotiated capability. At that stage LoRAs with masks, untested
+variants/platforms, and a first-release scope change were excluded; the later
+LoRA revision supersedes that specific exclusion. See
 [ADR-037](decisions/0037-mask-based-inpainting.md). The four native
 desktop-core/worker cases passed the measured region and preservation gates,
 and an SD 1.5 app-path regression passed unmasked image-to-image and

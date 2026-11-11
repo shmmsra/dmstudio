@@ -6,9 +6,11 @@ use super::app_path_parity::{
 use super::gallery::{rerun_check_with_inputs, RerunStatus};
 use super::generation::{
     enqueue_job, enqueue_masked_job, generation_models, inpainting_model_identity_supported,
-    store_generation_mask, store_source_image, validate_retained_mask, GenerationInput,
-    GenerationPaths, GenerationState, RuntimeIdentity,
+    rerun_recorded_loras, store_generation_mask, store_source_image, validate_retained_mask,
+    GenerationInput, GenerationPaths, GenerationState, LoraConfirmation, LoraRerun,
+    LoraRerunSource, LoraSelection, RuntimeIdentity,
 };
+use super::lora_app_path::{record_linked, resource_guard};
 use super::{bundled_recipes, detect_local_model_file, local_detection_fields, DetectionCatalog};
 use dmstudio_data::gallery::{self, MetadataState};
 use dmstudio_data::{AppDataPaths, ComponentStore, LocalImportRecord, Registry};
@@ -170,6 +172,27 @@ fn assert_preserved(
     }
 }
 
+fn assert_full_size_preserved(
+    source: &RgbImage,
+    output: &RgbImage,
+    rectangle: (u32, u32, u32, u32),
+    halo: u32,
+) {
+    assert_eq!((output.width, output.height), (source.width, source.height));
+    for y in 0..source.height {
+        for x in 0..source.width {
+            if !in_rectangle(x, y, rectangle, halo) {
+                let index = (y as usize * source.width as usize + x as usize) * 3;
+                assert_eq!(
+                    &output.pixels[index..index + 3],
+                    &source.pixels[index..index + 3],
+                    "unpainted pixel changed at ({x}, {y})"
+                );
+            }
+        }
+    }
+}
+
 fn wait(generation: &GenerationState, id: &str) -> GenerationJob {
     let started = Instant::now();
     loop {
@@ -182,10 +205,18 @@ fn wait(generation: &GenerationState, id: &str) -> GenerationJob {
     }
 }
 
-fn run_case(label: &str, variable: &str, flux: bool, queued_failure: bool) {
+fn run_case(
+    label: &str,
+    variable: &str,
+    flux: bool,
+    queued_failure: bool,
+    lora_fixture: Option<&str>,
+) {
+    resource_guard();
     let input_path =
         PathBuf::from(std::env::var_os(variable).expect("set the model path variable"));
-    let artifacts = test_artifacts(&format!("dms064-{label}-app-path"));
+    let suffix = if lora_fixture.is_some() { "-lora" } else { "" };
+    let artifacts = test_artifacts(&format!("dms064-{label}{suffix}-app-path"));
     assert!(!artifacts.exists(), "choose a fresh DMS_TEST_RUN_ID");
     let paths = AppDataPaths::create(artifacts.join("app-data"), artifacts.join("app-cache"))
         .expect("create isolated app data");
@@ -368,6 +399,225 @@ fn run_case(label: &str, variable: &str, flux: bool, queued_failure: bool) {
     };
     let enqueue =
         |request| enqueue_job(request, &registry, &store, &worker, &generation.queue).unwrap();
+    if let Some(fixture) = lora_fixture {
+        let adapter_path = repository().join(format!(
+            "tmp/dms020-lora-feasibility-20261106/models/{fixture}.safetensors"
+        ));
+        let adapter_sha256 = record_linked(&registry, &catalog, &adapter_path);
+        let selected = vec![LoraSelection {
+            sha256: adapter_sha256,
+            weight: 1.0,
+        }];
+        let with_lora = |mut request: GenerationInput| {
+            request.loras = Some(selected.clone());
+            request.lora_confirmation = Some(LoraConfirmation {
+                model_sha256: ready.model_sha256.clone(),
+                components: ready.components.clone(),
+                loras: selected.clone(),
+            });
+            request
+        };
+        let run = |request: GenerationInput, recorded: Option<&[LoraSelection]>| {
+            resource_guard();
+            let job = enqueue_masked_job(
+                request,
+                &generation_paths,
+                &registry,
+                &store,
+                &worker,
+                &generation.queue,
+                recorded,
+            )
+            .expect("Create accepts masked adapter input");
+            let finished = wait(&generation, &job.id);
+            assert_eq!(
+                finished.status,
+                GenerationJobStatus::Completed,
+                "{label}: {:?}",
+                finished.failure
+            );
+            let path = PathBuf::from(finished.output_path.as_ref().unwrap());
+            let image = read_saved_png(&path);
+            let (_, state) = gallery::read_png_metadata(&path).unwrap();
+            let MetadataState::Recorded { metadata } = &state else {
+                panic!("{label}: output metadata is unavailable");
+            };
+            let index = registry
+                .list_gallery_index(&generation_paths.outputs_dir)
+                .unwrap();
+            let indexed = index
+                .iter()
+                .find(|entry| {
+                    Some(entry.name.as_str()) == path.file_name().and_then(|n| n.to_str())
+                })
+                .expect("masked output is indexed");
+            assert_eq!(indexed.metadata, state);
+            (finished, path, image, metadata.clone())
+        };
+        let base_request = input(&left, FeatherPlacement::Inside);
+        let (_, _, baseline, _) = run(base_request.clone(), None);
+        let (_, _, baseline_repeat, _) = run(base_request.clone(), None);
+        let (adapted_job, adapted_path, adapted, metadata) =
+            run(with_lora(base_request.clone()), None);
+        assert_preserved(&source, &baseline, LEFT, 0);
+        assert_preserved(&source, &adapted, LEFT, 0);
+        {
+            let previews = previews.lock().unwrap();
+            let entries = previews
+                .get(&adapted_job.id)
+                .expect("masked LoRA generation must deliver step previews");
+            assert!(!entries.is_empty());
+            for (_, preview) in entries {
+                assert_preserved(&source, preview, LEFT, 0);
+            }
+        }
+        let variation = mean_difference(&baseline, &baseline_repeat, LEFT);
+        let adapter_effect = mean_difference(&baseline, &adapted, LEFT);
+        println!(
+            "{label}: masked LoRA baseline variation={variation:.3}, adapter effect={adapter_effect:.3}"
+        );
+        assert!(
+            adapter_effect >= 1.0 && adapter_effect >= 3.0 * variation,
+            "{label}: masked LoRA effect is not distinguishable from baseline variation"
+        );
+        assert_eq!(metadata.version, gallery::INPAINTING_LORA_METADATA_VERSION);
+        assert_eq!(
+            metadata.image_to_image.as_ref().unwrap().source_sha256,
+            source_sha256
+        );
+        assert_eq!(
+            metadata.inpainting.as_ref().unwrap().mask_sha256,
+            bytes_sha256(&left)
+        );
+        assert_eq!(
+            metadata.loras.as_ref().unwrap()[0].sha256,
+            selected[0].sha256
+        );
+        assert_eq!(
+            metadata.loras.as_ref().unwrap()[0].weight,
+            selected[0].weight
+        );
+        assert_eq!(
+            adapted_job.spec.loras.as_ref().unwrap()[0].sha256,
+            selected[0].sha256
+        );
+
+        let mut empty_request = base_request.clone();
+        empty_request.loras = Some(Vec::new());
+        let (_, _, empty, empty_metadata) = run(empty_request, None);
+        assert_eq!(
+            empty_metadata.version,
+            gallery::INPAINTING_LORA_METADATA_VERSION
+        );
+        assert_eq!(empty_metadata.loras, Some(Vec::new()));
+        assert!(
+            mean_difference(&baseline, &empty, LEFT) <= (3.0 * variation).max(1.0),
+            "explicit removal must restore the mask-only result"
+        );
+
+        let (status, differences, rerun) = rerun_check_with_inputs(
+            &metadata,
+            &models,
+            &generation.runtime.info(),
+            &generation_paths,
+        );
+        assert_eq!(status, RerunStatus::Ready, "{differences:?}");
+        let mut rerun = rerun.unwrap();
+        assert_eq!(rerun.image_to_image, base_request.image_to_image);
+        assert_eq!(rerun.inpainting, base_request.inpainting);
+        assert_eq!(rerun.loras, Some(selected.clone()));
+        let source = LoraRerunSource::Gallery {
+            id: adapted_path
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            sha256: file_sha256(&adapted_path).unwrap(),
+        };
+        let rerun_identity = LoraRerun {
+            source,
+            recorded_loras: selected.clone(),
+            confirmation: None,
+        };
+        let recorded = rerun_recorded_loras(
+            &rerun_identity,
+            &generation_paths.outputs_dir,
+            &generation.queue,
+        )
+        .unwrap();
+        assert_eq!(recorded, selected);
+        let history = LoraRerun {
+            source: LoraRerunSource::History {
+                id: adapted_job.id.clone(),
+            },
+            ..rerun_identity.clone()
+        };
+        assert_eq!(
+            rerun_recorded_loras(&history, &generation_paths.outputs_dir, &generation.queue)
+                .unwrap(),
+            selected
+        );
+        let changed = LoraRerun {
+            source: LoraRerunSource::Gallery {
+                id: adapted_path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+                sha256: "0".repeat(64),
+            },
+            ..rerun_identity.clone()
+        };
+        assert!(
+            rerun_recorded_loras(&changed, &generation_paths.outputs_dir, &generation.queue)
+                .is_err()
+        );
+        rerun.lora_confirmation = Some(LoraConfirmation {
+            model_sha256: ready.model_sha256.clone(),
+            components: ready.components.clone(),
+            loras: selected.clone(),
+        });
+        rerun.lora_rerun = Some(rerun_identity);
+        let (_, _, repeated, _) = run(rerun, Some(&recorded));
+        let replay_difference = mean_difference(&adapted, &repeated, LEFT);
+        println!("{label}: masked LoRA Gallery replay difference={replay_difference:.3}");
+        assert!(replay_difference <= (3.0 * variation).max(1.0));
+
+        let mut around = with_lora(base_request);
+        around.settings.width = 64;
+        around.settings.height = 64;
+        let mask = around.inpainting.as_mut().unwrap();
+        mask.area = InpaintArea::AroundMask;
+        mask.content = MaskedContent::Surroundings;
+        let (around_job, _, around_image, around_metadata) = run(around, None);
+        let full_source = read_saved_png(&source_file);
+        let padded_left = (LEFT.0 + 64, LEFT.1, LEFT.2 + 64, LEFT.3);
+        assert_full_size_preserved(&full_source, &around_image, padded_left, 0);
+        assert_eq!(
+            around_metadata.version,
+            gallery::INPAINTING_LORA_METADATA_VERSION
+        );
+        let around_mask = around_metadata.inpainting.as_ref().unwrap();
+        assert_eq!(around_mask.area, gallery::InpaintArea::AroundMask);
+        assert_eq!(around_mask.content, gallery::MaskedContent::Surroundings);
+        assert!(around_mask.context_box.is_some());
+        assert!(previews
+            .lock()
+            .unwrap()
+            .get(&around_job.id)
+            .is_some_and(|entries| !entries.is_empty()));
+        let (status, differences, rerun) = rerun_check_with_inputs(
+            &around_metadata,
+            &models,
+            &generation.runtime.info(),
+            &generation_paths,
+        );
+        assert_eq!(status, RerunStatus::Ready, "{differences:?}");
+        let rerun = rerun.unwrap();
+        assert_eq!(rerun.inpainting, around_job.spec.inpainting);
+        assert_eq!(rerun.loras, Some(selected));
+        return;
+    }
     let left_request = input(&left, FeatherPlacement::Inside);
     if ready.inpainting_only {
         for keep_source in [false, true] {
@@ -684,35 +934,77 @@ fn run_case(label: &str, variable: &str, flux: bool, queued_failure: bool) {
 #[test]
 #[ignore = "requires make native and the validated macOS/Metal SD 1.5 checkpoint"]
 fn sd15_masked_generation_and_queued_input_changes() {
-    run_case("sd15", "DMS_SD_MODEL", false, true);
+    run_case("sd15", "DMS_SD_MODEL", false, true, None);
 }
 
 #[test]
 #[ignore = "requires make native and the validated macOS/Metal SDXL checkpoint"]
 fn sdxl_masked_generation() {
-    run_case("sdxl", "DMS_SDXL_MODEL", false, false);
+    run_case("sdxl", "DMS_SDXL_MODEL", false, false, None);
 }
 
 #[test]
 #[ignore = "requires make native and the validated macOS/Metal FLUX component set"]
 fn flux_masked_generation() {
-    run_case("flux", "DMS_FLUX_DIR", true, false);
+    run_case("flux", "DMS_FLUX_DIR", true, false, None);
 }
 
 #[test]
 #[ignore = "requires make native and the validated macOS/Metal inpainting checkpoint"]
 fn dedicated_checkpoint_masked_generation() {
-    run_case("dedicated", "DMS_INPAINT_MODEL", false, false);
+    run_case("dedicated", "DMS_INPAINT_MODEL", false, false, None);
 }
 
 #[test]
 #[ignore = "requires make native and the pinned macOS/Metal SDXL inpainting checkpoint"]
 fn sdxl_inpainting_setup_masked_generation() {
-    run_case("sdxl-inpainting", "DMS_SDXL_INPAINT_MODEL", false, false);
+    run_case(
+        "sdxl-inpainting",
+        "DMS_SDXL_INPAINT_MODEL",
+        false,
+        false,
+        None,
+    );
 }
 
 #[test]
 #[ignore = "requires make native and a ready standard macOS/Metal community checkpoint"]
 fn community_checkpoint_masked_generation() {
-    run_case("community", "DMS_COMMUNITY_MODEL", false, false);
+    run_case("community", "DMS_COMMUNITY_MODEL", false, false, None);
+}
+
+#[test]
+#[ignore = "requires make native and the SD 1.5 model and LoRA fixtures"]
+fn sd15_masked_lora_generation() {
+    run_case("sd15", "DMS_SD_MODEL", false, false, Some("sd15"));
+}
+
+#[test]
+#[ignore = "requires make native and the dedicated SD 1.5 inpainting and LoRA fixtures"]
+fn dedicated_masked_lora_generation() {
+    run_case("dedicated", "DMS_INPAINT_MODEL", false, false, Some("sd15"));
+}
+
+#[test]
+#[ignore = "requires make native and the SDXL model and LoRA fixtures"]
+fn sdxl_masked_lora_generation() {
+    run_case("sdxl", "DMS_SDXL_MODEL", false, false, Some("sdxl"));
+}
+
+#[test]
+#[ignore = "requires make native and the dedicated SDXL inpainting and LoRA fixtures"]
+fn sdxl_inpainting_setup_masked_lora_generation() {
+    run_case(
+        "sdxl-inpainting",
+        "DMS_SDXL_INPAINT_MODEL",
+        false,
+        false,
+        Some("sdxl"),
+    );
+}
+
+#[test]
+#[ignore = "requires make native and the FLUX model and LoRA fixtures"]
+fn flux_masked_lora_generation() {
+    run_case("flux", "DMS_FLUX_DIR", true, false, Some("flux"));
 }

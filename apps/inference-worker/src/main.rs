@@ -8,8 +8,8 @@ use dmstudio_worker::protocol::{
     WorkerCommand, WorkerEvent, WorkerEventKind, WorkerImageInput, WorkerLora, WorkerMaskInput,
     WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY, IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY,
     IMAGE_TO_IMAGE_LORA_CAPABILITY, INPAINTING_CAPABILITY, INPAINTING_FILL_CAPABILITY,
-    INPAINTING_REGION_CAPABILITY, LORA_CAPABILITY, MAX_INPAINT_FEATHER, MAX_SOURCE_IMAGE_BYTES,
-    MAX_SOURCE_IMAGE_PIXELS, PROTOCOL_VERSION,
+    INPAINTING_LORA_CAPABILITY, INPAINTING_REGION_CAPABILITY, LORA_CAPABILITY, MAX_INPAINT_FEATHER,
+    MAX_SOURCE_IMAGE_BYTES, MAX_SOURCE_IMAGE_PIXELS, PROTOCOL_VERSION,
 };
 use dmstudio_worker::supervisor::{
     bytes_sha256, file_sha256, FlashAttentionMode, FLASH_ATTENTION_ENV,
@@ -94,6 +94,18 @@ type GenerateWithMask = unsafe extern "C" fn(
     *mut c_void,
     *const NativeGenerationParams,
     *const NativeMaskParams,
+    Option<ProgressCallback>,
+    Option<ProgressCallback>,
+    *mut c_void,
+    *mut c_char,
+    usize,
+) -> i32;
+type GenerateWithMaskAndLoras = unsafe extern "C" fn(
+    *mut c_void,
+    *const NativeGenerationParams,
+    *const NativeMaskParams,
+    *const NativeLora,
+    usize,
     Option<ProgressCallback>,
     Option<ProgressCallback>,
     *mut c_void,
@@ -900,6 +912,14 @@ fn mask_generator(library: &Library) -> Result<GenerateWithMask, String> {
         })
 }
 
+fn mask_lora_generator(library: &Library) -> Result<GenerateWithMaskAndLoras, String> {
+    unsafe { library.get::<GenerateWithMaskAndLoras>(b"dms_sd_generate_with_mask_and_loras_v1\0") }
+        .map(|symbol| *symbol)
+        .map_err(|error| {
+            format!("bridge_incompatible:native inference bridge lacks inpainting with LoRA support; rebuild it with `make native`: {error}")
+        })
+}
+
 fn load_model(
     files: &ModelFiles,
     backend: Backend,
@@ -1152,7 +1172,10 @@ fn handle_generate(
     let preview_callback = preview_path
         .as_ref()
         .map(|_| write_preview as ProgressCallback);
-    let lora_generator = if generation.image.is_some() && !generation.loras.is_empty() {
+    let lora_generator = if generation.image.is_some()
+        && generation.mask.is_none()
+        && !generation.loras.is_empty()
+    {
         Some(image_lora_generator(&model.library)?)
     } else {
         model.generate_with_loras
@@ -1165,12 +1188,35 @@ fn handle_generate(
             width: mask.width as i32,
             height: mask.height as i32,
         });
-    let mask_generator = native_mask
-        .as_ref()
-        .map(|_| mask_generator(&model.library))
-        .transpose()?;
+    let mask_lora_generator = if native_mask.is_some() && !native_loras.is_empty() {
+        Some(mask_lora_generator(&model.library)?)
+    } else {
+        None
+    };
+    let mask_generator = if native_mask.is_some() && native_loras.is_empty() {
+        Some(mask_generator(&model.library)?)
+    } else {
+        None
+    };
     let status = unsafe {
-        if let (Some(generate_with_mask), Some(mask)) = (mask_generator, native_mask.as_ref()) {
+        if let (Some(generate_with_mask_and_loras), Some(mask)) =
+            (mask_lora_generator, native_mask.as_ref())
+        {
+            generate_with_mask_and_loras(
+                model.context,
+                &params,
+                mask,
+                native_loras.as_ptr(),
+                native_loras.len(),
+                Some(write_progress),
+                preview_callback,
+                (&progress_sink as *const ProgressSink).cast_mut().cast(),
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        } else if let (Some(generate_with_mask), Some(mask)) =
+            (mask_generator, native_mask.as_ref())
+        {
             generate_with_mask(
                 model.context,
                 &params,
@@ -1289,6 +1335,7 @@ fn run() -> Result<(), String> {
                 IMAGE_TO_IMAGE_LORA_CAPABILITY.to_owned(),
                 IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY.to_owned(),
                 INPAINTING_CAPABILITY.to_owned(),
+                INPAINTING_LORA_CAPABILITY.to_owned(),
                 INPAINTING_REGION_CAPABILITY.to_owned(),
                 INPAINTING_FILL_CAPABILITY.to_owned(),
             ],
@@ -1396,6 +1443,34 @@ fn run() -> Result<(), String> {
                 }
                 (*generation, Vec::new(), Some(image), Some(mask))
             }
+            WorkerCommand::GenerateWithMaskAndLoras {
+                generation,
+                image,
+                mask,
+                loras,
+            } => {
+                let WorkerCommand::Generate { job_id, .. } = generation.as_ref() else {
+                    return Err(
+                        "mask and LoRA command must contain one generation request".to_owned()
+                    );
+                };
+                if let Err(message) = validate_image_to_image(&image)
+                    .and_then(|()| validate_mask(&mask))
+                    .and_then(|()| validate_loras(&loras))
+                {
+                    emit(
+                        &output,
+                        request.request_id,
+                        WorkerEventKind::Failed {
+                            job_id: job_id.clone(),
+                            code: "invalid_request".to_owned(),
+                            message: message.to_owned(),
+                        },
+                    )?;
+                    continue;
+                }
+                (*generation, loras, Some(image), Some(mask))
+            }
             command => (command, Vec::new(), None, None),
         };
         match command {
@@ -1495,6 +1570,9 @@ fn run() -> Result<(), String> {
             WorkerCommand::GenerateWithMask { .. } => {
                 return Err("nested inpainting commands are unsupported".to_owned());
             }
+            WorkerCommand::GenerateWithMaskAndLoras { .. } => {
+                return Err("nested inpainting and LoRA commands are unsupported".to_owned());
+            }
         }
     }
 }
@@ -1552,6 +1630,9 @@ mod tests {
         let library: libloading::Library = libloading::os::unix::Library::this().into();
         let error = super::image_lora_generator(&library).err().unwrap();
         assert!(error.starts_with("bridge_incompatible:"));
+        let error = super::mask_lora_generator(&library).err().unwrap();
+        assert!(error.starts_with("bridge_incompatible:"));
+        assert!(error.contains("inpainting with LoRA"));
     }
 
     fn source_png(color: png::ColorType, pixels: &[u8]) -> WorkerImageInput {

@@ -331,6 +331,7 @@ fn worker_ready_advertises_large_source_support() {
     use dmstudio_worker::protocol::{
         read_frame, WorkerEvent, WorkerEventKind, IMAGE_TO_IMAGE_CAPABILITY,
         IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY, IMAGE_TO_IMAGE_LORA_CAPABILITY,
+        INPAINTING_LORA_CAPABILITY,
     };
 
     let backend = Backend::for_current_platform().unwrap();
@@ -348,9 +349,114 @@ fn worker_ready_advertises_large_source_support() {
         IMAGE_TO_IMAGE_CAPABILITY,
         IMAGE_TO_IMAGE_LORA_CAPABILITY,
         IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY,
+        INPAINTING_LORA_CAPABILITY,
     ] {
         assert!(capabilities.iter().any(|entry| entry == capability));
     }
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn worker_rejects_malformed_masked_adapter_commands_before_loading_a_model() {
+    use dmstudio_worker::protocol::{
+        read_frame, write_frame, FeatherPlacement, MaskedContent, WorkerCommand, WorkerEvent,
+        WorkerEventKind, WorkerImageInput, WorkerLora, WorkerMaskInput, WorkerRequest,
+        PROTOCOL_VERSION,
+    };
+    use std::process::Stdio;
+
+    let backend = Backend::for_current_platform().unwrap();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_dmstudio-inference-worker"))
+        .args(["--backend", backend.as_str()])
+        .env("DMS_FLASH_ATTN", "on")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = child.stdout.take().unwrap();
+    let ready: WorkerEvent = read_frame(&mut output).unwrap();
+    assert!(matches!(ready.event, WorkerEventKind::Ready { .. }));
+    let generation = WorkerCommand::Generate {
+        job_id: "invalid-masked-lora".to_owned(),
+        model_path: "/models/not-needed.safetensors".to_owned(),
+        output_path: "/output/not-created.ppm".to_owned(),
+        prompt: "test".to_owned(),
+        width: 64,
+        height: 64,
+        steps: 1,
+        seed: 1,
+        offload_to_cpu: false,
+        sampling: SamplingOptions::default(),
+        preview_path: None,
+        components: Vec::new(),
+    };
+    let image = WorkerImageInput {
+        path: format!("/sources/{}.png", "a".repeat(64)),
+        sha256: "a".repeat(64),
+        strength: 0.5,
+    };
+    let mask = WorkerMaskInput {
+        path: format!("/masks/{}.png", "b".repeat(64)),
+        sha256: "b".repeat(64),
+        feather: 8,
+        placement: FeatherPlacement::Inside,
+        region: None,
+        content: MaskedContent::Original,
+    };
+    let lora = WorkerLora {
+        path: "/models/adapter.safetensors".to_owned(),
+        sha256: "c".repeat(64),
+        weight: 1.0,
+    };
+    for (index, (image, mask, loras)) in [
+        (image.clone(), mask.clone(), vec![]),
+        (
+            WorkerImageInput {
+                strength: 0.01,
+                ..image.clone()
+            },
+            mask.clone(),
+            vec![lora.clone()],
+        ),
+        (
+            image.clone(),
+            WorkerMaskInput {
+                sha256: "invalid".to_owned(),
+                ..mask.clone()
+            },
+            vec![lora.clone()],
+        ),
+        (
+            image.clone(),
+            mask.clone(),
+            vec![lora.clone(), lora.clone()],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let request = WorkerRequest {
+            protocol_version: PROTOCOL_VERSION.to_owned(),
+            request_id: index as u64 + 1,
+            command: WorkerCommand::GenerateWithMaskAndLoras {
+                generation: Box::new(generation.clone()),
+                image,
+                mask,
+                loras,
+            },
+        };
+        write_frame(&mut input, &request).unwrap();
+        let event: WorkerEvent = read_frame(&mut output).unwrap();
+        assert_eq!(event.request_id, request.request_id);
+        assert!(
+            matches!(event.event, WorkerEventKind::Failed { code, .. } if code == "invalid_request"),
+            "malformed combined input must fail before model loading"
+        );
+    }
+    drop(input);
+    child.wait().unwrap();
 }
 
 #[test]

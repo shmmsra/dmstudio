@@ -191,7 +191,9 @@ standard SD 1.5/SDXL checkpoints and complete, ready FLUX.1 configurations on
 Apple silicon macOS/Metal. The reference identities above remain evidence, not
 an allowlist. Individual checkpoints/component sets are not all validated.
 The dedicated 9-channel checkpoint keeps its exact-file exception; other
-specialized variants, LoRA-plus-inpainting, and other platforms remain excluded.
+specialized variants, LoRA-plus-inpainting, and other platforms were excluded
+at this stage; the later dedicated-checkpoint and LoRA revisions supersede
+the first two exclusions.
 Execution still verifies the snapshotted model/component SHA-256 identities.
 
 Editing now uses the shared accessible image dialog, with image left and controls
@@ -519,3 +521,43 @@ not semantic quality. Text-only and unmasked-source requests were rejected.
 Evidence: `tmp/dms064-sdxl-recipe-native.log` and its isolated
 `tmp/sdxl-inpainting-recipe-*/` app data. The full gate passed with 461 Rust
 and 367 UI tests, 40 ignored Rust tests (`tmp/dms064-recipe-make-check.log`).
+
+### LoRAs with inpainting (2026-11-10)
+
+The owner extended DMS-064 to allow selected and setup-default LoRAs with a
+mask. On the same M3 Max/macOS Metal device, the native desktop-core, queue,
+worker, bridge and Gallery path ran five fixed-seed comparisons sequentially.
+The committed portrait was padded to 640 × 512; Whole image used the left
+rectangle above at 512 × 512, strength 0.75, seed 42, feather 12 and Inside
+placement. For each pair, the harness repeated a no-adapter baseline, then
+generated with the adapter at weight 1.0. It required at least 1/255 mean RGB
+difference inside the mask and at least three times baseline variation.
+Differences are absolute RGB levels averaged over the painted rectangle.
+
+| Model / adapter | Baseline variation | Adapter effect | Gallery replay difference |
+| --- | ---: | ---: | ---: |
+| Standard SD 1.5 / SD 1.5 adapter | 0.000 | 11.523 | 0.000 |
+| Realistic Vision V5.1 inpainting / SD 1.5 adapter | 0.000 | 4.394 | 0.000 |
+| Standard SDXL / SDXL adapter | 0.000 | 48.943 | 0.000 |
+| SDXL Inpainting 0.1 setup / SDXL adapter | 0.000 | 6.196 | 0.000 |
+| FLUX.1 Schnell / FLUX adapter | 0.000 | 42.147 | 0.000 |
+
+Model identities are the checksums in this report and the SDXL candidate above;
+adapter identities and provenance are recorded in the
+[DMS-020 pair table](dms-020-lora-feasibility.md#environment-and-inputs).
+Each test also verified step previews and exact unpainted-pixel preservation,
+v8 PNG metadata and Gallery indexing, an explicitly empty adapter selection,
+a source-bound Gallery replay, and Around mask with Fill from surroundings.
+The latter retained the full source size, preserved unpainted pixels, and
+restored the area, fill and adapter settings on re-run.
+
+The log and isolated outputs are under
+`tmp/dms064-lora-native-sd15.log`,
+`tmp/dms064-lora-native-matrix.log`, and
+`tmp/dms064-lora-native-20261109-{a,b}/`. The harness bypasses React and
+Tauri IPC; the owner desktop walkthrough is pending. The numeric changes
+establish an adapter effect, not prompt adherence or coherent edits: the
+inspected SD 1.5 eye/glasses outputs still show imperfect details. These
+single-prompt, single-seed comparisons do not establish compatibility or quality
+for every adapter, checkpoint, device or platform. The macOS `make check`
+passed with 467 Rust and 375 UI tests, with 45 ignored Rust tests.

@@ -52,6 +52,7 @@ fn uses_companion(metadata: &gallery::GenerationMetadata) -> bool {
             | gallery::INPAINTING_METADATA_VERSION
             | gallery::AROUND_MASK_METADATA_VERSION
             | gallery::MASKED_CONTENT_METADATA_VERSION
+            | gallery::INPAINTING_LORA_METADATA_VERSION
     )
 }
 
@@ -925,83 +926,126 @@ mod tests {
 
     #[test]
     fn inpainting_metadata_uses_the_legacy_sentinel_and_requires_matching_companion() {
-        let (outputs, registry) = fixture("v5-inpainting");
-        let json = serde_json::json!({
-            "schema": gallery::METADATA_SCHEMA,
-            "version": 5,
-            "app": {"name": "DM Studio", "version": "0.1.0"},
-            "createdAtUnixMs": 123,
-            "jobId": "job-v5",
-            "model": {
-                "displayName": "Model",
-                "architecture": "stable-diffusion-1.5",
-                "components": [{"role": "checkpoint", "sha256": "a".repeat(64)}]
-            },
-            "settings": {"kind": "family", "id": "sd15", "revision": 1},
-            "prompt": "test",
-            "negativePrompt": "",
-            "width": 1,
-            "height": 1,
-            "steps": 1,
-            "cfgScale": 1.0,
-            "sampler": "euler",
-            "scheduler": "discrete",
-            "seed": 1,
-            "runtime": {"name": "stable-diffusion.cpp", "version": "pinned", "backend": "metal", "bridgeSha256": null},
-            "imageToImage": {"sourceSha256": "b".repeat(64), "strength": 0.75},
-            "inpainting": {"maskSha256": "c".repeat(64), "feather": 12, "placement": "inside"}
-        });
-        let metadata: gallery::GenerationMetadata = serde_json::from_value(json.clone()).unwrap();
-        registry.list_gallery_index(&outputs).unwrap();
-        registry
-            .publish_gallery_output(&outputs, "inpaint.png", || {
-                gallery::save_png(
-                    &outputs.join("inpaint.png"),
-                    1,
-                    1,
-                    &[1, 2, 3],
-                    Some(&metadata),
+        for (version, loras) in [
+            (5, None),
+            (8, Some(serde_json::json!([]))),
+            (
+                8,
+                Some(serde_json::json!([{
+                    "displayName": "Style",
+                    "sha256": "d".repeat(64),
+                    "weight": -0.5
+                }])),
+            ),
+        ] {
+            let (outputs, registry) = fixture(&format!("v{version}-inpainting"));
+            let mut json = serde_json::json!({
+                "schema": gallery::METADATA_SCHEMA,
+                "version": version,
+                "app": {"name": "DM Studio", "version": "0.1.0"},
+                "createdAtUnixMs": 123,
+                "jobId": "job-v5",
+                "model": {
+                    "displayName": "Model",
+                    "architecture": "stable-diffusion-1.5",
+                    "components": [{"role": "checkpoint", "sha256": "a".repeat(64)}]
+                },
+                "settings": {"kind": "family", "id": "sd15", "revision": 1},
+                "prompt": "test",
+                "negativePrompt": "",
+                "width": 1,
+                "height": 1,
+                "steps": 1,
+                "cfgScale": 1.0,
+                "sampler": "euler",
+                "scheduler": "discrete",
+                "seed": 1,
+                "runtime": {"name": "stable-diffusion.cpp", "version": "pinned", "backend": "metal", "bridgeSha256": null},
+                "imageToImage": {"sourceSha256": "b".repeat(64), "strength": 0.75},
+                "inpainting": {"maskSha256": "c".repeat(64), "feather": 12, "placement": "inside"}
+            });
+            if let Some(loras) = loras {
+                json["loras"] = loras;
+            }
+            let metadata: gallery::GenerationMetadata =
+                serde_json::from_value(json.clone()).unwrap();
+            registry.list_gallery_index(&outputs).unwrap();
+            registry
+                .publish_gallery_output(&outputs, "inpaint.png", || {
+                    gallery::save_png(
+                        &outputs.join("inpaint.png"),
+                        1,
+                        1,
+                        &[1, 2, 3],
+                        Some(&metadata),
+                    )
+                })
+                .unwrap();
+            let connection = registry.connection().unwrap();
+            let legacy: String = connection
+                .query_row(
+                    "SELECT metadata_json FROM gallery_images WHERE name = 'inpaint.png'",
+                    [],
+                    |row| row.get(0),
                 )
-            })
-            .unwrap();
-        let connection = registry.connection().unwrap();
-        let legacy: String = connection
-            .query_row(
-                "SELECT metadata_json FROM gallery_images WHERE name = 'inpaint.png'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(
-            serde_json::from_str::<gallery::MetadataState>(&legacy).unwrap(),
-            gallery::MetadataState::Unsupported { version: Some(2) }
-        );
-        let images = registry.list_gallery_index(&outputs).unwrap();
-        let gallery::MetadataState::Recorded { metadata } = &images[0].metadata else {
-            panic!("new readers must restore the mask metadata");
-        };
-        assert_eq!(
-            serde_json::to_value(metadata).unwrap()["inpainting"],
-            json["inpainting"]
-        );
-        connection
-            .execute(
-                "UPDATE gallery_lora_metadata SET size_bytes = size_bytes + 1",
-                [],
-            )
-            .unwrap();
-        assert!(registry.list_gallery_index(&outputs).is_err());
-        assert!(matches!(
-            registry.sync_gallery_index(&outputs).unwrap()[0].metadata,
-            gallery::MetadataState::Recorded { .. }
-        ));
-        connection
-            .execute("DELETE FROM gallery_lora_metadata", [])
-            .unwrap();
-        assert!(registry.list_gallery_index(&outputs).is_err());
-        assert!(matches!(
-            registry.sync_gallery_index(&outputs).unwrap()[0].metadata,
-            gallery::MetadataState::Recorded { .. }
-        ));
+                .unwrap();
+            assert_eq!(
+                serde_json::from_str::<gallery::MetadataState>(&legacy).unwrap(),
+                gallery::MetadataState::Unsupported { version: Some(2) }
+            );
+            let images = registry.list_gallery_index(&outputs).unwrap();
+            let gallery::MetadataState::Recorded { metadata } = &images[0].metadata else {
+                panic!("new readers must restore the mask metadata");
+            };
+            assert_eq!(
+                serde_json::to_value(metadata).unwrap()["inpainting"],
+                json["inpainting"]
+            );
+            if version == 8 {
+                assert_eq!(
+                    serde_json::to_value(metadata).unwrap()["loras"],
+                    json["loras"]
+                );
+            }
+            connection
+                .execute(
+                    "UPDATE gallery_lora_metadata SET size_bytes = size_bytes + 1",
+                    [],
+                )
+                .unwrap();
+            assert!(registry.list_gallery_index(&outputs).is_err());
+            let rebuilt = registry.sync_gallery_index(&outputs).unwrap();
+            let gallery::MetadataState::Recorded { metadata } = &rebuilt[0].metadata else {
+                panic!("sync must rebuild the full metadata");
+            };
+            assert_eq!(
+                serde_json::to_value(metadata).unwrap()["inpainting"],
+                json["inpainting"]
+            );
+            if version == 8 {
+                assert_eq!(
+                    serde_json::to_value(metadata).unwrap()["loras"],
+                    json["loras"]
+                );
+            }
+            connection
+                .execute("DELETE FROM gallery_lora_metadata", [])
+                .unwrap();
+            assert!(registry.list_gallery_index(&outputs).is_err());
+            let rebuilt = registry.sync_gallery_index(&outputs).unwrap();
+            let gallery::MetadataState::Recorded { metadata } = &rebuilt[0].metadata else {
+                panic!("sync must rebuild the missing companion");
+            };
+            assert_eq!(
+                serde_json::to_value(metadata).unwrap()["inpainting"],
+                json["inpainting"]
+            );
+            if version == 8 {
+                assert_eq!(
+                    serde_json::to_value(metadata).unwrap()["loras"],
+                    json["loras"]
+                );
+            }
+        }
     }
 }

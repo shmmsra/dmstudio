@@ -1343,7 +1343,7 @@ describe("Create", () => {
       ).toHaveTextContent("Step 1 of 20 · preview");
     });
 
-    it("blocks unsupported models and LoRAs, and removes the mask when the source changes", async () => {
+    it("allows compatible LoRAs with a mask, blocks unsupported models, and removes the mask when the source changes", async () => {
       const adapter = {
         sha256: "c".repeat(64),
         displayName: "Style",
@@ -1379,10 +1379,24 @@ describe("Create", () => {
         target: { value: supported.id },
       });
       addLora(adapter.sha256);
-      expect(
-        screen.getByText("Remove LoRA adapters before generating with a mask."),
-      ).toBeVisible();
-      expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+      fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+      await waitFor(() =>
+        expect(invokeMock).toHaveBeenCalledWith(
+          "enqueue_generation",
+          expect.objectContaining({
+            input: expect.objectContaining({
+              imageToImage: expect.objectContaining({
+                sourceSha256: source.sha256,
+              }),
+              inpainting: expect.objectContaining({
+                maskSha256: mask.maskSha256,
+              }),
+              loras: [{ sha256: adapter.sha256, weight: 1 }],
+            }),
+          }),
+        ),
+      );
       fireEvent.click(screen.getByRole("button", { name: "Remove Style" }));
       expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
       chosen = replacement;
@@ -1395,6 +1409,177 @@ describe("Create", () => {
         expect(invokeMock).toHaveBeenCalledWith("release_generation_mask", {
           sha256: mask.maskSha256,
         }),
+      );
+    });
+
+    it.each(["default", "removed"])(
+      "preserves a %s setup adapter selection with a mask",
+      async (selection) => {
+        const adapter = {
+          sha256: "c".repeat(64),
+          displayName: "Style",
+          family: "stable-diffusion-1.5",
+          sizeBytes: 123,
+          available: true,
+        };
+        setup(
+          {},
+          [
+            {
+              ...supported,
+              defaultLoras: [
+                { sha256: adapter.sha256, displayName: "Style", weight: 0.75 },
+              ],
+            },
+          ],
+          [adapter],
+        );
+        renderCreate();
+        fireEvent.change(await screen.findByLabelText("Prompt"), {
+          target: { value: "replace the hat" },
+        });
+        await chooseAndPaint();
+        fireEvent.click(screen.getByRole("button", { name: "Save mask" }));
+        await waitFor(() =>
+          expect(
+            screen.getByRole("button", { name: "Generate" }),
+          ).toBeEnabled(),
+        );
+        if (selection === "removed") {
+          fireEvent.click(screen.getByRole("button", { name: "Remove Style" }));
+        }
+        fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+        await waitFor(() =>
+          expect(invokeMock).toHaveBeenCalledWith(
+            "enqueue_generation",
+            expect.objectContaining({
+              input: expect.objectContaining({
+                imageToImage: expect.objectContaining({
+                  sourceSha256: source.sha256,
+                }),
+                inpainting: expect.objectContaining({
+                  maskSha256: mask.maskSha256,
+                }),
+                loras:
+                  selection === "default"
+                    ? [{ sha256: adapter.sha256, weight: 0.75 }]
+                    : [],
+              }),
+            }),
+          ),
+        );
+      },
+    );
+
+    it("keeps a mask and source when a missing recorded adapter is removed", async () => {
+      const recorded = [{ sha256: "c".repeat(64), weight: 1 }];
+      const request = {
+        ...imageRerun,
+        inpainting: mask,
+        loras: recorded,
+        loraRerun: {
+          source: {
+            kind: "gallery" as const,
+            id: imageRerun.imageName,
+            sha256: "d".repeat(64),
+          },
+          recordedLoras: recorded,
+        },
+      };
+      setup({ check_gallery_rerun: () => ({ ...imageCheck, request }) });
+      render(
+        <Create
+          active
+          preferredModelId={null}
+          onOpenModels={vi.fn()}
+          rerun={request}
+        />,
+      );
+      const remove = await screen.findByRole("button", {
+        name: "Remove Missing adapter cccccccccccc",
+      });
+      expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+      fireEvent.click(remove);
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+      await waitFor(() =>
+        expect(invokeMock).toHaveBeenCalledWith(
+          "enqueue_generation",
+          expect.objectContaining({
+            input: expect.objectContaining({
+              imageToImage: imageRerun.imageToImage,
+              inpainting: mask,
+              loras: [],
+              loraRerun: expect.objectContaining({
+                recordedLoras: recorded,
+                confirmation: expect.objectContaining({ loras: [] }),
+              }),
+            }),
+          }),
+        ),
+      );
+    });
+
+    it("does not restore setup defaults over an explicitly empty masked rerun", async () => {
+      const adapter = {
+        sha256: "c".repeat(64),
+        displayName: "Style",
+        family: "stable-diffusion-1.5",
+        sizeBytes: 123,
+        available: true,
+      };
+      const request = {
+        ...imageRerun,
+        inpainting: mask,
+        loras: [],
+        loraRerun: {
+          source: {
+            kind: "gallery" as const,
+            id: imageRerun.imageName,
+            sha256: "d".repeat(64),
+          },
+          recordedLoras: [],
+        },
+      };
+      setup(
+        { check_gallery_rerun: () => ({ ...imageCheck, request }) },
+        [
+          {
+            ...supported,
+            defaultLoras: [
+              { sha256: adapter.sha256, displayName: "Style", weight: 1 },
+            ],
+          },
+        ],
+        [adapter],
+      );
+      render(
+        <Create
+          active
+          preferredModelId={null}
+          onOpenModels={vi.fn()}
+          rerun={request}
+        />,
+      );
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
+      );
+      expect(screen.queryByRole("button", { name: "Remove Style" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+      await waitFor(() =>
+        expect(invokeMock).toHaveBeenCalledWith(
+          "enqueue_generation",
+          expect.objectContaining({
+            input: expect.objectContaining({
+              imageToImage: imageRerun.imageToImage,
+              inpainting: mask,
+              loras: [],
+              loraRerun: expect.objectContaining({ recordedLoras: [] }),
+            }),
+          }),
+        ),
       );
     });
 
@@ -2036,6 +2221,9 @@ describe("Create", () => {
     ).toBeNull();
     const edited = [{ sha256: sticker.sha256, weight: 0.4 }];
     expect(switchedLoras(edited, stickers, plain)).toBe(edited);
+    const removed: typeof edited = [];
+    expect(switchedLoras(removed, stickers, plain)).toBe(removed);
+    expect(switchedLoras(removed, plain, stickers)).toBe(removed);
   });
 
   it("opens a setup's sample prompt with its default LoRA without generating", async () => {

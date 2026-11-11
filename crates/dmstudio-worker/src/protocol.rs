@@ -9,6 +9,7 @@ pub const IMAGE_TO_IMAGE_CAPABILITY: &str = "image_to_image_v1";
 pub const IMAGE_TO_IMAGE_LORA_CAPABILITY: &str = "image_to_image_lora_v1";
 pub const IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY: &str = "image_to_image_large_source_v1";
 pub const INPAINTING_CAPABILITY: &str = "inpainting_v1";
+pub const INPAINTING_LORA_CAPABILITY: &str = "inpainting_lora_v1";
 pub const INPAINTING_REGION_CAPABILITY: &str = "inpainting_region_v1";
 pub const INPAINTING_FILL_CAPABILITY: &str = "inpainting_fill_v1";
 pub const MAX_INPAINT_FEATHER: u32 = 64;
@@ -340,6 +341,12 @@ pub enum WorkerCommand {
         generation: Box<WorkerCommand>,
         image: WorkerImageInput,
         mask: WorkerMaskInput,
+    },
+    GenerateWithMaskAndLoras {
+        generation: Box<WorkerCommand>,
+        image: WorkerImageInput,
+        mask: WorkerMaskInput,
+        loras: Vec<WorkerLora>,
     },
     Shutdown,
 }

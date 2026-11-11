@@ -2644,8 +2644,7 @@ export function isGenerationJob(value: unknown): value is GenerationJob {
         spec.imageToImage.strength <= 1)) &&
     (spec.inpainting === undefined ||
       (isInpaintingSpec(spec.inpainting) &&
-        isImageToImageMetadata(spec.imageToImage) &&
-        spec.loras === undefined)) &&
+        isImageToImageMetadata(spec.imageToImage))) &&
     typeof spec.prompt === "string" &&
     typeof spec.negativePrompt === "string" &&
     isCount(spec.width) &&
@@ -2997,6 +2996,7 @@ export interface GenerationMetadata {
 /**
  * Version 6 adds the around-mask fields; width and height stay the source size.
  * Version 7 records a painted area filled from its surroundings, for either area.
+ * Version 8 also records an explicit LoRA selection.
  */
 export interface InpaintingMetadata {
   maskSha256: string;
@@ -3018,10 +3018,14 @@ function isInpaintingMetadata(
     value;
   if (!isInpaintingSpec(spec) || spec.area !== undefined) return false;
   if (
-    version === 7 ? spec.content !== "surroundings" : spec.content !== undefined
+    (version === 7 && spec.content !== "surroundings") ||
+    (version !== 7 && version !== 8 && spec.content !== undefined)
   )
     return false;
-  const wholeImage = version === 5 || (version === 7 && area === undefined);
+  const wholeImage =
+    version === 5 ||
+    ((version === 7 || version === 8) &&
+      (area === undefined || area === "whole_image"));
   if (wholeImage)
     return (
       (area === undefined || area === "whole_image") &&
@@ -3124,6 +3128,10 @@ function isGenerationMetadata(value: unknown): value is GenerationMetadata {
         value.inpainting === undefined) ||
       ((value.version === 5 || value.version === 6 || value.version === 7) &&
         value.loras === undefined &&
+        isImageToImageMetadata(value.imageToImage) &&
+        isInpaintingMetadata(value.inpainting, value.version)) ||
+      (value.version === 8 &&
+        isLoraSelections(value.loras, true) &&
         isImageToImageMetadata(value.imageToImage) &&
         isInpaintingMetadata(value.inpainting, value.version))) &&
     (value.contentRating === undefined ||
@@ -3296,8 +3304,7 @@ function isGalleryRerunResponse(value: unknown): value is GalleryRerunResponse {
           isImageToImageMetadata(request.imageToImage)) &&
         (request.inpainting === undefined ||
           (isInpaintingSpec(request.inpainting) &&
-            isImageToImageMetadata(request.imageToImage) &&
-            request.loras === undefined)) &&
+            isImageToImageMetadata(request.imageToImage))) &&
         (request.loras === undefined ||
           (isLoraSelections(request.loras) &&
             isLoraRerun(request.loraRerun) &&

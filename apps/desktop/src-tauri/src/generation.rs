@@ -234,7 +234,6 @@ impl GenerationExecutor for DesktopExecutor {
             if job.spec.inpainting.is_some()
                 && (!inpainting_backend_supported(self.runtime.backend.as_str())
                     || job.spec.image_to_image.is_none()
-                    || job.spec.loras.is_some()
                     || !inpainting_model_identity_supported(
                         &job.spec.architecture,
                         &job.spec.model_sha256,
@@ -310,6 +309,9 @@ impl GenerationExecutor for DesktopExecutor {
                 (Some(image), Some(mask), true) => self
                     .supervisor
                     .generate_with_mask(&request, image, mask, cancelled, on_update),
+                (Some(image), Some(mask), false) => self.supervisor.generate_with_mask_and_loras(
+                    &request, image, mask, &loras, cancelled, on_update,
+                ),
                 (Some(image), None, false) => self
                     .supervisor
                     .generate_with_image_and_loras(&request, image, &loras, cancelled, on_update),
@@ -323,7 +325,7 @@ impl GenerationExecutor for DesktopExecutor {
                     .supervisor
                     .generate_with_updates(&request, cancelled, on_update),
                 _ => Err(WorkerError::Configuration(
-                    "Inpainting requires a source image and cannot use LoRAs.".to_owned(),
+                    "Inpainting requires a source image.".to_owned(),
                 )),
             };
             let result = generated.and_then(|_| {
@@ -395,6 +397,7 @@ fn output_metadata(
         content_rating: gallery::ContentRating::Unknown,
         schema: gallery::METADATA_SCHEMA.to_owned(),
         version: match (&spec.loras, &spec.image_to_image, &spec.inpainting) {
+            (Some(_), _, Some(_)) => gallery::INPAINTING_LORA_METADATA_VERSION,
             (_, _, Some(mask)) if !mask.content.is_original() => {
                 gallery::MASKED_CONTENT_METADATA_VERSION
             }
@@ -2375,9 +2378,6 @@ pub(crate) fn generation_spec(
         {
             return Err("The mask identity or feather setting is invalid.".to_owned());
         }
-        if input.loras.as_ref().is_some_and(|loras| !loras.is_empty()) {
-            return Err("LoRAs cannot be combined with inpainting in this version.".to_owned());
-        }
         match (mask.area, mask.region) {
             (InpaintArea::WholeImage, None) => {}
             (InpaintArea::AroundMask, Some(region)) if region.is_within_source() => {}
@@ -2529,7 +2529,7 @@ fn validate_lora_rerun(
     Ok(())
 }
 
-fn rerun_recorded_loras(
+pub(super) fn rerun_recorded_loras(
     rerun: &LoraRerun,
     outputs_dir: &Path,
     queue: &GenerationQueue,
@@ -2687,11 +2687,7 @@ fn enqueue_job_with_recorded_loras(
     validate_lora_rerun(&input, &ready, recorded)?;
     let loras = resolve_lora_selections(&input, &ready, &generation_loras(registry, store)?)?;
     let mut spec = generation_spec(input, &ready, seed)?;
-    spec.loras = if spec.inpainting.is_some() {
-        None
-    } else {
-        loras
-    };
+    spec.loras = loras;
     Ok(queue.enqueue(spec))
 }
 
@@ -4076,6 +4072,70 @@ mod tests {
     }
 
     #[test]
+    fn masked_outputs_record_adapters_and_explicit_empty_selections_without_losing_geometry() {
+        let mut spec = generation_spec(input("kite"), &ready_sd15(), 42).unwrap();
+        spec.image_to_image = Some(ImageToImageSpec {
+            source_sha256: "f".repeat(64),
+            strength: 0.65,
+        });
+        for area in [InpaintArea::WholeImage, InpaintArea::AroundMask] {
+            let region = (area == InpaintArea::AroundMask).then_some(
+                dmstudio_worker::inpaint::InpaintRegion {
+                    x: 100,
+                    y: 200,
+                    width: 512,
+                    height: 512,
+                    source_width: 1024,
+                    source_height: 1024,
+                },
+            );
+            for content in [MaskedContent::Original, MaskedContent::Surroundings] {
+                spec.inpainting = Some(InpaintingSpec {
+                    mask_sha256: "c".repeat(64),
+                    feather: 12,
+                    placement: FeatherPlacement::AcrossBoundary,
+                    area,
+                    region,
+                    content,
+                });
+                for loras in [
+                    vec![SpecLora {
+                        display_name: "Style".to_owned(),
+                        sha256: "b".repeat(64),
+                        weight: -0.5,
+                    }],
+                    Vec::new(),
+                ] {
+                    spec.loras = Some(loras.clone());
+                    let metadata = output_metadata(
+                        &completed_job(spec.clone()),
+                        RuntimeIdentity::new(Backend::Metal, None).info(),
+                        SystemTime::now(),
+                    );
+                    assert_eq!(metadata.version, gallery::INPAINTING_LORA_METADATA_VERSION);
+                    assert_eq!(metadata.loras.as_ref().unwrap().len(), loras.len());
+                    assert_eq!(
+                        metadata.image_to_image.unwrap().source_sha256,
+                        "f".repeat(64)
+                    );
+                    let mask = metadata.inpainting.unwrap();
+                    assert_eq!(mask.mask_sha256, "c".repeat(64));
+                    assert_eq!(mask.feather, 12);
+                    assert_eq!(
+                        mask.area == gallery::InpaintArea::AroundMask,
+                        area == InpaintArea::AroundMask
+                    );
+                    assert_eq!(
+                        mask.content == gallery::MaskedContent::Surroundings,
+                        content == MaskedContent::Surroundings
+                    );
+                    assert_eq!(mask.context_box.is_some(), region.is_some());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn output_content_rating_includes_components_and_adapters() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../../tmp/dms020-ratings-tests")
@@ -4344,7 +4404,7 @@ mod tests {
 
     #[test]
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    fn inpainting_requests_require_a_source_validated_model_and_no_loras() {
+    fn inpainting_requests_require_a_source_and_supported_model_with_or_without_loras() {
         let mut ready = ready_sd15();
         ready.model_sha256 = dmstudio_resolver::VALIDATED_SD15_STANDARD_SHA256.to_owned();
         let mut request = input("replace the sky");
@@ -4372,7 +4432,7 @@ mod tests {
             sha256: "d".repeat(64),
             weight: 1.0,
         }]);
-        assert!(generation_spec(request.clone(), &ready, 1).is_err());
+        assert!(generation_spec(request.clone(), &ready, 1).is_ok());
         request.loras = None;
         ready.model_sha256 = "a".repeat(64);
         assert!(generation_spec(request.clone(), &ready, 1).is_ok());

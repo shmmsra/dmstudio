@@ -43,6 +43,23 @@ A 5,000-entry browser fixture verified bounded requests and image URL release;
 native thumbnail sizing/encoding was also checked on a real retained source.
 Other Gallery runbook checks and other platforms were not separately confirmed.
 
+**DMS-064 masked LoRA revision (2026-11-10; owner walkthrough pending)**:
+Selected and setup-default SafeTensors LoRAs now work with supported
+inpainting models, retaining the source, mask, adapter identities and
+weights through queued jobs and Gallery/session re-runs. An explicitly
+removed setup default remains empty, including across model switches.
+Separate worker and bridge capabilities fail closed with older runtimes;
+metadata v8 and the Gallery companion retain the combined inputs.
+The owner tried Pixel Art XL with masked inpainting on NextGen Pony and SDXL
+Inpainting 0.1, and reported the SDXL setup worked better. Five native
+macOS/Metal desktop-core comparisons passed: standard SD 1.5,
+Realistic Vision V5.1 inpainting, standard SDXL, SDXL Inpainting 0.1 and
+FLUX.1 Schnell, each with a selected adapter. These tests bypass React and
+Tauri IPC and do not guarantee semantic quality or compatibility of other
+pairs. The owner walkthrough remains pending, so DMS-064 stays open. See the
+[measured results](../research/dms-064-inpainting-feasibility.md#loras-with-inpainting-2026-11-10)
+and [runbook step 18](../manual-testing.md#dms-064-mask-based-inpainting-native-macos).
+
 **DMS-064 compact-controls revision (2026-11-10)**: Owner approved
 thumbnail Replace/Remove icons, removal of the Saved PNG source caption, info
 overlays for strength/inpainting guidance, and side-by-side mask actions.
@@ -77,8 +94,9 @@ compositing, queue snapshots, and Gallery/session re-runs are implemented. The
 the four tested model configurations and their limitations; [ADR-037](../decisions/0037-mask-based-inpainting.md)
 records the binary-mask and preservation boundary. All four native
 desktop-core/worker cases and the SD 1.5 unmasked app-path regression passed.
-LoRA-plus-inpainting, other variants and platforms, and any change to the
-first-release boundary are excluded. Owner feedback reported cramped inline
+LoRA-plus-inpainting was excluded at this stage; the owner-approved revision
+above supersedes that exclusion. Other variants and platforms, and any change to the first-release
+boundary, remain excluded. Owner feedback reported cramped inline
 editing, missing intermediate previews, and blocked downloaded checkpoints.
 The approved revision adds Save/Close draft semantics, masked source thumbnails,
 output-size projected-preview compositing, and visible disabled-Generate reasons.
@@ -132,7 +150,11 @@ regression passed. A Chromium fixture verified exact crop percentages, rejected
 excluded strokes, preserved 806 painted pixels on output changes, and image/overlay
 alignment at 960x640. Owner Tauri re-testing remains pending.
 
-**Latest full-suite baseline**: The DMS-064 hidden-size correction passed macOS
+**Latest full-suite baseline**: The masked LoRA revision passed macOS
+`make check` on 2026-11-10 with **467 Rust and 375 UI tests**, with 45 ignored
+Rust tests (`tmp/dms064-lora-make-check.log`). The separately invoked five-case
+native matrix passed; the owner desktop walkthrough remains pending.
+The DMS-064 hidden-size correction passed macOS
 `make check` on 2026-11-10 with **461 Rust and 370 UI tests**, with 40 ignored
 Rust tests. Its browser fixture confirmed Around-mask model switching and safe
 request dimensions; the owner confirmed the focused native walkthrough passed.

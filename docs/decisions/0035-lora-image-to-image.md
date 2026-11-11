@@ -34,6 +34,9 @@ for v4 so older readers cannot silently discard either input. Missing, stale,
 or incompatible companion records fail visibly and can be rebuilt from PNGs
 with Sync folder. Versions 1 through 3 retain their existing formats.
 
+ADR-037 later extends these checks to masked inpainting with a separate
+capability and v8 metadata. The v4 format and unmasked path are unchanged.
+
 ## Rationale
 
 Combining the existing safety checks gives the same selection and re-run

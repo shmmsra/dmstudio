@@ -157,6 +157,53 @@ missing capability or ABI support fails explicitly. If a re-run explicitly
 removes every adapter, it uses `generate_with_image`, not the combined command,
 while preserving the empty recorded selection in its metadata.
 
+DMS-064 adds `generate_with_mask` and the distinct
+`generate_with_mask_and_loras` command. The latter contains a nested
+`generate`, an `image`, a `mask`, and a nonempty `loras` list:
+
+```json
+{
+  "type": "generate_with_mask_and_loras",
+  "generation": {
+    "type": "generate",
+    "job_id": "job-1",
+    "model_path": "/models/model.safetensors",
+    "output_path": "/outputs/image.ppm",
+    "prompt": "a red paper kite",
+    "width": 512,
+    "height": 512,
+    "steps": 20,
+    "seed": 42,
+    "offload_to_cpu": false
+  },
+  "image": {
+    "path": "/app-data/sources/<sha256>.png",
+    "sha256": "<64 hex characters>",
+    "strength": 0.75
+  },
+  "mask": {
+    "path": "/app-data/masks/<sha256>.png",
+    "sha256": "<64 hex characters>",
+    "feather": 12,
+    "placement": "inside"
+  },
+  "loras": [
+    { "path": "/models/adapter.safetensors", "sha256": "<64 hex characters>", "weight": 1.0 }
+  ]
+}
+```
+
+Masked adapter requests require `inpainting_lora_v1`, `inpainting_v1`,
+`image_to_image_v1`, and `lora_v1`, plus the native bridge export
+`dms_sd_generate_with_mask_and_loras_v1`. Around-mask and Fill from
+surroundings additionally require `inpainting_region_v1` and
+`inpainting_fill_v1`, respectively. Missing capabilities or bridge exports
+fail explicitly; an older component cannot silently ignore the mask or
+adapter. The worker independently validates source, mask and adapter
+identities and checks the selected adapter was applied. A recorded explicit
+empty adapter list uses `generate_with_mask`, but remains explicit in v8 PNG
+metadata. See [ADR-037](../decisions/0037-mask-based-inpainting.md).
+
 Events for a generation use that request ID and include:
 
 - `progress`: `job_id`, completed `step`, and `total_steps`.

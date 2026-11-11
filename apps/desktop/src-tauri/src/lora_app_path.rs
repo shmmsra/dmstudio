@@ -70,11 +70,15 @@ fn resource_guard_with_extra_disk(extra_bytes: u64) {
     assert!(free >= 15, "less than 15% system memory is free");
 }
 
-fn resource_guard() {
+pub(super) fn resource_guard() {
     resource_guard_with_extra_disk(0);
 }
 
-fn record_linked(registry: &Registry, catalog: &DetectionCatalog, path: &Path) -> String {
+pub(super) fn record_linked(
+    registry: &Registry,
+    catalog: &DetectionCatalog,
+    path: &Path,
+) -> String {
     let path = path.canonicalize().expect("resolve linked input");
     let file_name = path.file_name().unwrap().to_str().unwrap();
     let detection = detect_import_file(&path, file_name, catalog).expect("inspect input header");

@@ -117,6 +117,52 @@ describe("Gallery folder synchronization", () => {
     });
   });
 
+  it("accepts masked adapter re-runs only with the source and an intact adapter snapshot", async () => {
+    const loras = [{ sha256: "c".repeat(64), weight: 0.75 }];
+    const request = {
+      modelId: "model",
+      prompt: "kite",
+      negativePrompt: "",
+      settings: readyModel.options!.defaults,
+      seed: 1,
+      imageToImage: { sourceSha256: "d".repeat(64), strength: 0.65 },
+      inpainting: {
+        maskSha256: "e".repeat(64),
+        feather: 12,
+        placement: "inside",
+      },
+      loras,
+      loraRerun: {
+        source: { kind: "gallery", id: "source.png", sha256: "f".repeat(64) },
+        recordedLoras: loras,
+      },
+    };
+    const response = {
+      apiVersion: "1.0",
+      name: "source.png",
+      status: "ready",
+      differences: [],
+      request,
+    };
+    invokeMock.mockResolvedValueOnce(response);
+    await expect(checkGalleryRerun("source.png")).resolves.toMatchObject({
+      request,
+    });
+    invokeMock.mockResolvedValueOnce({
+      ...response,
+      request: { ...request, imageToImage: undefined },
+    });
+    await expect(checkGalleryRerun("source.png")).rejects.toThrow();
+    invokeMock.mockResolvedValueOnce({
+      ...response,
+      request: {
+        ...request,
+        loraRerun: { ...request.loraRerun, recordedLoras: [] },
+      },
+    });
+    await expect(checkGalleryRerun("source.png")).rejects.toThrow();
+  });
+
   it("accepts only consistent versioned recorded metadata", async () => {
     const metadata = {
       schema: "dmstudio.generation",
@@ -216,6 +262,16 @@ describe("Gallery folder synchronization", () => {
       { ...metadata, version: 5, inpainting },
       { ...metadata, version: 3, imageToImage, inpainting },
       { ...metadata, version: 5, imageToImage, inpainting, loras: [] },
+      { ...metadata, version: 8, imageToImage, inpainting },
+      { ...metadata, version: 8, imageToImage, loras: [] },
+      { ...metadata, version: 8, inpainting, loras: [] },
+      {
+        ...metadata,
+        version: 8,
+        imageToImage,
+        inpainting: { ...aroundMask, generationWidth: 0 },
+        loras: [],
+      },
       {
         ...metadata,
         version: 5,
@@ -245,6 +301,21 @@ describe("Gallery folder synchronization", () => {
         version: 7,
         imageToImage,
         inpainting: { ...aroundMask, content: "surroundings" },
+      },
+      { ...metadata, version: 8, imageToImage, inpainting, loras: [] },
+      {
+        ...metadata,
+        version: 8,
+        imageToImage,
+        inpainting: aroundMask,
+        loras: [{ displayName: "Style", sha256: "c".repeat(64), weight: 0.75 }],
+      },
+      {
+        ...metadata,
+        version: 8,
+        imageToImage,
+        inpainting: { ...aroundMask, content: "surroundings" },
+        loras: [{ displayName: "Style", sha256: "c".repeat(64), weight: 0.75 }],
       },
       {
         ...metadata,

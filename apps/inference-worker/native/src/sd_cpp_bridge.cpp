@@ -445,7 +445,7 @@ static int generate_with_adapters(
         return 1;
     }
     if (mask != nullptr &&
-        (lora_count != 0 || request->init_image_data == nullptr ||
+        (request->init_image_data == nullptr ||
          mask->mask_data == nullptr || mask->blend_alpha == nullptr ||
          mask->width <= 0 || mask->height <= 0 ||
          mask->width != request->width || mask->height != request->height ||
@@ -627,6 +627,26 @@ extern "C" int dms_sd_generate_with_mask_v1(
     }
     return generate_with_adapters(
         context, request, nullptr, 0, mask, progress, preview, user_data, error, error_capacity);
+}
+
+extern "C" int dms_sd_generate_with_mask_and_loras_v1(
+    dms_sd_context* context,
+    const dms_sd_generation_params* request,
+    const dms_sd_mask_params* mask,
+    const dms_sd_lora* loras,
+    size_t lora_count,
+    dms_sd_progress_callback progress,
+    dms_sd_preview_callback preview,
+    void* user_data,
+    char* error,
+    size_t error_capacity) {
+    if (request == nullptr || request->init_image_data == nullptr || mask == nullptr ||
+        loras == nullptr || lora_count == 0) {
+        set_error(error, error_capacity, "a source image, inpainting mask, and LoRA adapter are required");
+        return 1;
+    }
+    return generate_with_adapters(
+        context, request, loras, lora_count, mask, progress, preview, user_data, error, error_capacity);
 }
 
 extern "C" void dms_sd_cancel(dms_sd_context* context) {

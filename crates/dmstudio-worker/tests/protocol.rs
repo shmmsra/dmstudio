@@ -5,8 +5,8 @@ use dmstudio_worker::protocol::{
     SamplingOptions, Scheduler, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerImageInput,
     WorkerLora, WorkerMaskInput, WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY,
     IMAGE_TO_IMAGE_LORA_CAPABILITY, INPAINTING_CAPABILITY, INPAINTING_FILL_CAPABILITY,
-    INPAINTING_REGION_CAPABILITY, MAX_FRAME_BYTES, MAX_INPAINT_FEATHER, MAX_SOURCE_IMAGE_BYTES,
-    PROTOCOL_VERSION,
+    INPAINTING_LORA_CAPABILITY, INPAINTING_REGION_CAPABILITY, MAX_FRAME_BYTES, MAX_INPAINT_FEATHER,
+    MAX_SOURCE_IMAGE_BYTES, PROTOCOL_VERSION,
 };
 use std::io::Cursor;
 
@@ -316,6 +316,42 @@ fn combined_requests_use_a_distinct_command_for_the_source_and_adapters() {
     });
     let decoded: WorkerCommand =
         serde_json::from_value(encoded.clone()).expect("combined command is supported");
+    assert_eq!(serde_json::to_value(decoded).unwrap(), encoded);
+}
+
+#[test]
+fn masked_adapter_requests_have_a_distinct_command_with_all_inputs() {
+    assert_eq!(INPAINTING_LORA_CAPABILITY, "inpainting_lora_v1");
+    let encoded = serde_json::json!({
+        "type": "generate_with_mask_and_loras",
+        "generation": {
+            "type": "generate",
+            "job_id": "job-masked-lora",
+            "model_path": "/models/inpaint.safetensors",
+            "output_path": "/output/image.ppm",
+            "prompt": "a red kite",
+            "width": 512,
+            "height": 512,
+            "steps": 20,
+            "seed": 42,
+            "offload_to_cpu": false
+        },
+        "image": {
+            "path": format!("/sources/{}.png", "b".repeat(64)),
+            "sha256": "b".repeat(64),
+            "strength": 0.5
+        },
+        "mask": {
+            "path": format!("/masks/{}.png", "c".repeat(64)),
+            "sha256": "c".repeat(64),
+            "feather": 12,
+            "placement": "inside",
+            "content": "surroundings"
+        },
+        "loras": [adapter()]
+    });
+    let decoded: WorkerCommand =
+        serde_json::from_value(encoded.clone()).expect("masked LoRA command is supported");
     assert_eq!(serde_json::to_value(decoded).unwrap(), encoded);
 }
 

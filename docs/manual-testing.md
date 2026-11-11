@@ -4708,6 +4708,8 @@ per-checkpoint quality from these representative tests.
 
 **Status**: The owner confirmed "manual test passed" for the around-mask revision (step 9) on 2026-11-09. On 2026-11-10 the owner confirmed the focused hidden-size model-switch, masked-generation and Whole image recovery walkthrough passed. The memory-estimate and invalid non-size settings checks in step 17 and steps 10–16 have not been separately confirmed. Standard SD 1.5/SDXL and complete FLUX.1 eligibility is family/readiness
 based; individual checkpoints are not all validated. Windows/Linux remain unsupported.
+The owner tried Pixel Art XL with NextGen Pony and SDXL Inpainting 0.1;
+the broader LoRA-plus-mask walkthrough in step 18 remains pending.
 
 **Test command(s)**, from the repository root:
 
@@ -4733,7 +4735,10 @@ cargo test -p dmstudio --lib inpainting_app_path:: \
 
 The test checks four reference configurations, the owner's locally registered
 AbsoluteRealityV1.6525_pruned checkpoint (replace its path above if relocated),
-and the pinned experimental SDXL Inpainting 0.1 setup. The latter is associated
+and the pinned experimental SDXL Inpainting 0.1 setup. It also runs the
+masked-LoRA comparisons using the SD 1.5, SDXL and FLUX fixtures under
+`tmp/dms020-lora-feasibility-20261106/models/`; those files must be present.
+The pinned SDXL setup is associated
 with its recipe in isolated app data and must reject both text-only and unmasked
 image-to-image requests before inference.
 It checks preview delivery, output-size geometry, and exact preservation boundaries
@@ -4746,6 +4751,11 @@ metadata, and re-run. It uses isolated app data in
 four pinned files and about 23 GB of model storage; do not run the cases
 concurrently. It exercises desktop core, queue, worker, bridge, saved
 metadata, and Gallery re-run logic, not React or Tauri IPC.
+The masked-LoRA cases compare repeated baselines with the same source, mask,
+seed, model and settings, then require a measurable adapter effect at weight 1.
+They check previews and pixel preservation, v8 metadata and the companion
+index, explicit empty selections, a source-bound Gallery replay, and an
+Around mask/Fill from surroundings combination.
 
 **Setup**: Use the native M3 Max/macOS Metal device and sufficient free
 memory. In Models, have the tested SD 1.5, SDXL, and FLUX.1 Schnell setup
@@ -4783,9 +4793,11 @@ other output uses and restore it afterward; never alter a shared model file.
    the same unpainted boundaries; their edited area can look blocky.
    Quality and prompt adherence can vary; feathering is not a seamlessness
    guarantee.
-3. Add a LoRA in Advanced while a mask is active: Generate must be disabled
-   with an explanation. Remove the adapter to recover. Switch to an
-   model outside the supported families or a disallowed specialized variant:
+3. Add a compatible LoRA in Advanced while a mask is active: Generate remains
+   enabled. Generate with and without that adapter at the same seed and
+   settings; the mask and source stay present and the selected LoRA is recorded.
+   A known mismatched adapter or an unconfirmed unknown-family adapter must
+   still block Generate. Switch to a model outside the supported families or a disallowed specialized variant:
    Generate remains disabled with the mask retained and an explanation beside it.
    A ready downloaded standard SD 1.5/SDXL checkpoint must not be blocked solely
    because its checksum differs from a base model.
@@ -4820,7 +4832,7 @@ other output uses and restore it afterward; never alter a shared model file.
 
 6. In Help, search for **Inpainting** and verify mask controls, crop,
    feather placement, family/readiness and dedicated/platform scope, LoRA
-   restriction, Masked content guidance, local retention, and re-run failure
+   support and compatibility limits, Masked content guidance, local retention, and re-run failure
    behavior. Search for **Re-run from this image** and verify the Gallery and
    CivitAI example explanations.
 
@@ -4963,11 +4975,41 @@ other output uses and restore it afterward; never alter a shared model file.
     wait for mask validation: the size warning clears. Invalid Steps or other
     settings must still block generation in either area.
 
+18. **LoRA plus inpainting owner walkthrough**: Start with a ready standard
+    SD 1.5 or SDXL model and a compatible imported SafeTensors adapter. The
+    tested local fixtures are `tmp/dms020-lora-feasibility-20261106/models/sd15.safetensors`
+    and `sdxl.safetensors`, respectively; import the appropriate file in
+    Models if needed. Choose a source image, paint and save a mask, set a fixed
+    seed, and generate once without the adapter. Add the adapter in **Advanced**,
+    keep the source, mask, prompt, seed and settings unchanged, then generate
+    again at weight 1.
+    Both jobs must show step previews and complete; the adapter job's Gallery
+    details must show the adapter and weight along with the source and mask.
+    Compare the edited area, but do not require a particular visual result:
+    compatibility and prompt response depend on the adapter. In **Gallery →
+    Re-run with these settings** and in **This session**, restore the adapter,
+    weight, source and mask. Explicitly remove the adapter from the re-run and
+    generate; its Gallery details must show **LoRA adapters: None**, and another
+    re-run must not restore a setup default. If a setup with a default adapter
+    is available, remove its default before a masked generation and verify the
+    same explicit-empty behavior. Repeat one masked adapter generation with
+    **SDXL Inpainting 0.1** or another ready 9-channel checkpoint, using an
+    adapter compatible with that checkpoint's family. In the mask editor,
+    select **Inpaint area → Around mask** and **Masked content → Fill from
+    surroundings** for one run; verify its area, fill and adapter survive a
+    Gallery re-run. Known mismatches and missing
+    adapters stay visibly blocked; an unknown-family adapter needs confirmation.
+    An older worker or bridge must report rebuild/reinstall guidance, not produce
+    an image with the mask or adapter silently omitted.
+
 **Pass criteria**: Every available tested model completes the described
 masked runs; editor, model/LoRA gates, Gallery and history restore behavior,
 and missing-mask error match the observations. The automated matrix completes
 with at least 5/255 mean RGB change inside each selected region, measurable
 mask-position response, and exact preservation outside each allowed boundary.
+The separate masked-LoRA comparisons require at least 1/255 mean RGB adapter
+effect inside the mask and at least three times repeated-baseline variation;
+these measurements do not establish visual quality.
 Around-mask outputs keep the source size, change only near the painted area,
 and give a visibly more coherent small-region edit than Whole image.
 Crop exclusion and tiny-region errors must have actionable region advice;
@@ -4986,7 +5028,7 @@ Save does not close/show the masked thumbnail, a mask is silently dropped,
 empty/missing masks generate, the mask shifts relative to the source, pixels outside the allowed
 boundary change, an around-mask output is resized or softened outside the
 painted area, a rerun loses its mask, area or settings, an unsupported model or
-LoRA combination starts, a ready 9-channel SD 1.5/SDXL inpainting checkpoint is
+known-incompatible LoRA combination starts, a ready 9-channel SD 1.5/SDXL inpainting checkpoint is
 blocked as unvalidated, Fill from surroundings changes unpainted pixels or is lost
 on re-run, Re-run from this image keeps the old source or mask, an unsupported
 example format changes Create, or ordinary unmasked workflows regress.

@@ -334,6 +334,146 @@ fn inpainting_requires_its_own_capability_and_sends_only_mask_identity() {
 }
 
 #[test]
+fn masked_loras_require_a_distinct_capability_and_preserve_every_input() {
+    let image = WorkerImageInput {
+        path: format!("/images/{}.png", "a".repeat(64)),
+        sha256: "a".repeat(64),
+        strength: 0.65,
+    };
+    let mask = WorkerMaskInput {
+        path: format!("/masks/{}.png", "b".repeat(64)),
+        sha256: "b".repeat(64),
+        feather: 12,
+        placement: FeatherPlacement::AcrossBoundary,
+        region: Some(InpaintRegion {
+            x: 0,
+            y: 0,
+            width: 64,
+            height: 64,
+            source_width: 128,
+            source_height: 128,
+        }),
+        content: MaskedContent::Surroundings,
+    };
+    let adapter = WorkerLora {
+        path: "/models/adapter.safetensors".to_owned(),
+        sha256: "c".repeat(64),
+        weight: 0.5,
+    };
+    let log = test_marker();
+    let mut configuration = config("legacy-no-mask-lora", None);
+    configuration.environment.push((
+        OsString::from("DMS_FAKE_WORKER_REQUEST_LOG"),
+        log.clone().into_os_string(),
+    ));
+    let supervisor = WorkerSupervisor::new(configuration);
+    let error = supervisor
+        .generate_with_mask_and_loras(
+            &request(),
+            &image,
+            &mask,
+            std::slice::from_ref(&adapter),
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap_err();
+    assert!(
+        matches!(&error, WorkerError::Protocol(message) if message.contains("inpainting") && message.contains("LoRA")),
+        "unexpected error: {error:?}"
+    );
+    assert!(!log.exists(), "an old worker must not receive the request");
+    supervisor
+        .generate_with_mask(&request(), &image, &mask, &AtomicBool::new(false), |_| {})
+        .expect("mask-only jobs still work with the old worker");
+
+    for (mode, expected) in [
+        ("mask-lora-no-region", "around the mask"),
+        ("mask-lora-no-fill", "fill"),
+    ] {
+        let error = WorkerSupervisor::new(config(mode, None))
+            .generate_with_mask_and_loras(
+                &request(),
+                &image,
+                &mask,
+                std::slice::from_ref(&adapter),
+                &AtomicBool::new(false),
+                |_| {},
+            )
+            .unwrap_err();
+        assert!(
+            matches!(&error, WorkerError::Protocol(message) if message.contains(expected)),
+            "unexpected error for {mode}: {error:?}"
+        );
+    }
+
+    let log = test_marker();
+    let mut configuration = config("normal", None);
+    configuration.environment.push((
+        OsString::from("DMS_FAKE_WORKER_REQUEST_LOG"),
+        log.clone().into_os_string(),
+    ));
+    let supervisor = WorkerSupervisor::new(configuration);
+    supervisor
+        .generate_with_mask_and_loras(
+            &component_request(),
+            &image,
+            &mask,
+            std::slice::from_ref(&adapter),
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+    let logged: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(log).unwrap()).unwrap();
+    assert_eq!(logged["type"], "generate_with_mask_and_loras");
+    assert_eq!(logged["image"]["sha256"], image.sha256);
+    assert_eq!(logged["image"]["strength"], 0.65);
+    assert_eq!(logged["mask"]["sha256"], mask.sha256);
+    assert_eq!(logged["mask"]["region"]["sourceWidth"], 128);
+    assert_eq!(logged["mask"]["content"], "surroundings");
+    assert_eq!(logged["loras"][0]["sha256"], adapter.sha256);
+    assert_eq!(logged["loras"][0]["weight"], 0.5);
+    assert_eq!(
+        logged["generation"]["components"].as_array().unwrap().len(),
+        4
+    );
+
+    for loras in [vec![], vec![adapter.clone(), adapter.clone()]] {
+        assert!(matches!(
+            supervisor.generate_with_mask_and_loras(
+                &request(),
+                &image,
+                &mask,
+                &loras,
+                &AtomicBool::new(false),
+                |_| {}
+            ),
+            Err(WorkerError::Configuration(_))
+        ));
+    }
+    let mut measured = request();
+    measured.fit_query.workload = Some(dmstudio_resolver::WorkloadIdentity {
+        model_sha256: "a".repeat(64),
+        bridge_sha256: "b".repeat(64),
+        execution_policy: "test".to_owned(),
+        backend: "metal".to_owned(),
+        steps: measured.steps,
+        prompt: measured.prompt.clone(),
+    });
+    assert!(matches!(
+        supervisor.generate_with_mask_and_loras(
+            &measured,
+            &image,
+            &mask,
+            &[adapter],
+            &AtomicBool::new(false),
+            |_| {}
+        ),
+        Err(WorkerError::Configuration(message)) if message.contains("LoRA")
+    ));
+}
+
+#[test]
 fn large_sources_require_an_explicit_worker_capability_for_both_image_commands() {
     let root = test_marker();
     std::fs::create_dir(&root).unwrap();

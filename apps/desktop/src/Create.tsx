@@ -88,7 +88,6 @@ export function switchedLoras(
 ): LoraSelection[] | null {
   const untouched =
     current === null ||
-    current.length === 0 ||
     JSON.stringify(current) === JSON.stringify(setupLoras(from));
   return untouched ? setupLoras(to) : current;
 }
@@ -1500,8 +1499,7 @@ export default function Create({
         validatedMask?.maskSha256 !== selectedMask.maskSha256 ||
         validatedMask?.outputKey !== currentMaskKey ||
         !validatedMask.ready ||
-        !model?.inpaintingSupport?.supported ||
-        loras.length > 0));
+        !model?.inpaintingSupport?.supported));
   const inpaintingReason = maskEditorOpen
     ? "Save or close the mask editor before generating."
     : model?.inpaintingOnly && (!inputSource || !selectedMask)
@@ -1509,13 +1507,11 @@ export default function Create({
       : maskMode && !model?.inpaintingSupport?.supported
         ? (model?.inpaintingSupport?.reason ??
           "Inpainting is unavailable for this model.")
-        : maskMode && loras.length > 0
-          ? "Remove LoRA adapters before generating with a mask."
-          : inpaintingBlocked
-            ? validatedMask?.outputKey === currentMaskKey && validatedMask.issue
-              ? validatedMask.issue
-              : "The saved mask is not ready. Edit or remove it before generating."
-            : null;
+        : inpaintingBlocked
+          ? validatedMask?.outputKey === currentMaskKey && validatedMask.issue
+            ? validatedMask.issue
+            : "The saved mask is not ready. Edit or remove it before generating."
+          : null;
   const checkingRerun =
     active && rerun !== null && checkedRerun !== rerun.nonce;
   const advancedAvailable = !!model && !!settings;
@@ -2762,7 +2758,11 @@ export default function Create({
                                 (entry) => entry !== selection,
                               );
                               setSelectedLoras(
-                                next.length > 0 || loraRerun ? next : null,
+                                next.length > 0 ||
+                                  loraRerun ||
+                                  (model?.defaultLoras?.length ?? 0) > 0
+                                  ? next
+                                  : null,
                               );
                             }}
                           >

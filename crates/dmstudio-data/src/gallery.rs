@@ -24,6 +24,8 @@ pub const INPAINTING_METADATA_VERSION: u32 = 5;
 pub const AROUND_MASK_METADATA_VERSION: u32 = 6;
 /// Inpainting whose painted area started from its surroundings, for either area.
 pub const MASKED_CONTENT_METADATA_VERSION: u32 = 7;
+/// Inpainting with an explicit LoRA selection, for either area and content.
+pub const INPAINTING_LORA_METADATA_VERSION: u32 = 8;
 pub const MAX_LORAS: usize = 8;
 const MAX_INPAINT_FEATHER: u32 = 64;
 const MAX_OUTPUT_NAME_CHARS: usize = 128;
@@ -235,6 +237,9 @@ pub(crate) fn valid_metadata(metadata: &GenerationMetadata) -> bool {
             valid_image_to_image(image)
                 && valid_inpainting(mask, metadata)
                 && mask.content == MaskedContent::Surroundings
+        }
+        (INPAINTING_LORA_METADATA_VERSION, Some(loras), Some(image), Some(mask)) => {
+            valid_loras(loras) && valid_image_to_image(image) && valid_inpainting(mask, metadata)
         }
         _ => false,
     }
@@ -512,7 +517,7 @@ fn parse_metadata(text: &str) -> MetadataState {
     let Ok(probe) = serde_json::from_str::<Probe>(text) else {
         return MetadataState::Malformed;
     };
-    if probe.schema.as_deref() != Some(METADATA_SCHEMA) || !matches!(probe.version, Some(1..=7)) {
+    if probe.schema.as_deref() != Some(METADATA_SCHEMA) || !matches!(probe.version, Some(1..=8)) {
         return MetadataState::Unsupported {
             version: probe.version,
         };
@@ -1115,6 +1120,71 @@ mod tests {
     }
 
     #[test]
+    fn masked_adapter_metadata_preserves_all_inputs_for_both_areas_and_contents() {
+        let mut metadata = serde_json::to_value(sample_metadata()).unwrap();
+        metadata["version"] = serde_json::json!(8);
+        metadata["width"] = serde_json::json!(1080);
+        metadata["height"] = serde_json::json!(1920);
+        metadata["imageToImage"] =
+            serde_json::json!({"sourceSha256": "a".repeat(64), "strength": 0.75});
+        metadata["loras"] =
+            serde_json::json!([{"displayName": "Style", "sha256": "c".repeat(64), "weight": 0.75}]);
+        let whole = serde_json::json!({
+            "maskSha256": "b".repeat(64),
+            "feather": 8,
+            "placement": "inside"
+        });
+        let around = serde_json::json!({
+            "maskSha256": "b".repeat(64),
+            "feather": 8,
+            "placement": "inside",
+            "area": "around_mask",
+            "contextBox": {"x": 0, "y": 0, "width": 512, "height": 512},
+            "generationWidth": 512,
+            "generationHeight": 512
+        });
+        for area in [&whole, &around] {
+            for filled in [false, true] {
+                let mut mask = area.clone();
+                if filled {
+                    mask["content"] = serde_json::json!("surroundings");
+                }
+                metadata["inpainting"] = mask;
+                let MetadataState::Recorded { metadata: recorded } =
+                    parse_metadata(&metadata.to_string())
+                else {
+                    panic!("masked LoRA metadata must parse");
+                };
+                assert_eq!(
+                    serde_json::to_value(&recorded.loras).unwrap(),
+                    metadata["loras"]
+                );
+            }
+        }
+        metadata["loras"] = serde_json::json!([]);
+        assert!(matches!(
+            parse_metadata(&metadata.to_string()),
+            MetadataState::Recorded { .. }
+        ));
+        let valid = metadata.clone();
+        for missing in ["loras", "imageToImage", "inpainting"] {
+            metadata = valid.clone();
+            metadata.as_object_mut().unwrap().remove(missing);
+            assert_eq!(
+                parse_metadata(&metadata.to_string()),
+                MetadataState::Malformed,
+                "{missing} is required"
+            );
+        }
+        metadata = valid;
+        metadata["inpainting"]["contextBox"]["x"] = serde_json::json!(1080);
+        assert_eq!(
+            parse_metadata(&metadata.to_string()),
+            MetadataState::Malformed
+        );
+    }
+
+    #[test]
     fn combined_metadata_requires_and_preserves_a_valid_source_and_adapter_list() {
         let mut metadata = sample_metadata();
         metadata.version = IMAGE_TO_IMAGE_LORA_METADATA_VERSION;
@@ -1220,11 +1290,11 @@ mod tests {
             read_png_metadata(&path).unwrap().1
         };
         let mut newer = serde_json::to_value(sample_metadata()).unwrap();
-        newer["version"] = (MASKED_CONTENT_METADATA_VERSION + 1).into();
+        newer["version"] = (INPAINTING_LORA_METADATA_VERSION + 1).into();
         assert_eq!(
             write_chunk("newer.png", &newer.to_string()),
             MetadataState::Unsupported {
-                version: Some(u64::from(MASKED_CONTENT_METADATA_VERSION + 1))
+                version: Some(u64::from(INPAINTING_LORA_METADATA_VERSION + 1))
             }
         );
         assert_eq!(

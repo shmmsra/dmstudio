@@ -6,7 +6,8 @@ use dmstudio_worker::protocol::{
 };
 use dmstudio_worker::queue::{
     GenerationExecutor, GenerationFailure, GenerationJob, GenerationJobStatus, GenerationQueue,
-    GenerationSpec, InpaintingSpec, QueueError, SettingsKind, SettingsSource,
+    GenerationSpec, ImageToImageSpec, InpaintingSpec, QueueError, SettingsKind, SettingsSource,
+    SpecLora,
 };
 use dmstudio_worker::supervisor::{
     GenerationRequest, GenerationUpdate, WorkerConfig, WorkerError, WorkerSupervisor,
@@ -63,6 +64,15 @@ fn queued_jobs_snapshot_mask_identity_and_feather_settings() {
     let (executor, _) = scripted(|_, _, _| Ok("saved.png".to_owned()));
     let queue = GenerationQueue::new(executor, |_| {});
     let mut request = spec("edit");
+    request.image_to_image = Some(ImageToImageSpec {
+        source_sha256: "b".repeat(64),
+        strength: 0.65,
+    });
+    request.loras = Some(vec![SpecLora {
+        display_name: "adapter".to_owned(),
+        sha256: "c".repeat(64),
+        weight: 0.5,
+    }]);
     request.inpainting = Some(InpaintingSpec {
         mask_sha256: "a".repeat(64),
         feather: 12,
@@ -73,8 +83,12 @@ fn queued_jobs_snapshot_mask_identity_and_feather_settings() {
     });
     let job = queue.enqueue(request.clone());
     request.inpainting.as_mut().unwrap().feather = 30;
+    request.image_to_image.as_mut().unwrap().strength = 0.95;
+    request.loras.as_mut().unwrap()[0].weight = 1.0;
     let snapshot = queue.get(&job.id).unwrap();
     assert_eq!(snapshot.spec.inpainting.unwrap().feather, 12);
+    assert_eq!(snapshot.spec.image_to_image.unwrap().strength, 0.65);
+    assert_eq!(snapshot.spec.loras.unwrap()[0].weight, 0.5);
     assert_eq!(
         serde_json::to_value(&job).unwrap()["spec"]["inpainting"]["placement"],
         "across_boundary"

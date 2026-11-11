@@ -68,6 +68,15 @@ Older workers without this capability remain usable for retained PNGs up to
 16 MiB; larger sources fail before dispatch with rebuild/reinstall guidance.
 See [ADR-036](../../docs/decisions/0036-reference-image-formats.md).
 
+Masked generation with selected LoRAs uses the separate
+`generate_with_mask_and_loras` command and negotiates `inpainting_lora_v1`
+alongside the image, mask and LoRA capabilities. The bridge must export
+`dms_sd_generate_with_mask_and_loras_v1`; an older bridge fails with rebuild
+guidance instead of dropping an input. An explicitly empty adapter selection
+uses the existing mask-only command. Around-mask and surroundings-fill
+capabilities remain independently required. See
+[ADR-037](../../docs/decisions/0037-mask-based-inpainting.md).
+
 The worker explicitly requests flash attention on instead of using the
 runtime's load-time auto-probe; unsupported kernels can still fall back to
 normal attention. For developer troubleshooting only, set

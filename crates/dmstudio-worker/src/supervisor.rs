@@ -4,8 +4,8 @@ use crate::protocol::{
     write_frame, ModelComponent, SamplingOptions, WorkerCommand, WorkerEvent, WorkerEventKind,
     WorkerImageInput, WorkerLora, WorkerMaskInput, WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY,
     IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY, IMAGE_TO_IMAGE_LORA_CAPABILITY, INPAINTING_CAPABILITY,
-    INPAINTING_FILL_CAPABILITY, INPAINTING_REGION_CAPABILITY, LEGACY_MAX_SOURCE_IMAGE_BYTES,
-    LORA_CAPABILITY, PROTOCOL_VERSION,
+    INPAINTING_FILL_CAPABILITY, INPAINTING_LORA_CAPABILITY, INPAINTING_REGION_CAPABILITY,
+    LEGACY_MAX_SOURCE_IMAGE_BYTES, LORA_CAPABILITY, PROTOCOL_VERSION,
 };
 use dmstudio_resolver::{FitQuery, ValidatedOffloadProfile};
 use sha2::{Digest, Sha256};
@@ -328,6 +328,29 @@ impl WorkerSupervisor {
         )
     }
 
+    pub fn generate_with_mask_and_loras(
+        &self,
+        request: &GenerationRequest,
+        image: &WorkerImageInput,
+        mask: &WorkerMaskInput,
+        loras: &[WorkerLora],
+        cancelled: &AtomicBool,
+        mut on_update: impl FnMut(GenerationUpdate),
+    ) -> Result<String, WorkerError> {
+        validate_image_to_image(image)
+            .map_err(|error| WorkerError::Configuration(error.to_owned()))?;
+        validate_mask(mask).map_err(|error| WorkerError::Configuration(error.to_owned()))?;
+        validate_loras(loras).map_err(|error| WorkerError::Configuration(error.to_owned()))?;
+        self.generate_internal(
+            request,
+            loras,
+            Some(image),
+            Some(mask),
+            cancelled,
+            &mut on_update,
+        )
+    }
+
     pub fn generate_with_loras_and_updates(
         &self,
         request: &GenerationRequest,
@@ -365,9 +388,9 @@ impl WorkerSupervisor {
         if cancelled.load(Ordering::Relaxed) {
             return Err(WorkerError::Cancelled);
         }
-        if mask.is_some() && (image.is_none() || !loras.is_empty()) {
+        if mask.is_some() && image.is_none() {
             return Err(WorkerError::Configuration(
-                "inpainting requires a source image and cannot use LoRA adapters".to_owned(),
+                "inpainting requires a source image".to_owned(),
             ));
         }
         if !loras.is_empty()
@@ -525,6 +548,18 @@ impl WorkerSupervisor {
                     .to_owned(),
             ));
         }
+        if mask.is_some()
+            && !loras.is_empty()
+            && !process
+                .capabilities
+                .iter()
+                .any(|capability| capability == INPAINTING_LORA_CAPABILITY)
+        {
+            return Err(WorkerError::Protocol(
+                "worker does not support inpainting with LoRA adapters; rebuild or reinstall the generation runtime"
+                    .to_owned(),
+            ));
+        }
         if mask.is_some_and(|mask| mask.region.is_some())
             && !process
                 .capabilities
@@ -570,6 +605,7 @@ impl WorkerSupervisor {
             ));
         }
         if image.is_some()
+            && mask.is_none()
             && !loras.is_empty()
             && !process
                 .capabilities
@@ -627,6 +663,12 @@ impl WorkerSupervisor {
                 generation: Box::new(generation),
                 image: image.clone(),
                 mask: mask.clone(),
+            },
+            (Some(image), Some(mask), false) => WorkerCommand::GenerateWithMaskAndLoras {
+                generation: Box::new(generation),
+                image: image.clone(),
+                mask: mask.clone(),
+                loras: loras.to_vec(),
             },
             (Some(image), None, true) => WorkerCommand::GenerateWithImage {
                 generation: Box::new(generation),

@@ -238,7 +238,10 @@ it("explains modal mask drafts, previews, readiness scope, and safe re-runs offl
     /Instruct-edit variants and other platforms remain unsupported/i,
   );
   expect(explanation).toHaveTextContent(
-    /LoRAs cannot be combined with a mask/i,
+    /Selected or setup-default LoRAs can be used with a painted mask/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /model and adapter combinations have not all been tested/i,
   );
   expect(explanation).toHaveTextContent(
     /Fill from surroundings.*remove an object.*not content-aware fill/i,

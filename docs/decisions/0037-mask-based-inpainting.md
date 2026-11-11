@@ -28,8 +28,9 @@ at execution. Ordinary text/image-to-image readiness continues to exclude
 9-channel inpainting and 8-channel instruct-edit variants. The exact tested
 9-channel checkpoint has separate inpainting-only readiness; it is not
 advertised for unmasked generation. Native evidence is limited to the M3 Max;
-other Apple silicon devices remain best-effort. No LoRA-plus-inpainting or
-new first-release boundary is implied.
+other Apple silicon devices remain best-effort. This does not change the
+first-release boundary. LoRA-plus-inpainting was originally excluded and is
+superseded by the owner-approved revision below.
 
 Retain an opaque, nonempty, binary PNG mask matching the retained source,
 bounded to 64 MiB and 16,777,216 pixels. Store it by SHA-256, protect active,
@@ -179,6 +180,33 @@ automatic default. Paint only clothing when existing arms/hands must remain
 unchanged. Pose conditioning, runtime upgrades and Photoshop-level guarantees
 are outside this revision.
 
+### LoRAs with inpainting (owner-approved revision)
+
+Allow selected and setup-default SafeTensors LoRAs with the existing supported
+inpainting families and 9-channel checkpoints. Preserve all existing family,
+identity, missing-adapter, unknown-compatibility confirmation, source, mask,
+geometry, feather, preview, and fill checks. Incompatible or unapplied adapters
+must fail rather than be ignored. Adapter jobs cannot use measured base-only fit
+or offload profiles; adapter identity and weight changes replace the resident
+model context.
+
+Nonempty adapter selections use `generate_with_mask_and_loras`, negotiated via
+`inpainting_lora_v1` in addition to the individual image, mask and LoRA
+capabilities, and the separate native bridge export
+`dms_sd_generate_with_mask_and_loras_v1`. Older workers and bridges fail
+explicitly. An explicitly empty selection uses the existing mask-only command,
+not the combined one.
+
+PNG metadata v8 retains the source, mask, area, content, adapter identities and
+weights for both inpainting areas, including an explicit empty adapter list.
+The existing legacy sentinel and transactional companion index prevent older
+readers from silently discarding these inputs. Gallery and session-history
+re-runs preserve the adapter selection; a missing or changed adapter remains
+visible and requires explicit removal or replacement. Removing all setup
+defaults is an explicit empty selection, including across model switches.
+Selected native fixtures are compatibility evidence, not a guarantee of
+quality or compatibility for every model, adapter, or device.
+
 ## Rationale
 
 The initial exact-file gate blocked ready community checkpoints, including
@@ -199,8 +227,9 @@ prevent success-shaped fallback across independently updated components.
   approved family/readiness policy after desktop testing.
 - **Enable every 9-channel checkpoint for ordinary generation**: this would
   remove the existing variant safety gate without evidence.
-- **Combine masks with LoRAs or modify the pinned upstream sampler**: neither
-  combination was approved or validated for this ticket.
+- **Modify the pinned upstream sampler for soft masks**: not approved or
+  validated for this ticket. The earlier LoRA-plus-mask exclusion was superseded
+  by the owner-approved revision above.
 - **Silently substitute a missing mask or store v5 only in a legacy index
   column**: either could make an apparent re-run omit the selected region.
 - **Only raise the output resolution for small masks**: models lose coherence

@@ -1143,6 +1143,66 @@ mod tests {
     }
 
     #[test]
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    fn masked_adapter_reruns_restore_source_mask_area_and_explicit_selections() {
+        let mut recorded = metadata();
+        recorded.version = gallery::INPAINTING_LORA_METADATA_VERSION;
+        recorded.width = 1080;
+        recorded.height = 1920;
+        recorded.image_to_image = Some(gallery::ImageToImageInfo {
+            source_sha256: "d".repeat(64),
+            strength: 0.65,
+        });
+        recorded.inpainting = Some(gallery::InpaintingInfo {
+            mask_sha256: "e".repeat(64),
+            feather: 12,
+            placement: gallery::FeatherPlacement::AcrossBoundary,
+            area: gallery::InpaintArea::AroundMask,
+            context_box: Some(gallery::ContextBox {
+                x: 583,
+                y: 56,
+                width: 405,
+                height: 405,
+            }),
+            generation_width: Some(512),
+            generation_height: Some(512),
+            content: gallery::MaskedContent::Surroundings,
+        });
+        for loras in [
+            Vec::new(),
+            vec![gallery::LoraInfo {
+                display_name: "Style".to_owned(),
+                sha256: "a".repeat(64),
+                weight: -0.5,
+            }],
+        ] {
+            recorded.loras = Some(loras.clone());
+            let (status, differences, request) =
+                rerun_check(&recorded, &ready_setup(SHA), &runtime());
+            assert_eq!(status, RerunStatus::Ready, "{differences:?}");
+            let request = request.unwrap();
+            assert_eq!(
+                request.image_to_image.unwrap().source_sha256,
+                "d".repeat(64)
+            );
+            let mask = request.inpainting.unwrap();
+            assert_eq!(mask.mask_sha256, "e".repeat(64));
+            assert_eq!(mask.area, InpaintArea::AroundMask);
+            assert_eq!(
+                mask.content,
+                dmstudio_worker::protocol::MaskedContent::Surroundings
+            );
+            assert_eq!(mask.region.unwrap().source_width, 1080);
+            let selections = request.loras.unwrap();
+            assert_eq!(selections.len(), loras.len());
+            for (selection, lora) in selections.iter().zip(loras) {
+                assert_eq!(selection.sha256, lora.sha256);
+                assert_eq!(selection.weight, lora.weight);
+            }
+        }
+    }
+
+    #[test]
     fn missing_recorded_adapters_are_reported_for_review() {
         let loras = vec![gallery::LoraInfo {
             display_name: "Old style".to_owned(),
