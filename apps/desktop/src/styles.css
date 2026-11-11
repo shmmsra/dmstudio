@@ -625,12 +625,37 @@ code {
   color: var(--text-secondary);
   font-size: 0.85rem;
 }
-.hugging-face-detail > ul {
+.model-file-list {
   display: grid;
   gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
+}
+.model-file-card {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  overflow-wrap: anywhere;
+  scroll-margin-block: 80px;
+}
+.model-file-card[data-local="true"] {
+  border-color: var(--success);
+}
+.model-file-card:has(> .model-file-row[data-selected="true"]) {
+  border-color: var(--accent);
+}
+.model-file-card > .model-file-name {
+  display: block;
+  padding: 9px 10px;
+}
+.model-file-card > .inline-download,
+.model-file-card > .inline-file-details {
+  margin: 0;
+  padding: 9px 10px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
 }
 .model-file-row {
   display: grid;
@@ -638,8 +663,7 @@ code {
   align-items: center;
   gap: 10px;
   padding: 9px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
+  border-radius: inherit;
   cursor: pointer;
   overflow-wrap: anywhere;
 }
@@ -647,7 +671,6 @@ code {
   background: var(--surface-hover);
 }
 .model-file-row[data-selected="true"] {
-  border-color: var(--accent);
   background: var(--accent-surface);
 }
 .model-file-row:has(input:disabled) {
@@ -674,13 +697,74 @@ code {
 .model-file-size {
   white-space: nowrap;
 }
-.model-file-row[data-disabled="true"] .model-file-name {
+.model-file-card:not([data-local="true"])
+  .model-file-row[data-disabled="true"]
+  .model-file-name {
   color: var(--text-muted);
 }
 .model-platform-link {
   width: fit-content;
   color: var(--accent);
   font-size: 0.85rem;
+}
+.detail-provider-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-control);
+}
+.detail-provider-link:hover {
+  background: var(--surface-hover);
+}
+.model-files-separator {
+  width: 100%;
+  margin: 20px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+.inline-file-details {
+  margin: 8px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+.inline-file-details > summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+}
+.local-file-content {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding-top: 12px;
+}
+.local-file-content .detail-actions {
+  flex-wrap: wrap;
+}
+.inline-download {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  font-size: 0.8rem;
+}
+.inline-download progress {
+  accent-color: var(--accent);
+  flex: 1 1 120px;
+  min-width: 0;
+  max-width: 220px;
+}
+.inline-download > button {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+}
+.inline-download .dependency-error {
+  flex-basis: 100%;
 }
 .button-link {
   padding: 0;

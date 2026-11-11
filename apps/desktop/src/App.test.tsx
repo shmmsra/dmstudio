@@ -695,6 +695,361 @@ describe("application shell", () => {
     );
   });
 
+  it("counts shared local files on every matching model page", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const checkpoint = localImports.imports[0];
+    const encoder = {
+      ...checkpoint,
+      sha256: "d".repeat(64),
+      displayName: "clip-l.safetensors",
+      sourcePath: "/models/clip-l.safetensors",
+      filePath: "/models/clip-l.safetensors",
+    };
+    const page: ModelBookmark = {
+      kind: "huggingface",
+      modelId: "owner/sdxl",
+      displayName: "owner/sdxl",
+      creator: "owner",
+      architecture: null,
+      sourcePath: null,
+      mature: null,
+      fileHashes: [checkpoint.sha256!, encoder.sha256],
+    };
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_local_imports")
+        return { apiVersion: "1.0", imports: [checkpoint, encoder] };
+      if (command === "list_model_bookmarks")
+        return {
+          apiVersion: "1.0",
+          bookmarks: [],
+          downloadedPages: [
+            page,
+            {
+              ...page,
+              modelId: "owner/flux",
+              displayName: "owner/flux",
+              fileHashes: [encoder.sha256],
+            },
+          ],
+          links: [
+            {
+              kind: page.kind,
+              modelId: page.modelId,
+              sha256: checkpoint.sha256,
+            },
+          ],
+          localStates: [],
+          hiddenCount: 0,
+        };
+      if (command === "get_hugging_face_model")
+        throw new Error("Catalog offline");
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    const files = await screen.findByRole("region", { name: "Files" });
+    expect(
+      await within(files).findByRole("button", { name: /^owner\/sdxl,/ }),
+    ).toHaveTextContent("2 local files");
+    expect(
+      within(files).getByRole("button", { name: /^owner\/flux,/ }),
+    ).toHaveTextContent("1 local file");
+    expect(within(files).queryByText(encoder.displayName)).toBeNull();
+    fireEvent.click(
+      within(files).getByRole("button", { name: /^owner\/sdxl,/ }),
+    );
+    const details = screen.getByRole("region", { name: "Model details" });
+    const expand = await within(details).findByLabelText(
+      `Local file details for ${encoder.displayName}`,
+    );
+    fireEvent.click(expand);
+    expect(await within(details).findByText(encoder.filePath)).toBeVisible();
+  });
+
+  it("groups downloaded files under unstarred source pages with expandable inline details", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const item = localImports.imports[0];
+    const page: ModelBookmark = {
+      kind: "huggingface",
+      modelId: huggingFaceModel.id,
+      displayName: huggingFaceModel.id,
+      creator: "owner",
+      architecture: null,
+      sourcePath: null,
+      mature: null,
+      fileHashes: [],
+    };
+    const second = {
+      ...item,
+      displayName: "second.safetensors",
+      sourcePath: "/models/second.safetensors",
+      filePath: "/models/second.safetensors",
+      sha256: "d".repeat(64),
+    };
+    const duplicate = {
+      ...item,
+      sourcePath: "/models/another-copy.safetensors",
+      filePath: "/models/another-copy.safetensors",
+    };
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_local_imports")
+        return {
+          apiVersion: "1.0",
+          imports: [item, second, duplicate, localImports.imports[1]],
+        };
+      if (command === "list_model_bookmarks")
+        return {
+          apiVersion: "1.0",
+          bookmarks: [],
+          downloadedPages: [page],
+          links: [item, second].map((file) => ({
+            kind: page.kind,
+            modelId: page.modelId,
+            sha256: file.sha256,
+          })),
+          localStates: [],
+          hiddenCount: 0,
+        };
+      if (command === "get_hugging_face_model")
+        return {
+          apiVersion: "1.0",
+          credentialAvailable: false,
+          model: {
+            ...huggingFaceModel,
+            files: [
+              {
+                path: "checkpoint.safetensors",
+                sha256: item.sha256,
+                sizeBytes: item.sizeBytes,
+              },
+              {
+                path: "second.safetensors",
+                sha256: second.sha256,
+                sizeBytes: second.sizeBytes,
+              },
+              huggingFaceModel.files[1],
+            ],
+          },
+        };
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    const files = await screen.findByRole("region", { name: "Files" });
+    fireEvent.click(
+      await within(files).findByRole("button", { name: /^owner\/sdxl-model,/ }),
+    );
+    expect(within(files).queryByText(item.displayName)).toBeNull();
+    expect(within(files).getByText("unknown.safetensors")).toBeVisible();
+    const detail = screen.getByRole("region", { name: "Model details" });
+    const [expand, duplicateDetails] = await within(detail).findAllByText(
+      "Local file details",
+      {
+        selector: "summary",
+      },
+    );
+    fireEvent.click(expand);
+    await waitFor(() => expect(expand.parentElement).toHaveAttribute("open"));
+    expect(await within(detail).findByText(item.filePath)).toBeVisible();
+    expect(
+      within(detail).getByRole("button", { name: "Create with this file" }),
+    ).toBeVisible();
+    fireEvent.click(duplicateDetails);
+    expect(await within(detail).findByText(duplicate.filePath)).toBeVisible();
+    const fileList = within(detail).getByRole("list", { name: "Files" });
+    const description = await within(detail).findByText(
+      "A model for landscape illustrations.",
+    );
+    expect(
+      fileList.compareDocumentPosition(description) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    const link = within(detail).getByRole("link", {
+      name: "View on Hugging Face",
+    });
+    expect(link.nextElementSibling).toHaveAttribute(
+      "aria-label",
+      "Close details",
+    );
+    expect(link).not.toHaveTextContent("View on");
+  });
+
+  it.each(["huggingface", "civitai"] as const)(
+    "keeps local actions on an unstarred %s source page available offline and after confirmed removal",
+    async (kind) => {
+      const defaultInvoke = invokeMock.getMockImplementation()!;
+      let items = [...localImports.imports];
+      const item = items[0];
+      const page: ModelBookmark = {
+        kind,
+        modelId: kind === "huggingface" ? "owner/offline" : "42",
+        displayName: "owner/offline",
+        creator: "owner",
+        architecture: null,
+        sourcePath: null,
+        mature: kind === "civitai" ? false : null,
+        fileHashes: [],
+      };
+      const review = {
+        sourcePath: item.sourcePath,
+        filePath: item.filePath,
+        sha256: item.sha256,
+        sizeBytes: item.sizeBytes,
+        managed: false,
+        affectedModels: [],
+        affectedRecipes: [],
+      };
+      invokeMock.mockImplementation(async (command, args) => {
+        if (command === "list_local_imports")
+          return { apiVersion: "1.0", imports: items };
+        if (command === "list_model_bookmarks")
+          return {
+            apiVersion: "1.0",
+            bookmarks: [],
+            downloadedPages: [page],
+            links: [
+              { kind: page.kind, modelId: page.modelId, sha256: item.sha256 },
+            ],
+            localStates: [],
+            hiddenCount: 0,
+          };
+        if (
+          command === "get_hugging_face_model" ||
+          command === "get_civitai_model"
+        )
+          throw new Error("Catalog offline");
+        if (command === "reveal_local_model_file") return undefined;
+        if (command === "review_local_file_removal")
+          return { apiVersion: "1.0", review };
+        if (command === "remove_local_file") {
+          items = items.slice(1);
+          return undefined;
+        }
+        return defaultInvoke(command, args);
+      });
+      render(<App />);
+      fireEvent.click(
+        await screen.findByRole("button", { name: /^owner\/offline,/ }),
+      );
+      const detail = screen.getByRole("region", { name: "Model details" });
+      expect(await within(detail).findByRole("alert")).toHaveTextContent(
+        "Catalog offline",
+      );
+      fireEvent.click(
+        await within(detail).findByText("Local file details", {
+          selector: "summary",
+        }),
+      );
+      const reveal = await within(detail).findByRole("button", {
+        name: /Show in (Finder|file manager)/,
+      });
+      fireEvent.click(reveal);
+      await waitFor(() =>
+        expect(invokeMock).toHaveBeenCalledWith("reveal_local_model_file", {
+          sourcePath: item.sourcePath,
+        }),
+      );
+      fireEvent.click(
+        within(detail).getByRole("button", { name: "Remove from list" }),
+      );
+      await within(detail).findByRole("button", { name: "Confirm removal" });
+      expect(invokeMock).not.toHaveBeenCalledWith(
+        "remove_local_file",
+        expect.anything(),
+      );
+      fireEvent.click(
+        within(detail).getByRole("button", { name: "Confirm removal" }),
+      );
+      await waitFor(() =>
+        expect(within(detail).queryByText(item.displayName)).toBeNull(),
+      );
+      expect(
+        within(detail).getByRole("heading", { name: page.displayName }),
+      ).toBeVisible();
+      expect(invokeMock).toHaveBeenCalledWith("remove_local_file", {
+        approved: review,
+        confirmed: true,
+      });
+    },
+  );
+
+  it("shows exact-file transfer events and retry/cancel in place without matching duplicate names", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const model = { ...huggingFaceModel, gated: false };
+    const source = {
+      kind: "huggingface" as const,
+      modelId: model.id,
+      revision: model.revision,
+      filePath: model.files[0].path,
+      sha256: model.files[0].sha256,
+    };
+    let job = downloadJob("a", { displayName: "model.safetensors", source });
+    const unrelated = downloadJob("b", {
+      displayName: job.displayName,
+      status: "downloading",
+      source: { ...source, modelId: "another/model" },
+    });
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_download_jobs")
+        return { apiVersion: "1.0", jobs: [unrelated, job] };
+      if (command === "get_hugging_face_model")
+        return { apiVersion: "1.0", model, credentialAvailable: false };
+      if (command === "cancel_download_job") {
+        job = { ...job, status: "cancelled" };
+        return { apiVersion: "1.0", job };
+      }
+      if (command === "retry_download_job") {
+        job = { ...job, status: "queued", error: null };
+        return { apiVersion: "1.0", job };
+      }
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    await openSearch();
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^owner\/sdxl-model/ }),
+    );
+    const detail = screen.getByRole("region", { name: "Model details" });
+    await within(detail).findByRole("button", { name: "Remove from queue" });
+    expect(within(detail).queryByRole("progressbar")).toBeNull();
+    job = { ...job, status: "downloading", receivedBytes: 512 };
+    emitDownloadJob(job);
+    expect(within(detail).getByRole("progressbar")).toHaveAttribute(
+      "value",
+      "512",
+    );
+    expect(
+      within(detail).getByRole("checkbox", {
+        name: "Select model.safetensors for download",
+      }),
+    ).toBeDisabled();
+    job = { ...job, status: "failed", error: "Connection lost" };
+    emitDownloadJob(job);
+    expect(within(detail).getByRole("alert")).toHaveTextContent(
+      "Connection lost",
+    );
+    fireEvent.click(within(detail).getByRole("button", { name: "Retry" }));
+    await within(detail).findByRole("button", { name: "Remove from queue" });
+    fireEvent.click(
+      within(detail).getByRole("button", { name: "Remove from queue" }),
+    );
+    await waitFor(() =>
+      expect(
+        within(detail).queryByRole("button", { name: "Remove from queue" }),
+      ).toBeNull(),
+    );
+    expect(
+      within(detail).getByRole("checkbox", {
+        name: "Select model.safetensors for download",
+      }),
+    ).toBeEnabled();
+    expect(invokeMock).toHaveBeenCalledWith("retry_download_job", {
+      id: job.id,
+    });
+    expect(invokeMock).toHaveBeenCalledWith("cancel_download_job", {
+      id: job.id,
+    });
+  });
+
   it("keeps bookmarks on model pages without individual-file stars", async () => {
     const defaultInvoke = invokeMock.getMockImplementation()!;
     const hash = localImports.imports[0].sha256!;
@@ -1992,7 +2347,7 @@ describe("application shell", () => {
     expect(within(detail).queryByText("doBadThings()")).toBeNull();
   });
 
-  it("reveals Hub descriptions and files together after the model card settles", async () => {
+  it("reveals Hub files before the model description settles", async () => {
     const defaultInvoke = invokeMock.getMockImplementation()!;
     let finish: (value: unknown) => void = () => {
       throw new Error("Description not requested");
@@ -2017,7 +2372,7 @@ describe("application shell", () => {
         expect.anything(),
       ),
     );
-    expect(screen.queryByRole("heading", { name: "Files" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Files" })).toBeVisible();
     expect(
       screen.getByText("Loading model details and description…"),
     ).toBeVisible();
@@ -2838,8 +3193,23 @@ describe("application shell", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: /^DreamShaper/ }));
-    expect(await screen.findByText("View on CivitAI")).toBeVisible();
+    const providerLink = await screen.findByRole("link", {
+      name: "View on CivitAI",
+    });
+    expect(providerLink).toBeVisible();
+    expect(providerLink.nextElementSibling).toHaveAttribute(
+      "aria-label",
+      "Close details",
+    );
     expect(screen.getByText("Not permitted by the creator")).toBeVisible();
+    const fileList = screen.getByRole("list", { name: "Files" });
+    const showcase = screen.getByRole("region", {
+      name: "CivitAI example images",
+    });
+    expect(
+      fileList.compareDocumentPosition(showcase) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     const example = await screen.findByRole("button", {
       name: "Open example 1 of 1",
     });
@@ -3497,7 +3867,7 @@ describe("application shell", () => {
     ).toBeVisible();
   });
 
-  it("opens each locally available required file from a setup and restores focus", async () => {
+  it("opens each locally available required file on its source page with its details expanded", async () => {
     const defaultInvoke = invokeMock.getMockImplementation()!;
     const files = ["clip-l.safetensors", "t5-xxl.safetensors"].map(
       (name, index) => ({
@@ -3535,6 +3905,20 @@ describe("application shell", () => {
       if (command === "list_local_imports")
         return { apiVersion: "1.0", imports: files };
       if (command === "get_dependency_plan") return { apiVersion: "1.0", plan };
+      if (command === "get_hugging_face_model")
+        return {
+          apiVersion: "1.0",
+          credentialAvailable: false,
+          model: {
+            ...huggingFaceModel,
+            id: component.source.repo_id,
+            files: files.map((file) => ({
+              path: file.displayName,
+              sha256: file.sha256,
+              sizeBytes: file.sizeBytes,
+            })),
+          },
+        };
       return defaultInvoke(command, args);
     });
 
@@ -3555,13 +3939,25 @@ describe("application shell", () => {
     ).not.toBeInTheDocument();
     fireEvent.click(clip);
     const details = screen.getByRole("region", { name: "Model details" });
-    const heading = within(details).getByRole("heading", {
-      name: "clip-l.safetensors",
+    await within(details).findByRole("heading", {
+      name: component.source.repo_id,
     });
-    expect(heading).toHaveFocus();
+    expect(invokeMock).toHaveBeenCalledWith("get_hugging_face_model", {
+      repoId: component.source.repo_id,
+    });
     expect(
-      within(details).getByText("/models/clip-l.safetensors"),
+      await within(details).findByText("/models/clip-l.safetensors"),
     ).toBeVisible();
+    const clipDetails = within(details).getByLabelText(
+      "Local file details for clip-l.safetensors",
+    );
+    await waitFor(() => expect(clipDetails).toHaveFocus());
+    expect(clipDetails.parentElement).toHaveAttribute("open");
+    expect(
+      within(details).getByLabelText(
+        "Local file details for t5-xxl.safetensors",
+      ).parentElement,
+    ).not.toHaveAttribute("open");
     fireEvent.click(
       within(details).getByRole("button", { name: "Close details" }),
     );
@@ -3576,8 +3972,15 @@ describe("application shell", () => {
       }),
     );
     expect(
-      within(details).getByRole("heading", { name: "t5-xxl.safetensors" }),
-    ).toHaveFocus();
+      await within(details).findByText("/models/t5-xxl.safetensors"),
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        within(details).getByLabelText(
+          "Local file details for t5-xxl.safetensors",
+        ),
+      ).toHaveFocus(),
+    );
   });
 
   it("does not link required files with no available matching library entry", async () => {
@@ -4095,7 +4498,7 @@ describe("application shell", () => {
 
     expect(
       await screen.findByText(
-        /Setups are curated models DM Studio knows how to run/,
+        /Downloads are grouped by their source model page/,
       ),
     ).toBeVisible();
     await openSetup();

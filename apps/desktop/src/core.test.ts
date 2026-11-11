@@ -9,6 +9,7 @@ import {
   CivitaiVisibilityError,
   getHuggingFaceModel,
   listModelBookmarks,
+  listDownloadJobs,
   prepareCivitaiExampleRerun,
   pickGenerationSourceImage,
   saveGenerationMask,
@@ -30,6 +31,46 @@ vi.mock("./diagnostics", () => ({ invoke: vi.fn() }));
 
 const invokeMock = vi.mocked(invoke);
 const checkpointSha = "a".repeat(64);
+
+describe("download source identity", () => {
+  it("retains exact file identity and rejects malformed source contracts", async () => {
+    const job = {
+      id: "c".repeat(64),
+      displayName: "model.safetensors",
+      kind: "hugging_face_file",
+      status: "downloading",
+      receivedBytes: 128,
+      totalBytes: 1024,
+      error: null,
+      source: {
+        kind: "huggingface",
+        modelId: "owner/model",
+        revision: "b".repeat(40),
+        filePath: "weights/model.safetensors",
+        sha256: checkpointSha,
+      },
+    };
+    invokeMock.mockResolvedValueOnce({ apiVersion: "1.0", jobs: [job] });
+    expect((await listDownloadJobs()).jobs[0].source).toEqual(job.source);
+    for (const source of [
+      { ...job.source, revision: "main" },
+      { ...job.source, sha256: "invalid" },
+      {
+        kind: "civitai",
+        modelId: "42",
+        versionId: 1,
+        fileId: -1,
+        sha256: checkpointSha,
+      },
+    ]) {
+      invokeMock.mockResolvedValueOnce({
+        apiVersion: "1.0",
+        jobs: [{ ...job, source }],
+      });
+      await expect(listDownloadJobs()).rejects.toThrow();
+    }
+  });
+});
 
 describe("Gallery folder synchronization", () => {
   it("uses owned blob URLs for thumbnails and full-resolution previews", async () => {

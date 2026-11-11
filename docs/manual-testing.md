@@ -59,6 +59,91 @@ temporarily renames an isolated VAE copy, not the original model file.
 
 ---
 
+## DMS-078 model-page library and inline files (native macOS)
+
+**Test command(s)**:
+
+```bash
+npm run tauri dev
+```
+
+**Setup**: Use this native macOS device and the existing app-data registry.
+Have two known files downloaded from one Hugging Face or CivitAI model page,
+one independently imported file, and a disposable file for removal testing.
+Only download files you have reviewed and have disk space for; do not delete
+valuable originals. A source with unknown CivitAI maturity is intentionally
+hidden as a page while mature catalog results are disabled.
+
+**What to observe**:
+
+1. In Models → My models → Files, the known downloads share a single source
+   page row with their local-file count. Open it; unassociated imports remain
+   separate entries. Remove the source page's star and restart: the page and
+   files remain in My models without reappearing in Bookmarks.
+   For `stabilityai/stable-diffusion-xl-base-1.0`, verify that the downloaded
+   `sd_xl_base_1.0.safetensors` and `text_encoder/model.fp16.safetensors` both
+   count, even if the encoder is shared with another model. A shared file counts
+   toward each verified page without another copy on disk.
+2. Open that page through My models, Find a model, and Bookmarks. Files appear
+   before the separator and description/examples. CivitAI's version selector
+   changes the remote file list. Other registered versions/files stay accessible
+   under Local files from this model. A setup also shows Required files first.
+3. Check that the filename/checkbox, downloaded/progress status, and Local file
+   details belong to one bordered card, with only internal dividers rather than
+   separate boxes. Expand Local file details within that same card.
+   Available local cards have green borders and readable filenames, distinct
+   from non-downloaded choices in both themes; missing files are not highlighted.
+   Check location, size, usability, setup usage,
+   optional fit information, Create for a ready file, and Show in Finder.
+   Review removal of the disposable file, choose Keep file, then review and
+   explicitly confirm. Only that file is removed; the page stays selected.
+   Removing an original-location import must never delete the original.
+4. On a provider page, review/select a non-downloaded file and add it to the
+   queue. Its row shows queued status, byte progress, verification/saving, and
+   then local availability. Switching tabs and returning preserves updates.
+   An active file cannot be queued again. Setup transfers show aggregate
+   progress above Required files.
+5. Cancel a queued/active transfer in place. Cancelling remains until cleanup;
+   then transfer controls disappear and the file can be selected again.
+   Cancel remains pinned to the right as status text changes length. If a
+   transfer fails or is interrupted, Retry operates in place. Downloads remains
+   consistent, with stable row order. Do not induce a failure by altering real
+   files; an ordinary network interruption may be used if safe.
+6. Temporarily disconnect networking and open a known source page. Its catalog
+   error is explicit, but registered local-file controls remain usable. Restore
+   networking and Retry model details; full remote listings return.
+   Shared files remain accessible in this offline fallback too.
+7. Check the link-out icon immediately before X/Close by mouse and keyboard.
+   Its tooltip/accessibility label names the provider, and it opens the correct
+   provider page (selected version for CivitAI). Repeat in a narrow window and
+   both themes; long filenames must wrap without hiding file controls.
+8. With mature CivitAI catalog results disabled, mature/unknown pages stay hidden
+   across library/bookmark/discovery navigation. Existing unassociated local
+   file access is unchanged. Check Help → Model files for the new workflow.
+9. Open a setup and select a downloaded Required files entry, including by
+   keyboard. Its declared source model page opens with the matching file's
+   Local file details expanded, focused, and scrolled into view. Repeat with
+   another file from the same page; only the requested file opens automatically.
+   Close returns focus to the setup row. Files without a determinable source
+   retain standalone access rather than opening an arbitrary page.
+
+**Pass criteria**: One source row per verified model page, including shared files
+in each relevant page's count; all registered files remain reachable; local actions work without changing
+pages; files precede descriptions in every shared view; progress/actions refer
+only to the matching file; stars, visibility, confirmation and queue behavior
+remain consistent.
+
+**Fail indicators**: Lost/unreachable imports, re-starred pages after restart,
+wrong-file progress, duplicate active downloads, hidden errors, accidental
+deletion, incorrect provider links, blocked local actions solely due to catalog
+failure, or files still buried after the description.
+
+**Result**: The owner approved the changes after the manual-testing handoff;
+completion of the full native walkthrough was not separately reported.
+Windows/Linux pending.
+
+---
+
 ## DMS-020 SafeTensors LoRAs (native macOS)
 
 **Closeout result (2026-11-06)**: The owner approved the LoRA picker and
@@ -615,9 +700,10 @@ image in the normal output library.
 **What to observe**:
 
 1. In Models → My models, open a ready setup and select a stored entry under
-   **Required files**, including by keyboard. Its matching file details open;
-   closing details returns focus to the setup row. An unavailable or unmatched
-   entry, if present, remains informational rather than opening another file.
+   **Required files**, including by keyboard. Its source model page opens with
+   the matching local details expanded; files without a known source retain
+   standalone details. Closing returns focus to the setup row. An unavailable or
+   unmatched entry, if present, remains informational rather than opening another file.
 2. In Create, select the kept-in-place imported checkpoint, enter a prompt,
    set a fixed seed, and generate an image. Select the image in Gallery and
    leave its details selected. In Models remove that import using **Remove

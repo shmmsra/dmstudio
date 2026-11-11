@@ -1559,6 +1559,112 @@ Hugging Face or CivitAI.
 **Dependencies**: DMS-016 and DMS-020. DMS-072 is related, not a prerequisite
 for basic LoRA discovery; semantic search remains outside this ticket.
 
+#### DMS-078 · P2 · IN PROGRESS (2026-11-11) · Model-page library and inline file details
+
+**Group downloaded files by their source model page**
+
+Owner request (2026-11-11): replace the crowded individual-file listing with
+source model pages, similar to Bookmarks. Put files first in shared model
+details, embed individual-file details there, show download progress in place,
+and replace the body-level provider link with a header link-out icon.
+
+**Acceptance criteria**:
+
+- [x] My models lists one entry per known source model page instead of one
+  entry per downloaded file. Keep imported files and downloads without verified
+  source provenance accessible; never infer identity from filenames or require
+  a model to remain bookmarked.
+- [x] Shared model/setup details show their files before descriptions and other
+  model information, separated visually. Catalog lists include downloaded and
+  not-yet-downloaded files; preserve CivitAI version selection.
+- [x] Expand downloaded-file rows in place to inspect local status, location,
+  compatibility, setup usage, and existing Create/reveal/removal actions without
+  leaving the model page. Preserve confirmed deletion and active-transfer guards.
+- [x] Show queued, transferring, verifying, saving, failed, and interrupted
+  download states beside the exact file, with progress and existing retry/cancel
+  behavior. Use stable source/file identities, not display-name matching.
+- [x] Move the provider link to an accessible, titled link-out icon immediately
+  before Close in the detail header; preserve native external-link handling and
+  explicit errors.
+- [x] Preserve bookmark independence, mature-content controls, offline/error
+  states, stable download ordering, and existing compatibility/license checks.
+- [x] Add focused Rust/IPC and UI regressions, update offline Help and the
+  manual runbook.
+- [x] Obtain owner approval for the changes and commit.
+- [ ] Complete the full native walkthrough.
+
+**Implementation/verification state (2026-11-11)**: `make check` passed with
+471 Rust and 389 UI tests (45 Rust tests ignored). Regressions include duplicate
+local copies of the same checksum, exact-file transfer events/actions, and
+unstarred offline Hugging Face/CivitAI local actions and confirmed removal.
+A local Chromium fixture verified source grouping, expanded controls, files-first
+DOM order, header links, progress-to-verification updates, and offline local
+access at wide and narrow sizes in light/dark themes. This is mocked-IPC browser
+evidence, not a native Tauri walkthrough. Screenshots, fixture, and gate logs
+are retained under ignored `tmp/dms078-*`. The owner approved the changes and
+requested a commit; the complete native walkthrough was not separately reported.
+The ticket remains in progress.
+
+**Owner visual revision (2026-11-11)**: Merge each
+filename/checkbox header, downloaded/progress status, and expandable Local file
+details into a single bordered card with internal dividers. Applied to both
+catalogs and local-only fallback rows without changing download/removal behavior.
+No tests were run for this revision, as explicitly requested; the results above
+precede it. Existing Help remains accurate because the workflow is unchanged.
+
+**Owner follow-up fixes (2026-11-11)**:
+The owner directed implementation of the three reported fixes without unrelated
+test runs. Downloaded-page snapshots now include every verified associated local
+checksum, including shared encoders, instead of relying on the exclusive links
+used for bookmark disambiguation. Library counts and offline fallback rows reuse
+that membership. Available local cards use green borders and readable filenames.
+Setup file links prefer the dependency's explicit source page and expand/focus
+the requested local file; an exclusive verified link is the secondary route,
+and standalone details remain only when a source cannot be determined safely.
+Changes are in `bookmarks.rs`, `ModelSetup.tsx`, `ModelDetails.tsx`, and
+`styles.css`, with focused regressions and Help/decision/runbook updates.
+Verification at this stage: 1 focused Rust and 6 focused UI regressions passed,
+as did TypeScript and changed-file lint/format checks. The full gate and unrelated
+tests had not yet been rerun. The owner subsequently approved the changes;
+the pre-commit `make check` passed with 472 Rust and 390 UI tests
+(45 Rust tests ignored).
+
+**Implementation plan (owner-approved 2026-11-11)**:
+
+- `crates/dmstudio-data/src/bookmarks.rs`: expose downloaded source-page
+  identities/metadata independently of whether a page is starred, using existing
+  verified provenance and visibility rules; colocate regression tests.
+- `apps/desktop/src-tauri/src/lib.rs`: expose safe typed source/file identity
+  for download listings, responses, and progress events using existing persisted
+  job payloads; keep raw payloads and credentials private; colocate contract tests.
+- `apps/desktop/src/core.ts` and `core.test.ts`: align IPC types, response
+  validation, and fixtures with the additive provenance/identity fields.
+- `apps/desktop/src/ModelSetup.tsx`: group library entries by source page,
+  retain unassociated local files, and pass current jobs and existing actions to
+  the shared details surfaces without changing queue reconciliation.
+- `apps/desktop/src/ModelDetails.tsx`: put files first for catalog pages and
+  setups, extract reusable local-file content for expandable inline details,
+  render exact-file download status/actions, and move provider links to headers.
+- `apps/desktop/src/styles.css`: style grouped rows, compact expandable file
+  details, progress, separators, and accessible header icons responsively.
+- `apps/desktop/src/App.test.tsx` and `ModelBookmarks.test.tsx`: cover grouping,
+  unstarred downloads, local fallback, files-first ordering, inline actions,
+  download event updates, provider links, and visibility/error regressions.
+- `apps/desktop/src/Help.tsx` and `Help.test.tsx`: describe the model-page
+  library, expandable file controls, and inline transfer states.
+- `docs/manual-testing.md`, `docs/requirements.md`, `docs/CHANGELOG.md`,
+  `docs/agents/STATUS.md`, and this tracker: record the behavior, manual
+  walkthrough, and accurate implementation/verification state.
+- `docs/decisions/0031-local-model-bookmarks.md` and
+  `docs/decisions/0016-download-queue-and-header-checks.md`: document the
+  independent library grouping and safe file/job identity contract amendments.
+
+**Out of scope**: changing transfer scheduling or speed, storage layout,
+automatic downloads, new providers, discovery ranking, or generation behavior.
+No new dependency or push is planned.
+
+**Dependencies**: DMS-038, DMS-016, DMS-069, and DMS-077 (complete).
+
 ### Phase 5 — Video
 
 #### DMS-017 · P2 · OPEN · Video generation
@@ -2109,7 +2215,7 @@ No VAE implementation or expanded support claim is approved by this ticket.
 
 ---
 
-_Add new tickets to their phase section using the next sequential ID (next: DMS-078). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
+_Add new tickets to their phase section using the next sequential ID (next: DMS-079). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
 
 ---
 

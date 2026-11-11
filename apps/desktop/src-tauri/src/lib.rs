@@ -184,26 +184,82 @@ struct DependencyPlanResponse {
 #[serde(rename_all = "camelCase")]
 struct DownloadJobResponse {
     api_version: &'static str,
-    job: DownloadJob,
+    job: DownloadQueueProgress,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DownloadJobsResponse {
     api_version: &'static str,
-    jobs: Vec<DownloadJob>,
+    jobs: Vec<DownloadQueueProgress>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DownloadQueueProgress {
-    id: String,
-    display_name: String,
-    kind: DownloadJobKind,
-    status: DownloadJobStatus,
-    received_bytes: u64,
-    total_bytes: Option<u64>,
-    error: Option<String>,
+    #[serde(flatten)]
+    job: DownloadJob,
+    source: DownloadSource,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "lowercase",
+    rename_all_fields = "camelCase"
+)]
+enum DownloadSource {
+    Huggingface {
+        model_id: String,
+        revision: String,
+        file_path: String,
+        sha256: String,
+    },
+    Civitai {
+        model_id: String,
+        version_id: u64,
+        file_id: u64,
+        sha256: String,
+    },
+    Recipe {
+        recipe_id: String,
+    },
+}
+
+impl TryFrom<DownloadJob> for DownloadQueueProgress {
+    type Error = String;
+
+    fn try_from(job: DownloadJob) -> Result<Self, Self::Error> {
+        let payload = serde_json::from_str::<DownloadJobPayload>(&job.payload_json)
+            .map_err(|error| format!("Cannot read download source identity: {error}"))?;
+        let source = match payload {
+            DownloadJobPayload::HuggingFaceFile {
+                repo_id,
+                file_path,
+                revision,
+                sha256,
+            } => DownloadSource::Huggingface {
+                model_id: repo_id,
+                file_path,
+                revision,
+                sha256,
+            },
+            DownloadJobPayload::CivitaiFile {
+                model_id,
+                version_id,
+                file_id,
+                sha256,
+                ..
+            } => DownloadSource::Civitai {
+                model_id: model_id.to_string(),
+                version_id,
+                file_id,
+                sha256,
+            },
+            DownloadJobPayload::Recipe { recipe_id, .. } => DownloadSource::Recipe { recipe_id },
+        };
+        Ok(Self { job, source })
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -469,18 +525,14 @@ enum DownloadJobPayload {
 }
 
 fn emit_download_job(app: &AppHandle, job: &DownloadJob) {
-    let _ = app.emit(
-        DOWNLOAD_QUEUE_EVENT,
-        DownloadQueueProgress {
-            id: job.id.clone(),
-            display_name: job.display_name.clone(),
-            kind: job.kind,
-            status: job.status,
-            received_bytes: job.received_bytes,
-            total_bytes: job.total_bytes,
-            error: job.error.clone(),
-        },
-    );
+    match DownloadQueueProgress::try_from(job.clone()) {
+        Ok(progress) => {
+            if let Err(error) = app.emit(DOWNLOAD_QUEUE_EVENT, progress) {
+                log::error!("Cannot emit download progress: {error}");
+            }
+        }
+        Err(error) => log::error!("{error}"),
+    }
 }
 
 fn update_download_job(
@@ -1518,7 +1570,7 @@ fn enqueue_hugging_face_download(
     start_download_queue(app);
     Ok(DownloadJobResponse {
         api_version: API_VERSION,
-        job,
+        job: job.try_into()?,
     })
 }
 
@@ -1841,7 +1893,7 @@ fn enqueue_civitai_download(
     start_download_queue(app);
     Ok(DownloadJobResponse {
         api_version: API_VERSION,
-        job,
+        job: job.try_into()?,
     })
 }
 
@@ -2236,7 +2288,10 @@ fn list_download_jobs(storage: State<'_, StorageState>) -> Result<DownloadJobsRe
         jobs: storage
             .registry
             .list_download_jobs()
-            .map_err(|error| error.to_string())?,
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .map(DownloadQueueProgress::try_from)
+            .collect::<Result<Vec<_>, _>>()?,
     })
 }
 
@@ -2261,7 +2316,7 @@ fn retry_download_job(
     start_download_queue(app);
     Ok(DownloadJobResponse {
         api_version: API_VERSION,
-        job,
+        job: job.try_into()?,
     })
 }
 
@@ -2318,7 +2373,7 @@ fn cancel_download_job(
     emit_download_job(&app, &job);
     Ok(DownloadJobResponse {
         api_version: API_VERSION,
-        job,
+        job: job.try_into()?,
     })
 }
 
@@ -3144,7 +3199,7 @@ async fn confirm_dependency_download(
     start_download_queue(app);
     Ok(DownloadJobResponse {
         api_version: API_VERSION,
-        job,
+        job: job.try_into()?,
     })
 }
 
@@ -5451,6 +5506,52 @@ mod tests {
             );
         }
         assert!(validate_civitai_download_request("model.safetensors", "abc").is_err());
+    }
+
+    #[test]
+    fn download_wire_identity_is_exact_and_never_exposes_the_persisted_payload() {
+        for (payload, expected) in [
+            (
+                serde_json::json!({"kind":"hugging_face_file", "repoId":"owner/model",
+                    "filePath":"weights/model.safetensors", "revision":"b".repeat(40), "sha256":"a".repeat(64)}),
+                serde_json::json!({"kind":"huggingface", "modelId":"owner/model",
+                    "filePath":"weights/model.safetensors", "revision":"b".repeat(40), "sha256":"a".repeat(64)}),
+            ),
+            (
+                serde_json::json!({"kind":"civitai_file", "modelId":4384,
+                    "versionId":128713, "fileId":93211, "fileName":"model.safetensors", "sha256":"a".repeat(64)}),
+                serde_json::json!({"kind":"civitai", "modelId":"4384",
+                    "versionId":128713, "fileId":93211, "sha256":"a".repeat(64)}),
+            ),
+        ] {
+            let job = dmstudio_data::DownloadJob {
+                id: "c".repeat(64),
+                display_name: "model.safetensors".to_owned(),
+                kind: if payload["kind"] == "civitai_file" {
+                    dmstudio_data::DownloadJobKind::CivitaiFile
+                } else {
+                    dmstudio_data::DownloadJobKind::HuggingFaceFile
+                },
+                payload_json: payload.to_string(),
+                status: dmstudio_data::DownloadJobStatus::Downloading,
+                received_bytes: 128,
+                total_bytes: Some(1024),
+                error: None,
+            };
+            let json =
+                serde_json::to_value(super::DownloadQueueProgress::try_from(job.clone()).unwrap())
+                    .unwrap();
+            assert_eq!(json["source"], expected);
+            assert_eq!(json["receivedBytes"], 128);
+            assert!(json.get("payloadJson").is_none());
+            assert!(
+                super::DownloadQueueProgress::try_from(dmstudio_data::DownloadJob {
+                    payload_json: "{}".to_owned(),
+                    ..job
+                })
+                .is_err()
+            );
+        }
     }
 
     #[test]

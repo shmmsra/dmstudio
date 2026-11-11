@@ -22,6 +22,38 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
+**DMS-078 implemented (2026-11-11; owner approved)**:
+My models groups verified downloaded files by source model page independently
+of bookmarks, with individual entries retained for unassociated files. Shared
+catalog/setup details put files before model information; local details/actions
+expand inline, including known files absent from a catalog listing or available
+when the catalog request fails. Exact-file transfer identity powers inline
+progress and retry/cancel; provider link-out icons precede Close.
+No transfer-engine, generation, dependency, or storage-schema change.
+Before the owner's shared-file-card revision, `make check` passed with
+471 Rust and 389 UI tests (45 Rust tests ignored).
+The owner reported that filename, downloaded status, and Local file details
+looked disconnected. They now share one bordered file card with internal
+dividers in both catalogs and the other-local-files fallback. No tests were run
+at that presentation-only step, per the owner's request.
+Subsequent owner feedback fixes shared-file undercounts by including verified
+per-page local hashes without changing exclusive bookmark links. Available local
+cards now have green borders and readable filenames. Setup required-file links
+open their explicit source page with the matching local details expanded/focused,
+falling back to an exclusive verified source or standalone details if unknown.
+For this follow-up, 1 focused Rust and 6 focused UI regressions passed, alongside
+TypeScript and changed-file lint/format checks; no full gate was run at that
+stage. The owner subsequently approved the changes and requested a commit.
+The pre-commit `make check` passed with 472 Rust and 390 UI tests
+(45 Rust tests ignored).
+A local mocked-IPC Chromium fixture checked wide/narrow light/dark layouts,
+expanded controls, progress events, header links, and offline local actions;
+it does not replace the native Tauri walkthrough. Regression tests also retain
+access to multiple local paths sharing one checksum and unstarred CivitAI
+pages offline. Evidence is under ignored `tmp/dms078-*`; the
+[native walkthrough](../manual-testing.md#dms-078-model-page-library-and-inline-files-native-macos)
+was not separately reported as complete. DMS-078 remains in progress.
+
 **Gallery responsiveness revision (2026-11-11; focused owner checks passed)**:
 Cards previously fetched full PNGs for all 48 rendered entries, converted
 them to base64 on the UI thread, and retained them in an unbounded cache.

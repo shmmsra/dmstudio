@@ -27,6 +27,7 @@ function isDownloadJob(value: unknown): value is DownloadJob {
       "cancelled",
       "completed",
     ].includes(String(value.status)) &&
+    (value.source === undefined || isDownloadSource(value.source)) &&
     isOptionalByteCount(value.receivedBytes) &&
     isOptionalByteCount(value.totalBytes) &&
     (value.error === null || typeof value.error === "string")
@@ -262,6 +263,7 @@ export interface ModelBookmarksResponse {
   localStates: { sourcePath: string; bookmarked: boolean }[];
   hiddenCount: number;
   downloadedModels?: { kind: "huggingface" | "civitai"; modelId: string }[];
+  downloadedPages?: ModelBookmark[];
 }
 
 export interface HuggingFaceFile {
@@ -412,6 +414,47 @@ export interface DownloadJob {
   receivedBytes: number;
   totalBytes: number | null;
   error: string | null;
+  source?: DownloadSource;
+}
+
+export type DownloadSource =
+  | {
+      kind: "huggingface";
+      modelId: string;
+      revision: string;
+      filePath: string;
+      sha256: string;
+    }
+  | {
+      kind: "civitai";
+      modelId: string;
+      versionId: number;
+      fileId: number;
+      sha256: string;
+    }
+  | { kind: "recipe"; recipeId: string };
+
+function isDownloadSource(value: unknown): value is DownloadSource {
+  if (!isRecord(value)) return false;
+  if (value.kind === "recipe")
+    return typeof value.recipeId === "string" && value.recipeId.length > 0;
+  if (
+    (value.kind !== "huggingface" && value.kind !== "civitai") ||
+    typeof value.modelId !== "string" ||
+    !isBookmarkIdentity(value.kind, value.modelId) ||
+    typeof value.sha256 !== "string" ||
+    !/^[a-f0-9]{64}$/i.test(value.sha256)
+  )
+    return false;
+  return value.kind === "huggingface"
+    ? typeof value.revision === "string" &&
+        /^[a-f0-9]{40}$/i.test(value.revision) &&
+        typeof value.filePath === "string" &&
+        value.filePath.length > 0
+    : isCount(value.versionId) &&
+        value.versionId > 0 &&
+        isCount(value.fileId) &&
+        value.fileId > 0;
 }
 
 export interface DownloadJobsResponse {
@@ -913,6 +956,13 @@ function isModelBookmarksResponse(
             (model.kind === "huggingface" || model.kind === "civitai") &&
             typeof model.modelId === "string" &&
             isBookmarkIdentity(model.kind, model.modelId),
+        ))) &&
+    (value.downloadedPages === undefined ||
+      (Array.isArray(value.downloadedPages) &&
+        value.downloadedPages.every(
+          (page) =>
+            isModelBookmark(page) &&
+            (page.kind === "huggingface" || page.kind === "civitai"),
         ))) &&
     typeof value.hiddenCount === "number" &&
     Number.isSafeInteger(value.hiddenCount) &&

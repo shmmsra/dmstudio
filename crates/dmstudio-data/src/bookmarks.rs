@@ -82,6 +82,7 @@ pub struct ModelBookmarks {
     pub local_states: Vec<BookmarkLocalState>,
     pub hidden_count: usize,
     pub downloaded_models: Vec<DownloadedModel>,
+    pub downloaded_pages: Vec<ModelBookmark>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -748,11 +749,25 @@ impl BookmarkState {
             .filter(|origin| available.contains(&origin.hash))
             .map(|origin| origin.key.clone())
             .collect();
+        let downloaded_pages = self
+            .download_origins
+            .iter()
+            .map(|origin| &origin.key)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|key| {
+                let mut page = page_bookmark(self, key);
+                page.file_hashes = self.associated_local_hashes(key);
+                page
+            })
+            .filter(visible_catalog)
+            .collect();
         Ok(ModelBookmarks {
             bookmarks: visible,
             links,
             local_states,
             hidden_count,
+            downloaded_pages,
             downloaded_models: downloaded_models
                 .iter()
                 .filter(|key| {
@@ -1445,6 +1460,55 @@ mod tests {
     }
 
     #[test]
+    fn downloaded_pages_keep_shared_local_hashes_without_claiming_an_exclusive_origin() {
+        let directory = crate::tests::temp_dir();
+        let registry = Registry::open(directory.join("registry.sqlite3")).unwrap();
+        let checkpoint = "a".repeat(64);
+        let encoder = "b".repeat(64);
+        register(
+            &registry,
+            "/models/checkpoint.safetensors",
+            Some(&checkpoint),
+        );
+        register(&registry, "/models/clip-l.safetensors", Some(&encoder));
+        for (repo, hash) in [("owner/sdxl", &checkpoint), ("owner/flux", &encoder)] {
+            let payload = serde_json::json!({
+                "kind": "hugging_face_file", "repoId": repo, "filePath": "model.safetensors",
+                "revision": "c".repeat(40), "sha256": hash,
+            });
+            let job = registry
+                .enqueue_download_job(
+                    "model.safetensors",
+                    DownloadJobKind::HuggingFaceFile,
+                    &payload.to_string(),
+                )
+                .unwrap();
+            registry
+                .set_download_job_progress(
+                    &job.id,
+                    DownloadJobStatus::Completed,
+                    10,
+                    Some(10),
+                    None,
+                )
+                .unwrap();
+        }
+        let mut sdxl = catalog(BookmarkKind::HuggingFace, "owner/sdxl", &checkpoint, None);
+        sdxl.file_hashes.push(encoder.clone());
+        observe(&registry, &[sdxl]);
+        let snapshot = registry.list_model_bookmarks().unwrap();
+        assert!(!snapshot.links.iter().any(|link| link.sha256 == encoder));
+        let page = snapshot
+            .downloaded_pages
+            .iter()
+            .find(|page| page.model_id == "owner/sdxl")
+            .unwrap();
+        assert_eq!(page.file_hashes, vec![checkpoint, encoder]);
+        drop(registry);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn completed_downloads_bookmark_pages_once_and_allow_unstar_until_a_new_download() {
         let directory = crate::tests::temp_dir();
         let path = directory.join("registry.sqlite3");
@@ -1485,11 +1549,10 @@ mod tests {
             .unwrap();
         drop(registry);
         let registry = Registry::open(&path).unwrap();
-        assert!(registry
-            .list_model_bookmarks()
-            .unwrap()
-            .bookmarks
-            .is_empty());
+        let snapshot = registry.list_model_bookmarks().unwrap();
+        assert!(snapshot.bookmarks.is_empty());
+        let json = serde_json::to_value(snapshot).unwrap();
+        assert_eq!(json["downloadedPages"][0]["modelId"], "owner/downloaded");
         let job = registry
             .enqueue_download_job(
                 "model.safetensors",
@@ -1504,6 +1567,10 @@ mod tests {
         fs::remove_file(file).unwrap();
         let snapshot = registry.list_model_bookmarks().unwrap();
         assert_eq!(snapshot.bookmarks.len(), 1);
+        assert_eq!(
+            serde_json::to_value(&snapshot).unwrap()["downloadedPages"][0]["modelId"],
+            "owner/downloaded"
+        );
         assert_eq!(
             serde_json::to_value(snapshot).unwrap()["downloadedModels"],
             serde_json::json!([])
@@ -1542,6 +1609,7 @@ mod tests {
         assert!(snapshot.local_states[0].bookmarked);
         assert!(snapshot.links.is_empty());
         assert!(snapshot.bookmarks.is_empty());
+        assert!(snapshot.downloaded_pages.is_empty());
         assert_eq!(snapshot.hidden_count, 1);
 
         let remote = catalog(BookmarkKind::Civitai, "222", &hash, Some(false));
@@ -1551,11 +1619,9 @@ mod tests {
             "222"
         );
         registry.set_model_bookmark(&remote, false).unwrap();
-        assert!(registry
-            .list_model_bookmarks()
-            .unwrap()
-            .bookmarks
-            .is_empty());
+        let snapshot = registry.list_model_bookmarks().unwrap();
+        assert!(snapshot.bookmarks.is_empty());
+        assert_eq!(snapshot.downloaded_pages[0].model_id, "222");
         drop(registry);
         fs::remove_dir_all(directory).unwrap();
     }

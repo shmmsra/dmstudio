@@ -75,3 +75,24 @@ surface to one narrow command, consistent with how the opener plugin is used.
   file; the 24-file cap bounds worst-case reads.
 - `tauri-plugin-dialog` (and its `tauri-plugin-fs` dependency) is now part of the
   desktop build.
+
+## Inline transfer identity amendment (DMS-078, 2026-11-11)
+
+Listings, enqueue/action responses, and progress events share an additive
+allowlisted `source` object derived from the existing persisted payload.
+Hugging Face identifies repository, pinned revision, file path, and checksum;
+CivitAI identifies model, version, file ID, and checksum. Setup jobs identify
+the recipe and retain aggregate progress. Raw job payloads, approval plans,
+detection data, and credentials are not exposed by this object. Invalid
+persisted payloads produce explicit command errors or local event-error logs.
+
+Model details render progress and existing cancel/retry actions beside the
+exact matching file, and prevent re-enqueueing an already-active selection.
+Display names are never transfer identifiers. The existing stable queue
+ordering and stale-response reconciliation remain in the parent Models view;
+inline actions use the same commands and update path as Downloads.
+Cancellation still disappears only after cleanup, and failed/interrupted jobs
+retain Retry. The earlier cancelled-job-with-Retry consequence is superseded
+by the owner-approved DMS-077 cancellation behavior.
+No scheduler, parallelism, automatic-resume, throughput, or persisted schema
+change is introduced.

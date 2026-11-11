@@ -112,6 +112,8 @@
 
 ### Phase 4 — Catalog expansion
 
+- [x] Group known local downloads by source model page independently of bookmarks; show files first across shared catalog/setup details, expandable local actions, exact-file transfer progress and retry/cancel, and header link-out icons (DMS-078; owner approved; full native walkthrough not separately reported).
+
 - [x] Add local SQLite-backed model-page/setup bookmarks with synchronized stars, automatic bookmarks after file downloads, Downloaded badges, persistent manual unstar choices, and offline browsing (DMS-069; [ADR-031](decisions/0031-local-model-bookmarks.md); applicable owner native macOS walkthrough steps passed 2026-11-05; Windows/Linux pending).
 - [ ] Add combined model filtering/sorting and genuine semantic search with approved data/resource scope and measurable relevance evaluation (DMS-072).
 - [ ] Add Featured, Recents, and Recommended model sub-tabs with explicit provenance, approved recommendation/recency semantics, and private local activity storage (DMS-073).

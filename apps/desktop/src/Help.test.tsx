@@ -4,6 +4,24 @@ import Help from "./Help";
 
 afterEach(cleanup);
 
+it("explains source-page grouping and expandable local controls offline", () => {
+  render(<Help initialTopic="Checkpoints and companion files" />);
+  const explanation = screen.getByRole("region", {
+    name: "Concept explanation",
+  });
+  expect(explanation).toHaveTextContent(
+    "independently of whether that page is bookmarked",
+  );
+  expect(explanation).toHaveTextContent("Expand Local file details");
+  expect(explanation).toHaveTextContent("files first");
+  expect(explanation).toHaveTextContent(
+    "link-out icon immediately before Close",
+  );
+  expect(explanation).toHaveTextContent("catalog error");
+  expect(explanation).toHaveTextContent("shared file counts toward each page");
+  expect(explanation).toHaveTextContent("local details expanded");
+});
+
 it("explains compact source actions and inpainting-only downloads offline", () => {
   render(<Help initialTopic="Inpainting" />);
   const explanation = screen.getByRole("region", {

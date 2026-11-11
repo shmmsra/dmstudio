@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   checkCivitaiFiles,
   retainCivitaiExampleAsSource,
@@ -50,6 +50,8 @@ import {
 } from "./ModelBookmarks";
 import {
   describeModelKind,
+  activeJobStatuses,
+  downloadStatusLabel,
   errorMessage,
   fileState,
   formatBytes,
@@ -57,6 +59,7 @@ import {
   isInpaintingOnlyCheck,
   planDownloadBytes,
   remoteStatusLabel,
+  retryableJobStatuses,
   usabilityExplanation,
 } from "./modelLabels";
 import {
@@ -68,6 +71,231 @@ import ImageDetailDialog from "./ImageDetailDialog";
 import ModelDescription from "./ModelDescription";
 
 const MAX_FILE_ESTIMATES = 200;
+
+interface FileControls {
+  focusedFile?: { sourcePath: string; remotePath?: string };
+  jobs: DownloadJob[];
+  jobActionId: string | null;
+  onJobAction: (job: DownloadJob, action: "cancel" | "retry") => void;
+  removalBlocked: boolean;
+  usedBy: (item: LocalImport) => CatalogRecipe[];
+  onCreate: (item: LocalImport) => void;
+  onOpenRecipe: (id: string) => void;
+  onRemoved: (message: string) => void;
+}
+
+function InlineLocalFile({
+  item,
+  controls,
+  remotePath,
+}: {
+  item: LocalImport;
+  controls: FileControls;
+  remotePath?: string;
+}) {
+  const focused =
+    controls.focusedFile?.sourcePath === item.sourcePath &&
+    (!remotePath ||
+      !controls.focusedFile.remotePath ||
+      controls.focusedFile.remotePath === remotePath);
+  const [expanded, setExpanded] = useState(focused);
+  const details = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (!focused) return;
+    details.current?.querySelector("summary")?.focus({ preventScroll: true });
+    details.current
+      ?.closest(".model-file-card")
+      ?.scrollIntoView?.({ block: "nearest" });
+  }, [focused]);
+  return (
+    <details
+      className="inline-file-details"
+      ref={details}
+      open={expanded}
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
+    >
+      <summary aria-label={`Local file details for ${item.displayName}`}>
+        Local file details
+      </summary>
+      {expanded && (
+        <LocalFileDetail
+          embedded
+          item={item}
+          usedBy={controls.usedBy(item)}
+          removalBlocked={controls.removalBlocked}
+          onCreate={() => controls.onCreate(item)}
+          onOpenRecipe={controls.onOpenRecipe}
+          onRemoved={controls.onRemoved}
+          onClose={() => {}}
+        />
+      )}
+    </details>
+  );
+}
+
+function FileDownloadStatus({
+  job,
+  controls,
+}: {
+  job: DownloadJob;
+  controls: FileControls;
+}) {
+  const active = activeJobStatuses.includes(job.status);
+  return (
+    <div className="inline-download" aria-label={`${job.displayName} download`}>
+      <span role="status">{downloadStatusLabel(job)}</span>
+      {active && job.status !== "queued" && (
+        <progress
+          aria-label={`${job.displayName} progress`}
+          max={job.totalBytes ?? 1}
+          value={
+            job.totalBytes === null
+              ? undefined
+              : Math.min(job.receivedBytes, job.totalBytes)
+          }
+        />
+      )}
+      <span className="muted-copy">
+        {formatBytes(job.receivedBytes)} / {formatBytes(job.totalBytes)}
+      </span>
+      {job.error && (
+        <p className="dependency-error" role="alert">
+          {job.error}
+        </p>
+      )}
+      {active && job.status !== "cancelling" && (
+        <button
+          className="button-secondary button-small"
+          disabled={controls.jobActionId === job.id}
+          onClick={() => controls.onJobAction(job, "cancel")}
+          type="button"
+        >
+          {job.status === "queued" ? "Remove from queue" : "Cancel"}
+        </button>
+      )}
+      {retryableJobStatuses.includes(job.status) && (
+        <button
+          className="button-secondary button-small"
+          disabled={controls.jobActionId === job.id}
+          onClick={() => controls.onJobAction(job, "retry")}
+          type="button"
+        >
+          Retry
+        </button>
+      )}
+    </div>
+  );
+}
+
+function latestJob(
+  controls: FileControls,
+  matches: (job: DownloadJob) => boolean,
+) {
+  const matching = controls.jobs.filter(matches);
+  const active = matching.find((job) => activeJobStatuses.includes(job.status));
+  if (active) return active;
+  const job = matching.at(-1);
+  return job?.status === "cancelled" ? undefined : job;
+}
+
+function OtherLocalFiles({
+  imports,
+  controls,
+  bookmarks,
+  kind,
+  modelId,
+  exclude = [],
+}: {
+  imports: LocalImport[] | null;
+  controls: FileControls;
+  bookmarks: ModelBookmarksResponse | null;
+  kind: "huggingface" | "civitai";
+  modelId: string;
+  exclude?: (string | null)[];
+}) {
+  const hashes = new Set(
+    [
+      ...(bookmarks?.links
+        .filter((link) => link.kind === kind && link.modelId === modelId)
+        .map((link) => link.sha256) ?? []),
+      ...(bookmarks?.downloadedPages?.find(
+        (page) => page.kind === kind && page.modelId === modelId,
+      )?.fileHashes ?? []),
+    ].map((hash) => hash.toLowerCase()),
+  );
+  const excluded = new Set(exclude.map((hash) => hash?.toLowerCase()));
+  const files =
+    imports?.filter(
+      (item) =>
+        item.sha256 &&
+        hashes.has(item.sha256.toLowerCase()) &&
+        !excluded.has(item.sha256.toLowerCase()),
+    ) ?? [];
+  if (!files.length) return null;
+  return (
+    <section aria-label="Other local files" className="other-local-files">
+      <h3>Local files from this model</h3>
+      <p className="muted-copy">
+        Registered files not in the current catalog listing or selected version.
+        Local actions remain available when catalog details cannot be loaded.
+      </p>
+      <ul className="model-file-list">
+        {files.map((item) => (
+          <li
+            className="model-file-card"
+            data-local={item.available}
+            key={item.sourcePath}
+          >
+            <strong className="model-file-name">{item.displayName}</strong>
+            <InlineLocalFile item={item} controls={controls} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function ProviderLink({
+  provider,
+  href,
+  onOpen,
+  onError,
+}: {
+  provider: string;
+  href: string;
+  onOpen: () => Promise<void>;
+  onError: (message: string) => void;
+}) {
+  const label = `View on ${provider}`;
+  return (
+    <a
+      className="model-platform-link detail-provider-link"
+      href={href}
+      aria-label={label}
+      title={label}
+      onClick={(event) => {
+        event.preventDefault();
+        void onOpen().catch((failure: unknown) =>
+          onError(errorMessage(failure)),
+        );
+      }}
+    >
+      <svg
+        aria-hidden="true"
+        width="20"
+        height="20"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M14 3h7v7M21 3 10 14M10 3H3v18h18v-7" />
+      </svg>
+    </a>
+  );
+}
 
 function totalPlanBytes(plan: DependencyPlan): number | null {
   return plan.components.reduce<number | null>(
@@ -156,12 +384,14 @@ function DetailHeading({
   title,
   badge,
   bookmark,
+  providerLink,
   onClose,
 }: {
   id: string;
   title: string;
   badge: string;
   bookmark?: ReactNode;
+  providerLink?: ReactNode;
   onClose: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -176,6 +406,7 @@ function DetailHeading({
       </div>
       <div className="detail-heading-actions">
         {bookmark}
+        {providerLink}
         <CloseDetails onClose={onClose} />
       </div>
     </div>
@@ -183,6 +414,7 @@ function DetailHeading({
 }
 
 export function RecipeSetup({
+  fileControls,
   recipe,
   bookmarkControls,
   plan,
@@ -195,6 +427,7 @@ export function RecipeSetup({
   onCreate,
   onOpenFile,
 }: {
+  fileControls: FileControls;
   recipe: CatalogRecipe;
   bookmarkControls: BookmarkControls;
   plan: DependencyPlan | null | undefined;
@@ -206,7 +439,10 @@ export function RecipeSetup({
   onClose: () => void;
   /** Opens Create; a sample prompt is prefilled without starting a run. */
   onCreate: (sample?: RecipeSamplePrompt) => void;
-  onOpenFile: (sourcePath: string) => void;
+  onOpenFile: (
+    sourcePath: string,
+    source: DependencyPlan["components"][number]["source"],
+  ) => void;
 }) {
   const [confirmed, setConfirmed] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -244,6 +480,10 @@ export function RecipeSetup({
         : [],
     ) ?? [];
   const titleId = `recipe-${recipe.id}`;
+  const setupJob = latestJob(
+    fileControls,
+    (job) => job.source?.kind === "recipe" && job.source.recipeId === recipe.id,
+  );
   return (
     <article aria-labelledby={titleId} className="detail-card">
       <DetailHeading
@@ -258,74 +498,11 @@ export function RecipeSetup({
         onClose={onClose}
         title={recipe.displayName}
       />
-      <p className="detail-lead">
-        A curated {describeModelKind(recipe.architecture, null)} setup that DM
-        Studio knows how to run. Its files are pinned and verified by checksum.
-      </p>
-      <dl className="detail-facts">
-        <div>
-          <dt>Status</dt>
-          <dd>{recipe.status}</dd>
-        </div>
-        <div>
-          <dt>License</dt>
-          <dd>{recipe.licenseHint ?? "Not declared"}</dd>
-        </div>
-        {(recipe.loras ?? []).map((lora) => (
-          <div key={lora.sha256}>
-            <dt>Included LoRA</dt>
-            <dd>
-              {lora.displayName} at weight {lora.weight}
-            </dd>
-          </div>
-        ))}
-      </dl>
-      <p className="muted-copy">
-        Review the license and its use restrictions before downloading. Once its
-        files are on this device, you can create images with it.
-      </p>
-      {estimate && <FitEstimateSummary estimate={estimate} />}
-      {plan?.status === "complete" && (
-        <div className="detail-actions">
-          <button
-            className="button-primary"
-            onClick={() => onCreate()}
-            type="button"
-          >
-            Create with this model <span aria-hidden="true">→</span>
-          </button>
-        </div>
-      )}
-      {(recipe.samplePrompts?.length ?? 0) > 0 && (
-        <section aria-label="Sample prompts" className="sample-prompts">
-          <h3>Sample prompts</h3>
-          <p className="muted-copy">
-            {plan?.status === "complete"
-              ? "Open one in Create to try this setup. Nothing runs until you choose Create."
-              : "These include the words this setup's LoRA was trained on. They open in Create once its files are on this device."}
-          </p>
-          <ul>
-            {recipe.samplePrompts?.map((sample) => (
-              <li key={sample.prompt}>
-                {plan?.status === "complete" ? (
-                  <button
-                    aria-label={`Use in Create: ${sample.prompt}`}
-                    className="sample-prompt-button"
-                    onClick={() => onCreate(sample)}
-                    type="button"
-                  >
-                    {sample.prompt}
-                  </button>
-                ) : (
-                  <span>{sample.prompt}</span>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
 
       <section aria-label="Required files" className="dependency-plan">
+        {setupJob && (
+          <FileDownloadStatus job={setupJob} controls={fileControls} />
+        )}
         <div className="section-heading">
           <h3>Required files</h3>
           <button
@@ -393,13 +570,18 @@ export function RecipeSetup({
                         aria-describedby={statusId}
                         aria-label={`View ${file.displayName} in My models`}
                         className="dependency-file-link"
-                        onClick={() => onOpenFile(file.sourcePath)}
+                        onClick={() =>
+                          onOpenFile(file.sourcePath, component.source)
+                        }
                         type="button"
                       >
                         {contents}
                       </button>
                     ) : (
                       contents
+                    )}
+                    {file && (
+                      <InlineLocalFile item={file} controls={fileControls} />
                     )}
                   </li>
                 );
@@ -417,7 +599,12 @@ export function RecipeSetup({
                 <label>
                   <input
                     checked={confirmed}
-                    disabled={downloading}
+                    disabled={
+                      downloading ||
+                      Boolean(
+                        setupJob && activeJobStatuses.includes(setupJob.status),
+                      )
+                    }
                     onChange={(event) => setConfirmed(event.target.checked)}
                     type="checkbox"
                   />{" "}
@@ -426,7 +613,13 @@ export function RecipeSetup({
                 </label>
                 <button
                   className="button-primary"
-                  disabled={!confirmed || downloading}
+                  disabled={
+                    !confirmed ||
+                    downloading ||
+                    Boolean(
+                      setupJob && activeJobStatuses.includes(setupJob.status),
+                    )
+                  }
                   onClick={() => void download(plan)}
                   type="button"
                 >
@@ -447,6 +640,73 @@ export function RecipeSetup({
           </p>
         )}
       </section>
+      <hr className="model-files-separator" />
+      <p className="detail-lead">
+        A curated {describeModelKind(recipe.architecture, null)} setup that DM
+        Studio knows how to run. Its files are pinned and verified by checksum.
+      </p>
+      <dl className="detail-facts">
+        <div>
+          <dt>Status</dt>
+          <dd>{recipe.status}</dd>
+        </div>
+        <div>
+          <dt>License</dt>
+          <dd>{recipe.licenseHint ?? "Not declared"}</dd>
+        </div>
+        {(recipe.loras ?? []).map((lora) => (
+          <div key={lora.sha256}>
+            <dt>Included LoRA</dt>
+            <dd>
+              {lora.displayName} at weight {lora.weight}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <p className="muted-copy">
+        Review the license and its use restrictions before downloading. Once its
+        files are on this device, you can create images with it.
+      </p>
+      {estimate && <FitEstimateSummary estimate={estimate} />}
+      {plan?.status === "complete" && (
+        <div className="detail-actions">
+          <button
+            className="button-primary"
+            onClick={() => onCreate()}
+            type="button"
+          >
+            Create with this model <span aria-hidden="true">→</span>
+          </button>
+        </div>
+      )}
+      {(recipe.samplePrompts?.length ?? 0) > 0 && (
+        <section aria-label="Sample prompts" className="sample-prompts">
+          <h3>Sample prompts</h3>
+          <p className="muted-copy">
+            {plan?.status === "complete"
+              ? "Open one in Create to try this setup. Nothing runs until you choose Create."
+              : "These include the words this setup's LoRA was trained on. They open in Create once its files are on this device."}
+          </p>
+          <ul>
+            {recipe.samplePrompts?.map((sample) => (
+              <li key={sample.prompt}>
+                {plan?.status === "complete" ? (
+                  <button
+                    aria-label={`Use in Create: ${sample.prompt}`}
+                    className="sample-prompt-button"
+                    onClick={() => onCreate(sample)}
+                    type="button"
+                  >
+                    {sample.prompt}
+                  </button>
+                ) : (
+                  <span>{sample.prompt}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {hardwareFit?.reference.recipeId === recipe.id &&
         hardwareFit.fit.status !== "unknown" && (
@@ -544,6 +804,7 @@ export function RecipeSetup({
 }
 
 export function HuggingFaceDetail({
+  fileControls,
   modelId,
   bookmark,
   bookmarkControls,
@@ -554,6 +815,7 @@ export function HuggingFaceDetail({
   onQueued,
   onClose,
 }: {
+  fileControls: FileControls;
   modelId: string;
   bookmark: ModelBookmark;
   bookmarkControls: BookmarkControls;
@@ -674,11 +936,31 @@ export function HuggingFaceDetail({
 
   const localFile = (sha256: string | null) =>
     sha256
-      ? imports?.find((item) => item.available && item.sha256 === sha256)
+      ? imports?.find(
+          (item) =>
+            item.available &&
+            item.sha256?.toLowerCase() === sha256.toLowerCase(),
+        )
       : undefined;
+  const fileJob = (path: string, sha256: string | null) =>
+    latestJob(fileControls, (candidate) => {
+      const source = candidate.source;
+      return (
+        source?.kind === "huggingface" &&
+        source.modelId === model?.id &&
+        source.revision === model?.revision &&
+        source.filePath === path &&
+        source.sha256.toLowerCase() === sha256?.toLowerCase()
+      );
+    });
   const selectedFiles =
     model?.files.filter(
-      (file) => selectedPaths.includes(file.path) && !localFile(file.sha256),
+      (file) =>
+        selectedPaths.includes(file.path) &&
+        !localFile(file.sha256) &&
+        !activeJobStatuses.includes(
+          fileJob(file.path, file.sha256)?.status ?? "completed",
+        ),
     ) ?? [];
   const selectedBytes = selectedFiles.reduce<number | null>(
     (total, file) =>
@@ -759,6 +1041,14 @@ export function HuggingFaceDetail({
           />
         }
         id="hugging-face-title"
+        providerLink={
+          <ProviderLink
+            provider="Hugging Face"
+            href={`https://huggingface.co/${modelId}`}
+            onOpen={() => openHuggingFaceModelPage(modelId)}
+            onError={setError}
+          />
+        }
         onClose={onClose}
         title={modelId}
       />
@@ -785,44 +1075,22 @@ export function HuggingFaceDetail({
           </button>
         </div>
       )}
-      {model && !loadingDescription && (
+      {!model && error && (
+        <p className="dependency-error" role="alert">
+          {error}
+        </p>
+      )}
+      {!model && loadError && (
+        <OtherLocalFiles
+          imports={imports}
+          controls={fileControls}
+          bookmarks={bookmarkControls.snapshot}
+          kind="huggingface"
+          modelId={modelId}
+        />
+      )}
+      {model && (
         <div className="hugging-face-detail">
-          <a
-            className="model-platform-link"
-            href={`https://huggingface.co/${model.id}`}
-            onClick={(event) => {
-              event.preventDefault();
-              void openHuggingFaceModelPage(model.id).catch(
-                (failure: unknown) => setError(errorMessage(failure)),
-              );
-            }}
-          >
-            View on Hugging Face
-          </a>
-          <dl className="detail-facts">
-            <div>
-              <dt>License</dt>
-              <dd>
-                {model.license ?? "Not declared"}
-                {isNonCommercialLicense(model.license) &&
-                  " — non-commercial terms"}
-              </dd>
-            </div>
-            <div>
-              <dt>Access</dt>
-              <dd>{model.gated ? "Gated" : "Public"}</dd>
-            </div>
-          </dl>
-          {descriptionError ? (
-            <p role="alert" className="dependency-error">
-              Model description unavailable: {descriptionError}
-            </p>
-          ) : (
-            <ModelDescription
-              text={description}
-              baseUrl={`https://huggingface.co/${model.id}/resolve/${model.revision}/README.md`}
-            />
-          )}
           {model.gated && (
             <p>
               Access is gated. Sign in with an account approved for this model.
@@ -874,9 +1142,15 @@ export function HuggingFaceDetail({
           {model.files.length === 0 && (
             <p>No files were listed for this model.</p>
           )}
-          <ul className="model-file-list">
+          <ul className="model-file-list" aria-label="Files">
             {sortedFiles.map((file) => {
               const local = localFile(file.sha256);
+              const registered = imports?.filter(
+                (item) =>
+                  item.sha256 !== null &&
+                  item.sha256.toLowerCase() === file.sha256?.toLowerCase(),
+              );
+              const job = fileJob(file.path, file.sha256);
               const eligible =
                 hasResolverDownloadFormat(file.path) &&
                 Boolean(model.revision) &&
@@ -884,6 +1158,7 @@ export function HuggingFaceDetail({
               const disabled =
                 checking ||
                 queueing ||
+                Boolean(job && activeJobStatuses.includes(job.status)) ||
                 Boolean(local) ||
                 imports === null ||
                 !eligible ||
@@ -893,7 +1168,11 @@ export function HuggingFaceDetail({
                 checking && selectedPaths.includes(file.path),
               );
               return (
-                <li key={file.path}>
+                <li
+                  className="model-file-card"
+                  data-local={Boolean(local)}
+                  key={file.path}
+                >
                   <label
                     className="model-file-row"
                     data-selected={selectedPaths.includes(file.path)}
@@ -946,6 +1225,17 @@ export function HuggingFaceDetail({
                       )}
                     </span>
                   </label>
+                  {job && (
+                    <FileDownloadStatus job={job} controls={fileControls} />
+                  )}
+                  {registered?.map((item) => (
+                    <InlineLocalFile
+                      key={item.sourcePath}
+                      item={item}
+                      controls={fileControls}
+                      remotePath={file.path}
+                    />
+                  ))}
                 </li>
               );
             })}
@@ -1010,6 +1300,41 @@ export function HuggingFaceDetail({
             <p className="dependency-error" role="alert">
               {error}
             </p>
+          )}
+          <OtherLocalFiles
+            imports={imports}
+            controls={fileControls}
+            bookmarks={bookmarkControls.snapshot}
+            kind="huggingface"
+            modelId={modelId}
+            exclude={model.files.map((file) => file.sha256)}
+          />
+          <hr className="model-files-separator" />
+          <dl className="detail-facts">
+            <div>
+              <dt>License</dt>
+              <dd>
+                {model.license ?? "Not declared"}
+                {isNonCommercialLicense(model.license) &&
+                  " — non-commercial terms"}
+              </dd>
+            </div>
+            <div>
+              <dt>Access</dt>
+              <dd>{model.gated ? "Gated" : "Public"}</dd>
+            </div>
+          </dl>
+          {descriptionError ? (
+            <p role="alert" className="dependency-error">
+              Model description unavailable: {descriptionError}
+            </p>
+          ) : loadingDescription ? (
+            <p role="status">Loading model description…</p>
+          ) : (
+            <ModelDescription
+              text={description}
+              baseUrl={`https://huggingface.co/${model.id}/resolve/${model.revision}/README.md`}
+            />
           )}
         </div>
       )}
@@ -1198,6 +1523,7 @@ function CivitaiExampleFacts({
 }
 
 export function CivitaiDetail({
+  fileControls,
   modelId,
   bookmark,
   bookmarkControls,
@@ -1213,6 +1539,7 @@ export function CivitaiDetail({
   onQueued,
   onClose,
 }: {
+  fileControls: FileControls;
   modelId: number;
   bookmark: ModelBookmark | null;
   bookmarkControls: BookmarkControls;
@@ -1317,7 +1644,10 @@ export function CivitaiDetail({
           if (active) {
             setCachedVisible(
               Boolean(
-                snapshot?.bookmarks.some(
+                [
+                  ...(snapshot?.bookmarks ?? []),
+                  ...(snapshot?.downloadedPages ?? []),
+                ].some(
                   (item) =>
                     item.kind === "civitai" && item.modelId === String(modelId),
                 ),
@@ -1418,12 +1748,32 @@ export function CivitaiDetail({
   const eligible = (file: CivitaiFile) =>
     file.blockedReason === null && file.sha256 !== null;
   const eligibleIds = files.filter(eligible).map((file) => file.id);
+  const fileJob = (id: number, sha256: string | null) =>
+    latestJob(fileControls, (candidate) => {
+      const source = candidate.source;
+      return (
+        source?.kind === "civitai" &&
+        source.modelId === String(modelId) &&
+        source.versionId === version?.id &&
+        source.fileId === id &&
+        source.sha256.toLowerCase() === sha256?.toLowerCase()
+      );
+    });
   const localFile = (sha256: string | null) =>
     sha256
-      ? imports?.find((item) => item.available && item.sha256 === sha256)
+      ? imports?.find(
+          (item) =>
+            item.available &&
+            item.sha256?.toLowerCase() === sha256.toLowerCase(),
+        )
       : undefined;
   const selectedFiles = files.filter(
-    (file) => selectedIds.includes(file.id) && !localFile(file.sha256),
+    (file) =>
+      selectedIds.includes(file.id) &&
+      !localFile(file.sha256) &&
+      !activeJobStatuses.includes(
+        fileJob(file.id, file.sha256)?.status ?? "completed",
+      ),
   );
   const selectedBytes = selectedFiles.reduce<number | null>(
     (total, file) =>
@@ -1576,6 +1926,16 @@ export function CivitaiDetail({
         }
         id="civitai-title"
         onClose={onClose}
+        providerLink={
+          (model || cachedVisible) && (
+            <ProviderLink
+              provider="CivitAI"
+              href={`https://civitai.com/models/${modelId}${version ? `?modelVersionId=${version.id}` : ""}`}
+              onOpen={() => openCivitaiModelPage(modelId, version?.id ?? null)}
+              onError={setError}
+            />
+          )
+        }
         title={
           model?.name ??
           (cachedVisible ? bookmark?.displayName : null) ??
@@ -1583,6 +1943,20 @@ export function CivitaiDetail({
         }
       />
       {!model && !loadError && <p role="status">Loading model details…</p>}
+      {!model && error && (
+        <p className="dependency-error" role="alert">
+          {error}
+        </p>
+      )}
+      {!model && cachedVisible && (
+        <OtherLocalFiles
+          imports={imports}
+          controls={fileControls}
+          bookmarks={bookmarkControls.snapshot}
+          kind="civitai"
+          modelId={String(modelId)}
+        />
+      )}
       {loadError && (
         <div>
           <p className="dependency-error" role="alert">
@@ -1605,18 +1979,236 @@ export function CivitaiDetail({
       )}
       {model && (
         <div className="hugging-face-detail">
-          <a
-            className="model-platform-link"
-            href={`https://civitai.com/models/${model.id}${version ? `?modelVersionId=${version.id}` : ""}`}
-            onClick={(event) => {
-              event.preventDefault();
-              void openCivitaiModelPage(model.id, version?.id ?? null).catch(
-                (failure: unknown) => setError(errorMessage(failure)),
+          {model.versions.length > 1 && (
+            <label className="civitai-version-select">
+              Version
+              <select
+                disabled={queueing}
+                onChange={(event) => chooseVersion(Number(event.target.value))}
+                value={versionId ?? ""}
+              >
+                {model.versions.map((candidate) => (
+                  <option key={candidate.id} value={candidate.id}>
+                    {candidate.name}
+                    {candidate.baseModel ? ` · ${candidate.baseModel}` : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {version?.availability === "EarlyAccess" && (
+            <p className="license-warning" role="status">
+              This version is in early access. CivitAI may refuse downloads
+              unless your account has access.
+            </p>
+          )}
+          {!credentialAvailable && (
+            <div className="catalog-access-required">
+              <p>
+                Some creators require sign-in to download. If a check or
+                download asks for it, save a CivitAI API key.
+              </p>
+              <button
+                className="button-secondary"
+                type="button"
+                onClick={onOpenSettings}
+              >
+                Manage access in Settings
+              </button>
+            </div>
+          )}
+
+          <div className="section-heading">
+            <h3>Files</h3>
+            {eligibleIds.length > 0 && (
+              <button
+                className="button-secondary button-small compatibility-check-button"
+                disabled={
+                  checking ||
+                  !selectedIds.some((id) => eligibleIds.includes(id))
+                }
+                onClick={() => void checkCompatibility()}
+                type="button"
+              >
+                <span aria-live="polite" aria-atomic="true">
+                  {checking
+                    ? `Checked ${checkProgress.done} of ${checkProgress.total} selected files`
+                    : Object.keys(checks).length > 0
+                      ? "Check again"
+                      : "Check compatibility"}
+                </span>
+              </button>
+            )}
+          </div>
+          <p className="muted-copy">
+            {model.kind === "lora"
+              ? "Check compatibility reads only selected files' headers. The detected family is a hint, not a guarantee that an adapter works with a particular model."
+              : "Check compatibility reads only selected files' headers to see whether DM Studio can use them. Memory estimates use each file's size and, once checked, its detected model type; they are guidance only."}
+          </p>
+          {files.length === 0 && <p>No files were listed for this version.</p>}
+          <ul className="model-file-list" aria-label="Files">
+            {sortedFiles.map((file) => {
+              const local = localFile(file.sha256);
+              const registered = imports?.filter(
+                (item) =>
+                  item.sha256 !== null &&
+                  item.sha256.toLowerCase() === file.sha256?.toLowerCase(),
               );
-            }}
-          >
-            View on CivitAI
-          </a>
+              const job = fileJob(file.id, file.sha256);
+              const disabled =
+                checking ||
+                queueing ||
+                Boolean(job && activeJobStatuses.includes(job.status)) ||
+                Boolean(local) ||
+                imports === null ||
+                !eligible(file);
+              const compatibility = remoteStatusLabel(
+                checks[String(file.id)],
+                checking && selectedIds.includes(file.id),
+              );
+              const details = [file.format, file.precision, file.sizeVariant]
+                .filter(Boolean)
+                .join(" · ");
+              return (
+                <li
+                  className="model-file-card"
+                  data-local={Boolean(local)}
+                  key={file.id}
+                >
+                  <label
+                    className="model-file-row"
+                    data-selected={selectedIds.includes(file.id)}
+                    data-disabled={disabled}
+                  >
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${file.name} for download`}
+                      checked={selectedIds.includes(file.id) && !local}
+                      disabled={disabled}
+                      onChange={(event) => {
+                        const checked = event.target.checked;
+                        setSelectedIds((ids) =>
+                          checked
+                            ? [...ids, file.id]
+                            : ids.filter((id) => id !== file.id),
+                        );
+                        setConfirmed(false);
+                        setError(null);
+                        setNotice(null);
+                      }}
+                    />
+                    <span className="model-file-info">
+                      <span className="model-file-name">{file.name}</span>
+                      <span
+                        className="model-file-metadata"
+                        data-tone={
+                          local || !eligible(file)
+                            ? "muted"
+                            : compatibility.tone
+                        }
+                      >
+                        {local
+                          ? "Downloaded"
+                          : imports === null
+                            ? "Refresh files to check local availability"
+                            : (file.blockedReason ?? compatibility.text)}
+                      </span>
+                      {details && (
+                        <span className="model-file-metadata" data-tone="muted">
+                          {details}
+                        </span>
+                      )}
+                    </span>
+                    <span className="model-file-size">
+                      {formatBytes(file.sizeBytes)}
+                      {fileEstimates.get(file.id) && (
+                        <FitEstimateBadge
+                          estimate={fileEstimates.get(file.id)!}
+                        />
+                      )}
+                    </span>
+                  </label>
+                  {job && (
+                    <FileDownloadStatus job={job} controls={fileControls} />
+                  )}
+                  {registered?.map((item) => (
+                    <InlineLocalFile
+                      key={item.sourcePath}
+                      item={item}
+                      controls={fileControls}
+                    />
+                  ))}
+                </li>
+              );
+            })}
+          </ul>
+          {version && (selectedFiles.length > 0 || queueing) && (
+            <div className="hugging-face-confirm">
+              <p>
+                {selectedFiles.length}{" "}
+                {selectedFiles.length === 1 ? "file" : "files"} selected ·{" "}
+                {formatBytes(selectedBytes)}
+              </p>
+              {selectedFiles.some((file) => !checks[String(file.id)]) && (
+                <p role="status">
+                  Check compatibility to see whether DM Studio can use the
+                  selected files.
+                </p>
+              )}
+              {unusableSelected > 0 && (
+                <p className="license-warning" role="status">
+                  {unusableSelected} selected{" "}
+                  {unusableSelected === 1 ? "file" : "files"}{" "}
+                  {model.kind === "lora"
+                    ? "could not be recognized as LoRA adapters."
+                    : "won't be ready to generate in DM Studio after download."}
+                </p>
+              )}
+              <p>
+                Files are pinned to CivitAI version {version.name} ({version.id}
+                ) and verified by SHA-256 before they are saved.
+              </p>
+              <label>
+                <input
+                  checked={confirmed}
+                  disabled={queueing}
+                  onChange={(event) => setConfirmed(event.target.checked)}
+                  type="checkbox"
+                />{" "}
+                I reviewed the creator's permissions and want to download the
+                selected files.
+              </label>
+              <button
+                className="button-primary"
+                disabled={!confirmed || !selectedFiles.length || queueing}
+                onClick={() => void queueSelected()}
+                type="button"
+              >
+                {queueing
+                  ? "Adding to queue…"
+                  : `Add ${selectedFiles.length} ${selectedFiles.length === 1 ? "file" : "files"} to queue`}
+              </button>
+            </div>
+          )}
+          {notice && (
+            <p className="dependency-notice" role="status">
+              {notice}
+            </p>
+          )}
+          {error && (
+            <p className="dependency-error" role="alert">
+              {error}
+            </p>
+          )}
+          <OtherLocalFiles
+            imports={imports}
+            controls={fileControls}
+            bookmarks={bookmarkControls.snapshot}
+            kind="civitai"
+            modelId={String(modelId)}
+            exclude={files.map((file) => file.sha256)}
+          />
+          <hr className="model-files-separator" />
           <dl className="detail-facts">
             {model.kind === "lora" && (
               <div>
@@ -1668,44 +2260,6 @@ export function CivitaiDetail({
             identifies files by reading their headers. Description images are
             loaded from the creator's linked hosts.
           </p>
-          {model.versions.length > 1 && (
-            <label className="civitai-version-select">
-              Version
-              <select
-                disabled={queueing}
-                onChange={(event) => chooseVersion(Number(event.target.value))}
-                value={versionId ?? ""}
-              >
-                {model.versions.map((candidate) => (
-                  <option key={candidate.id} value={candidate.id}>
-                    {candidate.name}
-                    {candidate.baseModel ? ` · ${candidate.baseModel}` : ""}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {version?.availability === "EarlyAccess" && (
-            <p className="license-warning" role="status">
-              This version is in early access. CivitAI may refuse downloads
-              unless your account has access.
-            </p>
-          )}
-          {!credentialAvailable && (
-            <div className="catalog-access-required">
-              <p>
-                Some creators require sign-in to download. If a check or
-                download asks for it, save a CivitAI API key.
-              </p>
-              <button
-                className="button-secondary"
-                type="button"
-                onClick={onOpenSettings}
-              >
-                Manage access in Settings
-              </button>
-            </div>
-          )}
           <section
             aria-label="CivitAI example images"
             className="civitai-showcase"
@@ -1739,7 +2293,7 @@ export function CivitaiDetail({
               currentExamples.value.images.length === 0 && (
                 <p className="muted-copy">
                   No examples are available for this version. The files list
-                  below remains available.
+                  above remains available.
                 </p>
               )}
             {exampleImages.length > 0 && version && model && (
@@ -1850,167 +2404,6 @@ export function CivitaiDetail({
               </ImageDetailDialog>
             )}
           </section>
-          <div className="section-heading">
-            <h3>Files</h3>
-            {eligibleIds.length > 0 && (
-              <button
-                className="button-secondary button-small compatibility-check-button"
-                disabled={
-                  checking ||
-                  !selectedIds.some((id) => eligibleIds.includes(id))
-                }
-                onClick={() => void checkCompatibility()}
-                type="button"
-              >
-                <span aria-live="polite" aria-atomic="true">
-                  {checking
-                    ? `Checked ${checkProgress.done} of ${checkProgress.total} selected files`
-                    : Object.keys(checks).length > 0
-                      ? "Check again"
-                      : "Check compatibility"}
-                </span>
-              </button>
-            )}
-          </div>
-          <p className="muted-copy">
-            {model.kind === "lora"
-              ? "Check compatibility reads only selected files' headers. The detected family is a hint, not a guarantee that an adapter works with a particular model."
-              : "Check compatibility reads only selected files' headers to see whether DM Studio can use them. Memory estimates use each file's size and, once checked, its detected model type; they are guidance only."}
-          </p>
-          {files.length === 0 && <p>No files were listed for this version.</p>}
-          <ul className="model-file-list">
-            {sortedFiles.map((file) => {
-              const local = localFile(file.sha256);
-              const disabled =
-                checking ||
-                queueing ||
-                Boolean(local) ||
-                imports === null ||
-                !eligible(file);
-              const compatibility = remoteStatusLabel(
-                checks[String(file.id)],
-                checking && selectedIds.includes(file.id),
-              );
-              const details = [file.format, file.precision, file.sizeVariant]
-                .filter(Boolean)
-                .join(" · ");
-              return (
-                <li key={file.id}>
-                  <label
-                    className="model-file-row"
-                    data-selected={selectedIds.includes(file.id)}
-                    data-disabled={disabled}
-                  >
-                    <input
-                      type="checkbox"
-                      aria-label={`Select ${file.name} for download`}
-                      checked={selectedIds.includes(file.id) && !local}
-                      disabled={disabled}
-                      onChange={(event) => {
-                        const checked = event.target.checked;
-                        setSelectedIds((ids) =>
-                          checked
-                            ? [...ids, file.id]
-                            : ids.filter((id) => id !== file.id),
-                        );
-                        setConfirmed(false);
-                        setError(null);
-                        setNotice(null);
-                      }}
-                    />
-                    <span className="model-file-info">
-                      <span className="model-file-name">{file.name}</span>
-                      <span
-                        className="model-file-metadata"
-                        data-tone={
-                          local || !eligible(file)
-                            ? "muted"
-                            : compatibility.tone
-                        }
-                      >
-                        {local
-                          ? "Downloaded"
-                          : imports === null
-                            ? "Refresh files to check local availability"
-                            : (file.blockedReason ?? compatibility.text)}
-                      </span>
-                      {details && (
-                        <span className="model-file-metadata" data-tone="muted">
-                          {details}
-                        </span>
-                      )}
-                    </span>
-                    <span className="model-file-size">
-                      {formatBytes(file.sizeBytes)}
-                      {fileEstimates.get(file.id) && (
-                        <FitEstimateBadge
-                          estimate={fileEstimates.get(file.id)!}
-                        />
-                      )}
-                    </span>
-                  </label>
-                </li>
-              );
-            })}
-          </ul>
-          {version && (selectedFiles.length > 0 || queueing) && (
-            <div className="hugging-face-confirm">
-              <p>
-                {selectedFiles.length}{" "}
-                {selectedFiles.length === 1 ? "file" : "files"} selected ·{" "}
-                {formatBytes(selectedBytes)}
-              </p>
-              {selectedFiles.some((file) => !checks[String(file.id)]) && (
-                <p role="status">
-                  Check compatibility to see whether DM Studio can use the
-                  selected files.
-                </p>
-              )}
-              {unusableSelected > 0 && (
-                <p className="license-warning" role="status">
-                  {unusableSelected} selected{" "}
-                  {unusableSelected === 1 ? "file" : "files"}{" "}
-                  {model.kind === "lora"
-                    ? "could not be recognized as LoRA adapters."
-                    : "won't be ready to generate in DM Studio after download."}
-                </p>
-              )}
-              <p>
-                Files are pinned to CivitAI version {version.name} ({version.id}
-                ) and verified by SHA-256 before they are saved.
-              </p>
-              <label>
-                <input
-                  checked={confirmed}
-                  disabled={queueing}
-                  onChange={(event) => setConfirmed(event.target.checked)}
-                  type="checkbox"
-                />{" "}
-                I reviewed the creator's permissions and want to download the
-                selected files.
-              </label>
-              <button
-                className="button-primary"
-                disabled={!confirmed || !selectedFiles.length || queueing}
-                onClick={() => void queueSelected()}
-                type="button"
-              >
-                {queueing
-                  ? "Adding to queue…"
-                  : `Add ${selectedFiles.length} ${selectedFiles.length === 1 ? "file" : "files"} to queue`}
-              </button>
-            </div>
-          )}
-          {notice && (
-            <p className="dependency-notice" role="status">
-              {notice}
-            </p>
-          )}
-          {error && (
-            <p className="dependency-error" role="alert">
-              {error}
-            </p>
-          )}
         </div>
       )}
     </article>
@@ -2018,6 +2411,7 @@ export function CivitaiDetail({
 }
 
 export function LocalFileDetail({
+  embedded = false,
   item,
   usedBy,
   removalBlocked,
@@ -2026,6 +2420,7 @@ export function LocalFileDetail({
   onRemoved,
   onClose,
 }: {
+  embedded?: boolean;
   item: LocalImport;
   usedBy: CatalogRecipe[];
   removalBlocked: boolean;
@@ -2035,6 +2430,7 @@ export function LocalFileDetail({
   onClose: () => void;
 }) {
   const [review, setReview] = useState<FileRemovalReview | null>(null);
+  const titleId = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const downloaded = isDownloadedFile(item);
@@ -2077,13 +2473,18 @@ export function LocalFileDetail({
   };
 
   return (
-    <article aria-labelledby="local-file-title" className="detail-card">
-      <DetailHeading
-        badge={downloaded ? "Downloaded" : "Imported"}
-        id="local-file-title"
-        onClose={onClose}
-        title={item.displayName}
-      />
+    <article
+      aria-labelledby={embedded ? undefined : titleId}
+      className={embedded ? "local-file-content" : "detail-card"}
+    >
+      {!embedded && (
+        <DetailHeading
+          badge={downloaded ? "Downloaded" : "Imported"}
+          id={titleId}
+          onClose={onClose}
+          title={item.displayName}
+        />
+      )}
       <p className="detail-lead" data-tone={state}>
         {state === "used" &&
           `Part of the ${usedBy.map((recipe) => recipe.displayName).join(", ")} setup. Create images with it from that setup or the Create page.`}

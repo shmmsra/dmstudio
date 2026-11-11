@@ -95,3 +95,35 @@ stale bookmarks can be hidden even if updating the registry failed.
   app restart. The current session fails closed and reports the failure;
   restore local storage and retry to persist the observation.
 - Windows and Linux remain subject to native-device verification.
+
+## Model-page library amendment (DMS-078, 2026-11-11)
+
+My models groups registered files by their verified source page, rather than
+using bookmarks as its inventory. The snapshot additionally exposes
+`downloadedPages` derived from completed-download/source provenance even when
+the star was removed or a registered file is currently missing. Existing
+per-page `fileHashes` expose registered files with verified checksum associations,
+including encoders shared by several pages. Library membership/counts and offline
+local-file fallback use these associations; the exclusive `links` contract remains
+unchanged for bookmark disambiguation. Shared bytes may appear under each relevant
+page without duplicating storage. Files with no known source page remain accessible
+as individual entries.
+The existing Downloaded badge still requires an available file and does not
+become a completeness claim. Group ordering follows the newest associated
+file's added time; bookmark ordering remains unchanged.
+
+No schema migration or new browsing-history cache is required. Saved page
+metadata is reused when present; otherwise the provider identity is shown.
+CivitAI unknown/mature visibility filtering and current-session blocks apply
+equally to downloaded pages and bookmarks. Removing a star never removes a
+library entry, and listing the library never creates a new star.
+
+Files appear first in shared catalog/setup details. Local controls expand
+in place; registered files absent from the selected version/current catalog
+remain in a separate local-files section, also usable on explicit catalog
+failure. Additional local fit details mount only while expanded. A provider
+link-out icon precedes Close and retains an accessible provider-specific label.
+Setup required-file navigation prefers the dependency's explicit source page,
+with the matching local file expanded and focused. Without an explicit source,
+only an exclusive verified association may choose the page; ambiguous/unassociated
+files retain standalone access rather than guessing an origin.

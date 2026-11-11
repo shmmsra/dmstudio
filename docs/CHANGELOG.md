@@ -6,6 +6,51 @@
 
 ---
 
+## 2026-11-11 — DMS-078 model-page library and inline files
+
+My models now groups files with verified source provenance under their model
+page, instead of listing every downloaded file separately. This is independent
+of a star; imports and ambiguous/unassociated files remain individually
+accessible. Group rows use the newest associated file's added time. Existing
+visibility rules also apply to downloaded-page identities. A source without
+saved display metadata uses its provider identity rather than a guessed name.
+
+Shared Hugging Face, CivitAI, and setup details put files first, followed by a
+separator and model information/examples. Local file information and the existing
+Create, reveal, setup, and confirmed-removal actions expand in place and load
+their additional fit estimate only when opened. Local files from other versions
+or absent from the current catalog remain accessible, including after explicit
+catalog load errors. Provider links are accessible header link-out icons just
+before Close.
+
+Owner visual follow-up: filename/checkbox, transfer status, and expandable
+Local file details now share one bordered card with internal dividers, rather
+than separate boxes and floating status text. This applies to both catalogs
+and local-only fallback rows; checkbox and detail controls remain separate
+interactive elements. No workflow or Help content changed. No tests were run
+at this presentation-only stage, at the owner's request.
+
+Owner feedback fixes: shared encoders now count toward every source page with
+verified checksum membership, matching detail-page local availability without
+claiming a unique download origin or duplicating storage. Offline fallback rows
+retain shared files. Available local cards have green borders and readable
+filenames. Setup required-file links open the declared source model page and
+expand/focus the matching local file; exclusive verified links are used when
+no source is declared, otherwise standalone access remains. Initially, only
+focused checks were run for these fixes.
+
+Download responses and events expose an allowlisted source identity, not raw
+job payloads. Inline file progress, status, and retry/cancel match pinned
+revision/path/checksum or CivitAI model/version/file/checksum; duplicate display
+names cannot attach another transfer's progress. Setup transfers retain
+aggregate progress. Queue ordering, race reconciliation, transfer scheduling,
+license review, generation, and storage schema are unchanged. Filename-based
+grouping and treating bookmarks as the library inventory were rejected.
+
+Implementation-plan approval was obtained before coding. The owner approved the
+changes and requested a commit; completing the full native walkthrough was not
+separately reported. Automated regression results are recorded in STATUS.
+
 ## 2026-11-11 — DMS-064 closeout
 
 The owner tried masked LoRA generation with NextGen Pony and SDXL Inpainting

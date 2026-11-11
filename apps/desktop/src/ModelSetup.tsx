@@ -70,11 +70,12 @@ import {
 } from "./modelLabels";
 
 type Mode = "library" | "search" | "bookmarks";
+type FocusedFile = { sourcePath: string; remotePath?: string };
 type Selection =
   | { kind: "recipe"; id: string }
   | { kind: "file"; sourcePath: string }
-  | { kind: "hf"; modelId: string }
-  | { kind: "civitai"; modelId: number };
+  | { kind: "hf"; modelId: string; focusedFile?: FocusedFile }
+  | { kind: "civitai"; modelId: number; focusedFile?: FocusedFile };
 
 /** One search result from either connected catalog. */
 type SearchResult =
@@ -122,7 +123,8 @@ function sameDownloadJob(left: DownloadJob, right: DownloadJob): boolean {
     left.status === right.status &&
     left.receivedBytes === right.receivedBytes &&
     left.totalBytes === right.totalBytes &&
-    left.error === right.error
+    left.error === right.error &&
+    JSON.stringify(left.source) === JSON.stringify(right.source)
   );
 }
 
@@ -759,9 +761,13 @@ export default function ModelSetup({
         !result.model.nsfw &&
         !hiddenCivitai.has(String(result.model.id))),
   );
-  const selectedSaved = bookmarks?.bookmarks.find((bookmark) =>
-    sameSelection(selection, bookmarkSelection(bookmark, imports)),
-  );
+  const selectedSaved =
+    bookmarks?.bookmarks.find((bookmark) =>
+      sameSelection(selection, bookmarkSelection(bookmark, imports)),
+    ) ??
+    bookmarks?.downloadedPages?.find((bookmark) =>
+      sameSelection(selection, bookmarkSelection(bookmark, imports)),
+    );
   const selectedHuggingFaceResult =
     selection?.kind === "hf"
       ? results?.find(
@@ -809,6 +815,78 @@ export default function ModelSetup({
         selectedCivitaiResult.model.nsfw) ||
       (selectedCivitaiBookmark?.kind === "civitai" &&
         selectedCivitaiBookmark.mature !== false));
+
+  const sourcePages = (bookmarks?.downloadedPages ?? []).filter(
+    (page) =>
+      page.kind !== "civitai" ||
+      showMatureCatalogResults ||
+      (!hideAllCivitai &&
+        page.mature === false &&
+        !hiddenCivitai.has(page.modelId)),
+  );
+  const pagesByKey = new Map(
+    sourcePages.map((page) => [`${page.kind}:${page.modelId}`, page]),
+  );
+  const pageKeysByHash = new Map<string, Set<string>>();
+  const associatePage = (hash: string, key: string) => {
+    const keys = pageKeysByHash.get(hash.toLowerCase()) ?? new Set<string>();
+    keys.add(key);
+    pageKeysByHash.set(hash.toLowerCase(), keys);
+  };
+  for (const page of sourcePages) {
+    for (const hash of page.fileHashes)
+      associatePage(hash, `${page.kind}:${page.modelId}`);
+  }
+  for (const link of bookmarks?.links ?? [])
+    associatePage(link.sha256, `${link.kind}:${link.modelId}`);
+  const groups = new Map<
+    string,
+    { page: ModelBookmark; files: LocalImport[] }
+  >();
+  for (const item of imports ?? []) {
+    const keys = item.sha256
+      ? pageKeysByHash.get(item.sha256.toLowerCase())
+      : undefined;
+    for (const key of keys ?? []) {
+      const page = pagesByKey.get(key);
+      if (!page) continue;
+      const group = groups.get(key) ?? { page, files: [] };
+      group.files.push(item);
+      groups.set(key, group);
+    }
+  }
+  const groupedPaths = new Set(
+    [...groups.values()].flatMap(({ files }) =>
+      files.map((item) => item.sourcePath),
+    ),
+  );
+  const libraryEntries = [...groups.values()]
+    .map(({ page, files }) => ({
+      page,
+      files,
+      addedAt: newestFirst(files)[0].addedAt ?? "",
+    }))
+    .sort((left, right) => right.addedAt.localeCompare(left.addedAt));
+  const fileControls = {
+    focusedFile:
+      selection?.kind === "hf" || selection?.kind === "civitai"
+        ? selection.focusedFile
+        : undefined,
+    jobs: jobs ?? [],
+    jobActionId,
+    onJobAction: runJobAction,
+    removalBlocked: transferActive,
+    usedBy: (item: LocalImport) => recipesUsingFile(item, recipes, plans),
+    onCreate: (item: LocalImport) => {
+      if (item.sha256) onCreate(`file:${item.sha256}`);
+    },
+    onOpenRecipe: (id: string) => setSelection({ kind: "recipe", id }),
+    onRemoved: (message: string) => {
+      setLibraryNotice(message);
+      void refreshImports();
+      onFilesChanged();
+    },
+  };
 
   return (
     <div className="model-browser" data-detail-open={selection !== null}>
@@ -935,9 +1013,10 @@ export default function ModelSetup({
               </button>
             </div>
             <p className="muted-copy library-intro">
-              Setups are curated models DM Studio knows how to run. Files you
-              download or import are checked to see whether DM Studio can use
-              them. You can also drop model files onto this window.
+              Downloads are grouped by their source model page. Open a page to
+              inspect its files and local actions. Imported files and files
+              without a known source remain listed individually. You can also
+              drop model files onto this window.
             </p>
 
             {pendingImport && (
@@ -1210,6 +1289,27 @@ export default function ModelSetup({
             </LibraryGroup>
 
             <LibraryGroup title="Files">
+              {libraryEntries.map(({ page, files }) => {
+                const next = bookmarkSelection(page, imports);
+                return (
+                  <SelectableRow
+                    badge={
+                      page.kind === "huggingface" ? "Hugging Face" : "CivitAI"
+                    }
+                    bookmark={page}
+                    bookmarkControls={bookmarkControls}
+                    key={`${page.kind}:${page.modelId}`}
+                    name={page.displayName}
+                    onSelect={(trigger) => select(next, trigger)}
+                    selected={sameSelection(selection, next)}
+                    size={formatBytes(
+                      files.reduce((sum, item) => sum + item.sizeBytes, 0),
+                    )}
+                    status={`${files.length} local ${files.length === 1 ? "file" : "files"}`}
+                    tone="muted"
+                  />
+                );
+              })}
               {imports === null && !libraryError && (
                 <li className="library-message">
                   <p role="status">Loading local files…</p>
@@ -1222,26 +1322,30 @@ export default function ModelSetup({
                 </li>
               )}
               {imports &&
-                newestFirst(imports).map((item) => {
-                  const usedBy = recipesUsingFile(item, recipes, plans);
-                  const next: Selection = {
-                    kind: "file",
-                    sourcePath: item.sourcePath,
-                  };
-                  return (
-                    <SelectableRow
-                      badge={isDownloadedFile(item) ? "Downloaded" : "Imported"}
-                      bookmarkControls={bookmarkControls}
-                      key={item.sourcePath}
-                      name={item.displayName}
-                      onSelect={(trigger) => select(next, trigger)}
-                      selected={sameSelection(selection, next)}
-                      size={formatBytes(item.sizeBytes)}
-                      status={fileStatusLabel(item, usedBy)}
-                      tone={fileState(item, usedBy)}
-                    />
-                  );
-                })}
+                newestFirst(imports)
+                  .filter((item) => !groupedPaths.has(item.sourcePath))
+                  .map((item) => {
+                    const usedBy = recipesUsingFile(item, recipes, plans);
+                    const next: Selection = {
+                      kind: "file",
+                      sourcePath: item.sourcePath,
+                    };
+                    return (
+                      <SelectableRow
+                        badge={
+                          isDownloadedFile(item) ? "Downloaded" : "Imported"
+                        }
+                        bookmarkControls={bookmarkControls}
+                        key={item.sourcePath}
+                        name={item.displayName}
+                        onSelect={(trigger) => select(next, trigger)}
+                        selected={sameSelection(selection, next)}
+                        size={formatBytes(item.sizeBytes)}
+                        status={fileStatusLabel(item, usedBy)}
+                        tone={fileState(item, usedBy)}
+                      />
+                    );
+                  })}
             </LibraryGroup>
           </section>
         )}
@@ -1403,6 +1507,15 @@ export default function ModelSetup({
       </section>
 
       <section aria-label="Model details" className="model-browser-detail">
+        {selection &&
+          mode !== "library" &&
+          [queueError, queueListenerError, libraryError]
+            .filter(Boolean)
+            .map((message) => (
+              <p className="dependency-error" key={message} role="alert">
+                {message}
+              </p>
+            ))}
         {selection === null && (
           <div className="model-detail-empty">
             <h3>Choose a model or file</h3>
@@ -1414,6 +1527,7 @@ export default function ModelSetup({
         )}
         {selectedRecipe && (
           <RecipeSetup
+            fileControls={fileControls}
             bookmarkControls={bookmarkControls}
             hardwareFit={hardwareFit}
             imports={imports}
@@ -1422,9 +1536,40 @@ export default function ModelSetup({
             onCreate={(sample) =>
               onCreate(`setup:${selectedRecipe.id}`, sample)
             }
-            onOpenFile={(sourcePath) =>
-              setSelection({ kind: "file", sourcePath })
-            }
+            onOpenFile={(sourcePath, source) => {
+              if (source) {
+                setSelection({
+                  kind: "hf",
+                  modelId: source.repo_id,
+                  focusedFile: { sourcePath, remotePath: source.file },
+                });
+                return;
+              }
+              const file = imports?.find(
+                (item) => item.sourcePath === sourcePath,
+              );
+              const link = bookmarks?.links.find(
+                (item) =>
+                  item.sha256.toLowerCase() === file?.sha256?.toLowerCase(),
+              );
+              if (link) {
+                setSelection(
+                  link.kind === "huggingface"
+                    ? {
+                        kind: "hf",
+                        modelId: link.modelId,
+                        focusedFile: { sourcePath },
+                      }
+                    : {
+                        kind: "civitai",
+                        modelId: Number(link.modelId),
+                        focusedFile: { sourcePath },
+                      },
+                );
+              } else {
+                setSelection({ kind: "file", sourcePath });
+              }
+            }}
             onQueued={(job) => onQueued([job])}
             onRefreshPlan={() => void refreshPlan(selectedRecipe.id)}
             plan={plans[selectedRecipe.id]}
@@ -1475,6 +1620,7 @@ export default function ModelSetup({
           ))}
         {selection?.kind === "hf" && selectedHuggingFaceBookmark && (
           <HuggingFaceDetail
+            fileControls={fileControls}
             bookmark={selectedHuggingFaceBookmark}
             bookmarkControls={bookmarkControls}
             catalogCredentialAvailable={catalogCredentialAvailable}
@@ -1501,6 +1647,7 @@ export default function ModelSetup({
         )}
         {selection?.kind === "civitai" && !civitaiHidden && (
           <CivitaiDetail
+            fileControls={fileControls}
             bookmark={selectedCivitaiBookmark}
             bookmarkControls={bookmarkControls}
             blurMatureImages={blurMatureImages}
