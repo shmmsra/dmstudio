@@ -1,10 +1,11 @@
 # DMS-064 — Inpainting feasibility on macOS Metal
 
 **Status:** Bounded runtime feasibility and the native product-path matrix
-passed on 2026-11-08. The owner's full desktop walkthrough remains pending. Test
-owner: Shivam Mishra. The comparisons below were run by the agent; their
-results are not an owner acceptance or a claim about other models, versions,
-devices, operating systems, prompts, or settings.
+passed on 2026-11-08. The owner requested DMS-064 closure on 2026-11-11 after
+native use; the full desktop walkthrough was not separately confirmed. Test
+owner: Shivam Mishra. The comparisons below were run by the agent and do not
+claim support for other models, versions, devices, operating systems, prompts,
+or settings.
 
 ## Scope and exit criteria
 
@@ -20,8 +21,9 @@ painted region must equal the transformed source exactly. With **Across
 boundary** feathering, differences may extend into the indicated feather
 halo, but every pixel beyond that halo must equal the transformed source
 exactly. Missing, empty, changed, corrupt, and dimension-mismatched masks must
-fail explicitly, including for queued jobs and Gallery re-runs. The native
-app-path checks and the owner's actual desktop walkthrough are separate gates.
+fail explicitly, including for queued jobs and Gallery re-runs. Native app-path
+checks and the owner's desktop walkthrough are distinct evidence; the owner
+accepted closure without separately confirming the complete walkthrough.
 
 The test host was macOS 26.6.2 arm64 on an Apple M3 Max with 48 GiB unified
 memory, using Metal and stable-diffusion.cpp commit
@@ -232,7 +234,7 @@ restoration; results are in `tmp/dms064-revision-browser/`. Temporary fixture so
 and server were removed. The full gate passed 435 Rust and 341 UI tests with 39
 ignored Rust tests; log: `tmp/dms064-revision-make-check-verified.log`.
 Native tests bypass React/Tauri IPC and the browser fixture mocks IPC. The
-separate owner desktop re-test remains pending.
+complete owner desktop re-test was not separately confirmed before closure.
 
 ## Owner-result verification (2026-11-08)
 
@@ -325,7 +327,8 @@ Validation:
 Evidence: `tmp/dms064-crop-{ui,rust,native,unmasked,make-check}.log`,
 `tmp/dms064-crop-native-replay/events.json`, and
 `tmp/dms064-crop-browser-result.json`. The temporary browser fixture and server
-were removed/stopped; owner native Tauri confirmation remains pending.
+were removed/stopped; the complete native Tauri walkthrough was not separately
+confirmed before closure.
 
 ## Around-mask quality spike (2026-11-09)
 
@@ -508,7 +511,8 @@ dedicated/unsupported/corrupt setup layouts, and unchanged standard/LoRA-backed
 setup readiness. The isolated native app-path case uses the checksum-verified
 candidate as a recipe dependency and exercises previews, both mask areas,
 Inside/Across preservation, filled content, PNG setup identity and Gallery
-re-run. The broader owner native UI walkthrough remains pending.
+re-run. The broader owner native UI walkthrough was not separately confirmed
+before closure.
 
 The separate native SDXL setup case passed on the same macOS/Metal M3 Max in
 234.94 seconds. It completed four generations, delivered 16 composited previews
@@ -555,7 +559,8 @@ The log and isolated outputs are under
 `tmp/dms064-lora-native-sd15.log`,
 `tmp/dms064-lora-native-matrix.log`, and
 `tmp/dms064-lora-native-20261109-{a,b}/`. The harness bypasses React and
-Tauri IPC; the owner desktop walkthrough is pending. The numeric changes
+Tauri IPC; the complete owner desktop walkthrough was not separately confirmed
+before closure. The numeric changes
 establish an adapter effect, not prompt adherence or coherent edits: the
 inspected SD 1.5 eye/glasses outputs still show imperfect details. These
 single-prompt, single-seed comparisons do not establish compatibility or quality

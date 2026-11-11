@@ -43,7 +43,7 @@ A 5,000-entry browser fixture verified bounded requests and image URL release;
 native thumbnail sizing/encoding was also checked on a real retained source.
 Other Gallery runbook checks and other platforms were not separately confirmed.
 
-**DMS-064 masked LoRA revision (2026-11-10; owner walkthrough pending)**:
+**DMS-064 complete (2026-11-11; masked LoRA implementation `4f223a0`)**:
 Selected and setup-default SafeTensors LoRAs now work with supported
 inpainting models, retaining the source, mask, adapter identities and
 weights through queued jobs and Gallery/session re-runs. An explicitly
@@ -56,7 +56,10 @@ macOS/Metal desktop-core comparisons passed: standard SD 1.5,
 Realistic Vision V5.1 inpainting, standard SDXL, SDXL Inpainting 0.1 and
 FLUX.1 Schnell, each with a selected adapter. These tests bypass React and
 Tauri IPC and do not guarantee semantic quality or compatibility of other
-pairs. The owner walkthrough remains pending, so DMS-064 stays open. See the
+pairs. The owner reported the feature mostly seems fine and requested closure.
+The full desktop walkthrough, including LoRA re-runs, adapter removal, fill
+and recovery, was not separately confirmed; those individual checks are not
+claimed as passed. Windows/Linux inpainting remains unsupported. See the
 [measured results](../research/dms-064-inpainting-feasibility.md#loras-with-inpainting-2026-11-10)
 and [runbook step 18](../manual-testing.md#dms-064-mask-based-inpainting-native-macos).
 
@@ -86,7 +89,7 @@ compact-controls and recipe walkthroughs and remaining hidden-size checks have
 not been separately confirmed. The prior additions were
 committed as `eef37e4`; the initial inpainting work is `25ee16d`.
 
-**DMS-064 in progress (2026-11-08)**: Modal mask drafts, separate family/readiness
+**DMS-064 initial implementation (2026-11-08)**: Modal mask drafts, separate family/readiness
 Apple silicon macOS/Metal eligibility for ready standard SD 1.5/SDXL and
 complete FLUX.1 configurations, the exact dedicated-checkpoint exception, bounded Inside/Across feather
 compositing, queue snapshots, and Gallery/session re-runs are implemented. The
@@ -95,8 +98,10 @@ the four tested model configurations and their limitations; [ADR-037](../decisio
 records the binary-mask and preservation boundary. All four native
 desktop-core/worker cases and the SD 1.5 unmasked app-path regression passed.
 LoRA-plus-inpainting was excluded at this stage; the owner-approved revision
-above supersedes that exclusion. Other variants and platforms, and any change to the first-release
-boundary, remain excluded. Owner feedback reported cramped inline
+above supersedes that exclusion. The later dedicated-checkpoint amendment
+expanded inpainting eligibility; unsupported specialized variants and other
+platforms remain excluded, and the first-release boundary is unchanged.
+Owner feedback reported cramped inline
 editing, missing intermediate previews, and blocked downloaded checkpoints.
 The approved revision adds Save/Close draft semantics, masked source thumbnails,
 output-size projected-preview compositing, and visible disabled-Generate reasons.
@@ -105,9 +110,10 @@ The original trial is not acceptance. The revised five-model native matrix
 output geometry, region response, and exact preservation checks. The unmasked
 SD 1.5 app-path regression also passed. Chromium fixture checks covered portrait/
 landscape alignment, Save/Close, binary encoding, and Escape focus restoration;
-they do not replace Tauri owner testing. Owner re-testing remains pending.
+they do not replace Tauri owner testing. The full desktop re-test of that
+revision was not separately confirmed before owner-directed closure.
 
-**Latest DMS-064 revision (2026-11-09)**: The owner found small-region results
+**DMS-064 around-mask revision (2026-11-09)**: The owner found small-region results
 incoherent with their surroundings (a crayon parrot eye) on every model. A
 [quality spike](../research/dms-064-inpainting-feasibility.md#around-mask-quality-spike-2026-11-09)
 showed the whole-image path gives the eye only ~64 × 64 output pixels; generating
@@ -117,11 +123,12 @@ new masks): the app computes a padded context box shaped to the model's native
 size, the worker crops, generates, and composites into the full-resolution
 source, and metadata v6 records the area for re-runs. Whole image is unchanged.
 The owner confirmed "manual test passed" on 2026-11-09 and approved an
-in-progress commit. The ticket remains open for owner-requested additions:
-other dedicated inpainting checkpoints, object removal, and image-as-source
-actions in Gallery and View larger. Further UX feedback is deferred.
+in-progress commit. The ticket was then extended for other dedicated inpainting
+checkpoints, object removal, and image-as-source actions in Gallery and View
+larger. These were subsequently implemented and the owner requested closure.
+Further UX feedback is deferred.
 
-**DMS-064 owner-requested additions (2026-11-09, committed `eef37e4`, full owner walkthrough pending)**:
+**DMS-064 owner-requested additions (2026-11-09, committed `eef37e4`)**:
 Any ready 9-channel SD 1.5/SDXL inpainting checkpoint is eligible as inpainting
 only, replacing the exact-file exception (only Realistic Vision V5.1 is natively
 validated). **Masked content → Fill from surroundings** pre-fills the painted
@@ -148,12 +155,16 @@ draft strokes; no settings defaults or sampler behavior change. Native productio
 worker verification of the bird crop geometry and the unmasked SD 1.5 app-path
 regression passed. A Chromium fixture verified exact crop percentages, rejected
 excluded strokes, preserved 806 painted pixels on output changes, and image/overlay
-alignment at 960x640. Owner Tauri re-testing remains pending.
+alignment at 960x640. The full crop-related Tauri walkthrough was not
+separately confirmed before closure.
 
-**Latest full-suite baseline**: The masked LoRA revision passed macOS
+**Latest full-suite baseline**: The closeout passed macOS `make check` on
+2026-11-11 with **470 Rust and 383 UI tests**, with 45 ignored Rust tests
+(`tmp/dms064-closeout-make-check.log`). The masked LoRA revision passed macOS
 `make check` on 2026-11-10 with **467 Rust and 375 UI tests**, with 45 ignored
 Rust tests (`tmp/dms064-lora-make-check.log`). The separately invoked five-case
-native matrix passed; the owner desktop walkthrough remains pending.
+native matrix passed; the complete owner desktop walkthrough was not separately
+confirmed before closure.
 The DMS-064 hidden-size correction passed macOS
 `make check` on 2026-11-10 with **461 Rust and 370 UI tests**, with 40 ignored
 Rust tests. Its browser fixture confirmed Around-mask model switching and safe
@@ -165,8 +176,8 @@ case passed in 234.94 seconds: four generations, composited previews, both
 mask areas, Inside/Across preservation, filled content, setup metadata and
 Gallery re-runs, plus rejection of text-only/unmasked requests.
 Evidence: `tmp/dms064-recipe-make-check.log` and
-`tmp/dms064-sdxl-recipe-native.log`. The broader owner Tauri walkthrough remains
-pending.
+`tmp/dms064-sdxl-recipe-native.log`. The broader owner Tauri walkthrough was
+not separately confirmed before closure.
 The DMS-064 compact-controls revision passed
 macOS `make check` on 2026-11-10 with **460 Rust and 366 UI tests**, with
 39 ignored Rust tests. Browser fixtures checked layout/focus/cancellation;
@@ -601,8 +612,8 @@ family decision is in
 [`ADR-034`](../decisions/0034-family-gated-image-to-image.md). Direct CLI
 feasibility and the selected-fixture app-path results are documented in
 [`docs/issues.md`](../issues.md#dms-063--p3--in-progress-implementation-native-owner-walkthrough-pending--image-to-image-generation).
-DMS-064 builds separately on this foundation and remains in progress pending
-the owner's native inpainting walkthrough.
+DMS-064 builds separately on this foundation and was closed after owner use;
+its complete native inpainting walkthrough was not separately confirmed.
 
 **DMS-023 complete (2026-11-04; `f6e0bf6`) — project governance.**
 The owner retained the DM Studio name and MIT license, with no custom domain or
@@ -1254,6 +1265,7 @@ The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.
 
 | Date       | Ticket  | Summary                                                                                                                                                                                                                                    | Commit  |
 | ---------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| 2026-11-11 | DMS-064 | Masked inpainting with dedicated checkpoints, Around mask, fill and LoRAs; owner accepted after native use, without separately confirming the full desktop walkthrough. | 25ee16d, eef37e4, f9b46b0, 4f223a0 |
 | 2026-11-06 | DMS-077 | Stable download rows and cancelled-job removal; owner verified the UI and declined further throughput investigation. | c79ed0d (implementation) |
 | 2026-11-06 | DMS-020 | Weighted SafeTensors LoRAs and example setups; bounded macOS evidence accepted, complete desktop walkthrough not separately reported. | 82bb611, 8571ebd (implementation) |
 | 2026-11-05 | DMS-069 | Local model-page and setup bookmarks, automatic download bookmarks, and offline browsing; applicable native macOS walkthrough steps passed, Windows/Linux pending. | e375171 |

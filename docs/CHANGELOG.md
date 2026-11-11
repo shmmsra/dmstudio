@@ -6,6 +6,18 @@
 
 ---
 
+## 2026-11-11 — DMS-064 closeout
+
+The owner tried masked LoRA generation with NextGen Pony and SDXL Inpainting
+0.1, reported the latter worked better, and requested closure because the
+feature mostly seems fine. Earlier around-mask and focused model-switch
+walkthroughs passed. The complete desktop runbook, including LoRA re-runs,
+adapter removal, fill and recovery, was not separately confirmed; those checks
+are not claimed as passed. Five representative macOS/Metal masked-LoRA
+desktop-core cases passed, but model-specific quality is not guaranteed and
+Windows/Linux inpainting remains unsupported. The implementation is `4f223a0`;
+`make check` passed with 470 Rust and 383 UI tests (45 Rust tests ignored).
+
 ## 2026-11-11 — Responsive Gallery previews
 
 The owner reported a slow Gallery tab and requested independent card loaders,
@@ -64,8 +76,9 @@ dedicated SD 1.5 and SDXL inpainting checkpoints; they showed an adapter
 effect, preserved the unpainted boundary, and restored the combined inputs.
 The result is not a quality guarantee and does not exercise React or Tauri
 IPC. The full macOS `make check` passed with 467 Rust and 375 UI tests
-(45 ignored Rust tests). The [owner walkthrough](manual-testing.md#dms-064-mask-based-inpainting-native-macos)
-remains pending, and DMS-064 is not closed. See the
+(45 ignored Rust tests). The owner later requested closure after trying masked
+LoRA generation; the complete [owner walkthrough](manual-testing.md#dms-064-mask-based-inpainting-native-macos)
+was not separately confirmed. See the
 [measured evidence](research/dms-064-inpainting-feasibility.md#loras-with-inpainting-2026-11-10)
 and [ADR-037](decisions/0037-mask-based-inpainting.md).
 
@@ -82,8 +95,8 @@ and their normal validation; steps, sampler, guidance and other checks remain
 active. The memory estimate explicitly uses the model's default size because
 the actual around-mask dimensions depend on the painted area. The owner
 confirmed the focused native model-switch, masked-generation and Whole image
-recovery walkthrough passed on 2026-11-10; the broader walkthrough remains
-pending.
+recovery walkthrough passed on 2026-11-10; the broader walkthrough was not
+separately confirmed before closure.
 
 `make check` passed with 461 Rust and 370 UI tests (40 ignored Rust tests).
 Targeted regression coverage exercises model switching, hidden invalid sizes,
@@ -106,14 +119,15 @@ A source and saved mask are mandatory, including for direct generation
 requests. No recipe schema expansion, ordinary family-gate relaxation,
 automatic strength adjustment, pose control or runtime upgrade is introduced.
 Help and the runbook explain installation, usage, costs and bounded evidence.
-The broader native recipe walkthrough remains pending.
+The broader native recipe walkthrough was not separately confirmed before closure.
 
 `make check` passed with 461 Rust and 367 UI tests (40 ignored Rust tests).
 The separately invoked native SDXL setup case passed in 234.94 seconds,
 covering four masked generations, projected previews, both mask areas,
 Inside/Across preservation, filled content, recorded setup identity and
 Gallery re-runs. Text-only and unmasked-source requests were rejected.
-The broader owner walkthrough of the Tauri controls remains pending.
+The broader owner walkthrough of the Tauri controls was not separately
+confirmed before closure.
 
 ## 2026-11-10 — DMS-064 compact controls and accurate download summaries
 
@@ -129,7 +143,8 @@ their positive per-file inpainting labels. The summaries now use the same
 recognized inpainting-only classification as those labels; genuine incompatible
 files still warn. No model restriction or runtime setting changes. A local
 clothing-edit comparison informs the next recipe proposal; no recipe or
-perfection claim is introduced here. Owner native UI acceptance remains pending.
+perfection claim is introduced here. The detailed owner native UI walkthrough
+was not separately confirmed before closure.
 
 `make check` passed with 460 Rust and 366 UI tests. A real-component browser
 fixture verified keyboard access, cancellation, equal-height mask actions and
@@ -156,7 +171,8 @@ Gallery details, View larger, and CivitAI example dialogs reuses an image as the
 image-to-image source without retyping settings; CivitAI downloads are limited
 to CivitAI hosts, PNG/JPEG/BMP, and 64 MiB. Native SD 1.5, dedicated, and
 community app-path cases passed with a new fill case; `make check` passed with
-460 Rust and 360 UI tests (39 ignored). Owner testing is pending.
+460 Rust and 360 UI tests (39 ignored). Individual owner walkthrough checks
+were not separately confirmed before closure.
 
 ## 2026-11-09 — DMS-064 around-mask inpainting area
 
@@ -174,7 +190,7 @@ by a capability check. The mask dialog outlines the context box; Create hides
 Width/Height and Gallery shows the generated area. The five-case native
 app-path matrix passed for both areas; `make check` passed with 452 Rust and
 357 UI tests (39 ignored). The owner confirmed "manual test passed" on
-2026-11-09; DMS-064 stays in progress for owner-requested additions.
+2026-11-09; at that time DMS-064 stayed in progress for owner-requested additions.
 
 ## 2026-11-08 — DMS-064 crop and interpretation follow-up
 
@@ -192,7 +208,8 @@ regression passed; the production worker correctly classifies a synthetic mask
 with the owner's bird crop geometry before inference. A real-component Chromium
 fixture verified exact crop geometry, alignment, draft preservation and excluded
 region Save rejection at 960x640. `make check` passed with 437 Rust and 347 UI
-tests, with 39 ignored Rust tests. Owner Tauri re-testing remains pending.
+tests, with 39 ignored Rust tests. The full Tauri re-test was not separately
+confirmed before closure.
 
 ## 2026-11-08 — DMS-064 actual owner-result verification
 
@@ -213,7 +230,8 @@ wording and the editor's lack of a crop boundary need correction.
 Earlier pixel-response/preservation tests did not prove semantic edit quality.
 Evidence is in `tmp/dms064-owner-results-20261108/` and the feasibility report.
 This investigation changed documentation only; the subsequent crop/interpretation
-follow-up was owner-approved. Owner acceptance remains pending.
+follow-up was owner-approved. Its complete desktop walkthrough was not
+separately confirmed before the later owner-directed closure.
 
 ## 2026-11-08 — DMS-064 owner-feedback revision in progress
 
@@ -240,8 +258,9 @@ images preserved the required unpainted boundaries exactly. The unmasked SD 1.5
 app-path regression passed. Chromium fixtures verified portrait/landscape geometry,
 Save closing, opaque binary PNG encoding, and Escape discard/focus restoration.
 The full `make check` passed with 435 Rust and 341 UI tests (39 ignored Rust tests).
-Evidence is retained under `tmp/dms064-revision-*`. Owner desktop re-testing is
-still required; DMS-064 remains in progress.
+Evidence is retained under `tmp/dms064-revision-*`. At that time, owner
+desktop re-testing was still pending; the owner later requested closure after
+further trials.
 
 ## 2026-11-08 — DMS-064 initial inpainting implementation
 

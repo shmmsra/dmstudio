@@ -1,7 +1,7 @@
 # ADR-037: Mask-Based Inpainting and Bounded Feathering
 
 **Date**: 2026-11-08
-**Status**: Accepted; around-mask revision owner-tested 2026-11-09; ticket in progress
+**Status**: Accepted; DMS-064 closed at the owner's request 2026-11-11
 **Decider**: Shivam Mishra + Copilot (owner-approved DMS-064 plan)
 
 ## Context
@@ -248,5 +248,6 @@ feather placement, and denoising strength all matter; low-step FLUX settings
 may produce identical outputs at different strengths. Retained source and mask
 files contain image data on local disk, while PNG metadata records identities
 and settings rather than the input bytes or original path. Native app-path
-tests bypass React and Tauri IPC; the owner's desktop walkthrough remains a
-separate gate, and Windows/Linux support remains unverified.
+tests bypass React and Tauri IPC. The owner accepted closure after native use,
+without separately confirming the complete desktop walkthrough; Windows/Linux
+inpainting remains unsupported.

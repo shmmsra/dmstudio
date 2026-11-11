@@ -1925,9 +1925,17 @@ representative app-path tests above.
   remains in progress until the owner desktop walkthrough is complete; family
   recognition does not mean every compatible checkpoint has been validated.
 
-#### DMS-064 · P3 · IN PROGRESS · Inpainting
+#### DMS-064 · P3 · DONE (2026-11-11; `4f223a0`) · Inpainting
 
 **Edit a selected region of a source image using a mask**
+
+**Owner closeout (2026-11-11):** The owner tried masked LoRA generation with
+NextGen Pony and SDXL Inpainting 0.1, reported that the latter worked better,
+and requested closure because the feature mostly seems fine. The around-mask
+revision and focused model-switch walkthrough had previously passed owner
+testing. The complete desktop walkthrough was not separately confirmed;
+the remaining manual checks are not claimed as passed. Windows/Linux
+inpainting remains unsupported.
 
 **2026-11-10 revision:** Owner-approved compact source/mask controls and matching
 Hugging Face/CivitAI inpainting-only download summaries are implemented. The
@@ -1957,7 +1965,8 @@ SDXL inpainting checkpoints. These do not exercise React or Tauri IPC or
 establish quality for other pairs. The owner tried Pixel Art XL with NextGen
 Pony and SDXL Inpainting 0.1 and reported the latter worked better. The
 [LoRA owner walkthrough](manual-testing.md#dms-064-mask-based-inpainting-native-macos)
-and the broader outstanding walkthrough remain pending; DMS-064 stays open.
+and the broader walkthrough were not separately confirmed before owner-directed
+closure.
 
 **Acceptance criteria**:
 
@@ -1967,8 +1976,9 @@ and the broader outstanding walkthrough remain pending; DMS-064 stays open.
 - [x] Report compatibility for inpainting separately from other workflows. The owner-approved revision accepts ready standard SD 1.5/SDXL and complete FLUX.1 configurations on Apple silicon macOS/Metal, distinguishing representative validation from eligibility. Ready 9-channel SD 1.5/SDXL checkpoints and the bundled experimental SDXL Inpainting 0.1 setup are inpainting only; preserve exclusions for other specialized variants.
 - [x] Record privacy-conscious source and mask identities and generation settings for Gallery re-runs. Re-run the same workflow when its inputs are available, and explicitly handle missing or changed inputs instead of silently dropping the mask.
 - [x] Add automated coverage and a native end-to-end test for the selected matrix, including mask alignment and region behavior, invalid inputs, re-runs, and regressions in image-to-image and text-to-image. Update offline Help and the manual runbook.
-- [x] Support selected and setup-default LoRAs with inpainting, retaining the source, mask, adapter identities, and weights for queued jobs and Gallery/session re-runs. Fail explicitly for missing, changed, incompatible, or unsupported inputs and runtimes. Owner desktop walkthrough pending.
+- [x] Support selected and setup-default LoRAs with inpainting, retaining the source, mask, adapter identities, and weights for queued jobs and Gallery/session re-runs. Fail explicitly for missing, changed, incompatible, or unsupported inputs and runtimes. The owner tried masked LoRA generation; the full desktop walkthrough was not separately confirmed.
 - [x] Validate representative LoRA/inpainting combinations on the native macOS/Metal device, including a dedicated inpainting checkpoint; update Help, the runbook, and [compatibility evidence](research/dms-064-inpainting-feasibility.md#loras-with-inpainting-2026-11-10) without implying every model/adapter pair is tested.
+- [ ] **Not separately confirmed; not a closure blocker at the owner's direction**: Complete the desktop walkthrough, including masked LoRA re-runs, adapter removal, fill and recovery, and the other remaining [runbook](manual-testing.md#dms-064-mask-based-inpainting-native-macos) checks. Do not treat these individual checks as passed.
 
 On 2026-11-08 the owner approved testing the existing SD 1.5, SDXL, and
 FLUX.1 models and a dedicated inpainting checkpoint, with Inside and Across
@@ -1992,9 +2002,9 @@ owner's AbsoluteReality checkpoint, passed with output-size step previews and
 exact preservation boundaries. The unmasked SD 1.5 regression also passed.
 The full gate passed 435 Rust and 341 UI tests (39 Rust tests ignored).
 Browser fixtures verified dialog geometry, Save, opaque binary encoding, and
-Escape/focus behavior; owner Tauri re-testing remains pending. Follow
-the [DMS-064 runbook](manual-testing.md#dms-064-mask-based-inpainting-native-macos)
-before closing the ticket.
+Escape/focus behavior without exercising Tauri. The owner later used the app;
+the complete [DMS-064 runbook](manual-testing.md#dms-064-mask-based-inpainting-native-macos)
+was not separately confirmed before closure.
 
 The next owner trial reports improved UX, but nearly reconstructed leaf outputs
 and a cropped-away bird-eye mask. Verification of the retained unmasked source
@@ -2016,7 +2026,8 @@ preview labels clarify the verified limitations without changing settings or
 samplers. `make check` passed with 437 Rust and 347 UI tests (39 ignored Rust
 tests). The native production crop-geometry replay and unmasked SD 1.5 app-path
 regression passed. A minimum-window browser fixture verified crop rejection,
-alignment and preserved draft strokes; owner Tauri acceptance remains pending.
+alignment and preserved draft strokes; the full owner Tauri walkthrough was
+not separately confirmed before closure.
 
 On 2026-11-09 the owner reported that small edits, such as a crayon parrot eye,
 were incoherent with their surroundings on every model. The
@@ -2042,7 +2053,8 @@ pre-fills the painted area from its edges before generation (metadata v7,
 larger, and CivitAI example dialogs prefills Create with that image as an
 unmasked source. The native SD 1.5, dedicated, and community app-path cases
 passed with the new fill case; `make check` passed with 460 Rust and 360 UI tests
-(39 ignored). Owner testing of runbook steps 10–12 is pending.
+(39 ignored). Individual results for runbook steps 10–12 were not separately
+confirmed before owner-directed closure.
 
 **Dependencies**: DMS-063 and an inpainting scope and validation decision
 recorded in this ticket.
@@ -2105,6 +2117,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| 2026-11-11 | DMS-064 · DONE | Masked inpainting with Around mask, dedicated checkpoints, fill and LoRAs; owner accepted after native use. The full desktop walkthrough was not separately confirmed; Windows/Linux unsupported. | 25ee16d, eef37e4, f9b46b0, 4f223a0 |
 | 2026-11-08 | DMS-063 · DONE | Image-to-image for SD 1.5, SDXL, and FLUX.1 on macOS/Metal with optional LoRAs, PNG/JPEG/BMP references, and Gallery re-runs. Owner checked SD 1.5 and SDXL with/without LoRA; FLUX.1, JPEG/BMP, and missing-source re-runs rely on automated/app-path evidence. Windows/Linux unsupported. | 3d35edc, 102b26b, a961362 |
 | 2026-11-06 | DMS-077 · DONE | Stable download rows and cancelled-job removal; owner verified the UI and declined further throughput investigation. The cause of slow downloads remains unknown. | c79ed0d (implementation) |
 | 2026-11-06 | DMS-020 · DONE | Weighted SafeTensors LoRAs, Advanced controls, and example setups; bounded macOS evidence accepted. A complete desktop walkthrough was not separately reported. | 82bb611, 8571ebd (implementation) |

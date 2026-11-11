@@ -4708,8 +4708,10 @@ per-checkpoint quality from these representative tests.
 
 **Status**: The owner confirmed "manual test passed" for the around-mask revision (step 9) on 2026-11-09. On 2026-11-10 the owner confirmed the focused hidden-size model-switch, masked-generation and Whole image recovery walkthrough passed. The memory-estimate and invalid non-size settings checks in step 17 and steps 10–16 have not been separately confirmed. Standard SD 1.5/SDXL and complete FLUX.1 eligibility is family/readiness
 based; individual checkpoints are not all validated. Windows/Linux remain unsupported.
-The owner tried Pixel Art XL with NextGen Pony and SDXL Inpainting 0.1;
-the broader LoRA-plus-mask walkthrough in step 18 remains pending.
+The owner tried Pixel Art XL with NextGen Pony and SDXL Inpainting 0.1 and
+requested closure on 2026-11-11. The broader LoRA-plus-mask walkthrough in
+step 18, including re-run, adapter-removal, fill and recovery checks, was not
+separately confirmed and is not claimed as passed.
 
 **Test command(s)**, from the repository root:
 
