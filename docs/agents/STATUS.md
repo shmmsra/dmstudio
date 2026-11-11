@@ -22,7 +22,7 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
-**DMS-078 implemented (2026-11-11; owner approved)**:
+**DMS-078 complete (2026-11-11; implementation `342342e`)**:
 My models groups verified downloaded files by source model page independently
 of bookmarks, with individual entries retained for unassociated files. Shared
 catalog/setup details put files before model information; local details/actions
@@ -50,9 +50,9 @@ A local mocked-IPC Chromium fixture checked wide/narrow light/dark layouts,
 expanded controls, progress events, header links, and offline local actions;
 it does not replace the native Tauri walkthrough. Regression tests also retain
 access to multiple local paths sharing one checksum and unstarred CivitAI
-pages offline. Evidence is under ignored `tmp/dms078-*`; the
-[native walkthrough](../manual-testing.md#dms-078-model-page-library-and-inline-files-native-macos)
-was not separately reported as complete. DMS-078 remains in progress.
+pages offline. Evidence is under ignored `tmp/dms078-*`. The owner confirmed the
+[native macOS walkthrough](../manual-testing.md#dms-078-model-page-library-and-inline-files-native-macos)
+was completed. Windows/Linux verification remains pending.
 
 **Gallery responsiveness revision (2026-11-11; focused owner checks passed)**:
 Cards previously fetched full PNGs for all 48 rendered entries, converted

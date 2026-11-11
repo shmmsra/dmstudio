@@ -1559,7 +1559,7 @@ Hugging Face or CivitAI.
 **Dependencies**: DMS-016 and DMS-020. DMS-072 is related, not a prerequisite
 for basic LoRA discovery; semantic search remains outside this ticket.
 
-#### DMS-078 · P2 · IN PROGRESS (2026-11-11) · Model-page library and inline file details
+#### DMS-078 · P2 · DONE (2026-11-11) · Model-page library and inline file details
 
 **Group downloaded files by their source model page**
 
@@ -1591,7 +1591,7 @@ and replace the body-level provider link with a header link-out icon.
 - [x] Add focused Rust/IPC and UI regressions, update offline Help and the
   manual runbook.
 - [x] Obtain owner approval for the changes and commit.
-- [ ] Complete the full native walkthrough.
+- [x] Complete the full native walkthrough.
 
 **Implementation/verification state (2026-11-11)**: `make check` passed with
 471 Rust and 389 UI tests (45 Rust tests ignored). Regressions include duplicate
@@ -1602,8 +1602,8 @@ DOM order, header links, progress-to-verification updates, and offline local
 access at wide and narrow sizes in light/dark themes. This is mocked-IPC browser
 evidence, not a native Tauri walkthrough. Screenshots, fixture, and gate logs
 are retained under ignored `tmp/dms078-*`. The owner approved the changes and
-requested a commit; the complete native walkthrough was not separately reported.
-The ticket remains in progress.
+confirmed the native macOS manual walkthrough was completed. Windows/Linux
+verification remains pending.
 
 **Owner visual revision (2026-11-11)**: Merge each
 filename/checkbox header, downloaded/progress status, and expandable Local file
@@ -2223,6 +2223,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| 2026-11-11 | DMS-078 · DONE | Model-page library with inline local-file details and download progress; owner confirmed the native macOS walkthrough. Windows/Linux pending. | 342342e |
 | 2026-11-11 | DMS-064 · DONE | Masked inpainting with Around mask, dedicated checkpoints, fill and LoRAs; owner accepted after native use. The full desktop walkthrough was not separately confirmed; Windows/Linux unsupported. | 25ee16d, eef37e4, f9b46b0, 4f223a0 |
 | 2026-11-08 | DMS-063 · DONE | Image-to-image for SD 1.5, SDXL, and FLUX.1 on macOS/Metal with optional LoRAs, PNG/JPEG/BMP references, and Gallery re-runs. Owner checked SD 1.5 and SDXL with/without LoRA; FLUX.1, JPEG/BMP, and missing-source re-runs rely on automated/app-path evidence. Windows/Linux unsupported. | 3d35edc, 102b26b, a961362 |
 | 2026-11-06 | DMS-077 · DONE | Stable download rows and cancelled-job removal; owner verified the UI and declined further throughput investigation. The cause of slow downloads remains unknown. | c79ed0d (implementation) |

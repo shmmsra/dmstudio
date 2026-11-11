@@ -138,9 +138,8 @@ wrong-file progress, duplicate active downloads, hidden errors, accidental
 deletion, incorrect provider links, blocked local actions solely due to catalog
 failure, or files still buried after the description.
 
-**Result**: The owner approved the changes after the manual-testing handoff;
-completion of the full native walkthrough was not separately reported.
-Windows/Linux pending.
+**Result**: The owner approved the changes and confirmed the native macOS manual
+walkthrough was completed on 2026-11-11. Windows/Linux pending.
 
 ---
 

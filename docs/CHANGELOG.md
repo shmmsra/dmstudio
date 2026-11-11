@@ -48,8 +48,9 @@ license review, generation, and storage schema are unchanged. Filename-based
 grouping and treating bookmarks as the library inventory were rejected.
 
 Implementation-plan approval was obtained before coding. The owner approved the
-changes and requested a commit; completing the full native walkthrough was not
-separately reported. Automated regression results are recorded in STATUS.
+changes and confirmed the native macOS manual walkthrough was completed.
+Windows/Linux verification remains pending. Automated regression results are
+recorded in STATUS.
 
 ## 2026-11-11 — DMS-064 closeout
 
