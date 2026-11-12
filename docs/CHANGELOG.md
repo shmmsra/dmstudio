@@ -6,6 +6,23 @@
 
 ---
 
+## 2026-11-12 — DMS-018 / DMS-031 app-hosted MCP (in progress)
+
+The desktop app now hosts an opt-in MCP Streamable HTTP endpoint on loopback,
+authenticated with a generated bearer token managed in Settings. The allowlisted
+tools use existing app services for model/catalog discovery, explicit downloads
+and queue management, generation and supported edits, generation jobs,
+bookmarks, and Gallery access. Source images and masks are passed as bounded
+base64 payloads; the endpoint does not expose arbitrary Tauri commands,
+filesystem browsing, or catalog credentials. The app must remain running.
+
+Client connection guidance, offline Help, and the owner-run native manual test
+plan are included. `make check` passes with 477 Rust tests (45 ignored) and 392
+UI tests. The owner confirmed the applicable native macOS walkthrough passed
+and reported the GitHub Copilot connection working. Verification with other
+clients remains pending; DMS-018 and DMS-031 stay open. The OpenAI-compatible
+API and headless hosting remain deferred as DMS-079.
+
 ## 2026-11-11 — DMS-078 model-page library and inline files
 
 My models now groups files with verified source provenance under their model

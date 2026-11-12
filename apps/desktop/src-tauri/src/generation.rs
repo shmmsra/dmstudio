@@ -1331,6 +1331,28 @@ pub(super) fn store_generation_mask(
     })
 }
 
+pub(crate) fn retain_mcp_source_image(
+    generation: &GenerationState,
+    bytes: Vec<u8>,
+    name: String,
+) -> Result<GenerationSourceImageResponse, String> {
+    let source = store_source_image_bytes(&generation.paths, bytes, name)?;
+    generation
+        .selected_source_images
+        .lock()
+        .map_err(|_| "Source image selection state is unavailable.".to_owned())?
+        .insert(source.sha256.clone());
+    Ok(source)
+}
+
+pub(crate) fn retain_mcp_mask(
+    generation: &GenerationState,
+    source_sha256: &str,
+    bytes: &[u8],
+) -> Result<GenerationMaskResponse, String> {
+    store_generation_mask(&generation.paths, source_sha256, bytes)
+}
+
 fn store_selected_mask(
     paths: &GenerationPaths,
     selected_masks: &Mutex<HashSet<String>>,

@@ -82,9 +82,25 @@ it("explains gallery filters, sort direction, explicit sync, and portable metada
   expect(explanation).toHaveTextContent("app restarts do not scan");
 });
 
+it("explains opt-in local MCP access and its security boundary offline", () => {
+  render(<Help initialTopic="AI agent access (MCP)" />);
+  expect(
+    screen.getByRole("heading", { name: "AI agent access (MCP)" }),
+  ).toHaveFocus();
+  const explanation = screen.getByRole("region", {
+    name: "Concept explanation",
+  });
+  expect(explanation).toHaveTextContent("off by default");
+  expect(explanation).toHaveTextContent("127.0.0.1:39127/mcp");
+  expect(explanation).toHaveTextContent("Authorization header");
+  expect(explanation).toHaveTextContent("rotation immediately invalidates");
+  expect(explanation).toHaveTextContent("arbitrary Tauri commands");
+  expect(explanation).toHaveTextContent("app must remain open");
+});
+
 it("groups the offline reference into chapters with complete concept subsections", () => {
   render(<Help />);
-  expect(screen.getAllByRole("button")).toHaveLength(6);
+  expect(screen.getAllByRole("button")).toHaveLength(7);
   expect(
     screen.getByRole("heading", { name: "Stable Diffusion" }),
   ).toBeVisible();

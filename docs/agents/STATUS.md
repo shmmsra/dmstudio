@@ -1,6 +1,6 @@
 # DM Studio — Current Status & Backlog
 
-> Updated: 2026-11-11
+> Updated: 2026-11-12
 > For the full feature history see [`docs/CHANGELOG.md`](../CHANGELOG.md).
 > For per-ticket detail see [`docs/issues.md`](../issues.md).
 > For the full phase breakdown see [`docs/requirements.md`](../requirements.md).
@@ -21,6 +21,18 @@
 | 7 — Resolver ecosystem and expansion      | 📋 Planned     |
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
+
+**DMS-018 / DMS-031 in progress (2026-11-12)**: The desktop app now has an
+opt-in, token-authenticated Streamable HTTP MCP endpoint on loopback and
+Settings controls for connection details and token rotation. Its allowlisted
+tools cover catalog/model discovery, explicit downloads and queue management,
+generation/editing and jobs, bookmarks, and Gallery workflows. Client setup
+guidance, offline Help, and a native manual runbook are included. Automated
+`make check` passes: 477 Rust tests passed (45 ignored) and 392 UI tests passed.
+The owner confirmed the applicable native macOS walkthrough passed and reported
+the GitHub Copilot connection working. Other client verification remains pending;
+both tickets stay open. The OpenAI-compatible API and headless hosting remain
+deferred under DMS-079.
 
 **DMS-078 complete (2026-11-11; implementation `342342e`)**:
 My models groups verified downloaded files by source model page independently

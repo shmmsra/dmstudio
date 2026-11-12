@@ -23,7 +23,7 @@
 > Proposed sequence derived from [`dmstudio-product-vision.md`](dmstudio-product-vision.md), not a schedule. The first-release product boundary is owner-approved in DMS-001 (vision §5.5), the initial platform/hardware matrix is recorded in DMS-003 (vision §5.5), and the stack is selected in DMS-005/ADR-005. Track execution detail and acceptance criteria in [`issues.md`](issues.md).
 > Phase numbers here are canonical across this file, the vision's §10, and the issue tracker.
 
-**Approved first-release boundary (DMS-001, 2026-10-25; amended by DMS-020, 2026-11-06)**: Serve a technically curious desktop user who does not want Python setup or manual component assembly. Discover through Hugging Face or import a supported local image model, inspect dependencies and hardware fit, download required files, and generate a repeatable image. Initial candidate families are **SD 1.5, SDXL, and FLUX.1**, subject to runtime, variant, and hardware validation; this is not blanket checkpoint support. Include optional local and CivitAI SafeTensors LoRAs, with evidence limited to the recorded macOS combinations and no separately reported complete desktop walkthrough. GGUF adapters remain deferred. Video, bundled LLM/chat, MCP, training, arbitrary node graphs, and broad plugin systems are excluded; API/headless delivery and editing remain later work. The original CivitAI checkpoint-catalog timing remains unchanged; the LoRA-specific path is included by the DMS-020 amendment. This scope decision does not select a stack, zig-ai strategy, hardware matrix, or success threshold; ADR-002 remains the platform direction.
+**Approved first-release boundary (DMS-001, 2026-10-25; amended by DMS-020, 2026-11-06)**: Serve a technically curious desktop user who does not want Python setup or manual component assembly. Discover through Hugging Face or import a supported local image model, inspect dependencies and hardware fit, download required files, and generate a repeatable image. Initial candidate families are **SD 1.5, SDXL, and FLUX.1**, subject to runtime, variant, and hardware validation; this is not blanket checkpoint support. Include optional local and CivitAI SafeTensors LoRAs, with evidence limited to the recorded macOS combinations and no separately reported complete desktop walkthrough. GGUF adapters remain deferred. Video, bundled LLM/chat, MCP, training, arbitrary node graphs, and broad plugin systems were excluded from the original boundary. **Owner amendment (2026-11-12)**: add opt-in, app-hosted MCP access for compatible local chat clients (DMS-018/DMS-031); this does not add bundled chat, an OpenAI-compatible API, or headless hosting, which remain out of scope/deferred. The original CivitAI checkpoint-catalog timing remains unchanged; the LoRA-specific path is included by the DMS-020 amendment. This scope decision does not select a stack, zig-ai strategy, hardware matrix, or success threshold; ADR-002 remains the platform direction.
 
 ### Phase 1 — Decisions and feasibility
 
@@ -129,8 +129,9 @@
 
 ### Phase 6 — Local integrations
 
-- [ ] Add a secure local HTTP API and headless mode without making it a first-release blocker (DMS-018)
-- [ ] Add an MCP server for supported operations (DMS-031)
+- [ ] Add an opt-in, authenticated MCP Streamable HTTP endpoint owned by the running desktop app (DMS-018)
+- [ ] Expose the supported model, download, generation/editing, job, and Gallery workflows to chat clients through MCP (DMS-031)
+- [ ] Add the OpenAI-compatible API and headless hosting as separate deferred work (DMS-079)
 - [ ] Add optional prompt enhancement through an external OpenAI-compatible endpoint (DMS-032)
 - [ ] Add opt-in import from the LM Studio model directory (DMS-033)
 

@@ -312,10 +312,10 @@ These requirements describe the **eventual product**, not a commitment that ever
 - FR-22: VRAM-aware scheduler: unload the LLM before loading a diffusion model when both won't fit.
 
 **API**
-- FR-23: Local HTTP server with OpenAI-compatible `POST /v1/images/generations`.
-- FR-24: Native endpoints for video jobs, job status, model list, and downloads.
-- FR-25: MCP server exposing `generate_image`, `generate_video`, `list_models`, `job_status`; returns image content and file paths.
-- FR-26: Headless mode (server only, no UI).
+- FR-23: Local HTTP server with OpenAI-compatible `POST /v1/images/generations` (DMS-079; not required for MCP).
+- FR-24: Native HTTP endpoints for video jobs, job status, model list, and downloads (DMS-079; not required for MCP).
+- FR-25: MCP over Streamable HTTP for bounded, documented model discovery/preparation, text-to-image and supported editing, asynchronous jobs, image results, Gallery, and explicit re-runs. The desktop app owns the service and state; the endpoint is opt-in, loopback-only, and authenticated (DMS-018, DMS-031).
+- FR-26: Headless mode (server only, no UI; DMS-079, deferred separately from MCP).
 
 ### 6.2 Non-functional
 
@@ -466,7 +466,7 @@ Phase numbers in this table are canonical across this vision, `docs/requirements
 | **3 — Curated image workflow** | Reliable downloads and CAS; dependency planning; local import and Hugging Face discovery; minimal generation UI, queue, gallery, and metadata | New user completes import/download → fit explanation → generation; ≥ 95% of eligible supported test bundles from currently supported sources resolve with zero manual component selection; fixed-seed reference tests pass on documented hardware |
 | **4 — Catalog expansion** | CivitAI integration, gating/auth flows, NSFW defaults, source-specific error handling; broaden corpus with real catalog cases | Publish per-source precision/coverage and known limitations; no “any file” claim beyond verified support |
 | **5 — Video** | Wan 2.2 5B, LTX-2.x recipes; frame previews; offload presets; long-job UX | 3–5 s clip on low-memory supported hardware (e.g., 16 GB unified-memory Mac or 8 GB GPU) with documented settings |
-| **6 — Local integrations** | OpenAI-compatible API, MCP, external prompt-enhancement endpoint; consider bundled LLM and VRAM scheduling separately | "Chat → image" works from LM Studio via MCP and from the built-in UI |
+| **6 — Local integrations** | App-running MCP for external chat clients; OpenAI-compatible API and headless hosting separately; external prompt-enhancement endpoint; consider bundled LLM and VRAM scheduling separately | The supported model-preparation, generation/editing, job, and result workflows work through MCP in independent clients, including LM Studio; the built-in UI remains functional |
 | **7 — Resolver ecosystem and expansion** | Public resolver/spec and recipe repo, signed index, contribution/deprecation flow, recipe CI, external integration; evaluate img2img/edit/i2v and additional platforms against adoption and maintainer capacity | External contributor publishes a compatible recipe without an app release; at least one independent integration exercises the resolver/spec |
 
 Do not start a broad catalog launch until detection, abstention, and fit claims pass their gates. Define and test the resolver contract in Phase 1; the desktop shell in Phase 2 consumes it but does not own its semantics. Revisit scope at each phase gate against actual maintainer capacity; do not begin video or bundled LLM work while core resolution reliability is below target.

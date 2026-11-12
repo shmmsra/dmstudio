@@ -1367,6 +1367,7 @@ export interface UserSettings {
   /** Show catalog models CivitAI marks as mature. Off when absent. */
   showMatureCatalogResults?: boolean;
   blurMatureGalleryImages?: boolean;
+  mcpServerEnabled?: boolean;
 }
 
 export function isColorScheme(value: unknown): value is ColorScheme {
@@ -1384,7 +1385,9 @@ function isUserSettings(value: unknown): value is UserSettings {
     (value.showMatureCatalogResults === undefined ||
       typeof value.showMatureCatalogResults === "boolean") &&
     (value.blurMatureGalleryImages === undefined ||
-      typeof value.blurMatureGalleryImages === "boolean")
+      typeof value.blurMatureGalleryImages === "boolean") &&
+    (value.mcpServerEnabled === undefined ||
+      typeof value.mcpServerEnabled === "boolean")
   );
 }
 
@@ -1398,6 +1401,43 @@ export async function getUserSettings(): Promise<UserSettings> {
 
 export async function setUserSettings(settings: UserSettings): Promise<void> {
   await invoke("set_user_settings", { settings });
+}
+
+export interface McpConnectionSettings {
+  apiVersion: string;
+  enabled: boolean;
+  running: boolean;
+  url: string;
+  accessToken: string | null;
+}
+
+function isMcpConnectionSettings(
+  value: unknown,
+): value is McpConnectionSettings {
+  return (
+    isRecord(value) &&
+    supportsContractVersion(value) &&
+    typeof value.enabled === "boolean" &&
+    typeof value.running === "boolean" &&
+    typeof value.url === "string" &&
+    (value.accessToken === null || typeof value.accessToken === "string")
+  );
+}
+
+export function getMcpConnectionSettings(): Promise<McpConnectionSettings> {
+  return request("get_mcp_connection_settings", isMcpConnectionSettings);
+}
+
+export function setMcpServerEnabled(
+  enabled: boolean,
+): Promise<McpConnectionSettings> {
+  return request("set_mcp_server_enabled", isMcpConnectionSettings, {
+    enabled,
+  });
+}
+
+export function rotateMcpAccessToken(): Promise<McpConnectionSettings> {
+  return request("rotate_mcp_access_token", isMcpConnectionSettings);
 }
 
 export function getCapabilities(): Promise<CoreCapabilities> {

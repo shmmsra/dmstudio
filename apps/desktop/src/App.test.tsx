@@ -307,6 +307,14 @@ const savedSettings = {
   outputDirectory: null,
 };
 
+const mcpConnectionSettings = {
+  apiVersion: "1.0",
+  enabled: false,
+  running: false,
+  url: "http://127.0.0.1:39127/mcp",
+  accessToken: null,
+};
+
 const civitaiFile = (
   id: number,
   name: string,
@@ -476,6 +484,26 @@ describe("application shell", () => {
 
       if (command === "get_user_settings") {
         return savedSettings;
+      }
+      if (command === "get_mcp_connection_settings") {
+        return mcpConnectionSettings;
+      }
+      if (command === "set_mcp_server_enabled") {
+        const enabled = Boolean(args && "enabled" in args && args.enabled);
+        return {
+          ...mcpConnectionSettings,
+          enabled,
+          running: enabled,
+          accessToken: enabled ? "a".repeat(64) : null,
+        };
+      }
+      if (command === "rotate_mcp_access_token") {
+        return {
+          ...mcpConnectionSettings,
+          enabled: true,
+          running: true,
+          accessToken: "b".repeat(64),
+        };
       }
       if (command === "get_logging_status") {
         return {
@@ -5659,6 +5687,7 @@ describe("application shell", () => {
     expect(headings).toEqual([
       "Appearance",
       "Gallery",
+      "AI agent access (MCP)",
       "Connected catalogs",
       "Device profile",
     ]);
@@ -5671,6 +5700,39 @@ describe("application shell", () => {
     expect(
       screen.queryByText(/not available in this version/),
     ).not.toBeInTheDocument();
+  });
+
+  it("enables the opt-in MCP server and rotates its bearer token from Settings", async () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+
+    const enabled = await screen.findByRole("checkbox", {
+      name: "Enable the local MCP server",
+    });
+    expect(enabled).not.toBeChecked();
+    expect(screen.getByLabelText("Server URL")).toHaveValue(
+      "http://127.0.0.1:39127/mcp",
+    );
+
+    fireEvent.click(enabled);
+    await waitFor(() => expect(enabled).toBeChecked());
+    expect(
+      screen.getByLabelText("Bearer token", { selector: "input" }),
+    ).toHaveValue("a".repeat(64));
+    expect(screen.getByText("Server running")).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Rotate access token" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByLabelText("Bearer token", { selector: "input" }),
+      ).toHaveValue("b".repeat(64)),
+    );
+    expect(invokeMock).toHaveBeenCalledWith("set_mcp_server_enabled", {
+      enabled: true,
+    });
+    expect(invokeMock).toHaveBeenCalledWith("rotate_mcp_access_token");
   });
 
   it("applies the saved appearance at startup and persists a new theme choice", async () => {

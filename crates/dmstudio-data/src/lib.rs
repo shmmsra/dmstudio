@@ -30,7 +30,7 @@ pub use download::{
 };
 pub use hugging_face::{HuggingFaceClient, HuggingFaceFile, HuggingFaceModel};
 
-pub const SCHEMA_VERSION: i64 = 15;
+pub const SCHEMA_VERSION: i64 = 16;
 const SETTINGS_KEY: &str = "user_preferences";
 
 #[derive(Debug)]
@@ -146,6 +146,8 @@ pub struct UserSettings {
     pub show_mature_catalog_results: bool,
     #[serde(default = "default_true")]
     pub blur_mature_gallery_images: bool,
+    #[serde(default)]
+    pub mcp_server_enabled: bool,
 }
 
 fn default_true() -> bool {
@@ -160,6 +162,7 @@ impl Default for UserSettings {
             output_directory: None,
             show_mature_catalog_results: false,
             blur_mature_gallery_images: true,
+            mcp_server_enabled: false,
         }
     }
 }
@@ -395,6 +398,37 @@ impl Registry {
             "DELETE FROM catalog_credentials WHERE provider = ?1",
             [provider.account()],
         )?;
+        Ok(())
+    }
+
+    fn set_mcp_access_token(&self, token: &str) -> Result<(), DataError> {
+        if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(DataError::new(
+                "MCP access tokens must be 64 hexadecimal characters.",
+            ));
+        }
+        self.connection()?.execute(
+            "INSERT INTO mcp_credentials (id, token) VALUES (1, ?1)
+             ON CONFLICT(id) DO UPDATE SET token = excluded.token",
+            [token],
+        )?;
+        Ok(())
+    }
+
+    fn get_mcp_access_token(&self) -> Result<Option<String>, DataError> {
+        Ok(self
+            .connection()?
+            .query_row(
+                "SELECT token FROM mcp_credentials WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    fn remove_mcp_access_token(&self) -> Result<(), DataError> {
+        self.connection()?
+            .execute("DELETE FROM mcp_credentials WHERE id = 1", [])?;
         Ok(())
     }
 
@@ -1368,6 +1402,17 @@ fn open_and_migrate(path: &Path) -> Result<(), DataError> {
         transaction.execute_batch("PRAGMA user_version = 15;")?;
         transaction.commit()?;
     }
+    if version < 16 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute_batch(
+            "CREATE TABLE IF NOT EXISTS mcp_credentials (
+                 id INTEGER PRIMARY KEY CHECK (id = 1),
+                 token TEXT NOT NULL CHECK (length(token) = 64)
+             );
+             PRAGMA user_version = 16;",
+        )?;
+        transaction.commit()?;
+    }
     connection.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
     Ok(())
 }
@@ -1505,16 +1550,64 @@ impl CatalogCredentialStore {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct McpCredentialStore {
+    registry: Registry,
+}
+
+impl McpCredentialStore {
+    pub fn new(registry: Registry) -> Self {
+        Self { registry }
+    }
+
+    pub fn set(&self, token: &str) -> Result<(), DataError> {
+        self.registry.set_mcp_access_token(token)
+    }
+
+    pub fn get_optional(&self) -> Result<Option<String>, DataError> {
+        self.registry.get_mcp_access_token()
+    }
+
+    pub fn remove(&self) -> Result<(), DataError> {
+        self.registry.remove_mcp_access_token()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         AppDataPaths, CatalogCredentialStore, CatalogProvider, ColorScheme, DownloadJobKind,
-        DownloadJobStatus, LocalImportRecord, Registry, UserSettings, SCHEMA_VERSION,
+        DownloadJobStatus, LocalImportRecord, McpCredentialStore, Registry, UserSettings,
+        SCHEMA_VERSION,
     };
     use rusqlite::Connection;
     use std::fs;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn mcp_server_is_disabled_by_default_and_token_is_separately_managed() {
+        let directory = temp_dir();
+        let database = directory.join("registry.sqlite3");
+        let registry = Registry::open(&database).unwrap();
+        let settings = registry.get_settings().unwrap();
+        assert!(!settings.mcp_server_enabled);
+
+        let credentials = McpCredentialStore::new(registry.clone());
+        assert_eq!(credentials.get_optional().unwrap(), None);
+        let token = "a".repeat(64);
+        credentials.set(&token).unwrap();
+        assert_eq!(
+            McpCredentialStore::new(Registry::open(&database).unwrap())
+                .get_optional()
+                .unwrap()
+                .as_deref(),
+            Some(token.as_str())
+        );
+        credentials.remove().unwrap();
+        assert_eq!(credentials.get_optional().unwrap(), None);
+        fs::remove_dir_all(directory).unwrap();
+    }
 
     #[test]
     fn image_marks_and_unmarks_persist_independently_and_do_not_follow_replaced_files() {
@@ -1621,6 +1714,7 @@ mod tests {
             output_directory: None,
             show_mature_catalog_results: true,
             blur_mature_gallery_images: false,
+            mcp_server_enabled: false,
         };
         registry.set_settings(&settings).unwrap();
         drop(registry);

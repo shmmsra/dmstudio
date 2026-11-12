@@ -96,6 +96,7 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0035](0035-lora-image-to-image.md) | LoRAs in image-to-image workflows | Accepted; source formats amended by ADR-036; owner walkthrough pending |
 | [0036](0036-reference-image-formats.md) | Reference image formats and retained sources | Accepted; owner walkthrough pending |
 | [0037](0037-mask-based-inpainting.md) | Mask-based inpainting and bounded feathering | Accepted; owner closed after native use, full walkthrough not separately confirmed |
+| [0038](0038-app-hosted-mcp-server.md) | App-hosted MCP server for local agent access | Accepted |
 
 *Add new rows as ADRs accumulate.*
 

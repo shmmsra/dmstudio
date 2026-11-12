@@ -3,8 +3,8 @@ use dmstudio_data::{
     CivitaiFile, CivitaiModel, CivitaiModelKind, CivitaiVersionExamples, ComponentStore, DataError,
     DownloadCancellation, DownloadJob, DownloadJobKind, DownloadJobStatus, DownloadPhase,
     DownloadProgress, DownloadSpec, FileRemovalReview, HuggingFaceClient, HuggingFaceModel,
-    LocalImportRecord, ModelBookmark, ModelBookmarks, PartialDownload, RegisteredComponent,
-    Registry, StoredComponent, UserSettings, CIVITAI_SOURCE_TYPE,
+    LocalImportRecord, McpCredentialStore, ModelBookmark, ModelBookmarks, PartialDownload,
+    RegisteredComponent, Registry, StoredComponent, UserSettings, CIVITAI_SOURCE_TYPE,
 };
 use dmstudio_resolver::{
     detect_gguf_header_with, detect_lora_safetensors_header, detect_safetensors_header_with,
@@ -41,6 +41,7 @@ mod inpainting_app_path;
 mod logging;
 #[cfg(all(test, target_os = "macos"))]
 mod lora_app_path;
+mod mcp;
 #[cfg(test)]
 mod sdxl_app_path;
 
@@ -1161,6 +1162,102 @@ fn set_user_settings(
         .registry
         .set_settings(&settings)
         .map_err(|error| error.to_string())
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct McpConnectionSettings {
+    api_version: &'static str,
+    enabled: bool,
+    running: bool,
+    url: String,
+    access_token: Option<String>,
+}
+
+#[tauri::command]
+fn get_mcp_connection_settings(
+    storage: State<'_, StorageState>,
+    server: State<'_, mcp::McpServerState>,
+) -> Result<McpConnectionSettings, String> {
+    let enabled = storage
+        .registry
+        .get_settings()
+        .map_err(|error| error.to_string())?
+        .mcp_server_enabled;
+    let access_token = McpCredentialStore::new(storage.registry.clone())
+        .get_optional()
+        .map_err(|error| error.to_string())?;
+    Ok(McpConnectionSettings {
+        api_version: API_VERSION,
+        enabled,
+        running: server.is_running(),
+        url: mcp::connection_url(),
+        access_token,
+    })
+}
+
+#[tauri::command]
+async fn set_mcp_server_enabled(
+    enabled: bool,
+    app: AppHandle,
+    storage: State<'_, StorageState>,
+    server: State<'_, mcp::McpServerState>,
+) -> Result<McpConnectionSettings, String> {
+    let credentials = McpCredentialStore::new(storage.registry.clone());
+    let mut settings = storage
+        .registry
+        .get_settings()
+        .map_err(|error| error.to_string())?;
+    let was_enabled = settings.mcp_server_enabled;
+
+    if enabled {
+        let token = match credentials
+            .get_optional()
+            .map_err(|error| error.to_string())?
+        {
+            Some(token) => token,
+            None => {
+                let token = mcp::generate_access_token()?;
+                credentials.set(&token).map_err(|error| error.to_string())?;
+                token
+            }
+        };
+        server.set_token(token)?;
+        server.start(app.clone())?;
+    } else {
+        server.stop().await?;
+    }
+
+    settings.mcp_server_enabled = enabled;
+    if let Err(error) = storage.registry.set_settings(&settings) {
+        if enabled {
+            let _ = server.stop().await;
+        } else if was_enabled {
+            if let Some(token) = credentials
+                .get_optional()
+                .map_err(|credential_error| credential_error.to_string())?
+            {
+                server.set_token(token)?;
+                server.start(app)?;
+            }
+        }
+        return Err(error.to_string());
+    }
+
+    get_mcp_connection_settings(storage, server)
+}
+
+#[tauri::command]
+fn rotate_mcp_access_token(
+    storage: State<'_, StorageState>,
+    server: State<'_, mcp::McpServerState>,
+) -> Result<McpConnectionSettings, String> {
+    let token = mcp::generate_access_token()?;
+    McpCredentialStore::new(storage.registry.clone())
+        .set(&token)
+        .map_err(|error| error.to_string())?;
+    server.set_token(token)?;
+    get_mcp_connection_settings(storage, server)
 }
 
 #[tauri::command]
@@ -3645,6 +3742,7 @@ pub fn run() {
                 .map(|path| path.to_string_lossy().into_owned());
             app.manage(DownloadGate::default());
             app.manage(DownloadQueueState::default());
+            app.manage(mcp::McpServerState::default());
             app.manage(StorageState {
                 component_store: ComponentStore::open(&paths, registry.clone())?,
                 registry,
@@ -3707,6 +3805,26 @@ pub fn run() {
                 },
             ));
             app.manage(supervisor);
+            let storage = app.state::<StorageState>();
+            let mcp_server = app.state::<mcp::McpServerState>();
+            if storage.registry.get_settings()?.mcp_server_enabled {
+                let credentials = McpCredentialStore::new(storage.registry.clone());
+                let token = match credentials.get_optional()? {
+                    Some(token) => token,
+                    None => {
+                        let token = mcp::generate_access_token().map_err(std::io::Error::other)?;
+                        credentials.set(&token)?;
+                        token
+                    }
+                };
+                if let Err(error) = mcp_server
+                    .set_token(token)
+                    .and_then(|()| mcp_server.start(app.handle().clone()))
+                {
+                    logging::event("mcp_server_start_failed");
+                    log::error!("{error}");
+                }
+            }
             start_download_queue(app.handle().clone());
             logging::event("app_ready");
             Ok(())
@@ -3720,6 +3838,9 @@ pub fn run() {
             estimate_model_fit,
             get_user_settings,
             set_user_settings,
+            get_mcp_connection_settings,
+            set_mcp_server_enabled,
+            rotate_mcp_access_token,
             store_catalog_credential,
             get_catalog_credential_status,
             open_hugging_face_model_page,

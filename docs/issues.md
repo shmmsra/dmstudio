@@ -1682,31 +1682,50 @@ No new dependency or push is planned.
 
 ### Phase 6 — Local integrations
 
-#### DMS-018 · P2 · OPEN · Local API
+#### DMS-018 · P2 · OPEN · Local MCP transport
 
-**Expose a secure local HTTP API and headless mode**
+**Provide an opt-in, authenticated local MCP endpoint owned by the desktop app**
 
 **Acceptance criteria**:
 
-- [ ] Specify and test the OpenAI-compatible `POST /v1/images/generations` endpoint plus native model, job, and download endpoints (FR-23, FR-24).
-- [ ] Support headless mode (server only, no UI; FR-26).
-- [ ] Use secure defaults: bind to loopback, validate the Host header against DNS rebinding, no permissive CORS, and require a token for any non-loopback binding; document the threat model.
-- [ ] Keep the service usable headlessly without making API work a dependency of the first desktop release.
-- [ ] Document and test integration with an independent client.
+- [ ] Serve the standard MCP Streamable HTTP transport only while DM Studio is running; keep it disabled by default and controllable from Settings.
+- [ ] Bind only to `127.0.0.1` on a stable documented port; validate Host and Origin, require a generated bearer token, enforce request-size limits, and send no permissive CORS headers.
+- [ ] Use the desktop app's existing registry, resolver, credentials, download and generation queues, and Gallery; do not start a second worker or access database files independently.
+- [ ] Report server state, connection details, and actionable startup/authentication errors without exposing catalog credentials or local diagnostics.
+- [ ] Keep native Tauri IPC unchanged and document the local threat model and token lifecycle.
+- [ ] Verify protocol and local-security behavior with automated tests and at least one independent MCP client.
 
-**Dependencies**: DMS-015.
+**Dependencies**: DMS-008 (complete). DMS-015 is deferred and is not a prerequisite for local agent interoperability.
+
+**Scope revision (2026-11-12)**: The initial proposal coupled MCP to an OpenAI-compatible REST API and headless hosting. Neither is required when the desktop app owns the MCP endpoint and remains running. Those capabilities are tracked separately in DMS-079.
 
 #### DMS-031 · P2 · OPEN · MCP
 
-**Add an MCP server for supported operations**
+**Expose DM Studio workflows to chat and coding agents over MCP**
 
 **Acceptance criteria**:
 
-- [ ] Expose `generate_image`, `list_models`, and `job_status` (and `generate_video` once Phase 5 ships) with bounded, documented inputs (FR-25).
-- [ ] Return image content and file paths, with useful job and error responses.
-- [ ] Demonstrate "chat → image" from LM Studio via MCP.
+- [ ] Expose runtime/hardware and usable-model discovery; catalog search/details; explicit model import and dependency/download planning and job control.
+- [ ] Expose text-to-image with LoRA selection, supported image-to-image, and gated inpainting using bounded inputs and the same app validation/readiness rules.
+- [ ] Expose asynchronous generation job status/progress/cancel/retry and return usable image content, metadata, and local paths.
+- [ ] Expose Gallery listing/inspection, re-run compatibility checks, explicit re-runs, bookmarks, and ratings without exposing arbitrary filesystem access or file deletion.
+- [ ] Return structured, actionable errors; preserve explicit user intent for downloads and re-runs; do not return credential values.
+- [ ] Document client configuration and verify representative end-to-end workflows in Claude Code, GitHub Copilot, OpenCode, Antigravity, LM Studio, and Unsloth.
 
 **Dependencies**: DMS-018.
+
+#### DMS-079 · P2 · DEFERRED · OpenAI API and headless hosting
+
+**Add an OpenAI-compatible image API and headless service mode**
+
+**Acceptance criteria**:
+
+- [ ] Specify and test `POST /v1/images/generations` and native model, job, and download endpoints (FR-23, FR-24).
+- [ ] Support service-only startup without the desktop UI (FR-26), reusing the same application services rather than creating duplicate state or workers.
+- [ ] Use secure loopback defaults, Host validation, and authentication for any non-loopback binding; document the threat model.
+- [ ] Document and test integration with an independent API client.
+
+**Dependencies**: DMS-018. This work is not required for local MCP clients and remains outside the current implementation.
 
 #### DMS-032 · P2 · OPEN · Prompt enhancement
 

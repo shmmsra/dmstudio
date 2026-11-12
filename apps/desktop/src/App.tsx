@@ -8,7 +8,10 @@ import {
   storeCatalogCredential,
   removeCatalogCredential,
   getUserSettings,
+  getMcpConnectionSettings,
   getLoggingStatus,
+  rotateMcpAccessToken,
+  setMcpServerEnabled,
   setUserSettings,
   type CatalogProviderId,
   type CivitaiExampleRerunPrefill,
@@ -17,6 +20,7 @@ import {
   type CoreStatus,
   type HardwareReport,
   type HardwareFitResponse,
+  type McpConnectionSettings,
 } from "./core";
 import Create, {
   type CreateExamplePrefill,
@@ -110,6 +114,157 @@ function GenerationRuntime({ worker }: { worker: CoreStatus["worker"] }) {
         <p>The runtime is configured. Create images from the Create page.</p>
       )}
     </div>
+  );
+}
+
+function McpAccess() {
+  const [settings, setSettings] = useState<McpConnectionSettings | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [showToken, setShowToken] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void getMcpConnectionSettings()
+      .then((connection) => {
+        if (active) setSettings(connection);
+      })
+      .catch((cause: unknown) => {
+        if (active) {
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : "Could not load MCP connection settings.",
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function updateConnection(
+    action: () => Promise<McpConnectionSettings>,
+  ) {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      setSettings(await action());
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not update MCP connection settings.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copy(value: string, label: string) {
+    setError(null);
+    setNotice(null);
+    try {
+      await navigator.clipboard.writeText(value);
+      setNotice(`${label} copied.`);
+    } catch {
+      setError(`Could not copy the ${label.toLowerCase()}.`);
+    }
+  }
+
+  return (
+    <section className="settings-card" aria-labelledby="mcp-access-title">
+      <h2 id="mcp-access-title">AI agent access (MCP)</h2>
+      <p>
+        Let compatible chat agents use DM Studio while this app is running. The
+        local server is disabled by default and exposes only approved model,
+        generation, job, and Gallery workflows.
+      </p>
+      <label>
+        <input
+          type="checkbox"
+          checked={settings?.enabled ?? false}
+          disabled={busy || !settings}
+          onChange={(event) =>
+            void updateConnection(() =>
+              setMcpServerEnabled(event.target.checked),
+            )
+          }
+        />{" "}
+        Enable the local MCP server
+      </label>
+      {settings && (
+        <>
+          <p role="status">
+            {settings.running
+              ? "Server running"
+              : settings.enabled
+                ? "Server is enabled but not running. Check whether the MCP port is already in use."
+                : "Server stopped"}
+          </p>
+          <div className="connection-details">
+            <label htmlFor="mcp-server-url">Server URL</label>
+            <input id="mcp-server-url" readOnly value={settings.url} />
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void copy(settings.url, "Server URL")}
+            >
+              Copy URL
+            </button>
+          </div>
+          {settings.accessToken && (
+            <div className="connection-details">
+              <label htmlFor="mcp-access-token">Bearer token</label>
+              <input
+                id="mcp-access-token"
+                readOnly
+                type={showToken ? "text" : "password"}
+                value={settings.accessToken}
+              />
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setShowToken((visible) => !visible)}
+              >
+                {showToken ? "Hide token" : "Show token"}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  void copy(settings.accessToken ?? "", "Bearer token")
+                }
+              >
+                Copy token
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
+            disabled={busy || !settings.enabled}
+            onClick={() => void updateConnection(() => rotateMcpAccessToken())}
+          >
+            Rotate access token
+          </button>
+          <p className="muted-copy">
+            Configure the URL and an <code>Authorization: Bearer</code> header
+            in your MCP client. Rotating the token immediately invalidates the
+            previous one. The token is stored in DM Studio&apos;s private app
+            data, not in the operating-system keychain.
+          </p>
+        </>
+      )}
+      {busy && <p role="status">Updating MCP server…</p>}
+      {notice && <p role="status">{notice}</p>}
+      {error && (
+        <p role="alert" className="dependency-error">
+          {error}
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -1009,6 +1164,7 @@ export default function App() {
                 </p>
               )}
             </section>
+            <McpAccess />
             {coreStatus && !requestError && (
               <CatalogAccess
                 onCredentialChange={setCatalogCredentialAvailable}

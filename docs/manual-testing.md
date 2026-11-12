@@ -57,6 +57,60 @@ temporarily renames an isolated VAE copy, not the original model file.
 <symptoms that mean the feature is broken or another feature has regressed>
 ```
 
+## DMS-031 app-hosted MCP (native macOS)
+
+**Test command(s)**:
+
+```bash
+npm run tauri dev
+```
+
+**Setup**: Use a native macOS session with the desktop app data you intend to
+keep. No catalog key or model download is required for discovery checks. Use a
+local MCP client that supports Streamable HTTP and custom request headers.
+Never paste the bearer token into a shared conversation, repository, or log.
+
+**What to observe**:
+
+1. Open Settings → AI agent access (MCP). Confirm the server is disabled by
+   default. Enable it; confirm the
+   endpoint is `http://127.0.0.1:39127/mcp` and a bearer token is available to
+   copy. Verify a client configured with that URL and
+   `Authorization: Bearer <token>` can connect and list tools.
+2. From the client, call non-destructive discovery tools such as model/catalog
+   and recipe listing, then inspect the available generation options and
+   Gallery listing. Confirm results correspond to the running app's local
+   state, and that no provider credential is returned.
+3. Make an unauthenticated request and a request with an incorrect bearer
+   token. Both must be rejected without returning tool data. With the valid
+   token, attempt a request with a non-loopback Host or an unapproved Origin;
+   it must be rejected. Confirm the URL is not reachable through the machine's
+   LAN address.
+4. Rotate the token from Settings. The old token must stop working immediately
+   and the new token must connect. Disable the server and verify the endpoint
+   stops accepting connections; re-enable it and reconnect with the current
+   token. Quit DM Studio and verify the endpoint is unavailable.
+5. If testing an actual download or generation, choose a reviewed, compatible
+   model and explicitly invoke only the intended tool. Confirm the app's normal
+   queue/job status and validation apply. For image-to-image or inpainting,
+   use a disposable source image and inspect that the MCP client sends bounded
+   image data; do not use valuable originals.
+
+**Pass criteria**: Default-off behavior, loopback-only binding, exact bearer
+authentication, tool discovery, live token rotation, disable/shutdown, and
+normal app validation all behave as above. Catalog credentials and arbitrary
+local command/filesystem access are never exposed.
+
+**Fail indicators**: The endpoint accepts requests without the current token,
+binds beyond loopback, returns credentials, ignores shutdown/rotation, bypasses
+normal app validation, or silently starts downloads/generation during
+discovery.
+
+**Result**: Owner confirmed the applicable native macOS walkthrough passed on
+2026-11-12, including authentication, loopback, token rotation, shutdown, and
+discovery checks. Individual results and optional generation/download tests
+were not separately reported.
+
 ---
 
 ## DMS-078 model-page library and inline files (native macOS)

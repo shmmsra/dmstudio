@@ -141,6 +141,11 @@ const concepts = [
     "Gallery",
     "The selected CivitAI model version may have example images above Files. Scroll horizontally through the continuous image strip, or focus an image and use Left/Right arrows or Home/End. Select any image to open its details; the X or Escape closes the dialog. The background cannot scroll while it is open; long image information scrolls independently. Ratings belong to each image: a CivitAI rating greater than 2 is flagged as potentially NSFW and blurs its thumbnail when mature-image blurring is enabled. Ratings from 0 through 2 are not flagged, and a missing rating remains Unknown. Opening an example intentionally reveals it and shows the metadata CivitAI provided. Unusable optional metadata does not hide the image: the dialog shows warnings. Seeds outside the local supported range are shown unchanged, not rounded. Prepare re-run fills Create for review even if the original model is not installed. It prefers the exact ready local model, otherwise the first ready model, and explains any substitution. Compatible parameters are copied individually; missing or unsupported settings use the selected model's defaults, missing text stays blank, and a missing or unsupported seed becomes random with a notice. Source resources, including LoRAs, are not applied automatically; select available adapters and weights deliberately. With no ready model, source parameters are retained and Generate stays disabled; add a model in Models and return to Create to match its settings. Choosing another local model preserves your current parameters; adjust unsupported values before generating. Re-run from this image does the same, and also downloads the example image from CivitAI and uses it as the image-to-image source at strength 0.75. Only PNG, JPEG, or BMP examples up to 64 MiB can be used; other formats such as WebP show an error and Create is not changed. Neither action downloads a model or starts generation. Results may differ: review everything and select Generate yourself.",
   ],
+  [
+    "AI agent access (MCP)",
+    "Settings",
+    "The optional MCP server lets compatible local chat clients use selected DM Studio model discovery, download queue, generation/editing, job, and Gallery workflows while the desktop app is running. It is off by default and binds only to this computer at http://127.0.0.1:39127/mcp. In Settings, enable it and copy the URL and bearer token into the client as an Authorization header. The token is stored in DM Studio's private app data, is shown only in these settings, and can be rotated; rotation immediately invalidates the previous token. Never share it or put it in a public prompt, repository, or log. MCP does not expose catalog API keys, arbitrary Tauri commands, shell access, or filesystem browsing. Downloads happen only when the corresponding download tool is called. Image edits can pass bounded base64 image data; DM Studio still applies its normal model, source, mask, and settings validation. The app must remain open; the separate headless server and OpenAI-compatible API are not part of this feature.",
+  ],
 ] as const;
 
 const chapters = [
@@ -173,6 +178,11 @@ const chapters = [
     title: "Gallery",
     category: "Gallery",
     summary: "Saved settings and content labels",
+  },
+  {
+    title: "Settings",
+    category: "Settings",
+    summary: "Local MCP access for chat agents",
   },
 ].map((chapter) => ({
   ...chapter,

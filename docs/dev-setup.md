@@ -73,6 +73,45 @@ Worker crash stderr remains a separate, bounded diagnostic channel. When
 retaining test evidence, copy only the relevant non-sensitive application logs
 to repository `tmp/`; inspect any worker stderr before sharing it.
 
+### App-hosted MCP for chat clients (DMS-031)
+
+The desktop app can expose a curated MCP tool set over authenticated
+Streamable HTTP for compatible clients, targeting Claude Code, GitHub Copilot,
+OpenCode, Google Antigravity, LM Studio, and Unsloth. The app must be running;
+the feature is disabled by default and the endpoint is reachable only from the
+same computer. It does not provide the deferred headless mode or REST API.
+
+1. In DM Studio, open **Settings → AI agent access (MCP)**, enable the server,
+   and copy the displayed endpoint and bearer token.
+2. In the client's MCP configuration, add a remote HTTP/Streamable HTTP server
+   with the URL and header below. Use the client's own configuration UI or
+   current documentation for its exact syntax and configuration scope:
+
+   ```text
+   URL: http://127.0.0.1:39127/mcp
+   Authorization: Bearer <token copied from DM Studio>
+   ```
+
+3. Ask the client to list available MCP tools. The DM Studio tools cover
+   catalog and recipe discovery, explicit downloads and queue management,
+   generation/editing and job management, bookmarks, and Gallery access.
+   The installed server's tool list is authoritative; not every workflow is
+   available as a single call.
+4. Keep the token private. It grants the local tool access exposed by the
+   server; do not put it in a repository, shared prompt, or log. Rotation in
+   DM Studio immediately invalidates the previous token. Disabling the server
+   or quitting DM Studio makes the endpoint unavailable.
+
+Client support and configuration syntax vary by client version; these clients
+have not all been independently verified. Use each
+client's current MCP documentation and select a remote HTTP/Streamable HTTP
+transport that can send a custom `Authorization` header. The server does not
+expose catalog credentials, arbitrary Tauri commands, shell access, or
+filesystem browsing. Downloads require an explicit download-tool call, and
+generation still uses DM Studio's normal validation. Image source and mask
+payloads are bounded; clients must be able to supply image bytes to use
+image-to-image or inpainting tools.
+
 Keep local test artifacts in the repository's git-ignored `tmp/` directory. DMS-021
 uses `tmp/dms021-sdcpp` for upstream source, `tmp/dms021-build-mac` for the native
 Mac build, `tmp/dms021-cargo-target` for Rust output, and
@@ -311,8 +350,10 @@ This project integrates with the following agent skills / MCP servers. Install /
 | Skill / MCP | Purpose | How to install |
 |-------------|---------|----------------|
 | `ai-sdlc-bootstrap` | The skill that scaffolded this workflow (already applied) | n/a |
+| DM Studio app-hosted MCP | Let a compatible local chat client use the running desktop app's model, generation, and Gallery workflows | Enable **Settings → AI agent access (MCP)** in DM Studio; configure `http://127.0.0.1:39127/mcp` with `Authorization: Bearer <token>` in the client. See [app-hosted MCP setup](#app-hosted-mcp-for-chat-clients-dms-031). |
 
-*Add rows when you integrate new skills or MCP servers. Include the install command + any auth steps. If a skill is required for an end-to-end test path, note that here.*
+Add rows when integrating skills or MCP servers. Include install and
+authentication steps; note any skill required for end-to-end tests.
 
 ---
 
