@@ -172,7 +172,7 @@ them statistically independent. All sources are Hugging Face, and model-derived
 GGUF cases are FLUX only. The now-visible evaluation files are regression
 fixtures for future work, not a perpetual fresh holdout. The owner supplied
 passing Windows resolver and `make check` output on 2026-10-28. Native macOS
-revalidation of `a5ab8dd` passed that day: 15 detection tests, two corpus tests,
+revalidation of `e929323` passed that day: 15 detection tests, two corpus tests,
 three parser-hardening tests (including 8,192 deterministic cases), and full
 `make check` with 41 product Rust tests and six UI tests. D1 3/3, D2 4/4,
 negative abstention 3/3, and zero confident false positives were reproduced.

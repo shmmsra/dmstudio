@@ -6,6 +6,14 @@
 
 ---
 
+## 2026-11-13 — Commit attribution history
+
+The owner requested removing co-author trailers from main's prior commits and
+prohibiting them for every agent. The history rewrite preserved each commit's
+file tree and author and committer timestamps. Current documentation uses the
+rewritten commit IDs; frozen test data retains its original recorded ID and
+checksums. Historical tests and CI ran against the original commits.
+
 ## 2026-11-12 — DMS-018 / DMS-031 app-hosted MCP (in progress)
 
 The desktop app now hosts an opt-in MCP Streamable HTTP endpoint on loopback,
@@ -78,7 +86,7 @@ walkthroughs passed. The complete desktop runbook, including LoRA re-runs,
 adapter removal, fill and recovery, was not separately confirmed; those checks
 are not claimed as passed. Five representative macOS/Metal masked-LoRA
 desktop-core cases passed, but model-specific quality is not guaranteed and
-Windows/Linux inpainting remains unsupported. The implementation is `4f223a0`;
+Windows/Linux inpainting remains unsupported. The implementation is `dbc1af2`;
 `make check` passed with 470 Rust and 383 UI tests (45 Rust tests ignored).
 
 ## 2026-11-11 — Responsive Gallery previews
@@ -536,7 +544,7 @@ No VAE runtime or UI support is implemented.
 ## 2026-11-06 — DMS-020 expected-style investigation and recipe follow-up
 
 The owner approved committing the LoRA integration and compact UX in
-`82bb611`, while keeping output-quality investigation open. Six controlled
+`39761e9`, while keeping output-quality investigation open. Six controlled
 native-worker outputs show visible line-art changes for Anime Lineart v3 on
 SD 1.5 and Counterfeit V2.5, and a clear pixel-art effect for Pixel Art XL
 v1.1 on SDXL base. All use already-downloaded files; no live registry data
@@ -887,7 +895,7 @@ and validation needs, so each can be scoped and tracked independently.
 **Limitations**: Neither workflow is implemented or validated. DMS-020 still
 governs prioritization and the model/runtime/hardware scope for each.
 
-## 2026-11-04 — DMS-030 releases and one-line install (`bd99b39`)
+## 2026-11-04 — DMS-030 releases and one-line install (`a20b9b2`)
 
 **What changed**: Added a root `VERSION` file with `make version-sync` /
 `version-check`, `make bundle` for self-contained macOS arm64 and Windows x64
@@ -906,7 +914,7 @@ and needs an NVIDIA GPU. Linux and Intel Macs are not released. The release
 workflow and Windows bundle have not run yet; the macOS bundle was built and
 installed natively.
 
-## 2026-11-04 — DMS-023 project governance (`f6e0bf6`)
+## 2026-11-04 — DMS-023 project governance (`32165e7`)
 
 **What changed**: Kept the DM Studio name and MIT license; documented the
 preliminary name-availability findings, best-effort support boundary, issue
@@ -1503,7 +1511,7 @@ was driven through IPC, not the native picker. Evidence is in
 `tmp\windows-validation-20261101\desktop-dms048-20261101-112440\`. The owner
 confirmed the native Windows manual test passed.
 
-**Next**: Committed as `1ae6bee`.
+**Next**: Committed as `e97884d`.
 
 ## 2026-11-01 — Native Windows regression validation
 
@@ -1598,8 +1606,9 @@ errors, and a bounded wait; an integration test exercises immediate crash and
 retry 20 times. Fifty repetitions of the crash-focused integration tests
 passed, including 1,000 tail/retry cases. Logs are in ignored
 `tmp/ci-worker-diagnostics/`. The owner confirmed native verification and all
-CI checks passed for `77c4dda`, including the Linux, macOS, and Windows matrix.
-No native Windows-device verification is claimed.
+CI checks passed for original commit `77c4dda` (rewritten equivalent `ca03daa`),
+including the Linux, macOS, and Windows matrix. No native Windows-device
+verification is claimed.
 
 **Next**: DMS-028 output parity.
 
@@ -1838,7 +1847,7 @@ automatically. A **Check compatibility** button beside the Files heading runs
 the header-only check (selected files first, up to 24) and becomes **Check
 again** afterwards; selected unchecked files show a reminder to check.
 
-**Why**: Owner feedback after native review of af08784 preferred an explicit
+**Why**: Owner feedback after native review of 992bdca preferred an explicit
 action. **Rejected**: checking on **Add to queue**, because the warning would
 arrive after the decision and slow confirmation.
 
@@ -2242,7 +2251,7 @@ framework-independent storage API that DMS-012 can reuse.
 ten UI tests, and `cargo check --workspace`; the one native credential-store
 test remains ignored. The owner separately supplied passing native macOS
 output for all 13 regular data-crate tests and Clippy. Implementation landed
-in `a9fdc49`.
+in `cb09599`.
 
 **Limits/next**: This is a backend API only; download UI, recipe planning,
 catalog discovery/authentication, and CivitAI support are not included. Next
@@ -2510,7 +2519,7 @@ considering ticket closure.
 
 ## 2026-10-28 — DMS-009 macOS revalidation and completion
 
-**What changed**: Recorded native macOS revalidation of `a5ab8dd` and marked
+**What changed**: Recorded native macOS revalidation of `e929323` and marked
 DMS-009 complete in the tracker, requirements, status, and corpus evidence.
 The owner accepted the result and directed recording completion.
 
@@ -2642,7 +2651,7 @@ resolver integration, or generation; these remain in DMS-024 and later tickets.
 The owner also confirmed native startup/navigation/disconnect-reconnect
 verification on 2026-10-27.
 
-**Closure**: Owner approved committing; implementation landed in `52e23e6`.
+**Closure**: Owner approved committing; implementation landed in `332f310`.
 
 ## 2026-10-27 — DMS-034 purpose-based repository organization
 
@@ -2675,7 +2684,7 @@ native inference-runtime rebuild is claimed. The owner supplied passing product
 gate, spike-test, discovery, and launch output, and confirmed the desktop welcome
 panel, resizing, and clean window close on 2026-10-27.
 
-**Closure**: Owner approved committing; implementation landed in `ccad399`.
+**Closure**: Owner approved committing; implementation landed in `6a59f44`.
 
 **What's next**: Follow ADR-008 for future development. Reconfigure native
 inference CMake builds in a fresh ignored directory when next rebuilding after
@@ -2705,7 +2714,7 @@ and measured generation defaults remain outside DMS-007.
 owner ran the documented recipe test and Clippy commands successfully on
 native macOS.
 
-**Closure**: Owner approved committing; implementation landed in `e1ae673`.
+**Closure**: Owner approved committing; implementation landed in `de5b859`.
 
 ## 2026-10-27 — DMS-006 resolver contract and prototype
 
@@ -2828,7 +2837,7 @@ Concluded DMS-021 feasibility with MLX experimental, necessity unproven, and a
 provisional resident SDXL 1024x1024/20-step median goal of ≤30 s on M3 Max/48 GB
 (five runs after warm-up; generation/decode only). That resolution/target is
 unverified; the blocked comparator is not represented as a successful benchmark.
-Linux remains deferred, not passed. Ticket closure recorded in `f2b1a85`.
+Linux remains deferred, not passed. Ticket closure recorded in `c047f71`.
 
 **What's next**: DMS-005 selects the product stack, Rust/C++ first, carrying the
 unverified target and matched-comparison limitation. Obtain performance evidence
@@ -2912,7 +2921,7 @@ the MLX assessment. DMS-021 remains open; no implementation stack was selected.
 
 ## 2026-10-25 — DMS-001 first-release product boundary
 
-**What changed**: Recorded the owner's approval of the first user, image workflow, and exclusions in vision §5.5 and the requirements. Selected SD 1.5, SDXL, and FLUX.1 as initial candidate families, subject to runtime and hardware validation. Deferred LoRA application to DMS-020; supported detection should identify LoRA inputs without loading them as standalone models. Updated agent context and closed DMS-001 after owner review in commit `4c6bdc1`. Clarified recipes and proposed shared multi-family services in vision §7–8 without selecting an implementation structure.
+**What changed**: Recorded the owner's approval of the first user, image workflow, and exclusions in vision §5.5 and the requirements. Selected SD 1.5, SDXL, and FLUX.1 as initial candidate families, subject to runtime and hardware validation. Deferred LoRA application to DMS-020; supported detection should identify LoRA inputs without loading them as standalone models. Updated agent context and closed DMS-001 after owner review in commit `1cdfb72`. Clarified recipes and proposed shared multi-family services in vision §7–8 without selecting an implementation structure.
 
 **Why**: Establish a bounded target for feasibility research, resolver fixtures, and recipes without promising universal checkpoint support or prematurely selecting a stack.
 

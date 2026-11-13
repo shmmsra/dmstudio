@@ -6,6 +6,10 @@ label, label basis, upstream license, source URLs, tensor count, original-header
 SHA-256, and checked-in-fixture SHA-256. Labels come from publisher model cards,
 model lineage, and configurations, not the detector's answers.
 
+The frozen selections record original detector commit `563ef26`; its
+rewritten main equivalent `0a2ecad` has the same file tree. The selection files
+and their recorded checksums remain unchanged.
+
 ## Collection and representation
 
 Public Hugging Face model APIs supplied revisions, file lists, and license
@@ -84,6 +88,6 @@ The ten artifact headers were held out for this evaluation only. Now that their
 answers are visible, subsequent test runs are reproducibility/regression checks.
 Future tuning requires a new frozen evaluation set before making a fresh
 held-out claim. The owner supplied passing Windows verification output on
-2026-10-28. Native macOS revalidation of `a5ab8dd` passed that day with the same
+2026-10-28. Native macOS revalidation of `e929323` passed that day with the same
 corpus results, all 20 targeted tests, and full `make check`. This rerun is a
 reproducibility check, not a fresh held-out evaluation.

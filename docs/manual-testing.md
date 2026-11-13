@@ -3419,9 +3419,10 @@ or failures in existing cancellation/timeout tests.
 collector before implementation. Targeted tests, `make check` (212 Rust /
 71 UI), and 50 repetitions of the crash tests passed on native macOS on
 2026-10-31. The owner confirmed the native verification command passed and
-reported that all CI checks passed for `77c4dda`, including the Linux, macOS,
-and Windows matrix. On 2026-11-01 the agent ran the targeted tests and 50
-repetitions of the two crash-focused tests on the native Windows device,
+reported that all CI checks passed for original commit `77c4dda` (rewritten
+equivalent `ca03daa`), including the Linux, macOS, and Windows matrix. On
+2026-11-01 the agent ran the targeted tests and 50 repetitions of the two
+crash-focused tests on the native Windows device,
 including 1,000 unterminated-tail crash/retry cycles. A controlled worker
 termination in the isolated native desktop also showed the crash guidance and
 successfully retried with the same seed. Logs are in
@@ -3817,7 +3818,8 @@ timing. Evidence, hardware JSON, and screenshots are retained under
 `tmp/dms024-native-smoke/image-34600.ppm`. Installed Node was 24.18.0 rather
 than pinned 24.16.0; the pin is unchanged. Windows owner review remains pending.
 The evidence directory also contains a copy of the PPM and a PNG preview.
-This tests cumulative HEAD `1e9313e`, not every historical commit separately.
+This tests original cumulative HEAD `1e9313e` (rewritten equivalent
+`3426f3d`), not every historical commit separately.
 It includes foundation fit/offload fake-worker regressions, but only one
 standard-mode native CUDA generation; native CUDA CPU-offload trials were
 not run in that handoff. The original sampler, 36-job study, and 60-job

@@ -1,9 +1,11 @@
 # DM Studio — Current Status & Backlog
 
-> Updated: 2026-11-12
+> Updated: 2026-11-13
 > For the full feature history see [`docs/CHANGELOG.md`](../CHANGELOG.md).
 > For per-ticket detail see [`docs/issues.md`](../issues.md).
 > For the full phase breakdown see [`docs/requirements.md`](../requirements.md).
+> Current commit references use rewritten IDs with unchanged file trees and
+> timestamps. Historical tests and CI ran against the original commits.
 
 ---
 
@@ -34,7 +36,7 @@ the GitHub Copilot connection working. Other client verification remains pending
 both tickets stay open. The OpenAI-compatible API and headless hosting remain
 deferred under DMS-079.
 
-**DMS-078 complete (2026-11-11; implementation `342342e`)**:
+**DMS-078 complete (2026-11-11; implementation `6011c74`)**:
 My models groups verified downloaded files by source model page independently
 of bookmarks, with individual entries retained for unassociated files. Shared
 catalog/setup details put files before model information; local details/actions
@@ -87,7 +89,7 @@ A 5,000-entry browser fixture verified bounded requests and image URL release;
 native thumbnail sizing/encoding was also checked on a real retained source.
 Other Gallery runbook checks and other platforms were not separately confirmed.
 
-**DMS-064 complete (2026-11-11; masked LoRA implementation `4f223a0`)**:
+**DMS-064 complete (2026-11-11; masked LoRA implementation `dbc1af2`)**:
 Selected and setup-default SafeTensors LoRAs now work with supported
 inpainting models, retaining the source, mask, adapter identities and
 weights through queued jobs and Gallery/session re-runs. An explicitly
@@ -131,7 +133,7 @@ checks remain active. The owner confirmed the focused native model-switch,
 masked-generation and Whole image recovery walkthrough passed. The broader
 compact-controls and recipe walkthroughs and remaining hidden-size checks have
 not been separately confirmed. The prior additions were
-committed as `eef37e4`; the initial inpainting work is `25ee16d`.
+committed as `57f14d1`; the initial inpainting work is `3d81f60`.
 
 **DMS-064 initial implementation (2026-11-08)**: Modal mask drafts, separate family/readiness
 Apple silicon macOS/Metal eligibility for ready standard SD 1.5/SDXL and
@@ -172,7 +174,7 @@ checkpoints, object removal, and image-as-source actions in Gallery and View
 larger. These were subsequently implemented and the owner requested closure.
 Further UX feedback is deferred.
 
-**DMS-064 owner-requested additions (2026-11-09, committed `eef37e4`)**:
+**DMS-064 owner-requested additions (2026-11-09, committed `57f14d1`)**:
 Any ready 9-channel SD 1.5/SDXL inpainting checkpoint is eligible as inpainting
 only, replacing the exact-file exception (only Realistic Vision V5.1 is natively
 validated). **Masked content → Fill from surroundings** pre-fills the painted
@@ -278,7 +280,7 @@ unknown-compatibility confirmation remains.
 now adds the adapter immediately; the separate + button is removed. The picker
 resets after selection and disables at eight adapters until one is removed.
 The owner confirmed this behavior, and the pre-commit gate passed before
-`a8b1675`.
+`0d20fab`.
 **DMS-076** records custom SD 1.5/SDXL VAE overrides as low-priority P3 backlog
 work only, with no implementation started.
 
@@ -293,7 +295,7 @@ preselection and re-run checks. The owner narrowed DMS-020 to LoRA work and
 confirmed test-owner capacity for the tested macOS M3 Max/Metal scope.
 
 **DMS-020 style follow-up (2026-11-06)**: The UX/integration is committed in
-`82bb611`. New fixed-seed native-worker comparisons show visible line-art
+`39761e9`. New fixed-seed native-worker comparisons show visible line-art
 effects with the exact Anime Lineart adapter on SD 1.5 and Counterfeit V2.5,
 and a clear pixel-art effect with Pixel Art XL v1.1 on SDXL base. The owner
 prompts and checkpoint choices differ from creator guidance; this is not an
@@ -391,12 +393,12 @@ The DMS-010 macOS sampler now records the worker's
 historical exploratory data. Exact-workload activation now uses separately
 frozen shared-budget data and a new 60-job native evaluation. DMS-008
 implementation, automated tests, the full project gate, and owner native
-manual smoke test passed; implementation landed in `52e23e6`. DMS-022
+manual smoke test passed; implementation landed in `332f310`. DMS-022
 implementation and the owner's native desktop smoke test passed; the ticket is
-complete in `1284943`. DMS-006's resolver prototype and owner manual
-verification passed; implementation landed in `d5cdaaf`. DMS-007's schema,
+complete in `37a2b9f`. DMS-006's resolver prototype and owner manual
+verification passed; implementation landed in `664eb50`. DMS-007's schema,
 validator, documentation, automated tests, and owner manual verification
-passed; implementation landed in `e1ae673`. DMS-024 is complete (`4395bda`):
+passed; implementation landed in `de5b859`. DMS-024 is complete (`0918674`):
 native macOS Metal and Windows CUDA smoke tests and owner desktop verification
 passed.
 
@@ -440,7 +442,7 @@ broad family or platform support claim is made.
 
 Recommended next tickets, in order. See [`docs/issues.md`](../issues.md) for the full proposed sequence, acceptance criteria, and later-phase candidates.
 
-**DMS-067 complete (`0192779`; owner approved native macOS behavior and final toolbar correction 2026-11-06)**:
+**DMS-067 complete (`a141551`; owner approved native macOS behavior and final toolbar correction 2026-11-06)**:
 The owner replaced collapsed NSFW groups with Include NSFW, multi-model
 selection/Clear all, and date/model/NSFW sorting with explicit direction.
 Filtering/sorting precede pagination; rating changes preserve selected details.
@@ -659,7 +661,7 @@ feasibility and the selected-fixture app-path results are documented in
 DMS-064 builds separately on this foundation and was closed after owner use;
 its complete native inpainting walkthrough was not separately confirmed.
 
-**DMS-023 complete (2026-11-04; `f6e0bf6`) — project governance.**
+**DMS-023 complete (2026-11-04; `32165e7`) — project governance.**
 The owner retained the DM Studio name and MIT license, with no custom domain or
 standalone public launch planned; a future open-source project may use GitHub
 Pages. The project owner remains the only named maintainer, so support is
@@ -693,7 +695,7 @@ re-checks availability but enqueue does not atomically bind component identity.
 The combined gate passed with 313 Rust and 143 UI tests; the owner confirmed the
 native macOS walkthrough passed. Windows/Linux verification remains pending.
 
-**DMS-052 complete (2026-11-02; `8652ad7`) — deterministic flash attention.**
+**DMS-052 complete (2026-11-02; `43920a1`) — deterministic flash attention.**
 The bridge now requests flash attention on instead of probing at each load;
 `DMS_FLASH_ATTN=off` is a developer-only override, not a Settings control.
 The worker requires the new additive bridge export, and measured fit identity
@@ -762,7 +764,7 @@ The owner subsequently confirmed completing manual verification for all
 DMS-054–060 tickets on native macOS (2026-11-02). Windows/Linux verification
 remains pending. DMS-052/053 remain separate.
 
-**DMS-016 complete (2026-11-02; `61e6562`) — CivitAI search and downloads.**
+**DMS-016 complete (2026-11-02; `ab1f612`) — CivitAI search and downloads.**
 Implemented per [ADR-026](../decisions/0026-civitai-catalog-integration.md).
 `make check` passes, and the owner's native check (2026-11-02) found it "mostly
 seems fine". One search box
@@ -785,7 +787,7 @@ StabilityMatrix. The cause is the runtime's noisy flash-attention probe, filed
 as DMS-052. The owner also requested generation timings in metadata (DMS-053).
 Recommended next: DMS-052, then DMS-053.
 
-**DMS-040 complete (2026-11-01; `d95ca05`) — FLUX.1 schnell multi-file setup.**
+**DMS-040 complete (2026-11-01; `3f04dec`) — FLUX.1 schnell multi-file setup.**
 Setups can now use several files
 ([ADR-025](../decisions/0025-multi-file-model-components.md)). The worker
 protocol (still v1) accepts an optional `components` list with
@@ -816,7 +818,7 @@ the Windows owner desktop walkthrough remains pending. See the
 Recommended next: DMS-016 (CivitAI); DMS-051 (FLUX.1 speed) and DMS-050
 (FLUX.1 files with companion files) are follow-ups.
 
-**DMS-039 complete (2026-11-01; `68c0279`) — SDXL setup and family defaults.**
+**DMS-039 complete (2026-11-01; `7f83fc6`) — SDXL setup and family defaults.**
 A bundled, experimental Stable Diffusion XL setup pins
 `sd_xl_base_1.0.safetensors` (`openrail++`). Its verified defaults are
 1024×1024, 20 steps, CFG 7, `euler_a`/`normal`, and sizes range from 512 to
@@ -836,7 +838,7 @@ remains pending. See the
 [manual test](../manual-testing.md#dms-039-sdxl-setup-and-family-defaults).
 Recommended next: DMS-040 (FLUX.1), then DMS-016 (CivitAI).
 
-**DMS-046 complete (2026-11-01; `39739a7`) — UI enhancements and Settings polish.**
+**DMS-046 complete (2026-11-01; `1947d77`) — UI enhancements and Settings polish.**
 The owner approved the native macOS result. Pages drop repeated titles and intro copy. On macOS,
 an overlay title bar shows a centered, draggable "DM Studio"; Windows and
 Linux keep native decorations. The window opens maximized with a 960×640
@@ -851,7 +853,7 @@ maximized startup, minimum track size, and saved theme. Taskbar appearance,
 the complete minimum-size layout, owner Windows verification, and Linux
 remain pending. Recommended next: DMS-015.
 
-**DMS-029 complete (2026-11-01; `b61c6aa`) — Recipe trust.**
+**DMS-029 complete (2026-11-01; `49a5a40`) — Recipe trust.**
 The owner chose the bundled option ([ADR-023](../decisions/0023-bundled-recipes-and-recipe-lock.md)).
 The first release ships only recipes and family cards compiled into the app,
 with no remote recipe updates or recipe import. The new
@@ -865,7 +867,7 @@ The signed index, snapshots, rollback, and recipe import move to DMS-019. See
 the [manual test](../manual-testing.md#dms-029-bundled-recipe-lock), which
 the owner confirmed passed. Recommended next: DMS-015.
 
-**DMS-014 complete (2026-11-01; `c8cd0a4`) — First image workflow.** No user-facing
+**DMS-014 complete (2026-11-01; `6c50a4d`) — First image workflow.** No user-facing
 change; this ticket validates that the earlier pieces connect. A new ignored
 native test (`cargo test -p dmstudio --lib app_path_parity -- --ignored`) starts
 from empty app data and records the SD 1.5 checkpoint as a setup download
@@ -880,7 +882,7 @@ and closed the ticket on that result; the walkthrough was not run. Filed DMS-049
 Windows CUDA app-path parity passed all six cases on 2026-11-02; the owner
 Windows walkthrough remains pending. Recommended next: DMS-015.
 
-**DMS-048 complete (2026-11-01; `1ae6bee`) — Stale gallery re-run eligibility.** The
+**DMS-048 complete (2026-11-01; `e97884d`) — Stale gallery re-run eligibility.** The
 selected image now invalidates its previous re-run check when Gallery becomes
 inactive and checks again on return. Re-run remains disabled while checking;
 obsolete responses cannot replace the current result. The selected image and
@@ -891,7 +893,7 @@ test passed on 2026-11-01. See the
 [DMS-048 issue](../issues.md#dms-048--p2--done--gallery-re-run-availability)
 and [manual test](../manual-testing.md#dms-048-gallery-re-run-refresh).
 
-**DMS-028 complete (2026-10-31; `418303f`) — Output parity.** The SD 1.5 recipe now
+**DMS-028 complete (2026-10-31; `1d81d41`) — Output parity.** The SD 1.5 recipe now
 matches ComfyUI at the same seed. The bridge uses stable-diffusion.cpp's
 torch-CPU-compatible noise (`CPU_RNG`), so a DM Studio seed starts from the
 same noise as ComfyUI; existing seeds now give different images. Six fixed-seed
@@ -911,7 +913,7 @@ remains pending. See the
 [DMS-028 manual test](../manual-testing.md#dms-028-output-parity-against-comfyui-references).
 Recommended next: DMS-014 first end-to-end image workflow (now unblocked).
 
-**DMS-047 complete (2026-10-31; `77c4dda`) — Worker crash diagnostics.** Failure
+**DMS-047 complete (2026-10-31; `ca03daa`) — Worker crash diagnostics.** Failure
 diagnostics now wait for worker termination and stderr collection, bounded to
 one second with an explicit error if collection fails. Stderr is retained as a
 32 KiB streaming tail, including unterminated lines; stdout reading stops on
@@ -944,7 +946,7 @@ owner approved it natively; see the
 [DMS-027 manual test](../manual-testing.md#dms-027-gallery-embedded-metadata-and-re-run).
 Native Windows validation later found the stale selected-image state tracked
 as DMS-048; the owner confirmed its fix natively on Windows, and it is complete
-in `1ae6bee`.
+in `e97884d`.
 
 **DMS-043 complete (2026-10-31) — Generate with recognized files.** Any confident, complete single-file SD 1.5 checkpoint
 (for example a community fine-tune) now appears in Create and generates with
@@ -1089,11 +1091,11 @@ DMS-026, and DMS-027 is in `docs/research/dms-036-ui-audit.md`. The owner
 passed the full native runbook and accepted the redesign. Its closure gate
 passed with 99 Rust tests and 21 UI tests.
 
-**DMS-007 complete (`e1ae673`)**: strict YAML recipe schema v1, validation,
+**DMS-007 complete (`de5b859`)**: strict YAML recipe schema v1, validation,
 documentation, and initial experimental fixtures are implemented and owner
 verified. DMS-009's DMS-007 dependency is now satisfied.
 
-**DMS-009 complete (2026-10-28; `a5ab8dd`)**: Added 23 complete model-derived
+**DMS-009 complete (2026-10-28; `e929323`)**: Added 23 complete model-derived
 metadata headers with pinned provenance/licenses. The first 13-artifact
 evaluation exposed an FP8 FLUX namespace gap; its entire set became development
 data after the recipe fix. A fresh ten-artifact evaluation then passed D1 3/3,
@@ -1197,13 +1199,13 @@ is enabled; Windows remains Unknown in the product.
 The final ordinary project gate passed 76 Rust and ten UI tests; the
 separately enabled candidate evaluation remains explicitly failed.
 
-**DMS-010 closed (2026-10-29; `c6ec40c`)**: The owner closed DMS-010 on the
+**DMS-010 closed (2026-10-29; `1c86431`)**: The owner closed DMS-010 on the
 completed, release-blocking macOS baseline and split the Windows CUDA fit
 work into **DMS-035 (P2, open)**: resident-aware admission, a fresh complete
 60-job evaluation, owner review, and Windows profile/UI activation. Until then
 Windows fit stays `Unknown` with no budget.
 
-**DMS-025 complete (2026-10-29; `222d150`)**: Added the `dmstudio-data`
+**DMS-025 complete (2026-10-29; `ea7dc0c`)**: Added the `dmstudio-data`
 SQLite registry/schema migrations, typed settings, concurrent access, and
 corrupt-database preservation/recovery; wired Tauri app-data/cache initialization
 and settings/credential IPC. The full project gate passed. The owner supplied
@@ -1211,7 +1213,7 @@ passing native macOS credential-store output, SQLite schema `1`/integrity `ok`,
 and confirmed the desktop opened and closed normally. Windows and Linux
 DMS-025 runtime verification are not claimed.
 
-**DMS-011 complete (2026-10-29; `a9fdc49`)**: Added the backend
+**DMS-011 complete (2026-10-29; `cb09599`)**: Added the backend
 component-store API, streamed progress, validator-bound HTTP range resumption,
 SHA-256 verification, atomic content-addressed publication, concurrent
 deduplication, and source/license/checksum registry provenance through schema
@@ -1249,13 +1251,13 @@ using simulated IPC passed the full review-to-cached flow; they do not attach
 to the native Tauri webview. The owner confirmed the native flow completes and
 the verified checkpoint persists across launches. **DMS-012 is complete.**
 
-**DMS-008 complete (2026-10-27; `52e23e6`)**: A versioned Tauri
+**DMS-008 complete (2026-10-27; `332f310`)**: A versioned Tauri
 health/capability contract, placeholder navigation, and recoverable
 connection-error UI are implemented. The full project gate and owner native
 startup/navigation/disconnect-reconnect smoke test passed. Worker supervision,
 native inference, and worker status are handled by DMS-024.
 
-**DMS-024 complete (2026-10-28; `4395bda`)**: Added the bounded v1 JSON framing
+**DMS-024 complete (2026-10-28; `0918674`)**: Added the bounded v1 JSON framing
 contract, worker supervisor, fake-worker failure/recovery tests, and the
 promoted stable-diffusion.cpp native worker/Metal bridge. Local native image
 generation and progress streaming passed on the macOS baseline. The owner app
@@ -1268,7 +1270,7 @@ the pin is unchanged. Signed artifact
 publishing, first-run downloads, and verification are deferred to DMS-030 by
 owner-approved scope; local build artifacts are not distributable.
 
-**DMS-034 complete (2026-10-27; `ccad399`)**: Desktop source now
+**DMS-034 complete (2026-10-27; `6a59f44`)**: Desktop source now
 lives under `apps/desktop/`; `crates/dmstudio-resolver/` is unchanged and the
 disposable spike lives in `spikes/native-worker/`. Root npm commands are
 preserved through an npm workspace. ADR-008 and the canonical conventions
@@ -1278,13 +1280,13 @@ passed on native macOS. The owner supplied passing command output and confirmed
 the desktop welcome panel, resizing, and clean close on 2026-10-27. The owner
 approved the commit; other-platform verification is not claimed.
 
-**DMS-001 complete (4c6bdc1).** Owner approved the first user/workflow/exclusions, selected SD 1.5, SDXL, and FLUX.1 as candidate families subject to validation, and originally deferred LoRA application to DMS-020. The owner amended the LoRA boundary at DMS-020 closeout. Full approved boundary: vision §5.5. Do not reopen these product choices without new owner direction.
+**DMS-001 complete (1cdfb72).** Owner approved the first user/workflow/exclusions, selected SD 1.5, SDXL, and FLUX.1 as candidate families subject to validation, and originally deferred LoRA application to DMS-020. The owner amended the LoRA boundary at DMS-020 closeout. Full approved boundary: vision §5.5. Do not reopen these product choices without new owner direction.
 
-**DMS-002 complete (bec949d).** Owner chose independent implementation with zig-ai as inspiration/reference where useful ([ADR-003](../decisions/0003-independent-implementation-zig-ai-reference.md)). DMS-005 later selected the implementation stack; DMS-022 selected React/Vite and its test runner ([ADR-006](../decisions/0006-react-vite-frontend-foundation.md)).
+**DMS-002 complete (a73e25d).** Owner chose independent implementation with zig-ai as inspiration/reference where useful ([ADR-003](../decisions/0003-independent-implementation-zig-ai-reference.md)). DMS-005 later selected the implementation stack; DMS-022 selected React/Vite and its test runner ([ADR-006](../decisions/0006-react-vite-frontend-foundation.md)).
 
 **DMS-003 recorded.** The primary, release-blocking test baseline is macOS 26.6.2 on Apple M3 Max/48 GB unified memory with Metal; the non-blocking Windows target is Windows 11 Enterprise x64 on NVIDIA RTX A1000/4 GB VRAM (CUDA-capable). Shivam is the test owner for both. DMS-021 now provides owner-confirmed SD 1.5 worker evidence on both targets, not general product or model-family support. Other Apple Silicon is best-effort; Intel Macs and Linux are outside the initial release matrix. See [ADR-004](../decisions/0004-initial-platform-and-hardware-matrix.md).
 
-**DMS-021 feasibility complete (f2b1a85).** Owner accepted corrected
+**DMS-021 feasibility complete (c047f71).** Owner accepted corrected
 macOS/Windows worker evidence and both MLX images, deferred Linux verification,
 and delegated setting a performance expectation before moving on. The provisional
 goal is resident SDXL at 1024x1024/20 steps, median ≤30 s over five measured runs
@@ -1295,7 +1297,7 @@ Native-device-only testing and ignored repo-local `tmp/` artifacts remain requir
 
 1. **DMS-005 complete** — Stack selected with owner approval; ADR-005, architecture
    overview, and diagrams are documented. **DMS-022 is complete
-   (`1284943`)**. DMS-006's contract, fixture corpus, source probes, prototype
+   (`37a2b9f`)**. DMS-006's contract, fixture corpus, source probes, prototype
    baseline, and owner manual test are complete. The small, mostly synthetic
    corpus is not a D1/D2 gate and makes no broad coverage claim.
    Keep the SDXL performance goal unverified and obtain matched evidence before
@@ -1309,29 +1311,29 @@ The DMS-002 research is documented in [`docs/research/dms-002-zig-ai-evaluation.
 
 | Date       | Ticket  | Summary                                                                                                                                                                                                                                    | Commit  |
 | ---------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
-| 2026-11-11 | DMS-064 | Masked inpainting with dedicated checkpoints, Around mask, fill and LoRAs; owner accepted after native use, without separately confirming the full desktop walkthrough. | 25ee16d, eef37e4, f9b46b0, 4f223a0 |
-| 2026-11-06 | DMS-077 | Stable download rows and cancelled-job removal; owner verified the UI and declined further throughput investigation. | c79ed0d (implementation) |
-| 2026-11-06 | DMS-020 | Weighted SafeTensors LoRAs and example setups; bounded macOS evidence accepted, complete desktop walkthrough not separately reported. | 82bb611, 8571ebd (implementation) |
-| 2026-11-05 | DMS-069 | Local model-page and setup bookmarks, automatic download bookmarks, and offline browsing; applicable native macOS walkthrough steps passed, Windows/Linux pending. | e375171 |
-| 2026-11-05 | DMS-068 | Local SQLite catalog credentials in the existing app-data registry, explicit storage disclosure, Unix per-user directory permissions, and owner-approved re-entry after upgrade. `make check` and owner native macOS walkthrough passed; Windows/Linux pending. | 40b7c35 |
-| 2026-11-02 | DMS-052 | Deterministic flash attention `on`, developer-only `DMS_FLASH_ATTN=off`, attention-aware execution policy; Metal checks passed; owner approved on macOS; Windows CUDA pending                                                              | 8652ad7 |
-| 2026-11-01 | DMS-029 | Bundled-recipe trust: recipe lock pins every released recipe/family-card revision by SHA-256; `make check` rejects tampered, stale, rolled-back, incompatible, and unbundled data; remote updates and import gated until DMS-019 (ADR-023) | b61c6aa |
-| 2026-10-31 | DMS-028 | Fixed-seed SD 1.5 parity against ComfyUI (SSIM ≥ 0.90; 0.958–0.999); torch-CPU-compatible noise; stable gate; SD 1.5 recipe revision 3 stable (ADR-022)                                                                                    | 418303f |
-| 2026-10-31 | DMS-047 | Bounded worker crash diagnostics; owner native verification and all CI checks passed                                                                                                                                                       | 77c4dda |
-| 2026-10-31 | DMS-027 | Gallery with embedded PNG generation metadata, checksum-only re-run into Create, and confirmed deletion (ADR-021); owner native review passed                                                                                              | 5662675 |
-| 2026-10-31 | DMS-041 | Pinned runtime git submodule; `make native` builds the bridge into `target/native/`; debug builds find it automatically (ADR-019)                                                                                                          | 7a670ab |
-| 2026-10-31 | DMS-042 | Advisory size-based fit estimates for every model; measured profiles optional; OOM-rate release gate removed (ADR-018); owner native test passed                                                                                           | 762b569 |
-| 2026-10-30 | DMS-026 | Generation UI and job queue with previews, cancel/retry, and actionable errors; reference fit re-measured (8 GiB, 60/60); owner generated natively                                                                                         | d1a682e |
-| 2026-10-29 | DMS-012 | Recipe dependency planning and bundled pinned SD 1.5 download/verify flow; owner native verification passed                                                                                                                                | 8f4ca5a |
-| 2026-10-29 | DMS-025 | SQLite registry and migrations, typed settings, app data/cache layout, and OS credentials; owner native macOS checks passed                                                                                                                | 222d150 |
-| 2026-10-29 | DMS-010 | Hardware fit: scoped macOS baseline passed (7 GiB shared budget, 0/60 observed rated OOMs); Windows CUDA fit split to DMS-035                                                                                                              | c6ec40c |
-| 2026-10-28 | DMS-009 | Bounded model detection, stable parser hardening, and artifact-corpus gates; owner Windows verification and native macOS revalidation passed                                                                                               | a5ab8dd |
-| 2026-10-28 | DMS-024 | Isolated worker protocol/supervisor; native macOS Metal and Windows CUDA smoke tests and owner desktop verification passed                                                                                                                 | 4395bda |
-| 2026-10-27 | DMS-034 | Purpose-based repository layout, root workspace commands, and lasting naming rules (ADR-008)                                                                                                                                               | ccad399 |
-| 2026-10-27 | DMS-021 | Native worker feasibility and Rust MLX trial; Linux deferred, MLX experimental                                                                                                                                                             | f2b1a85 |
-| 2026-10-26 | DMS-003 | Confirmed initial hardware test matrix (ADR-004)                                                                                                                                                                                           | fdde16e |
-| 2026-10-26 | DMS-002 | Approved independent implementation with zig-ai as inspiration/reference (ADR-003)                                                                                                                                                         | bec949d |
-| 2026-10-25 | DMS-001 | Approved first-release image workflow, candidate families, and deferred LoRA application                                                                                                                                                   | 4c6bdc1 |
+| 2026-11-11 | DMS-064 | Masked inpainting with dedicated checkpoints, Around mask, fill and LoRAs; owner accepted after native use, without separately confirming the full desktop walkthrough. | 3d81f60, 57f14d1, bd83f83, dbc1af2 |
+| 2026-11-06 | DMS-077 | Stable download rows and cancelled-job removal; owner verified the UI and declined further throughput investigation. | 2296b75 (implementation) |
+| 2026-11-06 | DMS-020 | Weighted SafeTensors LoRAs and example setups; bounded macOS evidence accepted, complete desktop walkthrough not separately reported. | 39761e9, a99b716 (implementation) |
+| 2026-11-05 | DMS-069 | Local model-page and setup bookmarks, automatic download bookmarks, and offline browsing; applicable native macOS walkthrough steps passed, Windows/Linux pending. | d1bb75f |
+| 2026-11-05 | DMS-068 | Local SQLite catalog credentials in the existing app-data registry, explicit storage disclosure, Unix per-user directory permissions, and owner-approved re-entry after upgrade. `make check` and owner native macOS walkthrough passed; Windows/Linux pending. | 7c32b8c |
+| 2026-11-02 | DMS-052 | Deterministic flash attention `on`, developer-only `DMS_FLASH_ATTN=off`, attention-aware execution policy; Metal checks passed; owner approved on macOS; Windows CUDA pending                                                              | 43920a1 |
+| 2026-11-01 | DMS-029 | Bundled-recipe trust: recipe lock pins every released recipe/family-card revision by SHA-256; `make check` rejects tampered, stale, rolled-back, incompatible, and unbundled data; remote updates and import gated until DMS-019 (ADR-023) | 49a5a40 |
+| 2026-10-31 | DMS-028 | Fixed-seed SD 1.5 parity against ComfyUI (SSIM ≥ 0.90; 0.958–0.999); torch-CPU-compatible noise; stable gate; SD 1.5 recipe revision 3 stable (ADR-022)                                                                                    | 1d81d41 |
+| 2026-10-31 | DMS-047 | Bounded worker crash diagnostics; owner native verification and all CI checks passed                                                                                                                                                       | ca03daa |
+| 2026-10-31 | DMS-027 | Gallery with embedded PNG generation metadata, checksum-only re-run into Create, and confirmed deletion (ADR-021); owner native review passed                                                                                              | 0f77cde |
+| 2026-10-31 | DMS-041 | Pinned runtime git submodule; `make native` builds the bridge into `target/native/`; debug builds find it automatically (ADR-019)                                                                                                          | 409f493 |
+| 2026-10-31 | DMS-042 | Advisory size-based fit estimates for every model; measured profiles optional; OOM-rate release gate removed (ADR-018); owner native test passed                                                                                           | 8855fb7 |
+| 2026-10-30 | DMS-026 | Generation UI and job queue with previews, cancel/retry, and actionable errors; reference fit re-measured (8 GiB, 60/60); owner generated natively                                                                                         | a148c39 |
+| 2026-10-29 | DMS-012 | Recipe dependency planning and bundled pinned SD 1.5 download/verify flow; owner native verification passed                                                                                                                                | 8b29776 |
+| 2026-10-29 | DMS-025 | SQLite registry and migrations, typed settings, app data/cache layout, and OS credentials; owner native macOS checks passed                                                                                                                | ea7dc0c |
+| 2026-10-29 | DMS-010 | Hardware fit: scoped macOS baseline passed (7 GiB shared budget, 0/60 observed rated OOMs); Windows CUDA fit split to DMS-035                                                                                                              | 1c86431 |
+| 2026-10-28 | DMS-009 | Bounded model detection, stable parser hardening, and artifact-corpus gates; owner Windows verification and native macOS revalidation passed                                                                                               | e929323 |
+| 2026-10-28 | DMS-024 | Isolated worker protocol/supervisor; native macOS Metal and Windows CUDA smoke tests and owner desktop verification passed                                                                                                                 | 0918674 |
+| 2026-10-27 | DMS-034 | Purpose-based repository layout, root workspace commands, and lasting naming rules (ADR-008)                                                                                                                                               | 6a59f44 |
+| 2026-10-27 | DMS-021 | Native worker feasibility and Rust MLX trial; Linux deferred, MLX experimental                                                                                                                                                             | c047f71 |
+| 2026-10-26 | DMS-003 | Confirmed initial hardware test matrix (ADR-004)                                                                                                                                                                                           | 77611c8 |
+| 2026-10-26 | DMS-002 | Approved independent implementation with zig-ai as inspiration/reference (ADR-003)                                                                                                                                                         | a73e25d |
+| 2026-10-25 | DMS-001 | Approved first-release image workflow, candidate families, and deferred LoRA application                                                                                                                                                   | 1cdfb72 |
 | 2026-10-25 | —       | ai-sdlc-bootstrap scaffold                                                                                                                                                                                                                 | 2b81343 |
 
 ---

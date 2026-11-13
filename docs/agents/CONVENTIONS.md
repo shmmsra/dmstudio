@@ -85,7 +85,17 @@ Full detail in `CONTRIBUTING.md §6`.
 
 ## 6. Commit conventions
 
-AI-authored commits do not use a `Co-Authored-By` trailer. Commit authorship is not automatically tagged or audited; no post-commit hook or commit log is installed. The human reviews and approves changes before committing.
+**No co-author trailers.** Every agent, including Claude, Copilot, Codex,
+Cursor, and Gemini, must omit all `Co-authored-by:` trailers from every commit
+message it creates, regardless of capitalization or who is named. Inspect the
+complete message and disable or remove trailers inserted by tooling before
+committing. If the tool cannot omit one, stop and report the blocker instead of
+committing.
+
+The repository does not install a commit-message hook to enforce this policy.
+Commit authorship is not automatically tagged or audited; no post-commit hook
+or commit log is installed. The human reviews and approves changes before
+committing.
 
 ## 7. Repository hygiene files
 

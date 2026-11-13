@@ -231,7 +231,15 @@ See `docs/agents/OVERVIEW.md` for per-subpackage commands if the project has mul
 
 ## 10. Commit conventions
 
-AI-authored commits do not use a `Co-Authored-By` trailer. This repository uses convention-only attribution: no commit log, post-commit hook, or agent commit wrapper is installed. The human reviews and approves changes before committing.
+Every agent must omit all `Co-authored-by:` trailers from its commit messages,
+regardless of capitalization or who is named. Inspect the complete message and
+disable or remove trailers added by tooling before committing. If the tool
+cannot omit one, stop and report the blocker instead of committing.
+
+This repository uses convention-only attribution and does not install a
+commit-message hook to enforce this policy. No commit log, post-commit hook,
+or agent commit wrapper is installed. The human reviews and approves changes
+before committing.
 
 ## 11. Repository hygiene files — keep them updated
 

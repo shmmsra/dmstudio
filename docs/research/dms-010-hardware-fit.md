@@ -329,14 +329,15 @@ denominator. No real OOM or low-memory exhaustion was forced.
 
 ### Commit coverage and unrun native checks
 
-This Windows run tested cumulative HEAD `1e9313e`, not separate checkouts of
-each historical commit. The foundation fit/offload and fake-worker recovery
-regressions from `5aa75ba` are retained in the passing current suite.
-`158be8e` made the standard/offload memory sampler macOS-only; its footprint
+This Windows run tested original cumulative HEAD `1e9313e` (rewritten
+equivalent `3426f3d`), not separate checkouts of each historical commit. The
+foundation fit/offload and fake-worker recovery regressions from `f37e1d0`
+are retained in the passing current suite.
+`964fd44` made the standard/offload memory sampler macOS-only; its footprint
 parser is tested on Windows, but its five-standard/five-offload native trial
-was not run here. The subsequent platform-import fixes (`3b2eeb2`, `2b2e8a7`)
+was not run here. The subsequent platform-import fixes (`6a19f3f`, `39cb7ef`)
 are included in the Windows build; this does not verify their Linux behavior.
-The exact-workload regression tests from `1e9313e` passed, but its native
+The exact-workload regression tests from `3426f3d` passed, but its native
 36-job repeatability and 60-job Metal evaluation are macOS-only and were not
 rerun on Windows. The Windows native generation evidence is one standard-mode
 supervisor smoke, not a native CUDA CPU-offload/repeatability study.

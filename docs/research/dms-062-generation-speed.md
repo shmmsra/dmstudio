@@ -109,7 +109,8 @@ therefore not UI-to-UI comparisons. The differences between the stage
 medians are about 4.42 s for sampling and 2.02 s for decode; these are not
 independently controlled causal effects.
 
-The post-fix worker evidence records source commit `1ff75e2`, runtime
+The post-fix worker evidence records original source commit `1ff75e2`
+(rewritten equivalent `1127266`), runtime
 `e41fbcf455e0fbb45e08bd535b00d6cba865e921`, bridge SHA-256
 `57f6270e769989720da05e56208898a41ec3352aca82659b348adddf7eb0ea9b`,
 and worker SHA-256
@@ -282,7 +283,7 @@ contribution.
 ## Handoff and next useful measurements
 
 The branch at this handoff is `dms-062-batched-cfg`; the Metal fix and
-clean-submodule build integration were committed as `92716d7` and `1ff75e2`.
+clean-submodule build integration were committed as `6aca2bb` and `1127266`.
 Owner verification of the fix remains pending. No new optimization is
 proposed or implemented by the follow-up profiling.
 
@@ -317,7 +318,7 @@ original baseline; the post-fix worker hashes and results are recorded above.
 |---|---|
 | Device | Apple M3 Max, 48 GiB unified memory; macOS 26.6.2 build 25G83 |
 | Power | Battery power; 73% at the guarded worker repeat, 69% at the initial ComfyUI comparison, approximately 61% during the VAE control, and 50% to 41% during the later reproduction check |
-| DM Studio | Workspace version 0.1.0; source HEAD `5d29ef90f5b81f856ef6c404088d7e025f5957b3` with test-only changes; Rust 1.93.1 |
+| DM Studio | Workspace version 0.1.0; original source HEAD `5d29ef90f5b81f856ef6c404088d7e025f5957b3` (rewritten equivalent `c1f8cc7e15ab1d7a993c0b36ff732c6692883289`) with test-only changes; Rust 1.93.1 |
 | Native runtime | stable-diffusion.cpp `e41fbcf455e0fbb45e08bd535b00d6cba865e921`, Metal; release-built native bridge and debug worker |
 | Bridge SHA-256 | `50a7cbf4236a8dc819d88b28a101a2dfa2dde5b9e0301cddbe154bba1c42b93c` |
 | Worker SHA-256 | `31803df127d52fa72b636ca046fa2ff4c6a5e09256b82a7cc85b46862f420629` |

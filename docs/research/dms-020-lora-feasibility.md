@@ -284,7 +284,7 @@ or establish support for other combinations.
 
 ## Expected-style investigation after owner UX approval
 
-The owner approved the UX and implementation commit `82bb611` on 2026-11-06,
+The owner approved the UX and implementation commit `39761e9` on 2026-11-06,
 but reported weak advertised-style results. Read-only inspection of saved
 generation metadata identified these relevant differences:
 

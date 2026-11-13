@@ -14,7 +14,7 @@ trial on the Mac now generates nonblank SDXL images. Its matched sd.cpp comparis
 is blocked by model-format detection, so it does not establish a speed advantage
 or whether MLX is necessary. The owner accepted both MLX images and deferred Linux
 verification on 2026-10-27, then delegated the performance expectation and directed
-moving on. DMS-021 feasibility is complete (`f2b1a85`); MLX remains
+moving on. DMS-021 feasibility is complete (`c047f71`); MLX remains
 experimental with necessity unproven. Linux verification is deferred, not passed.
 
 ## Test setup
@@ -350,7 +350,7 @@ Carry the unverified target and blocked same-weight comparison into DMS-005.
 Obtain matched evidence if considering MLX adoption or if the selected baseline
 misses the goal; do not make further upstream repair a prerequisite to stack
 evaluation. No implementation language or product backend is selected by this
-closure. DMS-021's feasibility assessment is complete, recorded in `f2b1a85`.
+closure. DMS-021's feasibility assessment is complete, recorded in `c047f71`.
 
 Exact local review/build/rerun commands are in
 [`../manual-testing.md`](../manual-testing.md#rust-mlx-sdxl-local-trial).

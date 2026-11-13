@@ -50,7 +50,7 @@ Tickets use the prefix `DMS-NNN`, numbered sequentially (e.g. `DMS-001`, `DMS-00
 
 ### Phase 1 — Decisions and feasibility
 
-#### DMS-023 · P2 · DONE (2026-11-04; f6e0bf6) · Project governance
+#### DMS-023 · P2 · DONE (2026-11-04; 32165e7) · Project governance
 
 **Confirm the project name, licence, support policy, and security reporting**
 
@@ -68,7 +68,7 @@ is planned. Keep governance and support commitments minimal.
 
 **Dependencies**: DMS-001 and DMS-003. Must be complete before DMS-030 packaging and the DMS-015 release.
 
-#### DMS-021 · P1 · DONE · Feasibility spike (f2b1a85; retained evidence)
+#### DMS-021 · P1 · DONE · Feasibility spike (c047f71; retained evidence)
 
 **Validate a native stable-diffusion.cpp worker spike**
 
@@ -123,7 +123,7 @@ release gate, or claim about other models/devices.
 **Carry-forward to DMS-005**: The 1024x1024 target is unverified. Resolve the
 same-weight sd.cpp SDXL format-detection limitation and compare equivalent workloads
 if MLX adoption is considered or the baseline misses the target. Do not block stack
-evaluation on further upstream repairs. Closure recorded in `f2b1a85`; this
+evaluation on further upstream repairs. Closure recorded in `c047f71`; this
 completed-ticket detail is retained as the DMS-005 evidence handoff.
 
 #### DMS-005 · P1 · DONE (2026-10-27) · Engineering foundation
@@ -184,7 +184,7 @@ is necessary or adopting it on performance grounds.
 [`architecture/dms-024-worker-protocol.md`](architecture/dms-024-worker-protocol.md).
 Signed artifact publishing, first-run downloads, and verification are deferred
 to DMS-030 by owner-approved scope. Owner native app verification passed on
-2026-10-28 on both macOS and Windows. Implementation landed in `4395bda`.
+2026-10-28 on both macOS and Windows. Implementation landed in `0918674`.
 
 **Windows validation (2026-10-28)**: Pinned runtime commit and SD 1.5 checkpoint
 hash matched. Product CUDA bridge/worker and native debug desktop builds passed;
@@ -200,7 +200,7 @@ general model support or a performance benchmark.
 
 **Dependencies**: DMS-005, DMS-021, and DMS-022.
 
-#### DMS-009 · P1 · DONE (2026-10-28; a5ab8dd) · Model detection
+#### DMS-009 · P1 · DONE (2026-10-28; e929323) · Model detection
 
 **Implement content-based detection with safe abstention**
 
@@ -225,7 +225,7 @@ Also corrected native GGUF dimension order and replaced the nightly-only harness
 with stable-only parser-hardening tests under explicit owner approval.
 
 The owner supplied passing Windows output for the documented resolver commands
-and full `make check` on 2026-10-28. Native macOS revalidation of `a5ab8dd`
+and full `make check` on 2026-10-28. Native macOS revalidation of `e929323`
 also passed on 2026-10-28: all 20 targeted tests, 8,192 deterministic parser
 cases, and the full project gate (41 product Rust tests and six UI tests).
 The owner accepted the result and directed recording completion. Logs remain in
@@ -251,7 +251,7 @@ and remains `Unknown` in the product until this ticket passes.
 
 **Starting point**: Windows hardware reporting, abstention, CUDA smoke, WDDM
 sampling, opt-in CUPTI allocation tracing, and a 36/36-job attributed study
-are committed (`c6ec40c`). Standard auto-fit already places parameters on CPU
+are committed (`1c86431`). Standard auto-fit already places parameters on CPU
 RAM; explicit offload showed no extra GPU-memory benefit. The frozen 3.75 GiB
 GPU / 9 GiB system candidate **failed** its 60-slot evaluation: 12 cold jobs
 completed with zero OOMs, but 48 resident slots were ineligible because the
@@ -296,7 +296,7 @@ style, navigation structure, or UI library.
 **Dependencies**: DMS-008 and DMS-012 (both complete). Complete before the
 feature UI work in DMS-013, DMS-026, and DMS-027.
 
-#### DMS-047 · P1 · DONE (2026-10-31; 77c4dda) · Worker crash diagnostics
+#### DMS-047 · P1 · DONE (2026-10-31; ca03daa) · Worker crash diagnostics
 
 **Preserve worker stderr before reporting a crash**
 
@@ -310,9 +310,9 @@ snapshots diagnostics too early, losing the final crash message.
 - [x] Cover immediate crashes, unterminated stderr tails, delayed collection, and diagnostic-read failures without sleeps that mask the race. (Four collector tests and an immediate-crash/retry integration test; the gated regression failed before implementation.)
 - [x] Preserve crash classification, progress, retry/restart, cancellation, and timeout behavior; do not weaken assertions or add CI retries. (Supervisor and queue regression tests pass, including broken-pipe crash classification.)
 - [x] Complete owner native verification. Agent-run regression tests and `make check` pass on native macOS (212 Rust / 71 UI); 50 repetitions of crash tests passed. The owner confirmed the native verification command passed.
-- [x] Confirm Linux CI. The owner reported that all CI checks passed for `77c4dda`, including the Linux, macOS, and Windows CI matrix. This is not a claim of native Windows-device verification.
+- [x] Confirm Linux CI. The owner reported that all CI checks passed for original commit `77c4dda` (rewritten equivalent `ca03daa`), including the Linux, macOS, and Windows CI matrix. This is not a claim of native Windows-device verification.
 
-**Closure**: Implemented in `77c4dda`; the owner confirmed
+**Closure**: Implemented in `ca03daa`; the owner confirmed
 [native verification](manual-testing.md#dms-047-worker-crash-diagnostics)
 and all CI checks passed.
 
@@ -455,7 +455,7 @@ desktop checks also passed on the RTX A1000; see the
 
 **Dependencies**: DMS-024. Related: DMS-030.
 
-#### DMS-068 · P2 · DONE (2026-11-05; 40b7c35) · Disk-backed catalog keys
+#### DMS-068 · P2 · DONE (2026-11-05; 7c32b8c) · Disk-backed catalog keys
 
 **Replace OS keychain storage with local app-data storage**
 
@@ -622,7 +622,7 @@ claimed.
 visibility only. Preserve the single-active-transfer policy, persisted job
 records, partial-data cleanup, and existing retry behavior. Any throughput
 changes require a separate investigation and approval. The UI fix was
-committed in `c79ed0d`.
+committed in `2296b75`.
 
 **Related**: DMS-038 (download manager) and DMS-016 (CivitAI discovery).
 
@@ -678,7 +678,7 @@ Use the approved DMS-036 design foundation and gallery screen/state guidance.
 
 **Refresh a selected image's re-run status when its model readiness changes**
 
-**Status**: Complete 2026-11-01 (`1ae6bee`).
+**Status**: Complete 2026-11-01 (`e97884d`).
 
 **Observed on native Windows (2026-11-01)**: Select a recorded image while its
 imported model is ready, leave the details selected, remove the model in Models,
@@ -701,7 +701,7 @@ remounting the selected details. The regression tests failed before the fix;
 ignored). An isolated native run passed both transitions without reselecting
 and confirmed the re-run pre-fills Create without queueing; its re-import used
 IPC. The owner confirmed the native Windows manual test passed on 2026-11-01;
-the fix was committed as `1ae6bee`. Evidence is in
+the fix was committed as `e97884d`. Evidence is in
 `tmp\windows-validation-20261101\desktop-dms048-20261101-112440\`.
 
 **Acceptance criteria**:
@@ -720,7 +720,7 @@ the fix was committed as `1ae6bee`. Evidence is in
 
 **Dependencies**: DMS-027 and DMS-043.
 
-#### DMS-028 · P1 · DONE (2026-10-31; 418303f) · Output parity
+#### DMS-028 · P1 · DONE (2026-10-31; 1d81d41) · Output parity
 
 **Validate recipes against fixed-seed reference outputs**
 
@@ -734,7 +734,7 @@ the fix was committed as `1ae6bee`. Evidence is in
 
 **Dependencies**: DMS-007 and DMS-024.
 
-#### DMS-029 · P1 · DONE (2026-11-01; b61c6aa) · Recipe trust
+#### DMS-029 · P1 · DONE (2026-11-01; 49a5a40) · Recipe trust
 
 **Implement the minimum recipe-index trust and rollback for the first release**
 
@@ -783,7 +783,7 @@ DMS-074's completed Windows Vulkan feasibility study is recorded in its
 [research report](research/dms-074-windows-vulkan.md). Neither changes the
 approved DMS-030 release scope.
 
-#### DMS-014 · P1 · DONE (2026-11-01; c8cd0a4) · First image workflow
+#### DMS-014 · P1 · DONE (2026-11-01; 6c50a4d) · First image workflow
 
 **Deliver the first end-to-end desktop image-generation path**
 
@@ -879,7 +879,7 @@ existing data; this ticket owns visibility and space warnings.
 
 **Dependencies**: DMS-026 and DMS-038. Related: DMS-039, DMS-040, DMS-042.
 
-#### DMS-039 · P1 · DONE (2026-11-01; 68c0279) · SDXL bundled setup
+#### DMS-039 · P1 · DONE (2026-11-01; 7f83fc6) · SDXL bundled setup
 
 **Add an experimental single-checkpoint SDXL setup that can generate**
 
@@ -908,7 +908,7 @@ separate VAEs, and SDXL inpainting are not supported.
 
 **Dependencies**: DMS-026. DMS-028 for stable status.
 
-#### DMS-040 · P1 · DONE (2026-11-01; d95ca05) · FLUX.1 multi-file setup
+#### DMS-040 · P1 · DONE (2026-11-01; 3f04dec) · FLUX.1 multi-file setup
 
 **Generate with recipes whose model is split across several files**
 
@@ -975,7 +975,7 @@ UNet (2.6B), and T5-XXL encodes each new prompt.
 
 **Dependencies**: DMS-040.
 
-#### DMS-052 · P1 · DONE (2026-11-02; 8652ad7) · Generation speed
+#### DMS-052 · P1 · DONE (2026-11-02; 43920a1) · Generation speed
 
 **Make flash attention deterministic on Metal**
 
@@ -1269,7 +1269,7 @@ need a distinct action identity rather than relying on an ID change.
 
 **Dependencies**: DMS-026, DMS-043, and DMS-061 (complete).
 
-#### DMS-067 · P2 · DONE (2026-11-06; `0192779`) · Gallery filtering, sorting, and SQLite inventory
+#### DMS-067 · P2 · DONE (2026-11-06; `a141551`) · Gallery filtering, sorting, and SQLite inventory
 
 **2026-11-11 responsiveness correction (focused owner checks passed)**:
 Owner reported slow tab switching and approved bounded native thumbnails,
@@ -1357,7 +1357,7 @@ available when implemented; these new features are not prerequisites.
 
 ### Phase 4 — Catalog expansion
 
-#### DMS-016 · P2 · DONE (2026-11-02; 61e6562) · Catalog expansion
+#### DMS-016 · P2 · DONE (2026-11-02; ab1f612) · Catalog expansion
 
 **Add CivitAI with safe content and access handling**
 
@@ -1843,8 +1843,8 @@ the eight-adapter limit, and re-enabling after removal.
 The owner approved committing the UX and integration on 2026-11-06. Numeric
 image differences alone do not prove an advertised style. The owner requested two
 reproducible LoRA example setups.
-The integration is committed in `82bb611`, the example setups in `1a16f82`,
-and the Advanced follow-up in `8571ebd`. Subsequent native-worker
+The integration is committed in `39761e9`, the example setups in `c2d917a`,
+and the Advanced follow-up in `a99b716`. Subsequent native-worker
 comparisons show visible line-art and pixel-art effects with the exact
 downloaded adapters; see the research report. The owner selected extending
 setup recipes to include LoRA dependencies/default weights and optional sample
@@ -1854,7 +1854,7 @@ The owner confirmed both setups passed manual testing; individual steps were
 not reported. The owner accepted the bounded style comparisons and the
 unverified creator-recommended VAE limitation for this ticket.
 
-#### DMS-063 · P3 · DONE (2026-11-08; 3d35edc, 102b26b, a961362) · Image-to-image generation
+#### DMS-063 · P3 · DONE (2026-11-08; fd7ae05, 9322f40, 22cbb7b) · Image-to-image generation
 
 **Generate an image using a user-selected source image**
 
@@ -2050,7 +2050,7 @@ representative app-path tests above.
   remains in progress until the owner desktop walkthrough is complete; family
   recognition does not mean every compatible checkpoint has been validated.
 
-#### DMS-064 · P3 · DONE (2026-11-11; `4f223a0`) · Inpainting
+#### DMS-064 · P3 · DONE (2026-11-11; `dbc1af2`) · Inpainting
 
 **Edit a selected region of a source image using a mask**
 
@@ -2242,60 +2242,60 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
-| 2026-11-11 | DMS-078 · DONE | Model-page library with inline local-file details and download progress; owner confirmed the native macOS walkthrough. Windows/Linux pending. | 342342e |
-| 2026-11-11 | DMS-064 · DONE | Masked inpainting with Around mask, dedicated checkpoints, fill and LoRAs; owner accepted after native use. The full desktop walkthrough was not separately confirmed; Windows/Linux unsupported. | 25ee16d, eef37e4, f9b46b0, 4f223a0 |
-| 2026-11-08 | DMS-063 · DONE | Image-to-image for SD 1.5, SDXL, and FLUX.1 on macOS/Metal with optional LoRAs, PNG/JPEG/BMP references, and Gallery re-runs. Owner checked SD 1.5 and SDXL with/without LoRA; FLUX.1, JPEG/BMP, and missing-source re-runs rely on automated/app-path evidence. Windows/Linux unsupported. | 3d35edc, 102b26b, a961362 |
-| 2026-11-06 | DMS-077 · DONE | Stable download rows and cancelled-job removal; owner verified the UI and declined further throughput investigation. The cause of slow downloads remains unknown. | c79ed0d (implementation) |
-| 2026-11-06 | DMS-020 · DONE | Weighted SafeTensors LoRAs, Advanced controls, and example setups; bounded macOS evidence accepted. A complete desktop walkthrough was not separately reported. | 82bb611, 8571ebd (implementation) |
-| 2026-11-06 | DMS-067 · DONE | Gallery NSFW/model filters, sorting, and SQLite filename/metadata index with portable PNG metadata and explicit folder sync; owner approved native macOS behavior and final toolbar correction. Windows/Linux pending. | 0192779 |
-| 2026-11-05 | DMS-074 · DONE | Native Windows Vulkan feasibility: NVIDIA RTX A1000 and Intel Iris Xe SD 1.5 runs, matched CUDA comparison, progress/cancellation/crash evidence, and packaging/licensing review. AMD unavailable; disk-cold load and per-operator CPU fallback remain unverified. Product support unchanged; any integration evaluation requires owner approval. | 4d69461 |
-| 2026-11-05 | DMS-069 · DONE | Persistent model-page and setup bookmarks, automatic download bookmarks, Downloaded badges, and offline browsing; applicable native macOS walkthrough steps passed, Windows/Linux pending. | e375171 |
-| 2026-11-05 | DMS-068 · DONE | Local SQLite credentials for Hugging Face and CivitAI in the existing app-data registry; per-user directory permissions, explicit disk-storage disclosure, and owner-approved key re-entry after upgrade. `make check` and native macOS walkthrough passed; Windows/Linux pending. | 40b7c35 |
+| 2026-11-11 | DMS-078 · DONE | Model-page library with inline local-file details and download progress; owner confirmed the native macOS walkthrough. Windows/Linux pending. | 6011c74 |
+| 2026-11-11 | DMS-064 · DONE | Masked inpainting with Around mask, dedicated checkpoints, fill and LoRAs; owner accepted after native use. The full desktop walkthrough was not separately confirmed; Windows/Linux unsupported. | 3d81f60, 57f14d1, bd83f83, dbc1af2 |
+| 2026-11-08 | DMS-063 · DONE | Image-to-image for SD 1.5, SDXL, and FLUX.1 on macOS/Metal with optional LoRAs, PNG/JPEG/BMP references, and Gallery re-runs. Owner checked SD 1.5 and SDXL with/without LoRA; FLUX.1, JPEG/BMP, and missing-source re-runs rely on automated/app-path evidence. Windows/Linux unsupported. | fd7ae05, 9322f40, 22cbb7b |
+| 2026-11-06 | DMS-077 · DONE | Stable download rows and cancelled-job removal; owner verified the UI and declined further throughput investigation. The cause of slow downloads remains unknown. | 2296b75 (implementation) |
+| 2026-11-06 | DMS-020 · DONE | Weighted SafeTensors LoRAs, Advanced controls, and example setups; bounded macOS evidence accepted. A complete desktop walkthrough was not separately reported. | 39761e9, a99b716 (implementation) |
+| 2026-11-06 | DMS-067 · DONE | Gallery NSFW/model filters, sorting, and SQLite filename/metadata index with portable PNG metadata and explicit folder sync; owner approved native macOS behavior and final toolbar correction. Windows/Linux pending. | a141551 |
+| 2026-11-05 | DMS-074 · DONE | Native Windows Vulkan feasibility: NVIDIA RTX A1000 and Intel Iris Xe SD 1.5 runs, matched CUDA comparison, progress/cancellation/crash evidence, and packaging/licensing review. AMD unavailable; disk-cold load and per-operator CPU fallback remain unverified. Product support unchanged; any integration evaluation requires owner approval. | 73d0d68 |
+| 2026-11-05 | DMS-069 · DONE | Persistent model-page and setup bookmarks, automatic download bookmarks, Downloaded badges, and offline browsing; applicable native macOS walkthrough steps passed, Windows/Linux pending. | d1bb75f |
+| 2026-11-05 | DMS-068 · DONE | Local SQLite credentials for Hugging Face and CivitAI in the existing app-data registry; per-user directory permissions, explicit disk-storage disclosure, and owner-approved key re-entry after upgrade. `make check` and native macOS walkthrough passed; Windows/Linux pending. | 7c32b8c |
 | 2026-11-05 | DMS-065 · DONE | CivitAI model examples, shared image viewer, best-effort re-run preparation, and the Create workspace follow-ups; owner native walkthrough passed. | This commit |
-| 2026-11-04 | DMS-023 · DONE | Retained DM Studio and MIT; recorded preliminary name checks, best-effort support with no backups or SLA, current test boundary, private GitHub vulnerability reporting when enabled, issue triage, and the pinned-runtime support boundary.                                                                                                                                                                                                                                                                 | f6e0bf6 |
+| 2026-11-04 | DMS-023 · DONE | Retained DM Studio and MIT; recorded preliminary name checks, best-effort support with no backups or SLA, current test boundary, private GitHub vulnerability reporting when enabled, issue triage, and the pinned-runtime support boundary.                                                                                                                                                                                                                                                                 | 32165e7 |
 | 2026-11-04 | DMS-062 · DONE | Recorded the SD 1.5 speed comparison and Metal profiling; implemented and owner-verified the Metal batched-CFG fix. The remaining cross-engine gap is documented but not attributed to an individual kernel; further profiling is paused.                                                                                                                                                                                                                                                                    | pending |
-| 2026-11-02 | DMS-061 · DONE | Ordered generation queue notifications and sequence-aware UI reconciliation; clickable setup Required files; warned Gallery re-run fallback with compatible-settings preservation and explicit defaults. `make check` passed (313 Rust / 143 UI); owner native macOS walkthrough passed; Windows/Linux pending.                                                                                                                                                                                              | fc6f685 |
-| 2026-11-02 | DMS-052 · DONE | Deterministic flash attention `on` with no load-time probe; developer-only `DMS_FLASH_ATTN=off`; execution policy names the mode. Metal parity/app-path checks passed; owner macOS re-run faster (about 22 s, remaining gap DMS-062). Windows CUDA pending.                                                                                                                                                                                                                                                  | 8652ad7 |
-| 2026-11-02 | DMS-054 · DONE | Offline searchable Help with six grouped chapters and a plain-language reading pane. Owner manual verification passed on native macOS; Windows/Linux pending.                                                                                                                                                                                                                                                                                                                                                | 19582bc |
-| 2026-11-02 | DMS-055 · DONE | Saved/missing catalog-key state with explicit Replace/Cancel/Remove controls and no secret readback. Owner manual verification passed on native macOS; Windows/Linux pending.                                                                                                                                                                                                                                                                                                                                | 19582bc |
-| 2026-11-02 | DMS-056 · DONE | Source-based potential-NSFW metadata, default thumbnail blur, persistent image-level marks/unmarks, and clear selected previews. Owner manual verification passed on native macOS; Windows/Linux pending.                                                                                                                                                                                                                                                                                                    | 19582bc |
-| 2026-11-02 | DMS-057 · DONE | Square gallery cards fit portrait and landscape images without cropping or distortion. Owner manual verification passed on native macOS; Windows/Linux pending.                                                                                                                                                                                                                                                                                                                                              | 19582bc |
-| 2026-11-02 | DMS-058 · DONE | Compact catalog results and sanitized rich model descriptions with unified detail/file loading. Owner manual verification passed on native macOS; Windows/Linux pending.                                                                                                                                                                                                                                                                                                                                     | 19582bc |
-| 2026-11-02 | DMS-059 · DONE | Selected-file-only compatibility checks with incremental progress and stale-result protection. Owner manual verification passed on native macOS; Windows/Linux pending.                                                                                                                                                                                                                                                                                                                                      | 19582bc |
-| 2026-11-02 | DMS-060 · DONE | Bounded local application diagnostics with visible log location and privacy-filtered events. Owner manual verification passed on native macOS; Windows/Linux pending.                                                                                                                                                                                                                                                                                                                                        | 19582bc |
-| 2026-11-02 | DMS-016 · DONE | CivitAI catalog (ADR-026): checkpoint search merged with Hugging Face, mature models hidden by default, CivitAI API key in the OS credential store, version/file/SHA-256-pinned downloads re-verified at run time, catalog-bound credentials, registry schema v7, and measured unauthenticated coverage. Owner native check "mostly seems fine". Windows pending.                                                                                                                                            | 61e6562 |
-| 2026-11-01 | DMS-040 · DONE | Multi-file setups (ADR-025): additive worker-protocol `components`, `dms_sd_create_ex`, `text_encoder` recipe field, per-component readiness, metadata, and exact-set re-run. Experimental FLUX.1 schnell setup (Q8_0 GGUF + CLIP-L + T5-XXL fp16 + VAE, Apache-2.0, ungated) with fixed guidance 1 and FLUX.1 family card revision 2 presets. Native Metal app-path test passed at all four presets. Windows pending.                                                                                       | d95ca05 |
-| 2026-11-01 | DMS-039 · DONE | Experimental SDXL base 1.0 setup (pinned, `openrail++`) and SDXL family card revision 2 with verified 1024×1024 defaults, SDXL presets (plus a 768×768 draft), and an inpainting-excluding UNet requirement; recognized SDXL checkpoints now generate. Native Metal app-path test passed at all four presets with previews and cancellation. Windows pending.                                                                                                                                                | 68c0279 |
-| 2026-11-01 | DMS-046 · DONE | UI polish (ADR-024): no repeated page headers; centered, draggable macOS title over an overlay title bar; tilted "D" app icon; maximized start with a 960×640 minimum; persisted System/Light/Dark theme; reorganized Settings; full-height Models/Gallery panel. Owner approved on macOS; Windows/Linux pending.                                                                                                                                                                                            | 39739a7 |
-| 2026-11-01 | DMS-029 · DONE | Bundled-recipe trust (ADR-023): `recipes/index.lock.json` pins every released recipe and family-card revision by SHA-256; `make check` rejects tampered, stale, rolled-back, incompatible, and unbundled data. Remote updates and recipe import gated until DMS-019.                                                                                                                                                                                                                                         | b61c6aa |
-| 2026-11-01 | DMS-014 · DONE | First image workflow validated: fixed-seed parity through the full app path (`app_path_parity`; six SD 1.5 cases 0.958–0.999, same as worker-only) and a new-user end-to-end runbook. Owner closed on the automated result; app walkthrough not run.                                                                                                                                                                                                                                                         | c8cd0a4 |
-| 2026-11-01 | DMS-048 · DONE | Refresh selected-image re-run eligibility after model removal/re-import; add async regression coverage; owner native Windows verification passed.                                                                                                                                                                                                                                                                                                                                                            | 1ae6bee |
-| 2026-10-31 | DMS-028 · DONE | Fixed-seed SD 1.5 parity against ComfyUI references (SSIM ≥ 0.90; scores 0.958–0.999); torch-CPU-compatible noise; stable gate; SD 1.5 recipe revision 3 stable.                                                                                                                                                                                                                                                                                                                                             | 418303f |
-| 2026-10-31 | DMS-047 · DONE | Preserve bounded worker crash diagnostics before reporting failure; owner native verification and all CI checks passed.                                                                                                                                                                                                                                                                                                                                                                                      | 77c4dda |
-| 2026-10-31 | DMS-027 · DONE | Gallery: versioned `dmstudio` metadata and A1111 `parameters` chunks in every saved PNG; file-backed Gallery with checksum-only re-run checks, Create pre-fill, Show in Finder, and confirmed deletion (ADR-021)                                                                                                                                                                                                                                                                                             | 5662675 |
-| 2026-10-31 | DMS-043 · DONE | Model-family settings cards (`recipes/families/`); `checkpoint` role and one `file_usability` rule for My models, pre-download checks, and Create; any confident, complete SD 1.5 checkpoint generates with SD 1.5 family defaults; SDXL/FLUX.1 detection only; inpainting/pix2pix variants excluded; jobs record checksum and settings revision; `model_load_failed` (ADR-020). `make check` passed (191 Rust / 58 UI); native load-failure test passed; owner reviewed natively with Realistic Vision 5.1. | e0e97bd |
-| 2026-10-31 | DMS-041 · DONE | Pinned stable-diffusion.cpp as a `third_party/` git submodule; `make native` builds the bridge into `target/native/bin/` and the debug worker; debug builds find the bridge without `DMS_SD_BRIDGE` (still an override); CMake verifies the submodule and `ggml` pins (ADR-019); owner native macOS test and agent-driven Windows CUDA checks passed                                                                                                                                                         | 7a670ab |
-| 2026-10-31 | DMS-042 · DONE | Advisory size-based fit estimates (Likely fits / Tight / Likely too large / Can't estimate) in setup, local-file, Hub-file details and Create; never block actions; measured profiles optional; §13 OOM-rate gate removed (ADR-018 amends ADR-010). `make check` passed (170 Rust / 52 UI); owner native manual test passed.                                                                                                                                                                                 | 762b569 |
-| 2026-10-30 | DMS-026 · DONE | Create workspace with recipe defaults/presets, advanced overrides, single-active queue with progress, latent previews, cancel/retry, and actionable worker errors; SD 1.5 recipe revision 2; `dms_sd_generate_ex` bridge; macOS reference profile re-measured (8 GiB budget, 60/60 rated, ADR-017). `make check` passed (157 Rust / 49 UI); owner generated images natively.                                                                                                                                 | d1a682e |
-| 2026-10-30 | DMS-038 · DONE | Persistent single-active download queue (schema v6) with cancel, retry, and interrupted-job recovery; one list/detail Models page with grouped My models rows and plain-language usability status; native import pickers; on-demand header-only Hub compatibility checks (ADR-016). `make check` passed (37 UI / 131 Rust); owner native manual tests passed.                                                                                                                                                | 085ebe9 |
-| 2026-10-30 | DMS-013 · DONE | Local import, unified Hugging Face search/details, pinned checksum downloads with Settings-managed tokens, visible downloaded/imported/partial files with reveal, cancellation, and reviewed deletion (ADR-015). `make check` passed (34 UI / 124 Rust); owner closed it as acceptable for now—UI follow-up in DMS-038, local import not owner-tested.                                                                                                                                                       | cb94eb2 |
-| 2026-10-29 | DMS-012 · DONE | Recipe schema v2 dependencies, deterministic/catalog planning, registry schema v4 provenance, bundled pinned SD 1.5 recipe, and a Models-panel review/confirm/download/verify flow. Full `make check` passed; the full-size checkpoint verified in 9.77 s; owner native download and persistence verification passed.                                                                                                                                                                                        | 8f4ca5a |
-| 2026-10-29 | DMS-011 · DONE | Added HTTP(S) downloads with progress, validator-bound resumption, SHA-256 verification, atomic content-addressed storage, deduplication, and component source/license/checksum provenance. Full `make check` passed; owner native macOS backend verification passed.                                                                                                                                                                                                                                        | a9fdc49 |
-| 2026-10-29 | DMS-025 · DONE | Defined the SQLite model/component/provenance/recipe/evidence registry, transactional schema migrations, per-OS data/cache paths, typed user settings, and OS-backed Hugging Face credentials. Automated migration/concurrency/missing/corrupt-database tests and the owner native macOS credential-store, desktop, and SQLite checks passed. CivitAI integration remains later work.                                                                                                                        | 222d150 |
-| 2026-10-29 | DMS-010 · DONE | Hardware snapshots, exact measured-profile fit classification, Models-panel reference check, and profile-gated offload. Scoped macOS baseline passed (7 GiB shared budget, 0/60 observed rated OOMs, owner desktop checks). Windows CUDA fit activation split to DMS-035; Windows stays Unknown.                                                                                                                                                                                                             | c6ec40c |
-| 2026-10-28 | DMS-009 · DONE | Bounded SafeTensors/GGUF detection, recipe matching, stable parser hardening, and bounded artifact-corpus gates; owner Windows verification and native macOS revalidation passed. No catalog-wide accuracy claim.                                                                                                                                                                                                                                                                                            | a5ab8dd |
-| 2026-10-28 | DMS-024 · DONE | Implemented the isolated worker protocol/supervisor and native bridge; macOS Metal and Windows CUDA smoke tests and owner desktop verification passed. Signed artifact distribution remains DMS-030.                                                                                                                                                                                                                                                                                                         | 4395bda |
-| 2026-10-27 | DMS-008 · DONE | Added versioned Tauri health/capability IPC, typed frontend validation, recoverable connection errors, and Models/Generate/Settings navigation. Automated tests, full `make check`, and owner native startup/navigation/disconnect-reconnect smoke test passed; worker supervision remains DMS-024.                                                                                                                                                                                                          | 52e23e6 |
-| 2026-10-27 | DMS-007 · DONE | Defined strict YAML recipe schema v1 with resolver/runtime compatibility, immutable revisions, data-only allowlists, validation rules, and experimental fixtures for the initial architecture candidates; owner manual verification passed. Unknown support settings remain unspecified.                                                                                                                                                                                                                     | e1ae673 |
-| 2026-10-27 | DMS-034 · DONE | Grouped desktop source under `apps/desktop/`, retained prefixed resolver names, isolated `spikes/native-worker/`, and documented future placement rules in ADR-008. Root commands preserved; product gate, 11 spike tests, and owner desktop smoke passed. Native inference runtime was not rebuilt/rerun; other-platform verification is not claimed.                                                                                                                                                       | ccad399 |
-| 2026-10-27 | DMS-006 · DONE | Defined the standalone resolver contract and detection baseline; added a conservative SafeTensors prototype, provenance-noted fixtures, and documented source/range probes and limitations.                                                                                                                                                                                                                                                                                                                  | d5cdaaf |
-| 2026-10-27 | DMS-021 · DONE | Native worker feasibility and Rust MLX trial; owner-accepted outputs, Linux deferred, unverified performance target carried to DMS-005.                                                                                                                                                                                                                                                                                                                                                                      | f2b1a85 |
-| 2026-10-26 | DMS-004 · DONE | Reconciled the resolver gate at ≥95% eligible supported-bundle resolution; defined held-out detection metrics and gates, unknown/ambiguous abstention, and hardware-specific OOM limits.                                                                                                                                                                                                                                                                                                                     | 2704c35 |
-| 2026-10-26 | DMS-003 · DONE | Confirm initial platform and hardware test matrix: macOS M3 Max/48 GB as the release-blocking baseline; Windows RTX A1000/4 GB as a non-blocking target; Intel Macs and Linux excluded; other Apple Silicon best-effort. [ADR-004](decisions/0004-initial-platform-and-hardware-matrix.md).                                                                                                                                                                                                                  | fdde16e |
-| 2026-10-27 | DMS-005 · DONE | Selected Rust core, Tauri v2 shell, and isolated stable-diffusion.cpp worker; recorded ADR-005 and architecture diagrams.                                                                                                                                                                                                                                                                                                                                                                                    | 74ecc51 |
-| 2026-10-27 | DMS-022 · DONE | Pinned Rust, frontend, and native C++ toolchains; scaffolded Tauri/React app; added product checks and macOS/Windows/Linux CI. Owner passed native macOS smoke. ADR-006/007.                                                                                                                                                                                                                                                                                                                                 | 1284943 |
-| 2026-10-26 | DMS-002 · DONE | Evaluated zig-ai; owner chose independent implementation with zig-ai as inspiration/reference. [Research](research/dms-002-zig-ai-evaluation.md); [ADR-003](decisions/0003-independent-implementation-zig-ai-reference.md). DMS-005 later selected the product stack.                                                                                                                                                                                                                                        | bec949d |
-| 2026-10-25 | DMS-001 · DONE | Confirm first-release product boundary: SD 1.5, SDXL, FLUX.1 candidates; LoRA application deferred. Approved boundary: vision §5.5.                                                                                                                                                                                                                                                                                                                                                                          | 4c6bdc1 |
+| 2026-11-02 | DMS-061 · DONE | Ordered generation queue notifications and sequence-aware UI reconciliation; clickable setup Required files; warned Gallery re-run fallback with compatible-settings preservation and explicit defaults. `make check` passed (313 Rust / 143 UI); owner native macOS walkthrough passed; Windows/Linux pending.                                                                                                                                                                                              | 44d4615 |
+| 2026-11-02 | DMS-052 · DONE | Deterministic flash attention `on` with no load-time probe; developer-only `DMS_FLASH_ATTN=off`; execution policy names the mode. Metal parity/app-path checks passed; owner macOS re-run faster (about 22 s, remaining gap DMS-062). Windows CUDA pending.                                                                                                                                                                                                                                                  | 43920a1 |
+| 2026-11-02 | DMS-054 · DONE | Offline searchable Help with six grouped chapters and a plain-language reading pane. Owner manual verification passed on native macOS; Windows/Linux pending.                                                                                                                                                                                                                                                                                                                                                | c6ec9c5 |
+| 2026-11-02 | DMS-055 · DONE | Saved/missing catalog-key state with explicit Replace/Cancel/Remove controls and no secret readback. Owner manual verification passed on native macOS; Windows/Linux pending.                                                                                                                                                                                                                                                                                                                                | c6ec9c5 |
+| 2026-11-02 | DMS-056 · DONE | Source-based potential-NSFW metadata, default thumbnail blur, persistent image-level marks/unmarks, and clear selected previews. Owner manual verification passed on native macOS; Windows/Linux pending.                                                                                                                                                                                                                                                                                                    | c6ec9c5 |
+| 2026-11-02 | DMS-057 · DONE | Square gallery cards fit portrait and landscape images without cropping or distortion. Owner manual verification passed on native macOS; Windows/Linux pending.                                                                                                                                                                                                                                                                                                                                              | c6ec9c5 |
+| 2026-11-02 | DMS-058 · DONE | Compact catalog results and sanitized rich model descriptions with unified detail/file loading. Owner manual verification passed on native macOS; Windows/Linux pending.                                                                                                                                                                                                                                                                                                                                     | c6ec9c5 |
+| 2026-11-02 | DMS-059 · DONE | Selected-file-only compatibility checks with incremental progress and stale-result protection. Owner manual verification passed on native macOS; Windows/Linux pending.                                                                                                                                                                                                                                                                                                                                      | c6ec9c5 |
+| 2026-11-02 | DMS-060 · DONE | Bounded local application diagnostics with visible log location and privacy-filtered events. Owner manual verification passed on native macOS; Windows/Linux pending.                                                                                                                                                                                                                                                                                                                                        | c6ec9c5 |
+| 2026-11-02 | DMS-016 · DONE | CivitAI catalog (ADR-026): checkpoint search merged with Hugging Face, mature models hidden by default, CivitAI API key in the OS credential store, version/file/SHA-256-pinned downloads re-verified at run time, catalog-bound credentials, registry schema v7, and measured unauthenticated coverage. Owner native check "mostly seems fine". Windows pending.                                                                                                                                            | ab1f612 |
+| 2026-11-01 | DMS-040 · DONE | Multi-file setups (ADR-025): additive worker-protocol `components`, `dms_sd_create_ex`, `text_encoder` recipe field, per-component readiness, metadata, and exact-set re-run. Experimental FLUX.1 schnell setup (Q8_0 GGUF + CLIP-L + T5-XXL fp16 + VAE, Apache-2.0, ungated) with fixed guidance 1 and FLUX.1 family card revision 2 presets. Native Metal app-path test passed at all four presets. Windows pending.                                                                                       | 3f04dec |
+| 2026-11-01 | DMS-039 · DONE | Experimental SDXL base 1.0 setup (pinned, `openrail++`) and SDXL family card revision 2 with verified 1024×1024 defaults, SDXL presets (plus a 768×768 draft), and an inpainting-excluding UNet requirement; recognized SDXL checkpoints now generate. Native Metal app-path test passed at all four presets with previews and cancellation. Windows pending.                                                                                                                                                | 7f83fc6 |
+| 2026-11-01 | DMS-046 · DONE | UI polish (ADR-024): no repeated page headers; centered, draggable macOS title over an overlay title bar; tilted "D" app icon; maximized start with a 960×640 minimum; persisted System/Light/Dark theme; reorganized Settings; full-height Models/Gallery panel. Owner approved on macOS; Windows/Linux pending.                                                                                                                                                                                            | 1947d77 |
+| 2026-11-01 | DMS-029 · DONE | Bundled-recipe trust (ADR-023): `recipes/index.lock.json` pins every released recipe and family-card revision by SHA-256; `make check` rejects tampered, stale, rolled-back, incompatible, and unbundled data. Remote updates and recipe import gated until DMS-019.                                                                                                                                                                                                                                         | 49a5a40 |
+| 2026-11-01 | DMS-014 · DONE | First image workflow validated: fixed-seed parity through the full app path (`app_path_parity`; six SD 1.5 cases 0.958–0.999, same as worker-only) and a new-user end-to-end runbook. Owner closed on the automated result; app walkthrough not run.                                                                                                                                                                                                                                                         | 6c50a4d |
+| 2026-11-01 | DMS-048 · DONE | Refresh selected-image re-run eligibility after model removal/re-import; add async regression coverage; owner native Windows verification passed.                                                                                                                                                                                                                                                                                                                                                            | e97884d |
+| 2026-10-31 | DMS-028 · DONE | Fixed-seed SD 1.5 parity against ComfyUI references (SSIM ≥ 0.90; scores 0.958–0.999); torch-CPU-compatible noise; stable gate; SD 1.5 recipe revision 3 stable.                                                                                                                                                                                                                                                                                                                                             | 1d81d41 |
+| 2026-10-31 | DMS-047 · DONE | Preserve bounded worker crash diagnostics before reporting failure; owner native verification and all CI checks passed.                                                                                                                                                                                                                                                                                                                                                                                      | ca03daa |
+| 2026-10-31 | DMS-027 · DONE | Gallery: versioned `dmstudio` metadata and A1111 `parameters` chunks in every saved PNG; file-backed Gallery with checksum-only re-run checks, Create pre-fill, Show in Finder, and confirmed deletion (ADR-021)                                                                                                                                                                                                                                                                                             | 0f77cde |
+| 2026-10-31 | DMS-043 · DONE | Model-family settings cards (`recipes/families/`); `checkpoint` role and one `file_usability` rule for My models, pre-download checks, and Create; any confident, complete SD 1.5 checkpoint generates with SD 1.5 family defaults; SDXL/FLUX.1 detection only; inpainting/pix2pix variants excluded; jobs record checksum and settings revision; `model_load_failed` (ADR-020). `make check` passed (191 Rust / 58 UI); native load-failure test passed; owner reviewed natively with Realistic Vision 5.1. | fcd07c3 |
+| 2026-10-31 | DMS-041 · DONE | Pinned stable-diffusion.cpp as a `third_party/` git submodule; `make native` builds the bridge into `target/native/bin/` and the debug worker; debug builds find the bridge without `DMS_SD_BRIDGE` (still an override); CMake verifies the submodule and `ggml` pins (ADR-019); owner native macOS test and agent-driven Windows CUDA checks passed                                                                                                                                                         | 409f493 |
+| 2026-10-31 | DMS-042 · DONE | Advisory size-based fit estimates (Likely fits / Tight / Likely too large / Can't estimate) in setup, local-file, Hub-file details and Create; never block actions; measured profiles optional; §13 OOM-rate gate removed (ADR-018 amends ADR-010). `make check` passed (170 Rust / 52 UI); owner native manual test passed.                                                                                                                                                                                 | 8855fb7 |
+| 2026-10-30 | DMS-026 · DONE | Create workspace with recipe defaults/presets, advanced overrides, single-active queue with progress, latent previews, cancel/retry, and actionable worker errors; SD 1.5 recipe revision 2; `dms_sd_generate_ex` bridge; macOS reference profile re-measured (8 GiB budget, 60/60 rated, ADR-017). `make check` passed (157 Rust / 49 UI); owner generated images natively.                                                                                                                                 | a148c39 |
+| 2026-10-30 | DMS-038 · DONE | Persistent single-active download queue (schema v6) with cancel, retry, and interrupted-job recovery; one list/detail Models page with grouped My models rows and plain-language usability status; native import pickers; on-demand header-only Hub compatibility checks (ADR-016). `make check` passed (37 UI / 131 Rust); owner native manual tests passed.                                                                                                                                                | e6c55bb |
+| 2026-10-30 | DMS-013 · DONE | Local import, unified Hugging Face search/details, pinned checksum downloads with Settings-managed tokens, visible downloaded/imported/partial files with reveal, cancellation, and reviewed deletion (ADR-015). `make check` passed (34 UI / 124 Rust); owner closed it as acceptable for now—UI follow-up in DMS-038, local import not owner-tested.                                                                                                                                                       | dc843bc |
+| 2026-10-29 | DMS-012 · DONE | Recipe schema v2 dependencies, deterministic/catalog planning, registry schema v4 provenance, bundled pinned SD 1.5 recipe, and a Models-panel review/confirm/download/verify flow. Full `make check` passed; the full-size checkpoint verified in 9.77 s; owner native download and persistence verification passed.                                                                                                                                                                                        | 8b29776 |
+| 2026-10-29 | DMS-011 · DONE | Added HTTP(S) downloads with progress, validator-bound resumption, SHA-256 verification, atomic content-addressed storage, deduplication, and component source/license/checksum provenance. Full `make check` passed; owner native macOS backend verification passed.                                                                                                                                                                                                                                        | cb09599 |
+| 2026-10-29 | DMS-025 · DONE | Defined the SQLite model/component/provenance/recipe/evidence registry, transactional schema migrations, per-OS data/cache paths, typed user settings, and OS-backed Hugging Face credentials. Automated migration/concurrency/missing/corrupt-database tests and the owner native macOS credential-store, desktop, and SQLite checks passed. CivitAI integration remains later work.                                                                                                                        | ea7dc0c |
+| 2026-10-29 | DMS-010 · DONE | Hardware snapshots, exact measured-profile fit classification, Models-panel reference check, and profile-gated offload. Scoped macOS baseline passed (7 GiB shared budget, 0/60 observed rated OOMs, owner desktop checks). Windows CUDA fit activation split to DMS-035; Windows stays Unknown.                                                                                                                                                                                                             | 1c86431 |
+| 2026-10-28 | DMS-009 · DONE | Bounded SafeTensors/GGUF detection, recipe matching, stable parser hardening, and bounded artifact-corpus gates; owner Windows verification and native macOS revalidation passed. No catalog-wide accuracy claim.                                                                                                                                                                                                                                                                                            | e929323 |
+| 2026-10-28 | DMS-024 · DONE | Implemented the isolated worker protocol/supervisor and native bridge; macOS Metal and Windows CUDA smoke tests and owner desktop verification passed. Signed artifact distribution remains DMS-030.                                                                                                                                                                                                                                                                                                         | 0918674 |
+| 2026-10-27 | DMS-008 · DONE | Added versioned Tauri health/capability IPC, typed frontend validation, recoverable connection errors, and Models/Generate/Settings navigation. Automated tests, full `make check`, and owner native startup/navigation/disconnect-reconnect smoke test passed; worker supervision remains DMS-024.                                                                                                                                                                                                          | 332f310 |
+| 2026-10-27 | DMS-007 · DONE | Defined strict YAML recipe schema v1 with resolver/runtime compatibility, immutable revisions, data-only allowlists, validation rules, and experimental fixtures for the initial architecture candidates; owner manual verification passed. Unknown support settings remain unspecified.                                                                                                                                                                                                                     | de5b859 |
+| 2026-10-27 | DMS-034 · DONE | Grouped desktop source under `apps/desktop/`, retained prefixed resolver names, isolated `spikes/native-worker/`, and documented future placement rules in ADR-008. Root commands preserved; product gate, 11 spike tests, and owner desktop smoke passed. Native inference runtime was not rebuilt/rerun; other-platform verification is not claimed.                                                                                                                                                       | 6a59f44 |
+| 2026-10-27 | DMS-006 · DONE | Defined the standalone resolver contract and detection baseline; added a conservative SafeTensors prototype, provenance-noted fixtures, and documented source/range probes and limitations.                                                                                                                                                                                                                                                                                                                  | 664eb50 |
+| 2026-10-27 | DMS-021 · DONE | Native worker feasibility and Rust MLX trial; owner-accepted outputs, Linux deferred, unverified performance target carried to DMS-005.                                                                                                                                                                                                                                                                                                                                                                      | c047f71 |
+| 2026-10-26 | DMS-004 · DONE | Reconciled the resolver gate at ≥95% eligible supported-bundle resolution; defined held-out detection metrics and gates, unknown/ambiguous abstention, and hardware-specific OOM limits.                                                                                                                                                                                                                                                                                                                     | 2c99d7c |
+| 2026-10-26 | DMS-003 · DONE | Confirm initial platform and hardware test matrix: macOS M3 Max/48 GB as the release-blocking baseline; Windows RTX A1000/4 GB as a non-blocking target; Intel Macs and Linux excluded; other Apple Silicon best-effort. [ADR-004](decisions/0004-initial-platform-and-hardware-matrix.md).                                                                                                                                                                                                                  | 77611c8 |
+| 2026-10-27 | DMS-005 · DONE | Selected Rust core, Tauri v2 shell, and isolated stable-diffusion.cpp worker; recorded ADR-005 and architecture diagrams.                                                                                                                                                                                                                                                                                                                                                                                    | 9421877 |
+| 2026-10-27 | DMS-022 · DONE | Pinned Rust, frontend, and native C++ toolchains; scaffolded Tauri/React app; added product checks and macOS/Windows/Linux CI. Owner passed native macOS smoke. ADR-006/007.                                                                                                                                                                                                                                                                                                                                 | 37a2b9f |
+| 2026-10-26 | DMS-002 · DONE | Evaluated zig-ai; owner chose independent implementation with zig-ai as inspiration/reference. [Research](research/dms-002-zig-ai-evaluation.md); [ADR-003](decisions/0003-independent-implementation-zig-ai-reference.md). DMS-005 later selected the product stack.                                                                                                                                                                                                                                        | a73e25d |
+| 2026-10-25 | DMS-001 · DONE | Confirm first-release product boundary: SD 1.5, SDXL, FLUX.1 candidates; LoRA application deferred. Approved boundary: vision §5.5.                                                                                                                                                                                                                                                                                                                                                                          | 1cdfb72 |
 | 2026-10-25 | —              | ai-sdlc-bootstrap scaffold                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | 2b81343 |
 
 _When a ticket is closed: move it to this table, set the commit hash, and remove it from the Open section. Keep the last ~20 closures here; archive older ones to `docs/CHANGELOG.md`._
