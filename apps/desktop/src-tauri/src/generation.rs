@@ -4342,7 +4342,9 @@ mod tests {
 
         let replacement = directory.join("replacement.safetensors");
         fs::write(&replacement, b"other").unwrap();
-        fs::File::open(&replacement)
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&replacement)
             .unwrap()
             .set_times(fs::FileTimes::new().set_modified(modified))
             .unwrap();

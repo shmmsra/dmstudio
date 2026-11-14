@@ -6,6 +6,13 @@
 
 ---
 
+## 2026-11-14 — Windows model verification test fix
+
+The replacement-file verification test now opens its fixture with write access
+before restoring its modification time, as Windows requires. The existing
+test still checks same-size, same-time replacements; production verification
+is unchanged. The native Windows desktop Rust library tests passed.
+
 ## 2026-11-14 — DMS-080 hardware hashing, persisted verification, job stages (manual verification pending)
 
 After the warm fix, the owner asked why checksums run at all and whether the

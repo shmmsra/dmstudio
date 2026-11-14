@@ -24,6 +24,11 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
+**Windows CI fix (2026-11-14)**: The model replacement verification test now
+opens its fixture with write access before restoring its modification time.
+The native Windows desktop Rust library tests passed (135 passed, 7 ignored).
+Production verification behavior is unchanged.
+
 **Settings visual refinement (2026-11-14; manual verification pending)**:
 Loaded models uses aligned rows, consistent buttons, and a numeric maximum.
 MCP and catalog field actions are inline, wrapping at narrow widths.
