@@ -2,7 +2,9 @@
 //! and retry. Jobs do not survive an app restart; saved outputs do.
 
 use crate::inpaint::{InpaintArea, InpaintRegion};
-use crate::protocol::{ComponentSlot, FeatherPlacement, MaskedContent, Sampler, Scheduler};
+use crate::protocol::{
+    ComponentSlot, FeatherPlacement, GenerationStage, MaskedContent, Sampler, Scheduler,
+};
 use crate::supervisor::{GenerationUpdate, WorkerError};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -224,7 +226,8 @@ impl GenerationFailure {
             WorkerError::UnsupportedProtocol(_)
             | WorkerError::BackendMismatch { .. }
             | WorkerError::Protocol(_)
-            | WorkerError::Io(_) => (
+            | WorkerError::Io(_)
+            | WorkerError::Busy => (
                 "runtime_error",
                 "The image engine returned an unexpected response.",
                 "Retry — DM Studio restarts the engine automatically. If it persists, rebuild or reinstall the generation runtime.",
@@ -249,6 +252,9 @@ pub struct GenerationJob {
     pub status: GenerationJobStatus,
     pub step: u32,
     pub total_steps: u32,
+    /// Named work before the first sampling step; cleared once sampling reports.
+    #[serde(default)]
+    pub stage: Option<GenerationStage>,
     /// Step of the latest preview, when the runtime produced one.
     pub preview_step: Option<u32>,
     pub cancel_requested: bool,
@@ -438,6 +444,7 @@ impl GenerationQueue {
                 status: GenerationJobStatus::Queued,
                 step: 0,
                 total_steps: 0,
+                stage: None,
                 preview_step: None,
                 cancel_requested: false,
                 output_path: None,
@@ -521,7 +528,9 @@ fn run(inner: Arc<Inner>) {
         let job_id = job.id.clone();
         let mut on_update = move |update: GenerationUpdate| {
             update_job(&update_inner, &job_id, |job| match update {
+                GenerationUpdate::Stage(stage) => job.stage = Some(stage),
                 GenerationUpdate::Progress { step, total_steps } => {
+                    job.stage = None;
                     job.step = step;
                     job.total_steps = total_steps;
                 }

@@ -455,9 +455,12 @@ export function jobStatusLabel(job: GenerationJob): string {
       return "Waiting in queue";
     case "running":
       if (job.cancelRequested) return "Stopping…";
-      return job.step === 0
-        ? "Loading model…"
-        : `Step ${job.step} of ${job.totalSteps}`;
+      // The final step update arrives before decoding and saving the image.
+      if (job.step > 0 && job.step >= job.totalSteps) return "Finishing image…";
+      if (job.step > 0) return `Step ${job.step} of ${job.totalSteps}`;
+      if (job.stage === "checking_model") return "Checking model file…";
+      if (job.stage === "loading_model") return "Loading model…";
+      return "Preparing image…";
     case "completed":
       return "Done";
     case "failed":
@@ -788,7 +791,7 @@ export default function Create({
   samplePrompt?: CreateSamplePrompt | null;
   rerun?: CreateRerun | null;
   examplePrefill?: CreateExamplePrefill | null;
-  onOpenModels: () => void;
+  onOpenModels: (modelId?: string) => void;
   onOpenLoraHelp?: () => void;
 }) {
   const [options, setOptions] = useState<GenerationOptionsResponse | null>(
@@ -2021,7 +2024,11 @@ export default function Create({
             ? `Download the ${waiting.displayName} setup's files in Models, or add a complete ${waiting.displayName} checkpoint file, then come back here.`
             : "Get a supported model setup in Models, then come back here."}
         </p>
-        <button className="button-primary" onClick={onOpenModels} type="button">
+        <button
+          className="button-primary"
+          onClick={() => onOpenModels()}
+          type="button"
+        >
           Go to Models <span aria-hidden="true">→</span>
         </button>
       </section>
@@ -2188,7 +2195,7 @@ export default function Create({
               <button
                 type="button"
                 className="button-primary"
-                onClick={onOpenModels}
+                onClick={() => onOpenModels()}
               >
                 Go to Models
               </button>
@@ -2267,6 +2274,18 @@ export default function Create({
               </>
             )}
           </select>
+          {model && (
+            <p className="muted-copy">
+              Model name:{" "}
+              <button
+                className="link-button"
+                type="button"
+                onClick={() => onOpenModels(model.id)}
+              >
+                {model.displayName}
+              </button>
+            </p>
+          )}
           {model && (
             <p className="muted-copy" id="create-model-settings">
               Model family: {architectureLabel(model.architecture)}

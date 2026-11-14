@@ -10,7 +10,11 @@ import {
   getUserSettings,
   getMcpConnectionSettings,
   getLoggingStatus,
+  getLoadedModels,
   rotateMcpAccessToken,
+  setMaxLoadedModels,
+  unloadAllLoadedModels,
+  unloadLoadedModel,
   setMcpServerEnabled,
   setUserSettings,
   type CatalogProviderId,
@@ -20,6 +24,7 @@ import {
   type CoreStatus,
   type HardwareReport,
   type HardwareFitResponse,
+  type LoadedModels as LoadedModelsState,
   type McpConnectionSettings,
 } from "./core";
 import Create, {
@@ -117,6 +122,171 @@ function GenerationRuntime({ worker }: { worker: CoreStatus["worker"] }) {
   );
 }
 
+const LOADED_MODELS_REFRESH_MS = 5000;
+
+function LoadedModels({
+  onOpenModel,
+}: {
+  onOpenModel: (modelId: string) => void;
+}) {
+  const [loaded, setLoaded] = useState<LoadedModelsState | null>(null);
+  const [changing, setChanging] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const refresh = () =>
+      void getLoadedModels()
+        .then((next) => {
+          if (active) setLoaded(next);
+        })
+        .catch((cause: unknown) => {
+          if (active) {
+            setError(
+              cause instanceof Error
+                ? cause.message
+                : "Could not read the loaded models.",
+            );
+          }
+        });
+    refresh();
+    const timer = window.setInterval(refresh, LOADED_MODELS_REFRESH_MS);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  async function change(action: () => Promise<LoadedModelsState>) {
+    setChanging(true);
+    setError(null);
+    try {
+      setLoaded(await action());
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not change the loaded models.",
+      );
+    } finally {
+      setChanging(false);
+    }
+  }
+
+  const locked = changing || !loaded || loaded.busy;
+  const choices = loaded?.maxLoadedModelChoices ?? [];
+
+  return (
+    <section className="settings-card" aria-labelledby="loaded-models-title">
+      <div className="settings-card-header">
+        <h2 id="loaded-models-title">Loaded models</h2>
+        <button
+          className="button-secondary"
+          type="button"
+          disabled={locked || loaded.models.length === 0}
+          onClick={() => void change(() => unloadAllLoadedModels())}
+        >
+          Unload all
+        </button>
+      </div>
+      <p>
+        Models stay loaded after a job so the next image with the same model
+        starts faster. Unload them to free memory for other apps.
+      </p>
+      {loaded && loaded.models.length === 0 && (
+        <p role="status">No models are loaded.</p>
+      )}
+      {loaded && loaded.models.length > 0 && (
+        <ul
+          className="loaded-model-list"
+          aria-label="Loaded models, most recently used first"
+        >
+          {loaded.models.map((model) => (
+            <li key={model.key}>
+              <div className="loaded-model-name">
+                {model.modelId ? (
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => onOpenModel(model.modelId ?? "")}
+                  >
+                    {model.displayName}
+                  </button>
+                ) : (
+                  <span>{model.displayName}</span>
+                )}
+                {model.offloadToCpu && (
+                  <p className="muted-copy">Partly in system memory</p>
+                )}
+              </div>
+              <button
+                className="button-secondary"
+                type="button"
+                disabled={locked}
+                aria-label={`Unload ${model.displayName}`}
+                onClick={() => void change(() => unloadLoadedModel(model.key))}
+              >
+                Unload
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {loaded?.busy && (
+        <p role="status" className="muted-copy">
+          An image is being generated. Models can be unloaded when it finishes.
+        </p>
+      )}
+      <div className="settings-row settings-divider">
+        <div className="settings-row-copy">
+          <label className="settings-label" htmlFor="max-loaded-models">
+            Maximum loaded models
+          </label>
+          <p className="muted-copy" id="loaded-model-limit-hint">
+            {loaded
+              ? choices.length < 2
+                ? "This graphics backend keeps one model loaded at a time."
+                : "Keep extra models ready when enough memory is free."
+              : "Loading model settings…"}
+          </p>
+        </div>
+        <select
+          id="max-loaded-models"
+          className="settings-select"
+          aria-describedby="loaded-model-limit-hint"
+          value={
+            loaded?.maxLoadedModels ?? loaded?.defaultMaxLoadedModels ?? ""
+          }
+          disabled={changing || !loaded || choices.length < 2}
+          onChange={(event) => {
+            const value = Number(event.target.value);
+            void change(() =>
+              setMaxLoadedModels(
+                value === loaded?.defaultMaxLoadedModels ? null : value,
+              ),
+            );
+          }}
+        >
+          {choices.map((choice) => (
+            <option key={choice} value={choice}>
+              {choice}
+            </option>
+          ))}
+        </select>
+      </div>
+      <p className="muted-copy settings-footnote">
+        Models unload automatically after {loaded?.idleUnloadMinutes ?? 10}{" "}
+        minutes without a job.
+      </p>
+      {error && (
+        <p role="alert" className="dependency-error">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
 function McpAccess() {
   const [settings, setSettings] = useState<McpConnectionSettings | null>(null);
   const [busy, setBusy] = useState(false);
@@ -182,7 +352,7 @@ function McpAccess() {
         local server is disabled by default and exposes only approved model,
         generation, job, and Gallery workflows.
       </p>
-      <label>
+      <label className="settings-checkbox">
         <input
           type="checkbox"
           checked={settings?.enabled ?? false}
@@ -204,57 +374,73 @@ function McpAccess() {
                 ? "Server is enabled but not running. Check whether the MCP port is already in use."
                 : "Server stopped"}
           </p>
-          <div className="connection-details">
+          <div className="settings-field">
             <label htmlFor="mcp-server-url">Server URL</label>
-            <input id="mcp-server-url" readOnly value={settings.url} />
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void copy(settings.url, "Server URL")}
-            >
-              Copy URL
-            </button>
+            <div className="settings-input-actions">
+              <input id="mcp-server-url" readOnly value={settings.url} />
+              <div className="settings-actions">
+                <button
+                  className="button-secondary"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void copy(settings.url, "Server URL")}
+                >
+                  Copy URL
+                </button>
+              </div>
+            </div>
           </div>
           {settings.accessToken && (
-            <div className="connection-details">
+            <div className="settings-field">
               <label htmlFor="mcp-access-token">Bearer token</label>
-              <input
-                id="mcp-access-token"
-                readOnly
-                type={showToken ? "text" : "password"}
-                value={settings.accessToken}
-              />
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setShowToken((visible) => !visible)}
-              >
-                {showToken ? "Hide token" : "Show token"}
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  void copy(settings.accessToken ?? "", "Bearer token")
-                }
-              >
-                Copy token
-              </button>
+              <div className="settings-input-actions">
+                <input
+                  id="mcp-access-token"
+                  readOnly
+                  type={showToken ? "text" : "password"}
+                  value={settings.accessToken}
+                />
+                <div className="settings-actions">
+                  <button
+                    className="button-secondary"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setShowToken((visible) => !visible)}
+                  >
+                    {showToken ? "Hide token" : "Show token"}
+                  </button>
+                  <button
+                    className="button-secondary"
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void copy(settings.accessToken ?? "", "Bearer token")
+                    }
+                  >
+                    Copy token
+                  </button>
+                </div>
+              </div>
             </div>
           )}
-          <button
-            type="button"
-            disabled={busy || !settings.enabled}
-            onClick={() => void updateConnection(() => rotateMcpAccessToken())}
-          >
-            Rotate access token
-          </button>
-          <p className="muted-copy">
-            Configure the URL and an <code>Authorization: Bearer</code> header
-            in your MCP client. Rotating the token immediately invalidates the
-            previous one. The token is stored in DM Studio&apos;s private app
-            data, not in the operating-system keychain.
-          </p>
+          <div className="settings-row settings-divider">
+            <p className="muted-copy settings-row-copy">
+              Configure the URL and an <code>Authorization: Bearer</code> header
+              in your MCP client. Rotating the token immediately invalidates the
+              previous one. The token is stored in DM Studio&apos;s private app
+              data, not in the operating-system keychain.
+            </p>
+            <button
+              className="button-secondary"
+              type="button"
+              disabled={busy || !settings.enabled}
+              onClick={() =>
+                void updateConnection(() => rotateMcpAccessToken())
+              }
+            >
+              Rotate access token
+            </button>
+          </div>
         </>
       )}
       {busy && <p role="status">Updating MCP server…</p>}
@@ -583,7 +769,7 @@ function CatalogCredential({
             : copy.missing}
       </p>
       <form
-        className="catalog-credential"
+        className="settings-field"
         onSubmit={(event) => {
           event.preventDefault();
           if (
@@ -596,58 +782,61 @@ function CatalogCredential({
         }}
       >
         <label htmlFor={copy.inputId}>{copy.label}</label>
-        <input
-          id={copy.inputId}
-          type="password"
-          autoComplete="new-password"
-          autoCorrect="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          value={token}
-          disabled={busy || available === null || (available && !replacing)}
-          placeholder={available ? "Saved locally in app data" : undefined}
-          onChange={(event) => setToken(event.target.value)}
-        />
-        <button
-          className="button-secondary"
-          type="submit"
-          disabled={
-            busy ||
-            available === null ||
-            (available && !replacing) ||
-            !token.trim()
-          }
-        >
-          {copy.save}
-        </button>
+        <div className="settings-input-actions">
+          <input
+            id={copy.inputId}
+            type="password"
+            autoComplete="new-password"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            value={token}
+            disabled={busy || available === null || (available && !replacing)}
+            placeholder={available ? "Saved locally in app data" : undefined}
+            onChange={(event) => setToken(event.target.value)}
+          />
+          <div className="settings-actions">
+            {(!available || replacing) && (
+              <button
+                className="button-secondary"
+                type="submit"
+                disabled={busy || available === null || !token.trim()}
+              >
+                {copy.save}
+              </button>
+            )}
+            {available && (
+              <>
+                <button
+                  className="button-secondary"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setToken("");
+                    setReplacing((value) => !value);
+                  }}
+                >
+                  {replacing
+                    ? "Cancel replacement"
+                    : provider === "civitai"
+                      ? "Replace API key"
+                      : "Replace token"}
+                </button>
+                {!replacing && (
+                  <button
+                    className="button-secondary"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void updateAccess(true)}
+                  >
+                    {copy.remove}
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        </div>
       </form>
-      {available && (
-        <button
-          className="button-secondary"
-          type="button"
-          disabled={busy}
-          onClick={() => {
-            setToken("");
-            setReplacing((value) => !value);
-          }}
-        >
-          {replacing
-            ? "Cancel replacement"
-            : provider === "civitai"
-              ? "Replace API key"
-              : "Replace token"}
-        </button>
-      )}
-      {available && (
-        <button
-          className="button-secondary"
-          type="button"
-          disabled={busy}
-          onClick={() => void updateAccess(true)}
-        >
-          {copy.remove}
-        </button>
-      )}
       {busy && <p role="status">Updating catalog access…</p>}
       {notice && <p role="status">{notice}</p>}
       {error && (
@@ -789,6 +978,10 @@ export default function App() {
     boolean | null
   >(null);
   const [createModelId, setCreateModelId] = useState<string | null>(null);
+  const [modelNavigation, setModelNavigation] = useState<{
+    modelId: string;
+    nonce: number;
+  } | null>(null);
   const [createSamplePrompt, setCreateSamplePrompt] =
     useState<CreateSamplePrompt | null>(null);
   const [helpTopic, setHelpTopic] = useState<string | undefined>();
@@ -1042,6 +1235,7 @@ export default function App() {
           )}
           {coreStatus && !requestError && (
             <ModelSetup
+              modelNavigation={modelNavigation}
               hardwareFit={hardwareFit}
               catalogCredentialAvailable={catalogCredentialAvailable}
               blurMatureImages={blurMatureImages}
@@ -1088,7 +1282,13 @@ export default function App() {
               samplePrompt={createSamplePrompt}
               rerun={createRerun}
               examplePrefill={createExamplePrefill}
-              onOpenModels={() => {
+              onOpenModels={(modelId) => {
+                if (modelId) {
+                  setModelNavigation((current) => ({
+                    modelId,
+                    nonce: (current?.nonce ?? 0) + 1,
+                  }));
+                }
                 setActiveSection("models");
                 mainRef.current?.focus();
               }}
@@ -1164,6 +1364,18 @@ export default function App() {
                 </p>
               )}
             </section>
+            {coreStatus && !requestError && (
+              <LoadedModels
+                onOpenModel={(modelId) => {
+                  setModelNavigation((current) => ({
+                    modelId,
+                    nonce: (current?.nonce ?? 0) + 1,
+                  }));
+                  setActiveSection("models");
+                  mainRef.current?.focus();
+                }}
+              />
+            )}
             <McpAccess />
             {coreStatus && !requestError && (
               <CatalogAccess

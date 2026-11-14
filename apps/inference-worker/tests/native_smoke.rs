@@ -811,12 +811,16 @@ impl MeasuredWorker {
             {
                 return Err("invalid generation response identity/version".to_owned());
             }
+            let generation = match &request.command {
+                WorkerCommand::GenerateWithLoras { generation, .. } => generation.as_ref(),
+                command => command,
+            };
             let WorkerCommand::Generate {
                 job_id,
                 output_path,
                 preview_path,
                 ..
-            } = &request.command
+            } = generation
             else {
                 return Err("measurement request must be a generation".to_owned());
             };
@@ -1421,6 +1425,325 @@ fn flash_attention_is_deterministic_across_loads_and_can_be_disabled() {
         enabled_images[0], enabled_images[1],
         "fresh model loads with the same seed must produce identical images"
     );
+}
+
+#[cfg(target_os = "macos")]
+fn ppm_mean_absolute_difference(first: &[u8], second: &[u8]) -> f64 {
+    let pixels = |image: &[u8]| {
+        let start = image
+            .windows(5)
+            .position(|window| window == b"\n255\n")
+            .expect("complete PPM header")
+            + 5;
+        image[start..].to_vec()
+    };
+    let (first, second) = (pixels(first), pixels(second));
+    assert_eq!(first.len(), second.len(), "images have different sizes");
+    first
+        .iter()
+        .zip(&second)
+        .map(|(a, b)| f64::from(a.abs_diff(*b)))
+        .sum::<f64>()
+        / first.len() as f64
+}
+
+#[cfg(target_os = "macos")]
+fn write_adapter_subset(source: &std::path::Path, destination: &std::path::Path, prefix: &str) {
+    use std::io::Read;
+    let bytes = std::fs::read(source).expect("read adapter");
+    let header_len = u64::from_le_bytes(bytes[..8].try_into().unwrap()) as usize;
+    let header: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_slice(&bytes[8..8 + header_len]).expect("parse adapter header");
+    let data = &bytes[8 + header_len..];
+    let mut output_header = serde_json::Map::new();
+    let mut payload = Vec::new();
+    for (name, tensor) in header.iter().filter(|(name, _)| name.starts_with(prefix)) {
+        let offsets = tensor["data_offsets"].as_array().unwrap();
+        let (start, end) = (
+            offsets[0].as_u64().unwrap() as usize,
+            offsets[1].as_u64().unwrap() as usize,
+        );
+        let mut tensor = tensor.clone();
+        tensor["data_offsets"] = serde_json::json!([payload.len(), payload.len() + end - start]);
+        data[start..end].as_ref().read_to_end(&mut payload).unwrap();
+        output_header.insert(name.clone(), tensor);
+    }
+    assert!(!output_header.is_empty(), "no tensors match {prefix}");
+    let mut json = serde_json::to_vec(&output_header).unwrap();
+    json.resize((json.len() + 7) & !7, b' ');
+    let mut output = (json.len() as u64).to_le_bytes().to_vec();
+    output.extend_from_slice(&json);
+    output.extend_from_slice(&payload);
+    std::fs::write(destination, output).expect("write adapter subset");
+}
+
+/// DMS-080: one runtime-LoRA context serves every adapter selection and
+/// weight change, including the first adapter after a job without one. Covers DMS-020 criterion 3 (none, A, B, A+B, none in one worker)
+/// and compares resident outputs with fresh workers.
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires a native Metal bridge, DMS_SD_MODEL, and the DMS-020 SD 1.5 adapter"]
+fn adapter_changes_reuse_one_resident_context_with_fresh_context_parity() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let bridge = PathBuf::from(std::env::var_os("DMS_SD_BRIDGE").expect("set DMS_SD_BRIDGE"))
+        .canonicalize()
+        .expect("resolve native bridge");
+    let model = PathBuf::from(std::env::var_os("DMS_SD_MODEL").expect("set DMS_SD_MODEL"))
+        .canonicalize()
+        .expect("resolve SD 1.5 model");
+    let fixtures = root.join("tmp/dms020-lora-feasibility-20261106/models");
+    let run_id = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let artifacts = root.join(format!(
+        "tmp/dms080-lora-residency/{run_id}-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&artifacts).expect("create repository-local test artifacts");
+    // A distinct second adapter: the UNet-only half of the DMS-020 adapter.
+    let unet_only = artifacts.join("sd15-unet-only.safetensors");
+    write_adapter_subset(&fixtures.join("sd15.safetensors"), &unet_only, "lora_unet_");
+    let adapter = |path: PathBuf, weight: f32| dmstudio_worker::protocol::WorkerLora {
+        sha256: dmstudio_worker::supervisor::file_sha256(&path).expect("hash adapter"),
+        path: path.to_string_lossy().into_owned(),
+        weight,
+    };
+    let a = |weight| adapter(fixtures.join("sd15.safetensors"), weight);
+    let b = |weight| adapter(unet_only.clone(), weight);
+    let mut request_id = 0;
+    let mut run = |worker: &mut MeasuredWorker, label: &str, loras: Vec<_>| {
+        request_id += 1;
+        let output = artifacts.join(format!("{label}.ppm"));
+        let generation = WorkerCommand::Generate {
+            job_id: format!("dms080-{label}"),
+            model_path: model.to_string_lossy().into_owned(),
+            output_path: output.to_string_lossy().into_owned(),
+            prompt: "a red paper kite in a blue sky".to_owned(),
+            width: 512,
+            height: 512,
+            steps: 20,
+            seed: 42,
+            offload_to_cpu: false,
+            sampling: SamplingOptions::default(),
+            preview_path: None,
+            components: Vec::new(),
+        };
+        let command = if loras.is_empty() {
+            generation
+        } else {
+            WorkerCommand::GenerateWithLoras {
+                generation: Box::new(generation),
+                loras,
+            }
+        };
+        let started = Instant::now();
+        worker
+            .generate_with_timeout(
+                &WorkerRequest {
+                    protocol_version: PROTOCOL_VERSION.to_owned(),
+                    request_id,
+                    command,
+                },
+                Duration::from_secs(10 * 60),
+            )
+            .unwrap_or_else(|error| panic!("{label} failed: {error}"));
+        println!(
+            "DMS080 case={label} seconds={:.2}",
+            started.elapsed().as_secs_f64()
+        );
+        let image = std::fs::read(&output).expect("read generated image");
+        assert!(meaningful_reference_image(&image), "{label} is blank");
+        image
+    };
+
+    let resident_log = artifacts.join("resident.stderr.log");
+    let mut resident = MeasuredWorker::start(&bridge, &resident_log).expect("start worker");
+    let none_first = run(&mut resident, "none-1", Vec::new());
+    let a_full = run(&mut resident, "a-1.0", vec![a(1.0)]);
+    let a_half = run(&mut resident, "a-0.5", vec![a(0.5)]);
+    let b_full = run(&mut resident, "b-1.0", vec![b(1.0)]);
+    let a_and_b = run(&mut resident, "a-1.0+b-0.5", vec![a(1.0), b(0.5)]);
+    let a_repeat = run(&mut resident, "a-1.0-repeat", vec![a(1.0)]);
+    let none_last = run(&mut resident, "none-2", Vec::new());
+    drop(resident);
+
+    let mut fresh_lora = MeasuredWorker::start(&bridge, &artifacts.join("fresh-a.stderr.log"))
+        .expect("start fresh LoRA worker");
+    let fresh_a_half = run(&mut fresh_lora, "fresh-a-0.5", vec![a(0.5)]);
+    drop(fresh_lora);
+    let mut fresh_plain = MeasuredWorker::start(&bridge, &artifacts.join("fresh-none.stderr.log"))
+        .expect("start fresh plain worker");
+    let fresh_none = run(&mut fresh_plain, "fresh-none", Vec::new());
+    drop(fresh_plain);
+
+    let log = std::fs::read_to_string(&resident_log).expect("read resident stderr");
+    let contexts = log.matches("DMS052_FLASH_ATTN").count();
+    let bound = 1.0;
+    let differences = [
+        (
+            "none-2 vs none-1",
+            ppm_mean_absolute_difference(&none_first, &none_last),
+        ),
+        (
+            "none-1 vs fresh-none",
+            ppm_mean_absolute_difference(&none_first, &fresh_none),
+        ),
+        (
+            "a-1.0 repeat",
+            ppm_mean_absolute_difference(&a_full, &a_repeat),
+        ),
+        (
+            "a-0.5 vs fresh",
+            ppm_mean_absolute_difference(&a_half, &fresh_a_half),
+        ),
+    ];
+    let effects = [
+        (
+            "a-1.0 vs none",
+            ppm_mean_absolute_difference(&none_first, &a_full),
+        ),
+        (
+            "a-0.5 vs a-1.0",
+            ppm_mean_absolute_difference(&a_half, &a_full),
+        ),
+        (
+            "a+b vs a-1.0",
+            ppm_mean_absolute_difference(&a_and_b, &a_full),
+        ),
+        (
+            "b-1.0 vs a-1.0",
+            ppm_mean_absolute_difference(&b_full, &a_full),
+        ),
+    ];
+    println!(
+        "DMS080 contexts={contexts} parity={differences:?} effects={effects:?} evidence={}",
+        artifacts.display()
+    );
+    assert_eq!(
+        contexts, 1,
+        "one runtime-LoRA context serves every job, with or without adapters"
+    );
+    for (label, difference) in differences {
+        assert!(difference <= bound, "{label} differs by {difference:.3}");
+    }
+    for (label, effect) in effects {
+        assert!(
+            effect >= bound,
+            "{label} shows no adapter effect ({effect:.3})"
+        );
+    }
+}
+
+/// DMS-080: two models alternate in one worker without reloading either,
+/// and resident outputs match fresh workers.
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires a native Metal bridge, DMS_SD_MODEL, DMS_SDXL_MODEL, and 12 GiB free memory"]
+fn alternating_models_reuse_two_resident_contexts_with_fresh_context_parity() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let resolve = |name: &str| {
+        PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("set {name}")))
+            .canonicalize()
+            .unwrap_or_else(|error| panic!("resolve {name}: {error}"))
+    };
+    let (bridge, sd15, sdxl) = (
+        resolve("DMS_SD_BRIDGE"),
+        resolve("DMS_SD_MODEL"),
+        resolve("DMS_SDXL_MODEL"),
+    );
+    let run_id = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let artifacts = root.join(format!(
+        "tmp/dms080-model-residency/{run_id}-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&artifacts).expect("create repository-local test artifacts");
+    let mut request_id = 0;
+    let mut run = |worker: &mut MeasuredWorker, label: &str, model: &PathBuf| {
+        request_id += 1;
+        let output = artifacts.join(format!("{label}.ppm"));
+        let started = Instant::now();
+        worker
+            .generate_with_timeout(
+                &WorkerRequest {
+                    protocol_version: PROTOCOL_VERSION.to_owned(),
+                    request_id,
+                    command: WorkerCommand::Generate {
+                        job_id: format!("dms080-{label}"),
+                        model_path: model.to_string_lossy().into_owned(),
+                        output_path: output.to_string_lossy().into_owned(),
+                        prompt: "a red paper kite in a blue sky".to_owned(),
+                        width: 512,
+                        height: 512,
+                        steps: 12,
+                        seed: 42,
+                        offload_to_cpu: false,
+                        sampling: SamplingOptions::default(),
+                        preview_path: None,
+                        components: Vec::new(),
+                    },
+                },
+                Duration::from_secs(10 * 60),
+            )
+            .unwrap_or_else(|error| panic!("{label} failed: {error}"));
+        println!(
+            "DMS080 case={label} seconds={:.2}",
+            started.elapsed().as_secs_f64()
+        );
+        let image = std::fs::read(&output).expect("read generated image");
+        assert!(meaningful_reference_image(&image), "{label} is blank");
+        image
+    };
+
+    let resident_log = artifacts.join("resident.stderr.log");
+    let mut resident = MeasuredWorker::start(&bridge, &resident_log).expect("start worker");
+    let sd15_first = run(&mut resident, "sd15-1", &sd15);
+    let sdxl_first = run(&mut resident, "sdxl-1", &sdxl);
+    let sd15_second = run(&mut resident, "sd15-2", &sd15);
+    let sdxl_second = run(&mut resident, "sdxl-2", &sdxl);
+    drop(resident);
+    let mut fresh = MeasuredWorker::start(&bridge, &artifacts.join("fresh-sdxl.stderr.log"))
+        .expect("start fresh worker");
+    let sdxl_fresh = run(&mut fresh, "sdxl-fresh", &sdxl);
+    drop(fresh);
+
+    let log = std::fs::read_to_string(&resident_log).expect("read resident stderr");
+    let contexts = log.matches("DMS052_FLASH_ATTN").count();
+    let gates = log
+        .lines()
+        .filter(|line| line.starts_with("DMS080_RESIDENCY available_bytes="))
+        .collect::<Vec<_>>();
+    println!(
+        "DMS080 contexts={contexts} gates={gates:?} evidence={}",
+        artifacts.display()
+    );
+    assert!(
+        gates
+            .iter()
+            .all(|line| line.ends_with("keep_extra_contexts=true")),
+        "free memory fell below the residency gate; this run cannot prove reuse"
+    );
+    assert_eq!(contexts, 2, "each model is loaded once and then reused");
+    assert_eq!(
+        log.matches("DMS080_RESIDENCY context_reused=false").count(),
+        2
+    );
+    assert_eq!(
+        log.matches("DMS080_RESIDENCY context_reused=true").count(),
+        2
+    );
+    assert!(log.contains("DMS080_RESIDENCY resident_contexts=2"));
+    for (label, first, second) in [
+        ("sd15 repeat", &sd15_first, &sd15_second),
+        ("sdxl repeat", &sdxl_first, &sdxl_second),
+        ("sdxl vs fresh", &sdxl_first, &sdxl_fresh),
+    ] {
+        let difference = ppm_mean_absolute_difference(first, second);
+        assert!(difference <= 1.0, "{label} differs by {difference:.3}");
+    }
 }
 
 #[test]

@@ -457,6 +457,21 @@ function civitaiCommands(command: string, rawArgs: unknown): unknown {
   return null;
 }
 
+function loadedModels(
+  models: { key: string; modelId: string | null; displayName: string }[],
+  maxLoadedModels: number | null = null,
+) {
+  return {
+    apiVersion: "1.0",
+    models: models.map((model) => ({ ...model, offloadToCpu: false })),
+    busy: false,
+    maxLoadedModels,
+    defaultMaxLoadedModels: 2,
+    maxLoadedModelChoices: [1, 2, 3],
+    idleUnloadMinutes: 10,
+  };
+}
+
 describe("application shell", () => {
   afterEach(() => {
     cleanup();
@@ -504,6 +519,9 @@ describe("application shell", () => {
           running: true,
           accessToken: "b".repeat(64),
         };
+      }
+      if (command === "get_loaded_models") {
+        return loadedModels([]);
       }
       if (command === "get_logging_status") {
         return {
@@ -1969,6 +1987,87 @@ describe("application shell", () => {
     }
   });
 
+  it("lists loaded models, unloads them, limits them, and links to My models", async () => {
+    const flux = {
+      key: "flux",
+      modelId: "setup:flux-schnell",
+      displayName: "FLUX.1 schnell",
+    };
+    const unknown = {
+      key: "other",
+      modelId: null,
+      displayName: "other.safetensors",
+    };
+    let resident = [flux, unknown];
+    let limit: number | null = null;
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, invokeArgs) => {
+      const args = invokeArgs as Record<string, unknown> | undefined;
+      if (command === "get_loaded_models") return loadedModels(resident, limit);
+      if (command === "unload_loaded_model") {
+        resident = resident.filter((model) => model.key !== args?.key);
+        return loadedModels(resident, limit);
+      }
+      if (command === "unload_all_loaded_models") {
+        resident = [];
+        return loadedModels(resident, limit);
+      }
+      if (command === "set_max_loaded_models") {
+        limit = (args?.maxLoadedModels as number | null) ?? null;
+        return loadedModels(resident, limit);
+      }
+      return defaultInvoke(command, invokeArgs);
+    });
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const card = await screen.findByRole("region", { name: "Loaded models" });
+    await within(card).findByRole("button", { name: "FLUX.1 schnell" });
+    const maximum = within(card).getByLabelText("Maximum loaded models");
+    expect(maximum).toHaveValue("2");
+    expect(
+      within(maximum)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["1", "2", "3"]);
+    expect(within(card).getByText("other.safetensors")).toBeVisible();
+    expect(
+      within(card).queryByRole("button", { name: "other.safetensors" }),
+    ).toBeNull();
+
+    fireEvent.click(
+      within(card).getByRole("button", { name: "Unload other.safetensors" }),
+    );
+    await waitFor(() =>
+      expect(within(card).queryByText("other.safetensors")).toBeNull(),
+    );
+    fireEvent.change(within(card).getByLabelText("Maximum loaded models"), {
+      target: { value: "1" },
+    });
+    await waitFor(() => expect(limit).toBe(1));
+    await waitFor(() => expect(maximum).toBeEnabled());
+    fireEvent.change(maximum, { target: { value: "2" } });
+    await waitFor(() => expect(maximum).toHaveValue("2"));
+    expect(limit).toBeNull();
+
+    fireEvent.click(
+      within(card).getByRole("button", { name: "FLUX.1 schnell" }),
+    );
+    expect(
+      await screen.findByRole("region", { name: "My models" }),
+    ).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const reopened = await screen.findByRole("region", {
+      name: "Loaded models",
+    });
+    fireEvent.click(
+      await within(reopened).findByRole("button", { name: "Unload all" }),
+    );
+    expect(
+      await within(reopened).findByText("No models are loaded."),
+    ).toBeVisible();
+  });
+
   it("keeps saved secrets locked until replacement and clears cancelled drafts", async () => {
     const defaultInvoke = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (command, args) =>
@@ -1996,12 +2095,25 @@ describe("application shell", () => {
     expect(key).toBeDisabled();
     expect(token).toBeDisabled();
     expect(key).toHaveValue("");
+    expect(
+      screen.queryByRole("button", { name: "Save API key" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Save token" }),
+    ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Replace API key" }));
     expect(key).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save API key" })).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Remove API key" }),
+    ).not.toBeInTheDocument();
     fireEvent.change(key, { target: { value: "discarded-secret" } });
     fireEvent.click(screen.getByRole("button", { name: "Cancel replacement" }));
     expect(key).toBeDisabled();
     expect(key).toHaveValue("");
+    expect(
+      screen.queryByRole("button", { name: "Save API key" }),
+    ).not.toBeInTheDocument();
     expect(
       invokeMock.mock.calls.some(
         ([command]) => command === "store_catalog_credential",
@@ -4611,104 +4723,186 @@ describe("application shell", () => {
     ).toBeVisible();
   });
 
-  it("opens Create with a recognized local file using its family defaults", async () => {
-    const defaultInvoke = invokeMock.getMockImplementation()!;
-    const options = {
-      defaults: {
-        width: 512,
-        height: 512,
-        steps: 20,
-        cfgScale: 7,
-        sampler: "euler_a",
-        scheduler: "normal",
-      },
-      presets: [{ label: "Square", width: 512, height: 512 }],
-      steps: { minimum: 1, maximum: 100 },
-      cfgScale: { minimum: 1, maximum: 20 },
-      width: { minimum: 256, maximum: 1024 },
-      height: { minimum: 256, maximum: 1024 },
-      dimensionMultiple: 64,
-      samplers: ["euler_a"],
-      schedulers: ["normal"],
-    };
-    invokeMock.mockImplementation(async (command, args) => {
-      if (command === "get_generation_options") {
-        return {
-          apiVersion: "1.0",
-          runtime: { available: true, message: null, recovery: null },
-          models: [
-            {
-              id: "setup:stable-diffusion-1-5",
-              kind: "setup",
-              displayName: "Stable Diffusion 1.5",
-              architecture: "stable-diffusion-1.5",
-              settings: {
+  it.each([false, true])(
+    "links the selected Create model back to My models (grouped: %s)",
+    async (grouped) => {
+      const defaultInvoke = invokeMock.getMockImplementation()!;
+      const page: ModelBookmark = {
+        kind: "huggingface",
+        modelId: huggingFaceModel.id,
+        displayName: huggingFaceModel.id,
+        creator: "owner",
+        architecture: null,
+        sourcePath: null,
+        mature: null,
+        fileHashes: ["c".repeat(64)],
+      };
+      const options = {
+        defaults: {
+          width: 512,
+          height: 512,
+          steps: 20,
+          cfgScale: 7,
+          sampler: "euler_a",
+          scheduler: "normal",
+        },
+        presets: [{ label: "Square", width: 512, height: 512 }],
+        steps: { minimum: 1, maximum: 100 },
+        cfgScale: { minimum: 1, maximum: 20 },
+        width: { minimum: 256, maximum: 1024 },
+        height: { minimum: 256, maximum: 1024 },
+        dimensionMultiple: 64,
+        samplers: ["euler_a"],
+        schedulers: ["normal"],
+      };
+      invokeMock.mockImplementation(async (command, args) => {
+        if (grouped && command === "list_model_bookmarks") {
+          return {
+            apiVersion: "1.0",
+            bookmarks: [],
+            downloadedPages: [page],
+            links: [],
+            localStates: [],
+            hiddenCount: 0,
+          };
+        }
+        if (command === "get_generation_options") {
+          return {
+            apiVersion: "1.0",
+            runtime: { available: true, message: null, recovery: null },
+            models: [
+              {
+                id: "setup:stable-diffusion-1-5",
                 kind: "setup",
-                id: "stable-diffusion-1-5",
-                revision: 2,
+                displayName: "Stable Diffusion 1.5",
+                architecture: "stable-diffusion-1.5",
+                settings: {
+                  kind: "setup",
+                  id: "stable-diffusion-1-5",
+                  revision: 2,
+                },
+                settingsName: "Stable Diffusion 1.5",
+                modelSha256: "a".repeat(64),
+                weightBytes: 4265146304,
+                readiness: "ready",
+                message: null,
+                imageToImageSupport: { supported: false, reason: null },
+                options,
               },
-              settingsName: "Stable Diffusion 1.5",
-              modelSha256: "a".repeat(64),
-              weightBytes: 4265146304,
-              readiness: "ready",
-              message: null,
-              imageToImageSupport: { supported: false, reason: null },
-              options,
-            },
-            {
-              id: `file:${"c".repeat(64)}`,
-              kind: "file",
-              displayName: "local-checkpoint.safetensors",
-              architecture: "stable-diffusion-1.5",
-              settings: {
-                kind: "family",
-                id: "stable-diffusion-1-5",
-                revision: 1,
+              {
+                id: `file:${"c".repeat(64)}`,
+                kind: "file",
+                displayName: "local-checkpoint.safetensors",
+                architecture: "stable-diffusion-1.5",
+                settings: {
+                  kind: "family",
+                  id: "stable-diffusion-1-5",
+                  revision: 1,
+                },
+                settingsName: "Stable Diffusion 1.5",
+                modelSha256: "c".repeat(64),
+                weightBytes: 1200,
+                readiness: "ready",
+                message: null,
+                imageToImageSupport: { supported: false, reason: null },
+                options,
               },
-              settingsName: "Stable Diffusion 1.5",
-              modelSha256: "c".repeat(64),
-              weightBytes: 1200,
-              readiness: "ready",
-              message: null,
-              imageToImageSupport: { supported: false, reason: null },
-              options,
-            },
-          ],
-        };
+            ],
+          };
+        }
+        if (command === "list_generation_jobs") {
+          return { apiVersion: "1.0", jobs: [] };
+        }
+        return defaultInvoke(command, args);
+      });
+      render(<App />);
+      const files = await screen.findByRole("region", { name: "Files" });
+      fireEvent.click(
+        await within(files).findByRole("button", {
+          name: grouped
+            ? /^owner\/sdxl-model,/
+            : /^local-checkpoint\.safetensors/,
+        }),
+      );
+      const details = screen.getByRole("region", { name: "Model details" });
+      if (grouped) {
+        fireEvent.click(
+          await within(details).findByLabelText(
+            "Local file details for local-checkpoint.safetensors",
+          ),
+        );
       }
-      if (command === "list_generation_jobs") {
-        return { apiVersion: "1.0", jobs: [] };
+      if (!grouped) {
+        expect(
+          within(details).getByText(
+            /recognized this as a complete Stable Diffusion 1\.5 checkpoint\. Create images with it using the Stable Diffusion 1\.5 default settings\./,
+          ),
+        ).toBeVisible();
       }
-      return defaultInvoke(command, args);
-    });
-    render(<App />);
-    const files = await screen.findByRole("region", { name: "Files" });
-    fireEvent.click(
-      await within(files).findByRole("button", {
-        name: /^local-checkpoint\.safetensors/,
-      }),
-    );
-    const details = screen.getByRole("region", { name: "Model details" });
-    expect(
-      within(details).getByText(
-        /recognized this as a complete Stable Diffusion 1\.5 checkpoint\. Create images with it using the Stable Diffusion 1\.5 default settings\./,
-      ),
-    ).toBeVisible();
-    expect(
-      within(details).queryByRole("button", { name: /Open .* setup/ }),
-    ).not.toBeInTheDocument();
-    fireEvent.click(
-      within(details).getByRole("button", { name: "Create with this file" }),
-    );
-    expect(
-      screen.getByRole("heading", { name: "Create", level: 1 }),
-    ).toBeVisible();
-    const model = await screen.findByLabelText("Model");
-    await waitFor(() => expect(model).toHaveValue(`file:${"c".repeat(64)}`));
-    expect(
-      await screen.findByText("Model family: Stable Diffusion 1.5"),
-    ).toBeVisible();
-  });
+      expect(
+        within(details).queryByRole("button", { name: /Open .* setup/ }),
+      ).not.toBeInTheDocument();
+      fireEvent.click(
+        await within(details).findByRole("button", {
+          name: "Create with this file",
+        }),
+      );
+      expect(
+        screen.getByRole("heading", { name: "Create", level: 1 }),
+      ).toBeVisible();
+      const model = await screen.findByLabelText("Model");
+      await waitFor(() => expect(model).toHaveValue(`file:${"c".repeat(64)}`));
+      expect(
+        await screen.findByText("Model family: Stable Diffusion 1.5"),
+      ).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Models" }));
+      fireEvent.click(screen.getByRole("button", { name: "Bookmarks" }));
+      fireEvent.click(screen.getByRole("button", { name: "Create" }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "local-checkpoint.safetensors" }),
+      );
+      expect(screen.getByRole("button", { name: "My models" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      expect(
+        screen.getByRole("heading", { name: "Models", level: 1 }),
+      ).toBeVisible();
+      expect(
+        within(screen.getByRole("region", { name: "Files" })).getByRole(
+          "button",
+          {
+            name: grouped
+              ? /^owner\/sdxl-model,/
+              : /^local-checkpoint\.safetensors/,
+          },
+        ),
+      ).toHaveAttribute("aria-pressed", "true");
+      expect(
+        await within(details).findByText(
+          "/models/local-checkpoint.safetensors",
+        ),
+      ).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Create" }));
+      fireEvent.change(model, {
+        target: { value: "setup:stable-diffusion-1-5" },
+      });
+      const nameLink = screen.getByRole("button", {
+        name: "Stable Diffusion 1.5",
+      });
+      fireEvent.click(nameLink);
+      const setups = screen.getByRole("region", { name: "Setups" });
+      expect(
+        within(setups).getByRole("button", { name: /^Stable Diffusion 1\.5,/ }),
+      ).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(screen.getByRole("button", { name: "Close details" }));
+      fireEvent.click(screen.getByRole("button", { name: "Create" }));
+      fireEvent.click(nameLink);
+      expect(
+        within(setups).getByRole("button", { name: /^Stable Diffusion 1\.5,/ }),
+      ).toHaveAttribute("aria-pressed", "true");
+    },
+  );
 
   it("states why a recognized file cannot generate", async () => {
     const defaultInvoke = invokeMock.getMockImplementation()!;
@@ -5687,6 +5881,7 @@ describe("application shell", () => {
     expect(headings).toEqual([
       "Appearance",
       "Gallery",
+      "Loaded models",
       "AI agent access (MCP)",
       "Connected catalogs",
       "Device profile",

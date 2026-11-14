@@ -5,8 +5,8 @@ use dmstudio_resolver::{
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::inpaint::InpaintRegion;
 use dmstudio_worker::protocol::{
-    ComponentSlot, FeatherPlacement, MaskedContent, ModelComponent, Sampler, SamplingOptions,
-    WorkerImageInput, WorkerLora, WorkerMaskInput,
+    ComponentSlot, FeatherPlacement, GenerationStage, MaskedContent, ModelComponent, Sampler,
+    SamplingOptions, WorkerImageInput, WorkerLora, WorkerMaskInput,
 };
 use dmstudio_worker::queue::GenerationFailure;
 use dmstudio_worker::supervisor::{
@@ -101,6 +101,104 @@ fn component_request() -> GenerationRequest {
         },
     ];
     request
+}
+
+#[test]
+fn resident_models_are_reported_limited_unloaded_and_cleared() {
+    let supervisor = WorkerSupervisor::new(config("normal", None));
+    assert!(supervisor.resident_models().models.is_empty());
+    let model = |path: &str| GenerationRequest {
+        model_path: path.to_owned(),
+        ..request()
+    };
+    for path in ["/models/a.safetensors", "/models/b.safetensors"] {
+        supervisor
+            .generate(&model(path), &AtomicBool::new(false), |_, _| {})
+            .unwrap();
+    }
+    let loaded = |supervisor: &WorkerSupervisor| {
+        supervisor
+            .resident_models()
+            .models
+            .into_iter()
+            .map(|model| model.model_path)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        loaded(&supervisor),
+        ["/models/b.safetensors", "/models/a.safetensors"]
+    );
+    assert!(!supervisor.resident_models().busy);
+
+    let first = supervisor.resident_models().models[0].clone();
+    supervisor.unload_model(&first).unwrap();
+    assert_eq!(loaded(&supervisor), ["/models/a.safetensors"]);
+
+    supervisor
+        .generate(
+            &model("/models/b.safetensors"),
+            &AtomicBool::new(false),
+            |_, _| {},
+        )
+        .unwrap();
+    supervisor.set_resident_limit(Some(1)).unwrap();
+    assert_eq!(supervisor.resident_models().limit, Some(1));
+    assert_eq!(loaded(&supervisor), ["/models/b.safetensors"]);
+    assert!(supervisor.set_resident_limit(Some(4)).is_err());
+
+    supervisor.unload_all().unwrap();
+    assert!(supervisor.resident_models().models.is_empty());
+
+    // A new worker starts with the stored limit.
+    supervisor
+        .generate(
+            &model("/models/a.safetensors"),
+            &AtomicBool::new(false),
+            |_, _| {},
+        )
+        .unwrap();
+    supervisor
+        .generate(
+            &model("/models/b.safetensors"),
+            &AtomicBool::new(false),
+            |_, _| {},
+        )
+        .unwrap();
+    assert_eq!(loaded(&supervisor), ["/models/b.safetensors"]);
+}
+
+#[test]
+fn residency_changes_wait_for_a_running_generation() {
+    let mut configuration = config("slow", None);
+    configuration.request_timeout = Duration::from_secs(10);
+    let supervisor = WorkerSupervisor::new(configuration);
+    let running = supervisor.clone();
+    let (progress, started) = std::sync::mpsc::channel();
+    let job = thread::spawn(move || {
+        running.generate(
+            &GenerationRequest {
+                steps: 25,
+                ..request()
+            },
+            &AtomicBool::new(false),
+            move |_, _| {
+                let _ = progress.send(());
+            },
+        )
+    });
+    started
+        .recv_timeout(Duration::from_secs(5))
+        .expect("job started");
+    assert!(supervisor.resident_models().busy);
+    assert_eq!(supervisor.unload_all(), Err(WorkerError::Busy));
+    let model = dmstudio_worker::protocol::ResidentModel {
+        model_path: "/models/test.safetensors".to_owned(),
+        components: Vec::new(),
+        offload_to_cpu: false,
+    };
+    assert_eq!(supervisor.unload_model(&model), Err(WorkerError::Busy));
+    job.join().unwrap().unwrap();
+    assert_eq!(supervisor.resident_models().models, [model]);
 }
 
 #[test]
@@ -1273,6 +1371,8 @@ fn forwards_preview_updates_only_for_requests_that_ask_for_previews() {
     assert_eq!(
         updates,
         [
+            GenerationUpdate::Stage(GenerationStage::LoadingModel),
+            GenerationUpdate::Stage(GenerationStage::Preparing),
             GenerationUpdate::Progress {
                 step: 1,
                 total_steps: 2
@@ -1295,9 +1395,31 @@ fn forwards_preview_updates_only_for_requests_that_ask_for_previews() {
             updates.push(update)
         })
         .unwrap();
-    assert!(updates
-        .iter()
-        .all(|update| matches!(update, GenerationUpdate::Progress { .. })));
+    assert!(updates.iter().all(|update| matches!(
+        update,
+        GenerationUpdate::Progress { .. } | GenerationUpdate::Stage(_)
+    )));
+}
+
+#[test]
+fn reports_loading_only_when_the_model_is_not_already_resident() {
+    let supervisor = WorkerSupervisor::new(config("normal", None));
+    let stages = |supervisor: &WorkerSupervisor| {
+        let mut stages = Vec::new();
+        supervisor
+            .generate_with_updates(&request(), &AtomicBool::new(false), |update| {
+                if let GenerationUpdate::Stage(stage) = update {
+                    stages.push(stage);
+                }
+            })
+            .unwrap();
+        stages
+    };
+    assert_eq!(
+        stages(&supervisor),
+        [GenerationStage::LoadingModel, GenerationStage::Preparing]
+    );
+    assert_eq!(stages(&supervisor), [GenerationStage::Preparing]);
 }
 
 #[test]

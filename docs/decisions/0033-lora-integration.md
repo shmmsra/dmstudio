@@ -1,7 +1,7 @@
 # ADR-033: SafeTensors LoRA Integration with Explicit Re-run Safety
 
 **Date**: 2026-11-06
-**Status**: Accepted; amended by ADR-035 for image-to-image combinations
+**Status**: Accepted; amended by ADR-035 for image-to-image combinations and ADR-039 for context reuse
 **Decider**: Shivam Mishra + Copilot (owner-approved DMS-020 implementation plan)
 
 ## Context
@@ -34,8 +34,10 @@ could therefore generate an image without the selected adapters.
   `generate_with_loras` command only after the worker advertises `lora_v1`.
   Recheck adapter hashes and bounded headers in the worker and recheck base
   components for adapter-aware jobs. A missing or incompatible bridge or
-  adapter fails explicitly. Force runtime LoRA application and rebuild the
-  resident context when the selection or weight changes.
+  adapter fails explicitly. Force runtime LoRA application. (ADR-039
+  replaced the original rule to rebuild the resident context when the
+  selection or weight changes; every context is now created for runtime
+  LoRAs and serves any adapter set, including none, for the same model.)
 - Apply the required-LoRA verification patch to a build-time copy of the
   pinned runtime, leaving the submodule untouched. Each selected adapter must
   contribute at least one matched, non-skipped down/up pair before an image

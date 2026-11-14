@@ -1,11 +1,12 @@
 use crate::backend::Backend;
 use crate::protocol::{
     read_frame, validate_image_to_image, validate_loras, validate_mask, validate_model_files,
-    write_frame, ModelComponent, SamplingOptions, WorkerCommand, WorkerEvent, WorkerEventKind,
-    WorkerImageInput, WorkerLora, WorkerMaskInput, WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY,
-    IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY, IMAGE_TO_IMAGE_LORA_CAPABILITY, INPAINTING_CAPABILITY,
-    INPAINTING_FILL_CAPABILITY, INPAINTING_LORA_CAPABILITY, INPAINTING_REGION_CAPABILITY,
-    LEGACY_MAX_SOURCE_IMAGE_BYTES, LORA_CAPABILITY, PROTOCOL_VERSION,
+    write_frame, GenerationStage, ModelComponent, ResidentModel, SamplingOptions, WorkerCommand,
+    WorkerEvent, WorkerEventKind, WorkerImageInput, WorkerLora, WorkerMaskInput, WorkerRequest,
+    IMAGE_TO_IMAGE_CAPABILITY, IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY,
+    IMAGE_TO_IMAGE_LORA_CAPABILITY, INPAINTING_CAPABILITY, INPAINTING_FILL_CAPABILITY,
+    INPAINTING_LORA_CAPABILITY, INPAINTING_REGION_CAPABILITY, LEGACY_MAX_SOURCE_IMAGE_BYTES,
+    LORA_CAPABILITY, MAX_RESIDENT_LIMIT, PROTOCOL_VERSION, RESIDENCY_CAPABILITY,
 };
 use dmstudio_resolver::{FitQuery, ValidatedOffloadProfile};
 use sha2::{Digest, Sha256};
@@ -119,13 +120,21 @@ pub struct GenerationRequest {
 pub enum WorkerError {
     Configuration(String),
     UnsupportedProtocol(String),
-    BackendMismatch { expected: String, actual: String },
+    BackendMismatch {
+        expected: String,
+        actual: String,
+    },
     WorkerExited(String),
     Protocol(String),
-    JobFailed { code: String, message: String },
+    JobFailed {
+        code: String,
+        message: String,
+    },
     Cancelled,
     Timeout(String),
     Io(String),
+    /// A generation is using the worker; residency changes wait for it.
+    Busy,
 }
 
 impl fmt::Display for WorkerError {
@@ -152,6 +161,7 @@ impl fmt::Display for WorkerError {
             Self::Cancelled => write!(formatter, "generation was cancelled"),
             Self::Timeout(diagnostics) => write!(formatter, "worker timed out{diagnostics}"),
             Self::Io(message) => write!(formatter, "worker I/O error: {message}"),
+            Self::Busy => write!(formatter, "the worker is busy with a generation"),
         }
     }
 }
@@ -161,6 +171,7 @@ impl std::error::Error for WorkerError {}
 /// Live updates for one generation attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GenerationUpdate {
+    Stage(GenerationStage),
     Progress {
         step: u32,
         total_steps: u32,
@@ -180,9 +191,76 @@ struct Process {
     next_request_id: u64,
     workload: Option<dmstudio_resolver::WorkloadIdentity>,
     capabilities: Vec<String>,
+    /// Shared with the supervisor so status reads never wait for a job.
+    resident: Arc<Mutex<Vec<ResidentModel>>>,
+    resident_limit: Option<u32>,
 }
 
 impl Process {
+    fn has_capability(&self, capability: &str) -> bool {
+        self.capabilities.iter().any(|item| item == capability)
+    }
+
+    fn record_resident(&self, models: Vec<ResidentModel>) {
+        if let Ok(mut resident) = self.resident.lock() {
+            *resident = models;
+        }
+    }
+
+    /// Sends a residency command and waits for the worker's `resident` reply.
+    fn residency_command(
+        &mut self,
+        command: WorkerCommand,
+        timeout: Duration,
+    ) -> Result<(), WorkerError> {
+        let request_id = self.next_request_id;
+        self.next_request_id = self.next_request_id.saturating_add(1);
+        write_frame(
+            &mut self.stdin,
+            &WorkerRequest {
+                protocol_version: PROTOCOL_VERSION.to_owned(),
+                request_id,
+                command,
+            },
+        )
+        .map_err(|error| WorkerError::Io(error.to_string()))?;
+        match self.events.recv_timeout(timeout) {
+            Ok(Ok(event)) => {
+                validate_event(&event, request_id)?;
+                match event.event {
+                    WorkerEventKind::Resident { models } => {
+                        self.record_resident(models);
+                        Ok(())
+                    }
+                    _ => Err(WorkerError::Protocol(
+                        "worker did not report its resident models".to_owned(),
+                    )),
+                }
+            }
+            Ok(Err(error)) => Err(WorkerError::Protocol(error.to_string())),
+            Err(RecvTimeoutError::Timeout) => Err(WorkerError::Timeout(
+                " while changing resident models".to_owned(),
+            )),
+            Err(RecvTimeoutError::Disconnected) => Err(WorkerError::WorkerExited(String::new())),
+        }
+    }
+
+    /// Brings the worker's limit in line with the user's setting.
+    fn apply_resident_limit(
+        &mut self,
+        limit: Option<u32>,
+        timeout: Duration,
+    ) -> Result<(), WorkerError> {
+        let Some(max_models) = limit else {
+            return Ok(());
+        };
+        if self.resident_limit == limit || !self.has_capability(RESIDENCY_CAPABILITY) {
+            return Ok(());
+        }
+        self.residency_command(WorkerCommand::SetResidentLimit { max_models }, timeout)?;
+        self.resident_limit = limit;
+        Ok(())
+    }
     fn failure_diagnostics(&mut self) -> String {
         let kill_error = self.child.kill().err();
         let wait_error = self.child.wait().err();
@@ -201,7 +279,19 @@ impl Drop for Process {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        self.record_resident(Vec::new());
     }
+}
+
+/// What the worker holds in memory, for status displays.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResidentSnapshot {
+    /// Most recently used first; empty when no worker is running.
+    pub models: Vec<ResidentModel>,
+    /// A generation holds the worker, so residency cannot change now.
+    pub busy: bool,
+    /// The user's limit, or `None` for the backend default.
+    pub limit: Option<u32>,
 }
 
 #[derive(Default)]
@@ -215,6 +305,8 @@ struct Inner {
     flash_attention: Result<FlashAttentionMode, &'static str>,
     state: Mutex<State>,
     idle_wakeup: Condvar,
+    resident: Arc<Mutex<Vec<ResidentModel>>>,
+    resident_limit: Mutex<Option<u32>>,
 }
 
 #[derive(Clone)]
@@ -248,9 +340,98 @@ impl WorkerSupervisor {
             flash_attention,
             state: Mutex::new(State::default()),
             idle_wakeup: Condvar::new(),
+            resident: Arc::default(),
+            resident_limit: Mutex::new(None),
         });
         spawn_idle_reaper(Arc::downgrade(&inner));
         Self { inner }
+    }
+
+    pub fn resident_models(&self) -> ResidentSnapshot {
+        ResidentSnapshot {
+            models: self
+                .inner
+                .resident
+                .lock()
+                .map(|models| models.clone())
+                .unwrap_or_default(),
+            busy: self.inner.state.try_lock().is_err(),
+            limit: self.resident_limit(),
+        }
+    }
+
+    pub fn resident_limit(&self) -> Option<u32> {
+        self.inner
+            .resident_limit
+            .lock()
+            .map(|limit| *limit)
+            .unwrap_or_default()
+    }
+
+    /// Stores the user's limit (1 to `MAX_RESIDENT_LIMIT`, or `None` for the
+    /// backend default). A running idle worker applies it now; otherwise the
+    /// next job does.
+    pub fn set_resident_limit(&self, limit: Option<u32>) -> Result<(), WorkerError> {
+        if limit.is_some_and(|limit| !(1..=MAX_RESIDENT_LIMIT).contains(&limit)) {
+            return Err(WorkerError::Configuration(format!(
+                "the loaded model limit must be from 1 to {MAX_RESIDENT_LIMIT}"
+            )));
+        }
+        if let Ok(mut stored) = self.inner.resident_limit.lock() {
+            *stored = limit;
+        }
+        let Ok(mut state) = self.inner.state.try_lock() else {
+            return Ok(());
+        };
+        let Some(process) = state.process.as_mut() else {
+            return Ok(());
+        };
+        // The backend default cannot be restored in place; restart on next use.
+        let restart = limit.is_none() && process.resident_limit.is_some();
+        if restart
+            || process
+                .apply_resident_limit(limit, self.inner.config.startup_timeout)
+                .is_err()
+        {
+            state.process = None;
+            state.last_active = None;
+        }
+        Ok(())
+    }
+
+    /// Frees one resident model. Fails with `Busy` while a job runs.
+    pub fn unload_model(&self, model: &ResidentModel) -> Result<(), WorkerError> {
+        let mut state = self.inner.state.try_lock().map_err(|_| WorkerError::Busy)?;
+        let Some(process) = state.process.as_mut() else {
+            return Ok(());
+        };
+        let result = if process.has_capability(RESIDENCY_CAPABILITY) {
+            process.residency_command(
+                WorkerCommand::UnloadModel {
+                    model: model.clone(),
+                },
+                self.inner.config.startup_timeout,
+            )
+        } else {
+            Err(WorkerError::Protocol(
+                "worker cannot unload a single model".to_owned(),
+            ))
+        };
+        if result.is_err() {
+            // Stopping the worker still frees the memory.
+            state.process = None;
+            state.last_active = None;
+        }
+        Ok(())
+    }
+
+    /// Stops the worker, freeing every resident model. Fails with `Busy`
+    /// while a job runs.
+    pub fn unload_all(&self) -> Result<(), WorkerError> {
+        let mut state = self.inner.state.try_lock().map_err(|_| WorkerError::Busy)?;
+        state.process = None;
+        state.last_active = None;
+        Ok(())
     }
 
     pub fn execution_policy(&self) -> Result<&'static str, &'static str> {
@@ -531,11 +712,22 @@ impl WorkerSupervisor {
         }
 
         if state.process.is_none() {
-            let mut process = spawn_process(&self.inner.config)?;
+            let mut process = spawn_process(
+                &self.inner.config,
+                self.resident_limit(),
+                Arc::clone(&self.inner.resident),
+            )?;
             process.workload = request.fit_query.workload.clone();
             state.process = Some(process);
         }
 
+        let process = state.process.as_mut().expect("process was started");
+        if let Err(error) =
+            process.apply_resident_limit(self.resident_limit(), self.inner.config.startup_timeout)
+        {
+            state.process = None;
+            return Err(error);
+        }
         let process = state.process.as_mut().expect("process was started");
         if mask.is_some()
             && !process
@@ -722,6 +914,9 @@ impl WorkerSupervisor {
                         break Err(WorkerError::Protocol(format!("{error}{diagnostics}")));
                     }
                     match event.event {
+                        WorkerEventKind::Stage { job_id, stage } if job_id == request.job_id => {
+                            on_update(GenerationUpdate::Stage(stage))
+                        }
                         WorkerEventKind::Progress {
                             job_id,
                             step,
@@ -736,6 +931,7 @@ impl WorkerSupervisor {
                         } if job_id == request.job_id && request.preview_path.is_some() => {
                             on_update(GenerationUpdate::Preview { step, total_steps })
                         }
+                        WorkerEventKind::Resident { models } => process.record_resident(models),
                         WorkerEventKind::Completed {
                             job_id,
                             output_path,
@@ -841,7 +1037,11 @@ fn validate_generation(request: &GenerationRequest) -> Result<(), WorkerError> {
     Ok(())
 }
 
-fn spawn_process(config: &WorkerConfig) -> Result<Process, WorkerError> {
+fn spawn_process(
+    config: &WorkerConfig,
+    resident_limit: Option<u32>,
+    resident: Arc<Mutex<Vec<ResidentModel>>>,
+) -> Result<Process, WorkerError> {
     if !config.executable.is_file() {
         return Err(WorkerError::Configuration(format!(
             "worker executable was not found at {}",
@@ -867,6 +1067,9 @@ fn spawn_process(config: &WorkerConfig) -> Result<Process, WorkerError> {
     }
     if let Some(bridge_library) = &config.bridge_library {
         command.env("DMS_SD_BRIDGE", bridge_library);
+    }
+    if let Some(limit) = resident_limit {
+        command.arg("--max-resident").arg(limit.to_string());
     }
     let mut child = command
         .spawn()
@@ -904,6 +1107,8 @@ fn spawn_process(config: &WorkerConfig) -> Result<Process, WorkerError> {
         next_request_id: 1,
         workload: None,
         capabilities: Vec::new(),
+        resident,
+        resident_limit,
     };
     match process.events.recv_timeout(config.startup_timeout) {
         Ok(Ok(event)) => {

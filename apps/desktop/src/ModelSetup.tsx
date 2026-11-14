@@ -185,6 +185,7 @@ function bookmarkSelection(
 }
 
 export default function ModelSetup({
+  modelNavigation = null,
   hardwareFit,
   catalogCredentialAvailable,
   blurMatureImages,
@@ -193,6 +194,7 @@ export default function ModelSetup({
   onCreate,
   onRerunExample,
 }: {
+  modelNavigation?: { modelId: string; nonce: number } | null;
   hardwareFit: HardwareFitResponse | null;
   catalogCredentialAvailable: boolean | null;
   blurMatureImages: boolean;
@@ -208,6 +210,8 @@ export default function ModelSetup({
   const [mode, setMode] = useState<Mode>("library");
   const [selection, setSelection] = useState<Selection | null>(null);
   const lastTrigger = useRef<HTMLButtonElement | null>(null);
+  const [appliedNavigation, setAppliedNavigation] =
+    useState<typeof modelNavigation>(null);
 
   const [recipes, setRecipes] = useState<CatalogRecipe[] | null>(null);
   const [recipesError, setRecipesError] = useState<string | null>(null);
@@ -867,6 +871,55 @@ export default function ModelSetup({
       addedAt: newestFirst(files)[0].addedAt ?? "",
     }))
     .sort((left, right) => right.addedAt.localeCompare(left.addedAt));
+  const navigationFile = modelNavigation?.modelId.startsWith("file:")
+    ? imports?.find(
+        (item) =>
+          item.sha256?.toLowerCase() ===
+          modelNavigation.modelId.slice(5).toLowerCase(),
+      )
+    : undefined;
+  const navigationPage = navigationFile
+    ? libraryEntries.find(({ files }) =>
+        files.some((item) => item.sourcePath === navigationFile.sourcePath),
+      )?.page
+    : undefined;
+  const navigationSetupId = modelNavigation?.modelId.startsWith("setup:")
+    ? modelNavigation.modelId.slice(6)
+    : null;
+  if (
+    modelNavigation &&
+    appliedNavigation !== modelNavigation &&
+    (navigationSetupId
+      ? recipes || recipesError
+      : (imports || libraryError) && (bookmarks || bookmarksLoadError))
+  ) {
+    setAppliedNavigation(modelNavigation);
+    setMode("library");
+    setLibraryNotice(null);
+    if (
+      navigationSetupId &&
+      recipes?.some((recipe) => recipe.id === navigationSetupId)
+    ) {
+      setSelection({ kind: "recipe", id: navigationSetupId });
+    } else if (navigationFile) {
+      const next = navigationPage
+        ? bookmarkSelection(navigationPage, imports)
+        : { kind: "file" as const, sourcePath: navigationFile.sourcePath };
+      setSelection(
+        next.kind === "hf" || next.kind === "civitai"
+          ? {
+              ...next,
+              focusedFile: { sourcePath: navigationFile.sourcePath },
+            }
+          : next,
+      );
+    } else {
+      setSelection(null);
+      setLibraryNotice(
+        "The selected model is no longer available in My models.",
+      );
+    }
+  }
   const fileControls = {
     focusedFile:
       selection?.kind === "hf" || selection?.kind === "civitai"

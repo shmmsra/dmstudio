@@ -1224,6 +1224,51 @@ timing metadata), DMS-051 (FLUX.1 performance).
 
 **Dependencies**: none.
 
+#### DMS-080 · P2 · IN PROGRESS · Inference performance and model residency
+
+**Measure speed options and avoid redundant model loads**
+
+Follow-up to DMS-062. The owner asked for further inference-performance work
+after reviewing earlier speed-up notes. Phase A (benchmarks) and Phase B
+(LoRA context reuse and two-context residency) were approved on 2026-11-14.
+For residency, the owner chose a two-context LRU gated on available memory
+over deferring it.
+
+**Phase A result**: On the M3 Max, weight quantization gave no Metal speedup
+and lost quality. UCache helped SD 1.5 only when it skipped steps. Spectrum
+was about twice as fast but visibly degraded images. TAESD/TAESDXL cut decode
+by about 4–6× at a small quality cost. See the
+[research report](research/dms-080-inference-performance.md).
+
+**Phase B result**: Adding, changing, or removing LoRAs reuses one
+runtime-LoRA context per model instead of reloading it, and Metal keeps up to two models
+resident. Returning to a resident model skips its load (SD 1.5 14.3 s to
+10.4 s, SDXL 19.1 s to 12.7 s at 512 px and 12 steps). Outputs match fresh
+workers exactly. See [ADR-039](decisions/0039-resident-context-reuse.md).
+
+**Acceptance criteria**:
+
+- [x] Benchmark quantization, UCache, Spectrum, TAESD decode, and flash
+      attention on SD 1.5 and SDXL with fixed seeds, recording timing and
+      image quality.
+- [x] Reuse the resident context when only the LoRA selection or weights
+      change, including the first LoRA after a job without one, with
+      byte-identical output versus a fresh worker.
+- [x] Keep up to two contexts resident on Metal with an available-memory
+      gate, and evict and retry once when a load runs out of memory.
+- [x] Add ignored native tests for adapter reuse and model alternation.
+- [ ] Owner native macOS walkthrough of LoRA changes and model switches. See
+      the [manual test](manual-testing.md#dms-080-resident-context-reuse-native-macos).
+- [ ] Phase C (fast decode, UCache, upstream pin bump) needs a separately
+      approved plan.
+
+**Scope and constraints**: No change to default image output, attention
+policy, precision, or the supervisor's offload rules. CUDA keeps one context.
+
+**Related**: DMS-062, DMS-052, DMS-020 (LoRAs), ADR-033.
+
+**Dependencies**: DMS-062.
+
 #### DMS-015 · P1 · DEFERRED · First release readiness
 
 **Harden and document the supported image release**
@@ -2234,7 +2279,7 @@ No VAE implementation or expanded support claim is approved by this ticket.
 
 ---
 
-_Add new tickets to their phase section using the next sequential ID (next: DMS-079). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
+_Add new tickets to their phase section using the next sequential ID (next: DMS-081). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
 
 ---
 

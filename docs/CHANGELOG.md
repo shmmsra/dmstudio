@@ -6,6 +6,95 @@
 
 ---
 
+## 2026-11-14 — DMS-080 hardware hashing, persisted verification, job stages (manual verification pending)
+
+After the warm fix, the owner asked why checksums run at all and whether the
+Create labels are accurate. Checksums tie each job to the exact file whose
+identity drives LoRA compatibility, the inpainting allowlist, and output
+metadata, so they stay. But `sha2` 0.10 used its portable code on Apple
+Silicon: 14.3 s for Lamington versus 3.7 s for OpenSSL. Enabling its `asm`
+feature on non-Windows ARM64 takes 2.9 s, and benefits download/import
+hashing too. Successful verifications are now also stored in the registry
+(schema 17, `verified_files`) under the same Unix file stamp, so the first job
+after a restart skips unchanged files; store failures fall back to hashing.
+
+The worker now sends `stage` events: loading only when it creates a context,
+then preparing. The desktop sends checking only when it actually hashes, then,
+just before handing the job to the worker, loading if the model is not resident
+(so worker startup counts as loading) or preparing if it is. Preparing never
+precedes a load. Create shows Checking model file, Loading model, Preparing
+image, Step N of total, and Finishing image once the last step reports (decode
+and save).
+
+The Lamington desktop reproduction now reaches step one in 4.31 s cold
+(hash ~3.2 s, was 16.12 s) and 2.73 s warm, with stages
+checking → loading → preparing cold and preparing only warm.
+Evidence: `tmp/dms080/lamington-stage-order.log`.
+
+## 2026-11-14 — DMS-080 desktop verification overhead (manual verification pending)
+
+The owner reported a 20-second "Loading model" interval on back-to-back
+Lamington jobs despite residency. The desktop executor hashed the whole
+6.94 GB checkpoint for every adapter-aware request, including empty adapter
+selections. Two debug hashes each took about 15 seconds; worker-only
+benchmarks bypassed this cost.
+
+Successful verification is now reused on Unix while file size, modification
+time, device/inode, and ctime are unchanged. Changes reverify, mismatches
+fail, and files changed during hashing are not cached. Other platforms retain
+full verification. Preparation, verification, and worker timings are logged
+without prompts or paths. Create now says Preparing image until the first
+sampling update instead of claiming the model is loading.
+
+A Lamington desktop-executor reproduction with the owner's source image,
+768×512, and 20 steps reached its first step in 16.12 s cold and 2.82 s
+warm; total times were 38.27 s and 20.67 s. It proved one checkpoint hash,
+one native context creation, one context reuse, and identical output pixels.
+Evidence: `tmp/dms080/lamington-hash-baseline.log`,
+`tmp/dms080/lamington-desktop-reuse.log`, and the artifact directory named
+in that log. Native UI confirmation remains pending.
+
+## 2026-11-14 — Settings visual refinement (manual verification pending)
+
+Loaded models now uses aligned rows instead of bullets, consistent secondary
+buttons, a header-level Unload all action, and a numeric maximum (2 by
+default). MCP copy/show actions and catalog credential actions sit beside
+their fields, wrapping on narrow windows. Saved catalog credentials show
+Replace and Remove, rather than a redundant disabled Save; replacement mode
+shows Save and Cancel. Existing themes, credential storage, and inference
+behavior are unchanged. No new UI framework or backend changes were needed.
+
+## 2026-11-13 — Create model-name navigation (manual verification pending)
+
+Create now shows a linked Model name above Model family. It opens My models
+with the selected setup or file selected, including the source model page
+and expanded local details for grouped downloads. This reuses existing
+model details; generation parameters and inference behavior are unchanged.
+
+## 2026-11-14 — DMS-080 inference performance and model residency (in progress)
+
+The owner asked for further speed work after DMS-062. Benchmarks of the
+pinned runtime's options on the M3 Max showed quantization gives no Metal
+speedup, Spectrum caching degrades images, and TAESD decode is the best
+quality-preserving candidate for later work.
+
+The worker rebuilt its model context on every LoRA selection or weight
+change and kept only one model. Neither was necessary: the runtime applies
+LoRAs per generation. Every context is now created for runtime LoRAs and
+serves any adapter set, including none, so adding the first LoRA no longer
+reloads the model. Metal keeps up to two models resident while available
+memory allows
+(ADR-039). Returning to a resident model skips its load, with byte-identical
+output. Owner manual verification is pending.
+
+Settings now has a Loaded models card. It lists the models the worker keeps
+loaded, most recently used first, with links to My models, per-model
+Unload, and Unload all; changes wait for any running generation. Maximum
+loaded models (one to three on Metal; CUDA keeps one) is saved and applied
+to the running worker. The worker reports residency with a `resident` event
+and new `unload_model` and `set_resident_limit` commands behind the
+`residency_v1` capability.
+
 ## 2026-11-13 — Commit attribution history
 
 The owner requested removing co-author trailers from main's prior commits and

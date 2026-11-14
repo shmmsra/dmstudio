@@ -4,12 +4,13 @@ use dmstudio_worker::fill::fill_from_surroundings;
 use dmstudio_worker::inpaint::{InpaintRegion, PaintedBounds};
 use dmstudio_worker::protocol::{
     read_frame, validate_image_to_image, validate_loras, validate_mask, validate_model_files,
-    write_frame, ComponentSlot, FeatherPlacement, MaskedContent, ModelComponent, SamplingOptions,
-    WorkerCommand, WorkerEvent, WorkerEventKind, WorkerImageInput, WorkerLora, WorkerMaskInput,
-    WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY, IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY,
-    IMAGE_TO_IMAGE_LORA_CAPABILITY, INPAINTING_CAPABILITY, INPAINTING_FILL_CAPABILITY,
-    INPAINTING_LORA_CAPABILITY, INPAINTING_REGION_CAPABILITY, LORA_CAPABILITY, MAX_INPAINT_FEATHER,
-    MAX_SOURCE_IMAGE_BYTES, MAX_SOURCE_IMAGE_PIXELS, PROTOCOL_VERSION,
+    write_frame, ComponentSlot, FeatherPlacement, GenerationStage, MaskedContent, ModelComponent,
+    ResidentModel, SamplingOptions, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerImageInput,
+    WorkerLora, WorkerMaskInput, WorkerRequest, DEFAULT_RESIDENT_LIMIT, IMAGE_TO_IMAGE_CAPABILITY,
+    IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY, IMAGE_TO_IMAGE_LORA_CAPABILITY, INPAINTING_CAPABILITY,
+    INPAINTING_FILL_CAPABILITY, INPAINTING_LORA_CAPABILITY, INPAINTING_REGION_CAPABILITY,
+    LORA_CAPABILITY, MAX_INPAINT_FEATHER, MAX_RESIDENT_LIMIT, MAX_SOURCE_IMAGE_BYTES,
+    MAX_SOURCE_IMAGE_PIXELS, PROTOCOL_VERSION, RESIDENCY_CAPABILITY,
 };
 use dmstudio_worker::supervisor::{
     bytes_sha256, file_sha256, FlashAttentionMode, FLASH_ATTENTION_ENV,
@@ -121,14 +122,133 @@ struct LoadedModel {
     library: Library,
     context: *mut c_void,
     generate: Generate,
-    generate_with_loras: Option<GenerateWithLoras>,
+    generate_with_loras: GenerateWithLoras,
     destroy: Destroy,
+    identity: ContextIdentity,
+    #[cfg(target_os = "macos")]
+    process_memory_footprint: ProcessMemoryFootprint,
+}
+
+/// What a resident runtime context was created for. Every context is created
+/// in runtime-LoRA mode and adapters are passed per generation, so one context
+/// serves any adapter selection or weight, including none, without a rebuild.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ContextIdentity {
     files: ModelFiles,
     backend: Backend,
     offload_to_cpu: bool,
-    loras: Vec<WorkerLora>,
-    #[cfg(target_os = "macos")]
-    process_memory_footprint: ProcessMemoryFootprint,
+}
+
+trait Resident {
+    fn identity(&self) -> &ContextIdentity;
+}
+
+impl Resident for ContextIdentity {
+    fn identity(&self) -> &ContextIdentity {
+        self
+    }
+}
+
+impl Resident for LoadedModel {
+    fn identity(&self) -> &ContextIdentity {
+        &self.identity
+    }
+}
+
+/// Runtime contexts kept loaded between jobs, most recently used first.
+/// Switching between resident models skips reloading weights.
+struct Residency<T> {
+    entries: Vec<T>,
+}
+
+impl<T> Default for Residency<T> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+}
+
+impl<T: Resident> Residency<T> {
+    fn take(&mut self, requested: &ContextIdentity) -> Option<T> {
+        let index = self
+            .entries
+            .iter()
+            .position(|entry| entry.identity() == requested)?;
+        Some(self.entries.remove(index))
+    }
+
+    /// Makes room for a new context: drops everything for CPU-offload jobs
+    /// (memory is already short), otherwise the least recent.
+    fn prepare_load(&mut self, requested: &ContextIdentity, capacity: usize) {
+        if requested.offload_to_cpu {
+            self.entries.clear();
+            return;
+        }
+        self.entries.truncate(capacity.saturating_sub(1));
+    }
+
+    fn push_front(&mut self, entry: T) {
+        self.entries.insert(0, entry);
+    }
+
+    fn trim(&mut self, keep_extras: bool) {
+        if !keep_extras {
+            self.entries.truncate(1);
+        }
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    /// Drops the context created for `requested`; reports whether one existed.
+    fn remove(&mut self, requested: &ContextIdentity) -> bool {
+        self.take(requested).is_some()
+    }
+
+    fn limit_to(&mut self, capacity: usize) {
+        self.entries.truncate(capacity);
+    }
+
+    fn resident_models(&self) -> Vec<ResidentModel> {
+        self.entries
+            .iter()
+            .map(|entry| {
+                let identity = entry.identity();
+                identity.files.resident_model(identity.offload_to_cpu)
+            })
+            .collect()
+    }
+}
+
+/// Discrete VRAM is invisible to the system-memory gate, so only unified
+/// memory keeps more than one model resident. The user's limit (DMS-080) can
+/// lower or raise the Metal default within the protocol maximum.
+fn resident_capacity(backend: Backend, requested: Option<u32>) -> usize {
+    match backend {
+        Backend::Metal => requested
+            .unwrap_or(DEFAULT_RESIDENT_LIMIT)
+            .clamp(1, MAX_RESIDENT_LIMIT) as usize,
+        Backend::Cuda => 1,
+    }
+}
+
+const MIN_FREE_FOR_EXTRA_CONTEXTS: u64 = 6 * 1024 * 1024 * 1024;
+
+fn keeps_extra_contexts(available_bytes: u64, total_bytes: u64) -> bool {
+    available_bytes >= (total_bytes / 4).max(MIN_FREE_FOR_EXTRA_CONTEXTS)
+}
+
+fn system_memory_allows_extra_contexts() -> bool {
+    let mut system = sysinfo::System::new();
+    system.refresh_memory();
+    let (available, total) = (system.available_memory(), system.total_memory());
+    let keep = keeps_extra_contexts(available, total);
+    eprintln!(
+        "DMS080_RESIDENCY available_bytes={available} total_bytes={total} keep_extra_contexts={keep}"
+    );
+    keep
 }
 
 impl Drop for LoadedModel {
@@ -194,6 +314,25 @@ impl ModelFiles {
             .map(|(slot, path)| Ok((text(slot)?, text(&path.to_string_lossy())?)))
             .collect::<Result<Vec<_>, String>>()
             .map(NativeModelStrings)
+    }
+
+    fn resident_model(&self, offload_to_cpu: bool) -> ResidentModel {
+        ResidentModel {
+            model_path: self
+                .model_path
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            components: self
+                .components
+                .iter()
+                .map(|(slot, path)| ModelComponent {
+                    slot: *slot,
+                    path: path.to_string_lossy().into_owned(),
+                })
+                .collect(),
+            offload_to_cpu,
+        }
     }
 }
 
@@ -921,21 +1060,13 @@ fn mask_lora_generator(library: &Library) -> Result<GenerateWithMaskAndLoras, St
 }
 
 fn load_model(
-    files: &ModelFiles,
-    backend: Backend,
-    offload_to_cpu: bool,
+    identity: ContextIdentity,
     flash_attention: FlashAttentionMode,
-    loras: &[WorkerLora],
 ) -> Result<LoadedModel, String> {
     let bridge_path =
         std::env::var_os("DMS_SD_BRIDGE").ok_or("native inference bridge is not configured")?;
     let library = unsafe { Library::new(bridge_path) }.map_err(|error| error.to_string())?;
-    let create_symbol: &[u8] = if loras.is_empty() {
-        b"dms_sd_create_with_flash_attention\0"
-    } else {
-        b"dms_sd_create_with_loras\0"
-    };
-    let create: Create = *unsafe { library.get(create_symbol) }
+    let create: Create = *unsafe { library.get(b"dms_sd_create_with_loras\0") }
         .map_err(|error| {
             format!("bridge_incompatible:native inference bridge is outdated or missing required flash-attention or LoRA support; rebuild it with `make native`: {error}")
         })?;
@@ -943,23 +1074,19 @@ fn load_model(
         *unsafe { library.get(b"dms_sd_generate_ex\0") }.map_err(|error| error.to_string())?;
     let destroy: Destroy =
         *unsafe { library.get(b"dms_sd_destroy\0") }.map_err(|error| error.to_string())?;
-    let generate_with_loras: Option<GenerateWithLoras> = if loras.is_empty() {
-        None
-    } else {
-        Some(
-            *unsafe { library.get(b"dms_sd_generate_with_loras\0") }.map_err(|error| {
-                format!("bridge_incompatible:native inference bridge lacks required LoRA support; rebuild it with `make native`: {error}")
-            })?,
-        )
-    };
+    let generate_with_loras: GenerateWithLoras =
+        *unsafe { library.get(b"dms_sd_generate_with_loras\0") }.map_err(|error| {
+            format!("bridge_incompatible:native inference bridge lacks required LoRA support; rebuild it with `make native`: {error}")
+        })?;
     #[cfg(target_os = "macos")]
     let process_memory_footprint: ProcessMemoryFootprint =
         *unsafe { library.get(b"dms_sd_process_memory_footprint\0") }
             .map_err(|error| error.to_string())?;
 
-    let model_strings = files.native_strings()?;
+    let model_strings = identity.files.native_strings()?;
     let model_files = model_strings.files();
-    let backend_name = CString::new(backend.as_str()).map_err(|error| error.to_string())?;
+    let backend_name =
+        CString::new(identity.backend.as_str()).map_err(|error| error.to_string())?;
     let attention_mode = match flash_attention {
         FlashAttentionMode::On => c"on",
         FlashAttentionMode::Off => c"off",
@@ -970,7 +1097,7 @@ fn load_model(
             model_files.as_ptr(),
             model_files.len(),
             backend_name.as_ptr(),
-            i32::from(offload_to_cpu),
+            i32::from(identity.offload_to_cpu),
             0,
             attention_mode.as_ptr(),
             error.as_mut_ptr(),
@@ -987,10 +1114,7 @@ fn load_model(
         generate,
         generate_with_loras,
         destroy,
-        files: files.clone(),
-        backend,
-        offload_to_cpu,
-        loras: loras.to_vec(),
+        identity,
         #[cfg(target_os = "macos")]
         process_memory_footprint,
     })
@@ -1024,8 +1148,9 @@ fn emit(
 fn handle_generate(
     generation: GenerationInput,
     backend: Backend,
+    capacity: usize,
     flash_attention: FlashAttentionMode,
-    loaded: &mut Option<LoadedModel>,
+    resident: &mut Residency<LoadedModel>,
     output: &Arc<Mutex<io::Stdout>>,
 ) -> Result<(), String> {
     for lora in &generation.loras {
@@ -1079,37 +1204,72 @@ fn handle_generate(
         source_image = Some(prepared.source);
         prepared_mask = Some((prepared.mask, prepared.alpha));
     }
-    if loaded.as_ref().is_some_and(|model| {
-        model.files != generation.files
-            || model.backend != backend
-            || model.offload_to_cpu != generation.offload_to_cpu
-            || model.loras != generation.loras
-    }) {
-        *loaded = None;
-    }
-    if loaded.is_none() {
-        if let Some(missing) = generation.files.missing() {
-            return Err(format!("model_load_failed:{missing}"));
+    let requested = ContextIdentity {
+        files: generation.files.clone(),
+        backend,
+        offload_to_cpu: generation.offload_to_cpu,
+    };
+    let model = match resident.take(&requested) {
+        Some(model) => {
+            eprintln!("DMS080_RESIDENCY context_reused=true");
+            model
         }
-        *loaded = Some(
-            load_model(
-                &generation.files,
-                backend,
-                generation.offload_to_cpu,
-                flash_attention,
-                &generation.loras,
-            )
-            .map_err(|error| {
+        None => {
+            eprintln!("DMS080_RESIDENCY context_reused=false");
+            if let Some(missing) = generation.files.missing() {
+                return Err(format!("model_load_failed:{missing}"));
+            }
+            emit(
+                output,
+                generation.request_id,
+                WorkerEventKind::Stage {
+                    job_id: generation.job_id.clone(),
+                    stage: GenerationStage::LoadingModel,
+                },
+            )?;
+            resident.prepare_load(&requested, capacity);
+            if !resident.entries.is_empty() && !system_memory_allows_extra_contexts() {
+                resident.clear();
+            }
+            let mut result = load_model(requested.clone(), flash_attention);
+            if result
+                .as_ref()
+                .is_err_and(|error| error.starts_with("out_of_memory:"))
+                && !resident.entries.is_empty()
+            {
+                eprintln!(
+                    "DMS080_RESIDENCY evicting resident contexts after a load ran out of memory"
+                );
+                resident.clear();
+                result = load_model(requested, flash_attention);
+            }
+            result.map_err(|error| {
                 if error.starts_with("out_of_memory:") || error.starts_with("bridge_incompatible:")
                 {
                     error
                 } else {
                     format!("model_load_failed:{error}")
                 }
-            })?,
-        );
+            })?
+        }
+    };
+    resident.push_front(model);
+    if resident.entries.len() > 1 {
+        resident.trim(system_memory_allows_extra_contexts());
     }
-    let model = loaded.as_mut().expect("model is loaded");
+    eprintln!(
+        "DMS080_RESIDENCY resident_contexts={}",
+        resident.entries.len()
+    );
+    emit(
+        output,
+        generation.request_id,
+        WorkerEventKind::Stage {
+            job_id: generation.job_id.clone(),
+            stage: GenerationStage::Preparing,
+        },
+    )?;
+    let model = &mut resident.entries[0];
     let prompt = CString::new(generation.prompt).map_err(|error| error.to_string())?;
     let output_path_c =
         CString::new(generation.output_path.as_str()).map_err(|error| error.to_string())?;
@@ -1172,13 +1332,12 @@ fn handle_generate(
     let preview_callback = preview_path
         .as_ref()
         .map(|_| write_preview as ProgressCallback);
-    let lora_generator = if generation.image.is_some()
-        && generation.mask.is_none()
-        && !generation.loras.is_empty()
-    {
+    let lora_generator = if generation.loras.is_empty() {
+        None
+    } else if generation.image.is_some() && generation.mask.is_none() {
         Some(image_lora_generator(&model.library)?)
     } else {
-        model.generate_with_loras
+        Some(model.generate_with_loras)
     };
     let native_mask = prepared_mask
         .as_ref()
@@ -1278,6 +1437,13 @@ fn handle_generate(
     emit(
         output,
         generation.request_id,
+        WorkerEventKind::Resident {
+            models: resident.resident_models(),
+        },
+    )?;
+    emit(
+        output,
+        generation.request_id,
         WorkerEventKind::Completed {
             job_id: progress_sink.job_id,
             output_path: generation.output_path,
@@ -1314,6 +1480,11 @@ fn run() -> Result<(), String> {
         .nth(1)
         .ok_or("--backend is required")?;
     let backend = Backend::parse(&backend_name).map_err(|error| error.to_string())?;
+    let mut resident_limit = std::env::args()
+        .skip_while(|argument| argument != "--max-resident")
+        .nth(1)
+        .map(|value| parse_resident_limit(&value))
+        .transpose()?;
     let platform_backend = Backend::for_current_platform().map_err(|error| error.to_string())?;
     if backend != platform_backend {
         return Err(format!(
@@ -1338,12 +1509,13 @@ fn run() -> Result<(), String> {
                 INPAINTING_LORA_CAPABILITY.to_owned(),
                 INPAINTING_REGION_CAPABILITY.to_owned(),
                 INPAINTING_FILL_CAPABILITY.to_owned(),
+                RESIDENCY_CAPABILITY.to_owned(),
             ],
         },
     )?;
     let stdin = io::stdin();
     let mut input = BufReader::new(stdin.lock());
-    let mut loaded = None;
+    let mut resident = Residency::default();
     loop {
         let request: WorkerRequest =
             read_frame(&mut input).map_err(|error| format!("invalid worker request: {error}"))?;
@@ -1538,9 +1710,14 @@ fn run() -> Result<(), String> {
                     image,
                     mask,
                 };
-                if let Err(message) =
-                    handle_generate(generation, backend, flash_attention, &mut loaded, &output)
-                {
+                if let Err(message) = handle_generate(
+                    generation,
+                    backend,
+                    resident_capacity(backend, resident_limit),
+                    flash_attention,
+                    &mut resident,
+                    &output,
+                ) {
                     let (code, message) = failure_code(&message);
                     let _ = emit(
                         &output,
@@ -1551,8 +1728,35 @@ fn run() -> Result<(), String> {
                             message: message.to_owned(),
                         },
                     );
-                    loaded = None;
+                    resident.clear();
                 }
+            }
+            WorkerCommand::UnloadModel { model } => {
+                if let Ok(files) = ModelFiles::new(&model.model_path, &model.components) {
+                    resident.remove(&ContextIdentity {
+                        files,
+                        backend,
+                        offload_to_cpu: model.offload_to_cpu,
+                    });
+                }
+                emit(
+                    &output,
+                    request.request_id,
+                    WorkerEventKind::Resident {
+                        models: resident.resident_models(),
+                    },
+                )?;
+            }
+            WorkerCommand::SetResidentLimit { max_models } => {
+                resident_limit = Some(max_models.clamp(1, MAX_RESIDENT_LIMIT));
+                resident.limit_to(resident_capacity(backend, resident_limit));
+                emit(
+                    &output,
+                    request.request_id,
+                    WorkerEventKind::Resident {
+                        models: resident.resident_models(),
+                    },
+                )?;
             }
             WorkerCommand::Shutdown => {
                 emit(&output, request.request_id, WorkerEventKind::Stopped)?;
@@ -1575,6 +1779,14 @@ fn run() -> Result<(), String> {
             }
         }
     }
+}
+
+fn parse_resident_limit(value: &str) -> Result<u32, String> {
+    value
+        .parse::<u32>()
+        .ok()
+        .filter(|limit| (1..=MAX_RESIDENT_LIMIT).contains(limit))
+        .ok_or_else(|| format!("--max-resident must be from 1 to {MAX_RESIDENT_LIMIT}"))
 }
 
 /// Splits a `code:` prefix from a generation error; unprefixed errors are
@@ -1611,8 +1823,9 @@ fn main() {
 mod tests {
     use super::{
         composite_region, decode_mask, decode_source_image, failure_code, fill_masked_content,
-        prepare_masked_input, prepare_region_input, read_ppm, resize_rgb, verify_lora_file,
-        write_ppm_atomically, MaskImage, ModelFiles, SourceImage,
+        keeps_extra_contexts, parse_resident_limit, prepare_masked_input, prepare_region_input,
+        read_ppm, resident_capacity, resize_rgb, verify_lora_file, write_ppm_atomically, Backend,
+        ContextIdentity, MaskImage, ModelFiles, Residency, SourceImage,
     };
     use dmstudio_worker::inpaint::InpaintRegion;
     use dmstudio_worker::protocol::{
@@ -1624,6 +1837,124 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT_SOURCE: AtomicU64 = AtomicU64::new(0);
+
+    fn context(model: &str, backend: Backend, offload: bool) -> ContextIdentity {
+        ContextIdentity {
+            files: ModelFiles::new(model, &[]).unwrap(),
+            backend,
+            offload_to_cpu: offload,
+        }
+    }
+
+    #[test]
+    fn a_context_never_serves_other_files_backends_or_offload_policies() {
+        let mut residency = Residency::default();
+        residency.push_front(context("/models/a.safetensors", Backend::Metal, false));
+        for requested in [
+            context("/models/b.safetensors", Backend::Metal, false),
+            context("/models/a.safetensors", Backend::Cuda, false),
+            context("/models/a.safetensors", Backend::Metal, true),
+        ] {
+            assert!(residency.take(&requested).is_none(), "{requested:?}");
+        }
+    }
+
+    fn residency(models: &[&str]) -> Residency<ContextIdentity> {
+        let mut residency = Residency::default();
+        for model in models.iter().rev() {
+            residency.push_front(context(model, Backend::Metal, false));
+        }
+        residency
+    }
+
+    fn resident_models(residency: &Residency<ContextIdentity>) -> Vec<String> {
+        residency
+            .entries
+            .iter()
+            .map(|entry| {
+                entry
+                    .files
+                    .model_path
+                    .as_ref()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_resident_context_is_reused_and_becomes_most_recent() {
+        let mut residency = residency(&["/a", "/b"]);
+        let reused = residency
+            .take(&context("/b", Backend::Metal, false))
+            .expect("b is resident");
+        residency.push_front(reused);
+        assert_eq!(resident_models(&residency), ["/b", "/a"]);
+    }
+
+    #[test]
+    fn loading_evicts_the_least_recent_context_to_make_room() {
+        let mut residency = residency(&["/a", "/b"]);
+        let requested = context("/c", Backend::Metal, false);
+        assert!(residency.take(&requested).is_none());
+        residency.prepare_load(&requested, 2);
+        assert_eq!(resident_models(&residency), ["/a"]);
+        residency.prepare_load(&requested, 1);
+        assert!(residency.entries.is_empty());
+    }
+
+    #[test]
+    fn an_offload_job_keeps_no_other_context_resident() {
+        let mut residency = residency(&["/a"]);
+        residency.prepare_load(&context("/b", Backend::Metal, true), 2);
+        assert!(residency.entries.is_empty());
+    }
+
+    #[test]
+    fn extra_contexts_are_trimmed_when_memory_is_low() {
+        let mut residency = residency(&["/a", "/b"]);
+        residency.trim(true);
+        assert_eq!(resident_models(&residency), ["/a", "/b"]);
+        residency.trim(false);
+        assert_eq!(resident_models(&residency), ["/a"]);
+    }
+
+    #[test]
+    fn extra_contexts_need_a_quarter_of_memory_or_six_gibibytes_free() {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        assert!(keeps_extra_contexts(12 * GIB, 48 * GIB));
+        assert!(!keeps_extra_contexts(12 * GIB - 1, 48 * GIB));
+        assert!(keeps_extra_contexts(6 * GIB, 16 * GIB));
+        assert!(!keeps_extra_contexts(6 * GIB - 1, 16 * GIB));
+    }
+
+    #[test]
+    fn the_user_limit_applies_only_to_unified_memory_backends() {
+        assert_eq!(resident_capacity(Backend::Metal, None), 2);
+        assert_eq!(resident_capacity(Backend::Metal, Some(1)), 1);
+        assert_eq!(resident_capacity(Backend::Metal, Some(3)), 3);
+        assert_eq!(resident_capacity(Backend::Metal, Some(9)), 3);
+        assert_eq!(resident_capacity(Backend::Cuda, None), 1);
+        assert_eq!(resident_capacity(Backend::Cuda, Some(3)), 1);
+        assert!(parse_resident_limit("0").is_err());
+        assert!(parse_resident_limit("4").is_err());
+        assert_eq!(parse_resident_limit("3"), Ok(3));
+    }
+
+    #[test]
+    fn a_resident_model_can_be_unloaded_or_limited_and_is_reported_in_order() {
+        let mut residency = residency(&["/a", "/b", "/c"]);
+        assert!(residency.remove(&context("/b", Backend::Metal, false)));
+        assert!(!residency.remove(&context("/a", Backend::Metal, true)));
+        let reported = residency.resident_models();
+        assert_eq!(reported.len(), 2);
+        assert_eq!(reported[0].model_path, "/a");
+        assert_eq!(reported[1].model_path, "/c");
+        residency.limit_to(1);
+        assert_eq!(resident_models(&residency), ["/a"]);
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_bridge_without_the_combined_entry_point_fails_closed() {

@@ -22,9 +22,9 @@ use dmstudio_worker::inpaint::{
     around_mask_context, GenerationSizeRules, InpaintArea, PaintedBounds,
 };
 use dmstudio_worker::protocol::{
-    ComponentSlot, FeatherPlacement, MaskedContent, ModelComponent, Sampler, SamplingOptions,
-    Scheduler, WorkerImageInput, WorkerLora, WorkerMaskInput, MAX_INPAINT_FEATHER, MAX_LORAS,
-    MAX_SOURCE_IMAGE_BYTES, MAX_SOURCE_IMAGE_PIXELS,
+    ComponentSlot, FeatherPlacement, GenerationStage, MaskedContent, ModelComponent, ResidentModel,
+    Sampler, SamplingOptions, Scheduler, WorkerImageInput, WorkerLora, WorkerMaskInput,
+    MAX_INPAINT_FEATHER, MAX_LORAS, MAX_SOURCE_IMAGE_BYTES, MAX_SOURCE_IMAGE_PIXELS,
 };
 use dmstudio_worker::queue::{
     GenerationExecutor, GenerationJob, GenerationQueue, GenerationSpec, ImageToImageSpec,
@@ -37,7 +37,7 @@ use dmstudio_worker::{PINNED_RUNTIME_VERSION, RUNTIME_NAME};
 use image::{GenericImageView, ImageDecoder};
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::RandomState;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Cursor, Read, Write};
@@ -181,12 +181,14 @@ impl GenerationState {
         observer: impl Fn(&GenerationJob) + Send + Sync + 'static,
     ) -> Self {
         let runtime = Arc::new(runtime);
+        let model_verification = Mutex::new(ModelVerification::new(registry.clone()));
         let executor = DesktopExecutor {
             supervisor,
             component_store,
             registry,
             paths: paths.clone(),
             runtime: Arc::clone(&runtime),
+            model_verification,
         };
         let queue = GenerationQueue::new(executor, observer);
         Self {
@@ -205,6 +207,7 @@ struct DesktopExecutor {
     registry: Registry,
     paths: GenerationPaths,
     runtime: Arc<RuntimeIdentity>,
+    model_verification: Mutex<ModelVerification>,
 }
 
 impl GenerationExecutor for DesktopExecutor {
@@ -245,7 +248,22 @@ impl GenerationExecutor for DesktopExecutor {
                 ));
             }
             if job.spec.loras.is_some() || job.spec.inpainting.is_some() {
-                verify_job_model_identity(&files, &job.spec).map_err(WorkerError::Configuration)?;
+                let verification_started = std::time::Instant::now();
+                let verification = self
+                    .model_verification
+                    .lock()
+                    .map_err(|_| {
+                        WorkerError::Configuration("Model verification is unavailable.".to_owned())
+                    })?
+                    .verify_job(&files, &job.spec, &mut || {
+                        on_update(GenerationUpdate::Stage(GenerationStage::CheckingModel));
+                    });
+                crate::logging::elapsed(
+                    "generation_model_verification",
+                    verification_started,
+                    verification.is_ok(),
+                );
+                verification.map_err(WorkerError::Configuration)?;
             }
             let content_rating = job_content_rating(&self.registry, &job.spec)
                 .map_err(WorkerError::Configuration)?;
@@ -305,6 +323,22 @@ impl GenerationExecutor for DesktopExecutor {
             let raw_output = self.paths.raw_output(&job.id);
             let preview = self.paths.preview(&job.id);
             let request = generation_request(job, files, &raw_output, &preview);
+            crate::logging::elapsed("generation_preparation", started, true);
+            // Replace "Checking model file…" (or the queue's default) with the stage the
+            // worker reaches first, so "Preparing image…" never precedes a model load.
+            // Worker spawn time then counts as loading, which only happens for cold models.
+            let resident = self.supervisor.resident_models().models;
+            on_update(GenerationUpdate::Stage(
+                if resident
+                    .iter()
+                    .any(|model| resident_matches(model, &request))
+                {
+                    GenerationStage::Preparing
+                } else {
+                    GenerationStage::LoadingModel
+                },
+            ));
+            let worker_started = std::time::Instant::now();
             let generated = match (image.as_ref(), mask.as_ref(), loras.is_empty()) {
                 (Some(image), Some(mask), true) => self
                     .supervisor
@@ -328,6 +362,7 @@ impl GenerationExecutor for DesktopExecutor {
                     "Inpainting requires a source image.".to_owned(),
                 )),
             };
+            crate::logging::elapsed("generation_worker", worker_started, generated.is_ok());
             let result = generated.and_then(|_| {
                 let saved = self.paths.saved_output(&job.id);
                 let mut metadata = output_metadata(job, self.runtime.info(), SystemTime::now());
@@ -512,7 +547,23 @@ pub(crate) fn metadata_components(
 
 /// A job's files on this device: one checkpoint path, or role-specific
 /// component paths.
-type JobFiles = (Option<PathBuf>, Vec<ModelComponent>);
+pub(crate) type JobFiles = (Option<PathBuf>, Vec<ModelComponent>);
+
+/// Whether the worker would reuse `resident` for `request`. Desktop requests
+/// carry no offload profile, so their first attempt never offloads to CPU.
+fn resident_matches(resident: &ResidentModel, request: &GenerationRequest) -> bool {
+    let sorted = |components: &[ModelComponent]| {
+        let mut files = components
+            .iter()
+            .map(|component| (component.slot, component.path.clone()))
+            .collect::<Vec<_>>();
+        files.sort();
+        files
+    };
+    !resident.offload_to_cpu
+        && resident.model_path == request.model_path
+        && sorted(&resident.components) == sorted(&request.components)
+}
 
 fn job_lora_files(
     store: &ComponentStore,
@@ -541,30 +592,192 @@ fn job_lora_files(
         .collect()
 }
 
-fn verify_job_model_identity(files: &JobFiles, spec: &GenerationSpec) -> Result<(), String> {
-    let mut expected = Vec::new();
-    if let Some(path) = &files.0 {
-        expected.push((path.as_path(), spec.model_sha256.as_str()));
+#[derive(Debug, PartialEq, Eq)]
+struct ModelFileStamp {
+    size: u64,
+    modified: SystemTime,
+    #[cfg(unix)]
+    identity: (u64, u64, i64, i64),
+}
+
+impl ModelFileStamp {
+    fn read(path: &Path) -> io::Result<Self> {
+        let metadata = fs::metadata(path)?;
+        if !metadata.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Not a model file",
+            ));
+        }
+        Ok(Self {
+            size: metadata.len(),
+            modified: metadata.modified()?,
+            #[cfg(unix)]
+            identity: {
+                use std::os::unix::fs::MetadataExt;
+                (
+                    metadata.dev(),
+                    metadata.ino(),
+                    metadata.ctime(),
+                    metadata.ctime_nsec(),
+                )
+            },
+        })
     }
-    for component in &files.1 {
-        let identity = spec
-            .components
-            .iter()
-            .find(|candidate| candidate.slot == component.slot)
-            .ok_or_else(|| "The model component identity is missing.".to_owned())?;
-        expected.push((Path::new(&component.path), identity.sha256.as_str()));
+
+    /// Stable text form for the persisted cache; `None` where no reliable change
+    /// marker exists, which keeps full verification on those platforms.
+    fn persisted_key(&self) -> Option<String> {
+        #[cfg(unix)]
+        {
+            let modified = self
+                .modified
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .ok()?
+                .as_nanos();
+            let (device, inode, ctime, ctime_nsec) = self.identity;
+            Some(format!(
+                "v1:{}:{modified}:{device}:{inode}:{ctime}:{ctime_nsec}",
+                self.size
+            ))
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
     }
-    for (path, sha256) in expected {
-        let actual = file_sha256(path)
-            .map_err(|error| format!("Cannot verify model file {}: {error}", path.display()))?;
-        if !actual.eq_ignore_ascii_case(sha256) {
+}
+
+#[derive(Default)]
+struct ModelVerification {
+    entries: HashMap<PathBuf, (ModelFileStamp, String)>,
+    /// Successful verifications survive app restarts when the file stamp is unchanged.
+    persisted: Option<Registry>,
+    #[cfg(test)]
+    hash_reads: u32,
+}
+
+impl ModelVerification {
+    fn new(persisted: Registry) -> Self {
+        Self {
+            persisted: Some(persisted),
+            ..Self::default()
+        }
+    }
+
+    #[cfg(test)]
+    fn verify_with(
+        &mut self,
+        path: &Path,
+        expected: &str,
+        hash: impl FnOnce(&Path) -> io::Result<String>,
+    ) -> Result<(), String> {
+        self.verify_file(path, expected, hash, &mut || {})
+    }
+
+    fn persisted_digest(&self, path: &Path, stamp: &ModelFileStamp) -> Option<String> {
+        let (store, key) = self.persisted.as_ref().zip(stamp.persisted_key())?;
+        match store.verified_file(path, &key) {
+            Ok(digest) => digest,
+            Err(error) => {
+                let _ = error;
+                crate::logging::event("generation_model_verification_store_failed");
+                None
+            }
+        }
+    }
+
+    fn verify_file(
+        &mut self,
+        path: &Path,
+        expected: &str,
+        hash: impl FnOnce(&Path) -> io::Result<String>,
+        before_hash: &mut dyn FnMut(),
+    ) -> Result<(), String> {
+        let failure = |error| format!("Cannot verify model file {}: {error}", path.display());
+        let before = ModelFileStamp::read(path).map_err(failure)?;
+        // Unix ctime catches same-size edits even when mtime is restored.
+        // Without that change marker, keep the full verification.
+        if let Some((stamp, digest)) = self.entries.get(path).filter(|_| cfg!(unix)) {
+            if *stamp == before && digest.eq_ignore_ascii_case(expected) {
+                crate::logging::event("generation_model_verification_cache_hit");
+                return Ok(());
+            }
+        }
+        self.entries.remove(path);
+        if let Some(digest) = self.persisted_digest(path, &before) {
+            if digest.eq_ignore_ascii_case(expected) {
+                crate::logging::event("generation_model_verification_persisted_hit");
+                self.entries.insert(path.to_owned(), (before, digest));
+                return Ok(());
+            }
+        }
+        before_hash();
+        #[cfg(test)]
+        {
+            self.hash_reads += 1;
+        }
+        let actual = hash(path).map_err(failure)?;
+        if ModelFileStamp::read(path).map_err(failure)? != before {
+            return Err(format!(
+                "The model file {} changed during verification.",
+                path.display()
+            ));
+        }
+        if !actual.eq_ignore_ascii_case(expected) {
+            if let Some(store) = &self.persisted {
+                if let Err(error) = store.forget_verified_file(path) {
+                    let _ = error;
+                    crate::logging::event("generation_model_verification_store_failed");
+                }
+            }
             return Err(format!(
                 "The model file {} changed since the job was prepared. Refresh the model and review the request again.",
                 path.display()
             ));
         }
+        if let (Some(store), Some(key)) = (&self.persisted, before.persisted_key()) {
+            if let Err(error) = store.record_verified_file(path, &actual, &key) {
+                let _ = error;
+                crate::logging::event("generation_model_verification_store_failed");
+            }
+        }
+        if cfg!(unix) {
+            self.entries.insert(path.to_owned(), (before, actual));
+        }
+        Ok(())
     }
-    Ok(())
+
+    /// `before_hash` runs once, only when a full checksum read is needed.
+    fn verify_job(
+        &mut self,
+        files: &JobFiles,
+        spec: &GenerationSpec,
+        before_hash: &mut dyn FnMut(),
+    ) -> Result<(), String> {
+        let mut expected = Vec::new();
+        if let Some(path) = &files.0 {
+            expected.push((path.as_path(), spec.model_sha256.as_str()));
+        }
+        for component in &files.1 {
+            let identity = spec
+                .components
+                .iter()
+                .find(|candidate| candidate.slot == component.slot)
+                .ok_or_else(|| "The model component identity is missing.".to_owned())?;
+            expected.push((Path::new(&component.path), identity.sha256.as_str()));
+        }
+        let mut notified = false;
+        let mut notice = || {
+            if !std::mem::replace(&mut notified, true) {
+                before_hash();
+            }
+        };
+        for (path, sha256) in expected {
+            self.verify_file(path, sha256, file_sha256, &mut notice)?;
+        }
+        Ok(())
+    }
 }
 
 fn job_content_rating(
@@ -2245,6 +2458,38 @@ pub(crate) fn generation_models(
             .map(|(model, ready)| (model, Some(ready))),
     );
     Ok(models)
+}
+
+/// Each ready model's id and name with the files the worker loads for it.
+pub(crate) fn ready_model_files(
+    registry: &Registry,
+    store: &ComponentStore,
+) -> Result<Vec<(String, String, JobFiles)>, String> {
+    Ok(generation_models(registry, store)?
+        .into_iter()
+        .filter_map(|(model, ready)| {
+            let ready = ready?;
+            let (model_path, components) = if ready.components.is_empty() {
+                (
+                    Some(model_file(store, registry, &ready.model_sha256)?),
+                    Vec::new(),
+                )
+            } else {
+                let components = ready
+                    .components
+                    .iter()
+                    .map(|component| {
+                        model_file(store, registry, &component.sha256).map(|path| ModelComponent {
+                            slot: component.slot,
+                            path: path.to_string_lossy().into_owned(),
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                (None, components)
+            };
+            Some((model.id, model.display_name, (model_path, components)))
+        })
+        .collect())
 }
 
 pub(crate) fn generation_loras(
@@ -4064,6 +4309,280 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    fn unchanged_model_verification_hashes_once_and_checks_each_expected_identity() {
+        let (directory, _) = source_test_paths("unchanged-model-verification");
+        let path = directory.join("model.safetensors");
+        fs::write(&path, b"model").unwrap();
+        let expected = file_sha256(&path).unwrap();
+        let mut cache = ModelVerification::default();
+        let calls = std::cell::Cell::new(0);
+        let hash = |path: &Path| {
+            calls.set(calls.get() + 1);
+            file_sha256(path)
+        };
+        cache.verify_with(&path, &expected, hash).unwrap();
+        cache.verify_with(&path, &expected, hash).unwrap();
+        assert_eq!(calls.get(), 1, "unchanged checkpoints must not be reread");
+        assert!(cache.verify_with(&path, &"f".repeat(64), hash).is_err());
+        assert_eq!(calls.get(), 2);
+        fs::remove_file(&path).unwrap();
+        assert!(cache.verify_with(&path, &expected, hash).is_err());
+    }
+
+    #[test]
+    fn replacing_a_model_with_the_same_size_and_modified_time_invalidates_verification() {
+        let (directory, _) = source_test_paths("replaced-model-verification");
+        let path = directory.join("model.safetensors");
+        fs::write(&path, b"first").unwrap();
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        let expected = file_sha256(&path).unwrap();
+        let mut cache = ModelVerification::default();
+        cache.verify_with(&path, &expected, file_sha256).unwrap();
+
+        let replacement = directory.join("replacement.safetensors");
+        fs::write(&replacement, b"other").unwrap();
+        fs::File::open(&replacement)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+        fs::remove_file(&path).unwrap();
+        fs::rename(&replacement, &path).unwrap();
+        assert!(cache.verify_with(&path, &expected, file_sha256).is_err());
+        let updated = file_sha256(&path).unwrap();
+        cache.verify_with(&path, &updated, file_sha256).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn persisted_model_verification_survives_restart_until_the_file_changes() {
+        let (directory, _) = source_test_paths("persisted-model-verification");
+        let registry = Registry::open(directory.join("registry.sqlite3")).unwrap();
+        let path = directory.join("model.safetensors");
+        fs::write(&path, b"weights").unwrap();
+        let expected = file_sha256(&path).unwrap();
+        let hashed = std::cell::Cell::new(0);
+        let mut notice = || hashed.set(hashed.get() + 1);
+        ModelVerification::new(registry.clone())
+            .verify_file(&path, &expected, file_sha256, &mut notice)
+            .unwrap();
+
+        // A fresh verifier models an app restart.
+        let mut restarted = ModelVerification::new(registry.clone());
+        restarted
+            .verify_file(&path, &expected, file_sha256, &mut notice)
+            .unwrap();
+        assert_eq!((restarted.hash_reads, hashed.get()), (0, 1));
+        assert!(restarted
+            .verify_file(&path, &"f".repeat(64), file_sha256, &mut notice)
+            .is_err());
+
+        fs::write(&path, b"changed").unwrap();
+        let mut restarted = ModelVerification::new(registry.clone());
+        assert!(restarted
+            .verify_file(&path, &expected, file_sha256, &mut notice)
+            .is_err());
+        assert_eq!(restarted.hash_reads, 1);
+        assert_eq!(
+            registry
+                .verified_file(
+                    &path,
+                    &ModelFileStamp::read(&path)
+                        .unwrap()
+                        .persisted_key()
+                        .unwrap()
+                )
+                .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_model_changed_during_verification_is_not_cached() {
+        let (directory, _) = source_test_paths("changed-during-model-verification");
+        let path = directory.join("model.safetensors");
+        fs::write(&path, b"first").unwrap();
+        let expected = file_sha256(&path).unwrap();
+        let mut cache = ModelVerification::default();
+        let error = cache
+            .verify_with(&path, &expected, |path| {
+                let digest = file_sha256(path)?;
+                fs::write(path, b"changed contents")?;
+                Ok(digest)
+            })
+            .unwrap_err();
+        assert!(error.contains("during verification"));
+        assert!(cache.entries.is_empty());
+        assert!(cache.verify_with(&path, &expected, file_sha256).is_err());
+        assert!(cache.entries.is_empty());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn in_place_edits_with_restored_modified_time_still_require_verification() {
+        let (directory, _) = source_test_paths("in-place-model-verification");
+        let path = directory.join("model.safetensors");
+        fs::write(&path, b"first").unwrap();
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        let expected = file_sha256(&path).unwrap();
+        let mut cache = ModelVerification::default();
+        cache.verify_with(&path, &expected, file_sha256).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        fs::write(&path, b"other").unwrap();
+        fs::File::open(&path)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+        assert!(cache.verify_with(&path, &expected, file_sha256).is_err());
+        assert_eq!(cache.hash_reads, 2);
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    #[ignore = "requires a native Metal worker, an SDXL DMS_SD_MODEL, and optionally DMS_SOURCE_IMAGE"]
+    fn desktop_jobs_reuse_verified_checkpoint_and_native_context() {
+        use crate::app_path_parity::{bridge_library, read_saved_png, worker_executable};
+        use dmstudio_data::AppDataPaths;
+        use dmstudio_worker::supervisor::WorkerConfig;
+        use std::time::{Duration, Instant};
+
+        let model = PathBuf::from(std::env::var_os("DMS_SD_MODEL").expect("set DMS_SD_MODEL"))
+            .canonicalize()
+            .unwrap();
+        let expected =
+            std::env::var("DMS_SD_MODEL_SHA256").unwrap_or_else(|_| file_sha256(&model).unwrap());
+        let (directory, paths) = source_test_paths("desktop-checkpoint-reuse");
+        let app_paths =
+            AppDataPaths::create(directory.join("data"), directory.join("cache")).unwrap();
+        let registry = Registry::open(app_paths.registry_path()).unwrap();
+        let component_store = ComponentStore::open(&app_paths, registry.clone()).unwrap();
+        let managed = component_store.stored_component_path(&expected).unwrap();
+        fs::create_dir_all(managed.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&model, &managed).unwrap();
+
+        let log = directory.join("worker.stderr.log");
+        let bridge = bridge_library();
+        let supervisor = WorkerSupervisor::new(WorkerConfig {
+            executable: PathBuf::from("/bin/sh"),
+            // Preserve the normal supervisor path while retaining worker diagnostics.
+            arguments: vec![
+                "-c".into(),
+                "exec \"$1\" --backend metal 2>>\"$2\"".into(),
+                "worker-diagnostics".into(),
+                worker_executable().into_os_string(),
+                log.clone().into_os_string(),
+            ],
+            environment: Vec::new(),
+            bridge_library: Some(bridge.clone()),
+            backend: Backend::Metal,
+            startup_timeout: Duration::from_secs(30),
+            request_timeout: Duration::from_secs(600),
+            idle_ttl: Duration::from_secs(600),
+        });
+        let executor = DesktopExecutor {
+            supervisor: supervisor.clone(),
+            component_store,
+            registry,
+            paths: paths.clone(),
+            runtime: Arc::new(RuntimeIdentity::new(Backend::Metal, Some(bridge))),
+            model_verification: Mutex::new(ModelVerification::default()),
+        };
+        let mut spec =
+            generation_spec(input("a red paper kite in a blue sky"), &ready_sd15(), 42).unwrap();
+        spec.model_display_name = "checkpoint reuse test".to_owned();
+        spec.architecture = "stable-diffusion-xl".to_owned();
+        spec.settings = SettingsSource {
+            kind: SettingsKind::Family,
+            id: "stable-diffusion-xl".to_owned(),
+            revision: 2,
+        };
+        spec.model_sha256 = expected;
+        spec.width = 768;
+        spec.height = 512;
+        spec.steps = 20;
+        spec.loras = Some(Vec::new());
+        if let Some(source) = std::env::var_os("DMS_SOURCE_IMAGE") {
+            let source = PathBuf::from(source);
+            let sha256 = file_sha256(&source).unwrap();
+            fs::copy(
+                &source,
+                paths.source_images_dir.join(format!("{sha256}.png")),
+            )
+            .unwrap();
+            spec.image_to_image = Some(ImageToImageSpec {
+                source_sha256: sha256,
+                strength: 0.75,
+            });
+        }
+
+        let mut images = Vec::new();
+        for run in 1..=2 {
+            let mut job = completed_job(spec.clone());
+            job.id = format!("checkpoint-reuse-{run}");
+            let started = Instant::now();
+            let mut first_step = None;
+            let mut stages = Vec::new();
+            let output = executor
+                .execute(&job, &AtomicBool::new(false), &mut |update| {
+                    if let GenerationUpdate::Stage(stage) = update {
+                        stages.push((stage, started.elapsed().as_millis()));
+                    }
+                    if matches!(update, GenerationUpdate::Progress { step: 1.., .. })
+                        && first_step.is_none()
+                    {
+                        first_step = Some(started.elapsed());
+                    }
+                })
+                .unwrap();
+            let mut names: Vec<_> = stages.iter().map(|(stage, _)| *stage).collect();
+            // The desktop and worker both report the stage they expect next.
+            names.dedup();
+            assert_eq!(
+                names,
+                if run == 1 {
+                    vec![
+                        GenerationStage::CheckingModel,
+                        GenerationStage::LoadingModel,
+                        GenerationStage::Preparing,
+                    ]
+                } else {
+                    vec![GenerationStage::Preparing]
+                }
+            );
+            println!("DMS080_APP run={run} stages_ms={stages:?}");
+            let hashes = executor.model_verification.lock().unwrap().hash_reads;
+            assert_eq!(
+                hashes, 1,
+                "the second desktop job must not hash the checkpoint again"
+            );
+            assert_eq!(supervisor.resident_models().models.len(), 1);
+            println!(
+                "DMS080_APP run={run} first_step_ms={} total_ms={} checkpoint_hashes={hashes}",
+                first_step.unwrap().as_millis(),
+                started.elapsed().as_millis(),
+            );
+            images.push(read_saved_png(Path::new(&output)).pixels);
+        }
+        supervisor.unload_all().unwrap();
+        let diagnostics = fs::read_to_string(log).unwrap();
+        assert_eq!(diagnostics.matches("DMS052_FLASH_ATTN").count(), 1);
+        assert_eq!(
+            diagnostics
+                .matches("DMS080_RESIDENCY context_reused=false")
+                .count(),
+            1
+        );
+        assert_eq!(
+            diagnostics
+                .matches("DMS080_RESIDENCY context_reused=true")
+                .count(),
+            1
+        );
+        assert_eq!(images[0], images[1]);
+        println!("DMS080_APP evidence={}", directory.display());
+    }
+
+    #[test]
     fn combined_output_records_source_and_adapters_in_a_separate_version() {
         let mut spec = generation_spec(input("kite"), &ready_sd15(), 42).unwrap();
         spec.image_to_image = Some(ImageToImageSpec {
@@ -5420,6 +5939,7 @@ mod tests {
             status: dmstudio_worker::queue::GenerationJobStatus::Running,
             step: 0,
             total_steps: 20,
+            stage: None,
             preview_step: None,
             cancel_requested: false,
             output_path: None,
@@ -5451,6 +5971,51 @@ mod tests {
         assert_eq!(request.sampling.negative_prompt, None);
     }
 
+    #[test]
+    fn resident_match_requires_same_files_without_cpu_offload() {
+        let ready = ready_sd15();
+        let job = completed_job(generation_spec(input("kite"), &ready, 9).unwrap());
+        let component = |slot, path: &str| ModelComponent {
+            slot,
+            path: path.to_owned(),
+        };
+        let request = generation_request(
+            &job,
+            (
+                None,
+                vec![
+                    component(ComponentSlot::DiffusionModel, "/unet"),
+                    component(ComponentSlot::Vae, "/vae"),
+                ],
+            ),
+            Path::new("/o"),
+            Path::new("/p"),
+        );
+        let resident = ResidentModel {
+            model_path: String::new(),
+            components: vec![
+                component(ComponentSlot::Vae, "/vae"),
+                component(ComponentSlot::DiffusionModel, "/unet"),
+            ],
+            offload_to_cpu: false,
+        };
+        assert!(resident_matches(&resident, &request));
+        assert!(!resident_matches(
+            &ResidentModel {
+                offload_to_cpu: true,
+                ..resident.clone()
+            },
+            &request
+        ));
+        assert!(!resident_matches(
+            &ResidentModel {
+                components: vec![component(ComponentSlot::Vae, "/vae")],
+                ..resident
+            },
+            &request
+        ));
+    }
+
     fn completed_job(spec: GenerationSpec) -> GenerationJob {
         GenerationJob {
             id: "gen-test-7".to_owned(),
@@ -5459,6 +6024,7 @@ mod tests {
             status: dmstudio_worker::queue::GenerationJobStatus::Running,
             step: 20,
             total_steps: 20,
+            stage: None,
             preview_step: None,
             cancel_requested: false,
             output_path: None,

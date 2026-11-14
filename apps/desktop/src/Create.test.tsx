@@ -3981,7 +3981,7 @@ describe("Create", () => {
     expect(await within(result).findByText("Waiting in queue")).toBeVisible();
 
     emit(sequencedJob(1, { status: "running", totalSteps: 20 }));
-    expect(within(result).getByText("Loading model…")).toBeVisible();
+    expect(within(result).getByText("Preparing image…")).toBeVisible();
     emit(
       sequencedJob(2, {
         status: "running",
@@ -4048,12 +4048,12 @@ describe("Create", () => {
 
     emit(sequencedJob(1, { status: "running", totalSteps: 20 }));
     const result = screen.getByRole("region", { name: "Result" });
-    expect(within(result).getByText("Loading model…")).toBeVisible();
+    expect(within(result).getByText("Preparing image…")).toBeVisible();
     await act(async () => {
       response.resolve({ apiVersion: "1.0", job: sequencedJob(0) });
       await response.promise;
     });
-    expect(within(result).getByText("Loading model…")).toBeVisible();
+    expect(within(result).getByText("Preparing image…")).toBeVisible();
     expect(
       within(result).queryByText("Waiting in queue"),
     ).not.toBeInTheDocument();
@@ -4072,7 +4072,7 @@ describe("Create", () => {
       await response.promise;
     });
     const result = await screen.findByRole("region", { name: "Result" });
-    expect(within(result).getByText("Loading model…")).toBeVisible();
+    expect(within(result).getByText("Preparing image…")).toBeVisible();
     expect(
       within(result).queryByText("Waiting in queue"),
     ).not.toBeInTheDocument();
@@ -4158,7 +4158,7 @@ describe("Create", () => {
     });
     renderCreate();
     const result = await screen.findByRole("region", { name: "Result" });
-    expect(await within(result).findByText("Loading model…")).toBeVisible();
+    expect(await within(result).findByText("Preparing image…")).toBeVisible();
     emit(sequencedJob(3, { status: "running", step: 5, totalSteps: 20 }));
     emit(sequencedJob(2, { status: "running", step: 3, totalSteps: 20 }));
     emit(sequencedJob(3, { status: "running", step: 2, totalSteps: 20 }));
@@ -4281,7 +4281,7 @@ describe("Create", () => {
       await registration.promise;
     });
     const result = await screen.findByRole("region", { name: "Result" });
-    expect(await within(result).findByText("Loading model…")).toBeVisible();
+    expect(await within(result).findByText("Preparing image…")).toBeVisible();
   });
 
   it("does not replace a finished job with a delayed cancellation response", async () => {
@@ -4363,7 +4363,7 @@ describe("Create", () => {
       });
       await response.promise;
     });
-    expect(within(result).getByText("Loading model…")).toBeVisible();
+    expect(within(result).getByText("Preparing image…")).toBeVisible();
   });
 
   it("sends advanced overrides, a chosen size, and a fixed seed", async () => {
@@ -5241,10 +5241,22 @@ describe("Create", () => {
 
   it("labels every job state plainly", () => {
     expect(jobStatusLabel(job())).toBe("Waiting in queue");
-    expect(jobStatusLabel(job({ status: "running" }))).toBe("Loading model…");
+    expect(jobStatusLabel(job({ status: "running" }))).toBe("Preparing image…");
+    expect(
+      jobStatusLabel(job({ status: "running", stage: "checking_model" })),
+    ).toBe("Checking model file…");
+    expect(
+      jobStatusLabel(job({ status: "running", stage: "loading_model" })),
+    ).toBe("Loading model…");
+    expect(jobStatusLabel(job({ status: "running", stage: "preparing" }))).toBe(
+      "Preparing image…",
+    );
     expect(
       jobStatusLabel(job({ status: "running", step: 2, totalSteps: 20 })),
     ).toBe("Step 2 of 20");
+    expect(
+      jobStatusLabel(job({ status: "running", step: 20, totalSteps: 20 })),
+    ).toBe("Finishing image…");
     expect(
       jobStatusLabel(job({ status: "running", cancelRequested: true })),
     ).toBe("Stopping…");

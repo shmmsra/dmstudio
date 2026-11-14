@@ -30,7 +30,7 @@ pub use download::{
 };
 pub use hugging_face::{HuggingFaceClient, HuggingFaceFile, HuggingFaceModel};
 
-pub const SCHEMA_VERSION: i64 = 16;
+pub const SCHEMA_VERSION: i64 = 17;
 const SETTINGS_KEY: &str = "user_preferences";
 
 #[derive(Debug)]
@@ -148,6 +148,10 @@ pub struct UserSettings {
     pub blur_mature_gallery_images: bool,
     #[serde(default)]
     pub mcp_server_enabled: bool,
+    /// Upper bound on models the worker keeps loaded; `None` uses the
+    /// backend default.
+    #[serde(default)]
+    pub max_loaded_models: Option<u32>,
 }
 
 fn default_true() -> bool {
@@ -163,6 +167,7 @@ impl Default for UserSettings {
             show_mature_catalog_results: false,
             blur_mature_gallery_images: true,
             mcp_server_enabled: false,
+            max_loaded_models: None,
         }
     }
 }
@@ -202,6 +207,41 @@ impl Registry {
         } else {
             gallery::ContentRating::Unknown
         })
+    }
+
+    /// Returns the checksum previously verified for `path` when its file stamp is unchanged.
+    /// The stamp is an opaque change marker chosen by the caller.
+    pub fn verified_file(&self, path: &Path, stamp: &str) -> Result<Option<String>, DataError> {
+        Ok(self
+            .connection()?
+            .query_row(
+                "SELECT sha256 FROM verified_files WHERE path = ?1 AND stamp = ?2",
+                rusqlite::params![path.to_string_lossy(), stamp],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn record_verified_file(
+        &self,
+        path: &Path,
+        sha256: &str,
+        stamp: &str,
+    ) -> Result<(), DataError> {
+        self.connection()?.execute(
+            "INSERT INTO verified_files (path, sha256, stamp) VALUES (?1, ?2, ?3)
+             ON CONFLICT(path) DO UPDATE SET sha256 = excluded.sha256, stamp = excluded.stamp",
+            rusqlite::params![path.to_string_lossy(), sha256.to_ascii_lowercase(), stamp],
+        )?;
+        Ok(())
+    }
+
+    pub fn forget_verified_file(&self, path: &Path) -> Result<(), DataError> {
+        self.connection()?.execute(
+            "DELETE FROM verified_files WHERE path = ?1",
+            [path.to_string_lossy()],
+        )?;
+        Ok(())
     }
 
     /// Refreshes positive evidence for exact files without re-downloading weights.
@@ -1413,6 +1453,18 @@ fn open_and_migrate(path: &Path) -> Result<(), DataError> {
         )?;
         transaction.commit()?;
     }
+    if version < 17 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute_batch(
+            "CREATE TABLE IF NOT EXISTS verified_files (
+                 path TEXT PRIMARY KEY,
+                 sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
+                 stamp TEXT NOT NULL
+             );
+             PRAGMA user_version = 17;",
+        )?;
+        transaction.commit()?;
+    }
     connection.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
     Ok(())
 }
@@ -1610,6 +1662,27 @@ mod tests {
     }
 
     #[test]
+    fn verified_files_persist_only_for_the_recorded_stamp() {
+        let directory = temp_dir();
+        let database = directory.join("registry.sqlite3");
+        let model = directory.join("model.safetensors");
+        let sha256 = "A".repeat(64);
+        Registry::open(&database)
+            .unwrap()
+            .record_verified_file(&model, &sha256, "stamp-1")
+            .unwrap();
+
+        let reopened = Registry::open(&database).unwrap();
+        assert_eq!(
+            reopened.verified_file(&model, "stamp-1").unwrap(),
+            Some("a".repeat(64))
+        );
+        assert_eq!(reopened.verified_file(&model, "stamp-2").unwrap(), None);
+        reopened.forget_verified_file(&model).unwrap();
+        assert_eq!(reopened.verified_file(&model, "stamp-1").unwrap(), None);
+    }
+
+    #[test]
     fn image_marks_and_unmarks_persist_independently_and_do_not_follow_replaced_files() {
         use super::gallery::{ContentRating, GalleryImage, MetadataState};
         let directory = temp_dir();
@@ -1715,6 +1788,7 @@ mod tests {
             show_mature_catalog_results: true,
             blur_mature_gallery_images: false,
             mcp_server_enabled: false,
+            max_loaded_models: Some(1),
         };
         registry.set_settings(&settings).unwrap();
         drop(registry);

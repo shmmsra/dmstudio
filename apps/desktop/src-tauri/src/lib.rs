@@ -38,6 +38,7 @@ mod hardware;
 mod image_to_image_app_path;
 #[cfg(all(test, target_os = "macos"))]
 mod inpainting_app_path;
+mod loaded_models;
 mod logging;
 #[cfg(all(test, target_os = "macos"))]
 mod lora_app_path;
@@ -46,6 +47,8 @@ mod mcp;
 mod sdxl_app_path;
 
 const API_VERSION: &str = "1.0";
+/// The worker stops, freeing every loaded model, after this long unused.
+const WORKER_IDLE_TTL: Duration = Duration::from_secs(10 * 60);
 const DOWNLOAD_QUEUE_EVENT: &str = "download-queue-changed";
 const PROGRESS_EVENT_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -3786,8 +3789,16 @@ pub fn run() {
                 backend,
                 startup_timeout: Duration::from_secs(10),
                 request_timeout: Duration::from_secs(60 * 60),
-                idle_ttl: Duration::from_secs(10 * 60),
+                idle_ttl: WORKER_IDLE_TTL,
             });
+            let max_loaded_models = app
+                .state::<StorageState>()
+                .registry
+                .get_settings()?
+                .max_loaded_models;
+            if let Err(error) = supervisor.set_resident_limit(max_loaded_models) {
+                log::warn!("ignoring the saved loaded model limit: {error}");
+            }
             app.manage(FitRuntime {
                 bridge_library,
                 execution_policy: supervisor.execution_policy(),
@@ -3838,6 +3849,10 @@ pub fn run() {
             estimate_model_fit,
             get_user_settings,
             set_user_settings,
+            loaded_models::get_loaded_models,
+            loaded_models::unload_loaded_model,
+            loaded_models::unload_all_loaded_models,
+            loaded_models::set_max_loaded_models,
             get_mcp_connection_settings,
             set_mcp_server_enabled,
             rotate_mcp_access_token,

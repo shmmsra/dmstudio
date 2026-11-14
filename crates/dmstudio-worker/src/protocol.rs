@@ -12,6 +12,13 @@ pub const INPAINTING_CAPABILITY: &str = "inpainting_v1";
 pub const INPAINTING_LORA_CAPABILITY: &str = "inpainting_lora_v1";
 pub const INPAINTING_REGION_CAPABILITY: &str = "inpainting_region_v1";
 pub const INPAINTING_FILL_CAPABILITY: &str = "inpainting_fill_v1";
+/// The worker reports resident models and accepts `unload_model` and
+/// `set_resident_limit`.
+pub const RESIDENCY_CAPABILITY: &str = "residency_v1";
+/// The largest resident-model limit a worker accepts.
+pub const MAX_RESIDENT_LIMIT: u32 = 3;
+/// Models a unified-memory worker keeps loaded when the user sets no limit.
+pub const DEFAULT_RESIDENT_LIMIT: u32 = 2;
 pub const MAX_INPAINT_FEATHER: u32 = 64;
 pub const LEGACY_MAX_SOURCE_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_SOURCE_IMAGE_BYTES: usize = 64 * 1024 * 1024;
@@ -348,7 +355,26 @@ pub enum WorkerCommand {
         mask: WorkerMaskInput,
         loras: Vec<WorkerLora>,
     },
+    /// Drops one resident model; answered with `resident`.
+    UnloadModel {
+        model: ResidentModel,
+    },
+    /// Changes how many models may stay loaded; answered with `resident`.
+    SetResidentLimit {
+        max_models: u32,
+    },
     Shutdown,
+}
+
+/// A model context the worker keeps loaded between jobs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResidentModel {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model_path: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<ModelComponent>,
+    #[serde(default)]
+    pub offload_to_cpu: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -358,6 +384,18 @@ pub struct WorkerRequest {
     pub command: WorkerCommand,
 }
 
+/// Work before the first sampling step that the UI can name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GenerationStage {
+    /// The desktop is reading the model file to confirm its checksum.
+    CheckingModel,
+    /// The worker is creating a model context; never sent when one is reused.
+    LoadingModel,
+    /// Inputs are being prepared or encoded before sampling.
+    Preparing,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WorkerEventKind {
@@ -365,6 +403,10 @@ pub enum WorkerEventKind {
         backend: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         capabilities: Vec<String>,
+    },
+    Stage {
+        job_id: String,
+        stage: GenerationStage,
     },
     Progress {
         job_id: String,
@@ -385,6 +427,11 @@ pub enum WorkerEventKind {
         job_id: String,
         code: String,
         message: String,
+    },
+    /// The models now loaded, most recently used first. Sent before a job's
+    /// `completed` event and in reply to residency commands.
+    Resident {
+        models: Vec<ResidentModel>,
     },
     Stopped,
 }

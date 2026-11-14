@@ -11,3 +11,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 yaml_serde = "0.10"
+
+# Hardware SHA-256 on Apple Silicon/Linux ARM64; the portable fallback is ~5x slower.
+[target.'cfg(all(target_arch = "aarch64", not(target_os = "windows")))'.dependencies]
+sha2 = { version = "0.10", features = ["asm"] }

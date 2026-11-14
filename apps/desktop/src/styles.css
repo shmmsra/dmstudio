@@ -1207,6 +1207,7 @@ details > div > p {
   gap: 20px;
 }
 .settings-card {
+  min-width: 0;
   padding: 24px 28px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -1224,6 +1225,112 @@ details > div > p {
   margin-top: 12px;
   color: var(--text-secondary);
   font-size: 0.9rem;
+}
+.settings-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.settings-card .button-secondary {
+  min-height: 36px;
+  gap: 8px;
+  padding: 7px 12px;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+.settings-field {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  margin-top: 20px;
+}
+.settings-field > label {
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+.settings-input-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.settings-input-actions > input,
+.settings-select {
+  min-height: 36px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  color: var(--text);
+  background: var(--canvas);
+}
+.settings-input-actions > input {
+  flex: 1 1 220px;
+  min-width: 0;
+  width: 100%;
+}
+.settings-input-actions > input:disabled {
+  color: var(--text-muted);
+}
+.settings-select {
+  min-width: 72px;
+}
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.settings-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+.settings-divider {
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+.settings-row-copy {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.settings-row > p,
+.settings-card > .settings-footnote {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+.loaded-model-list {
+  margin: 20px 0;
+  padding: 0;
+  list-style: none;
+}
+.loaded-model-list > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+}
+.loaded-model-list > li + li {
+  border-top: 1px solid var(--border);
+}
+.loaded-model-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.loaded-model-name .link-button {
+  max-width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.loaded-model-name .muted-copy {
+  margin-top: 4px;
+  font-size: 0.85rem;
+}
+.loaded-model-list > li > button {
+  flex-shrink: 0;
 }
 .catalog-provider > label {
   display: block;

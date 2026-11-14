@@ -206,6 +206,9 @@ metadata. See [ADR-037](../decisions/0037-mask-based-inpainting.md).
 
 Events for a generation use that request ID and include:
 
+- `stage`: `job_id` and `stage`. The worker sends `loading_model` only when it
+  creates a context, then `preparing` before the native generate call. Older
+  workers send none; the desktop adds `checking_model` while it hashes files.
 - `progress`: `job_id`, completed `step`, and `total_steps`.
 - `preview`: `job_id`, `step`, and `total_steps`, only when the request set
   `preview_path`. An unrequested preview is a protocol error.
@@ -215,6 +218,17 @@ Events for a generation use that request ID and include:
   reports a recognized allocation failure; other inference failures use their
   own code. `offload_to_cpu` is an additive optional generation field and
   defaults to `false` for older v1 requests.
+- `resident`: `models`, the resident contexts most recently used first. Each
+  has the `model_path` or `components` it was loaded from and
+  `offload_to_cpu`. A worker advertising `residency_v1` sends it before
+  `completed`.
+
+A `residency_v1` worker also accepts `unload_model` with one `model` from a
+`resident` event, and `set_resident_limit` with `max_models` from 1 to 3.
+Each replies with a `resident` event for its own request ID. The optional
+`--max-resident N` argument sets the starting limit; older workers ignore it.
+The supervisor sends these commands only while no generation runs. Without
+the capability, unloading stops the worker instead.
 
 The worker also accepts a `shutdown` command. Cancellation is a supervisor
 operation rather than a worker command: it terminates the isolated worker
@@ -226,9 +240,13 @@ explicit `out_of_memory` failure and only when that exact offload profile also
 fits. If standard mode is measured not to fit but offload mode does, it starts
 with offload rather than attempting the known-insufficient mode. Both paths use
 a fresh worker and model context with `params_backend: "*=cpu"`; arbitrary
-failures are not retried. Jobs are serialized per worker. The worker keeps one model resident and
-reuses it for subsequent jobs using the same model files and adapter settings;
-a different model, component set, adapter identity, or weight replaces it.
+failures are not retried. Jobs are serialized per worker. The worker reuses a
+resident context for jobs with the same model files, backend, and offload
+setting. Every context is created for runtime LoRAs, so it serves any adapter
+selection and weights, including none. On Metal it keeps up to two contexts
+(or the user's limit of one to three) in least-recently-used order while
+available memory stays above a gate; CUDA and CPU-offload jobs keep one. See
+[ADR-039](../decisions/0039-resident-context-reuse.md).
 After the configured idle TTL, the supervisor terminates the worker process to
 release model memory.
 

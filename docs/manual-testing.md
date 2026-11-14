@@ -57,6 +57,166 @@ temporarily renames an isolated VAE copy, not the original model file.
 <symptoms that mean the feature is broken or another feature has regressed>
 ```
 
+## Create model-name link (native macOS)
+
+**Test command(s)**: `make dev`.
+
+**Setup**: A ready setup and a ready imported or downloaded checkpoint.
+
+**What to observe**: On Create, check that **Model name: <name>** appears
+below the selector and above Model family. Click the name, then return to
+Create and repeat with a different model and again with the same model.
+Also try after switching Models to Bookmarks or Find a model.
+
+**Pass criteria**: Each click opens Models > My models and selects the
+matching setup or file. Grouped downloads open their source model page
+with that file's Local file details expanded. Returning to Create preserves
+the selected model and generation parameters.
+
+**Fail indicators**: Wrong model selected, wrong Models section, missing
+details, or changed generation parameters.
+
+## DMS-080 resident context reuse (native macOS)
+
+**Test command(s)**:
+`make native`, then `make dev`.
+
+**Setup** (if any):
+An SD 1.5 model with at least one compatible LoRA, and a second model
+(another SD 1.5 checkpoint or SDXL). Use a fixed seed throughout. Close
+other memory-heavy applications.
+
+**What to observe**:
+
+1. Generate with the SD 1.5 model and no LoRA. Note the time. Generate once
+   more with no changes and note this second time, which has no model load.
+2. Add a LoRA and generate. Change only its weight and generate again. Then
+   remove the LoRA and generate once more. Note each time.
+3. Switch to the second model and generate. Switch back to the first model
+   and generate again with the same seed and settings as step 1.
+
+**Pass criteria**:
+
+- In step 2, every generation, including the first with a LoRA, takes about
+  as long as the second generation in step 1 (a newly added LoRA may add a
+  second or two to read its file), not as long as the first. The LoRA
+  visibly changes the image.
+- In step 3, the return to the first model is noticeably faster than its
+  first generation, and the image matches step 1.
+- No generation fails, and the app stays responsive.
+
+**Fail indicators**:
+Any generation in step 2, including the first with a LoRA, or the return
+switch takes as long as the first generation in step 1; a LoRA has no
+visible effect; images differ for the same seed; out-of-memory
+failures or heavy swapping that did not happen before this change.
+
+## DMS-080 warm desktop preparation (native macOS)
+
+**Test command(s)**: Restart the native app with `npm run tauri dev`.
+
+**Setup**: A large checkpoint such as Lamington, with a fixed seed. To
+reproduce the reported workflow, use image-to-image at 768×512, 20 steps,
+strength 0.75, and no adapters. Keep the same source and settings for both
+jobs; leave enough memory available and run the jobs back to back.
+
+**What to observe**: Generate twice. Create displays Preparing image before
+the first sampling update. Confirm the second job reaches its first step
+without the repeated ~15-second checkpoint scan and the model remains in
+Settings > Loaded models. The local diagnostics log contains
+`generation_model_verification_cache_hit`; `generation_model_verification`
+and `generation_preparation` durations should drop sharply on the second job.
+
+**Pass criteria**: The warm job has no repeated multi-gigabyte checksum scan,
+its fixed-seed output matches, and normal generation still works. The native
+Lamington executor reproduction reached step one in about 2.8 s warm,
+versus 16.1 s cold; these timings are evidence, not a hardware-independent SLA.
+
+**Fail indicators**: Warm verification still takes many seconds, no cache-hit
+event for unchanged files, changed output, or missing checksum errors for
+modified/replaced files.
+
+## DMS-080 generation stages and restart verification (native macOS)
+
+**Test command(s)**: Quit the app, then `npm run tauri dev` (the first launch
+migrates the registry to schema 17).
+
+**Setup**: Lamington (or another large checkpoint) with the same settings as
+above. Settings > Loaded models empty.
+
+**What to observe**:
+
+1. Generate once. The status shows Checking model file (about 3 s), then
+   Loading model, Preparing image, Step N of 20, and Finishing image before
+   Done.
+2. Generate again. It shows only Preparing image, the steps, and Finishing
+   image — never Checking model file or Loading model.
+3. Unload all in Settings and generate: Loading model appears, Checking model
+   file does not.
+4. Quit and relaunch the app, then generate: Checking model file does not
+   appear (the log contains `generation_model_verification_persisted_hit`).
+
+**Pass criteria**: Labels match each step above and outputs are unchanged.
+
+**Fail indicators**: Loading model on a warm job, Preparing image before
+Loading model on a cold job, Checking model file after
+a restart with an unchanged file, Step 20 of 20 lingering instead of
+Finishing image, or verification errors for unchanged files.
+
+## Loaded models in Settings (native macOS)
+
+**Test command(s)**: `make native`, then `make dev`.
+
+**Setup**: Two ready models, for example an SD 1.5 setup and an imported
+checkpoint. Close other memory-heavy applications.
+
+**What to observe**:
+
+1. Open Settings before generating. Loaded models says none are loaded and
+   Maximum loaded models shows 2.
+2. Generate with model A, then model B. Return to Settings: B is listed
+   above A. Select a name and check My models opens with that model
+   selected.
+3. Start a long generation and open Settings: Unload and Unload all are
+   disabled with a generating notice. They re-enable when it finishes.
+4. Unload A; only B remains. Generate with B and check it starts without a
+   reload. Then Unload all and check the list is empty and the next job
+   loads the model again.
+5. Set the maximum to 1, generate with A then B; only B is listed. Restart
+   the app and check the setting is kept. Set it to 3 and generate with
+   three models, then back to 2.
+
+**Pass criteria**: The list matches the models used, newest first; each
+control frees memory as shown (Activity Monitor's worker memory drops);
+the limit is respected and persists; no generation fails.
+
+**Fail indicators**: Stale or missing entries, a name opening the wrong
+model, controls enabled during generation, an unload that does not free
+memory, or a limit that is ignored or lost after restart.
+
+## Settings layout refinement (native macOS)
+
+**Test command(s)**: `npm run tauri dev`.
+
+**Setup**: Open Settings. Use a saved catalog credential if available;
+never include a real credential in screenshots.
+
+**What to observe**: Check both Light and Dark themes at wide and narrow
+window widths. Loaded model names and Unload buttons form aligned rows;
+Unload all sits beside the heading and Maximum loaded models shows a
+number. MCP Copy URL, Show/Hide token, and Copy token sit beside their
+fields. Catalog saved credentials show Replace/Remove beside the field;
+Replace switches to Save/Cancel, and Cancel clears the draft.
+
+**Pass criteria**: Consistent button heights and spacing, readable labels
+and long filenames, actions beside fields where space permits, and clean
+wrapping without horizontal overflow in narrower windows. Copy, show/hide,
+replacement cancellation, model links, and unload controls still work.
+
+**Fail indicators**: Full-width stacked action buttons on wide windows,
+clipped fields or filenames, overlapping controls, a redundant disabled
+Save for saved credentials, lost draft protection, or changed behavior.
+
 ## DMS-031 app-hosted MCP (native macOS)
 
 **Test command(s)**:

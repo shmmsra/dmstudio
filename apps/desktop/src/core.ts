@@ -1368,6 +1368,8 @@ export interface UserSettings {
   showMatureCatalogResults?: boolean;
   blurMatureGalleryImages?: boolean;
   mcpServerEnabled?: boolean;
+  /** Most models kept loaded between jobs; null uses the device default. */
+  maxLoadedModels?: number | null;
 }
 
 export function isColorScheme(value: unknown): value is ColorScheme {
@@ -1387,7 +1389,10 @@ function isUserSettings(value: unknown): value is UserSettings {
     (value.blurMatureGalleryImages === undefined ||
       typeof value.blurMatureGalleryImages === "boolean") &&
     (value.mcpServerEnabled === undefined ||
-      typeof value.mcpServerEnabled === "boolean")
+      typeof value.mcpServerEnabled === "boolean") &&
+    (value.maxLoadedModels === undefined ||
+      value.maxLoadedModels === null ||
+      typeof value.maxLoadedModels === "number")
   );
 }
 
@@ -1438,6 +1443,76 @@ export function setMcpServerEnabled(
 
 export function rotateMcpAccessToken(): Promise<McpConnectionSettings> {
   return request("rotate_mcp_access_token", isMcpConnectionSettings);
+}
+
+export interface LoadedModel {
+  key: string;
+  /** The My models id, when the loaded files belong to a known model. */
+  modelId: string | null;
+  displayName: string;
+  offloadToCpu: boolean;
+}
+
+export interface LoadedModels {
+  apiVersion: string;
+  /** Most recently used first. */
+  models: LoadedModel[];
+  /** A generation is running, so models cannot be unloaded now. */
+  busy: boolean;
+  maxLoadedModels: number | null;
+  defaultMaxLoadedModels: number;
+  maxLoadedModelChoices: number[];
+  idleUnloadMinutes: number;
+}
+
+function isLoadedModel(value: unknown): value is LoadedModel {
+  return (
+    isRecord(value) &&
+    typeof value.key === "string" &&
+    (value.modelId === null || typeof value.modelId === "string") &&
+    typeof value.displayName === "string" &&
+    typeof value.offloadToCpu === "boolean"
+  );
+}
+
+function isLoadedModels(value: unknown): value is LoadedModels {
+  return (
+    isRecord(value) &&
+    supportsContractVersion(value) &&
+    Array.isArray(value.models) &&
+    value.models.every(isLoadedModel) &&
+    typeof value.busy === "boolean" &&
+    (value.maxLoadedModels === null ||
+      typeof value.maxLoadedModels === "number") &&
+    typeof value.defaultMaxLoadedModels === "number" &&
+    Array.isArray(value.maxLoadedModelChoices) &&
+    value.maxLoadedModelChoices.every(
+      (choice: unknown) => typeof choice === "number",
+    ) &&
+    typeof value.idleUnloadMinutes === "number"
+  );
+}
+
+export function getLoadedModels(): Promise<LoadedModels> {
+  return requestDependency("get_loaded_models", {}, isLoadedModels);
+}
+
+export function unloadLoadedModel(key: string): Promise<LoadedModels> {
+  return requestDependency("unload_loaded_model", { key }, isLoadedModels);
+}
+
+export function unloadAllLoadedModels(): Promise<LoadedModels> {
+  return requestDependency("unload_all_loaded_models", {}, isLoadedModels);
+}
+
+export function setMaxLoadedModels(
+  maxLoadedModels: number | null,
+): Promise<LoadedModels> {
+  return requestDependency(
+    "set_max_loaded_models",
+    { maxLoadedModels },
+    isLoadedModels,
+  );
 }
 
 export function getCapabilities(): Promise<CoreCapabilities> {
@@ -2416,6 +2491,9 @@ function isInpaintRegion(value: unknown): value is InpaintRegion {
 export type GenerationJobStatus =
   "queued" | "running" | "completed" | "failed" | "cancelled";
 
+/** Named work before the first sampling step. */
+export type GenerationStage = "checking_model" | "loading_model" | "preparing";
+
 export type ComponentSlot = "diffusion_model" | "clip_l" | "t5xxl" | "vae";
 export interface SpecComponent {
   slot: ComponentSlot;
@@ -2550,6 +2628,8 @@ export interface GenerationJob {
   status: GenerationJobStatus;
   step: number;
   totalSteps: number;
+  /** Cleared once sampling reports progress; absent from older snapshots. */
+  stage?: GenerationStage | null;
   previewStep: number | null;
   cancelRequested: boolean;
   outputPath: string | null;

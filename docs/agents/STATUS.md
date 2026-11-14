@@ -1,6 +1,6 @@
 # DM Studio — Current Status & Backlog
 
-> Updated: 2026-11-13
+> Updated: 2026-11-14
 > For the full feature history see [`docs/CHANGELOG.md`](../CHANGELOG.md).
 > For per-ticket detail see [`docs/issues.md`](../issues.md).
 > For the full phase breakdown see [`docs/requirements.md`](../requirements.md).
@@ -23,6 +23,17 @@
 | 7 — Resolver ecosystem and expansion      | 📋 Planned     |
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
+
+**Settings visual refinement (2026-11-14; manual verification pending)**:
+Loaded models uses aligned rows, consistent buttons, and a numeric maximum.
+MCP and catalog field actions are inline, wrapping at narrow widths.
+Saved credentials show Replace/Remove; replacement shows Save/Cancel.
+Storage and inference behavior are unchanged.
+
+**Create model-name navigation (2026-11-13; manual verification pending)**:
+The linked Model name beneath Create's selector opens My models with the
+matching setup or file selected. Grouped files open their source page with
+local details expanded. Inference behavior and generation inputs are unchanged.
 
 **DMS-018 / DMS-031 in progress (2026-11-12)**: The desktop app now has an
 opt-in, token-authenticated Streamable HTTP MCP endpoint on loopback and
@@ -342,6 +353,29 @@ bridge used a Release `-O3` build. No controlled Rust debug/release A/B or
 per-kernel attribution has been performed. DMS-062 acceptance is complete;
 any further profiling is follow-up work. See the
 [research handoff](../research/dms-062-generation-speed.md#post-fix-comparison-the-remaining-gap).
+
+**DMS-080 in progress (2026-11-14)**: Benchmarks of quantization, UCache,
+Spectrum, TAESD decode, and flash attention are recorded in the
+[research report](../research/dms-080-inference-performance.md). Adding,
+changing, or removing LoRAs now reuses the resident context, and Metal keeps up to two models resident
+behind an available-memory gate
+([ADR-039](../decisions/0039-resident-context-reuse.md)). Native parity tests
+pass; owner manual verification is pending. Phase C needs a separate plan.
+Settings > Loaded models shows the resident models, unloads one or all, and
+sets the Metal limit (one to three, default two).
+The Lamington delay exposed repeated desktop checksum scans even with an
+empty LoRA selection: each 6.94 GB debug scan took about 15 s. Successful
+verification now caches unchanged Unix file stamps, preserving revalidation
+and mismatch errors; other platforms keep full checks. A desktop-executor
+image-to-image reproduction proved one hash and one context across two jobs,
+with first-step delay 16.12 → 2.82 s and pixel-identical outputs. Create's
+zero-step label is now Preparing image. Owner UI verification is pending.
+Hardware SHA-256 on ARM64 cut that cold hash to about 3 s, successful checks
+persist across restarts on Unix (schema 17), and Create names the checking,
+loading, preparing, sampling, and finishing stages. The owner responded
+"lgtm" and requested a commit; individual walkthrough steps were not reported.
+Windows and Linux native verification remains pending; Windows retains full
+checksums for jobs requiring model identity verification.
 
 The earlier queue-only DMS-061 gate passed 306 Rust and 132 UI tests, with 16
 ignored integration tests.

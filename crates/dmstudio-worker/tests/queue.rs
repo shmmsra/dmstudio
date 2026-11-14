@@ -2,7 +2,7 @@ use dmstudio_resolver::FitQuery;
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::inpaint::{InpaintArea, InpaintRegion};
 use dmstudio_worker::protocol::{
-    FeatherPlacement, MaskedContent, Sampler, SamplingOptions, Scheduler,
+    FeatherPlacement, GenerationStage, MaskedContent, Sampler, SamplingOptions, Scheduler,
 };
 use dmstudio_worker::queue::{
     GenerationExecutor, GenerationFailure, GenerationJob, GenerationJobStatus, GenerationQueue,
@@ -405,6 +405,40 @@ fn snapshots_carry_a_strictly_increasing_per_job_update_sequence() {
     assert_eq!(
         serde_json::to_value(queue.get(&submitted.id).unwrap()).unwrap()["updateSequence"],
         4
+    );
+}
+
+#[test]
+fn stages_are_published_until_sampling_reports_progress() {
+    let (executor, _) = scripted(|_, _, on_update| {
+        on_update(GenerationUpdate::Stage(GenerationStage::CheckingModel));
+        on_update(GenerationUpdate::Stage(GenerationStage::LoadingModel));
+        on_update(GenerationUpdate::Progress {
+            step: 1,
+            total_steps: 4,
+        });
+        Ok("/outputs/done.png".to_owned())
+    });
+    let (mut observed, observer) = Observed::new();
+    let queue = GenerationQueue::new(executor, observer);
+    let submitted = queue.enqueue(spec("staged"));
+    observed.wait_for(&submitted.id, |job| job.status.is_finished());
+    let stages: Vec<_> = observed
+        .seen
+        .iter()
+        .filter(|job| job.id == submitted.id)
+        .map(|job| serde_json::to_value(job).unwrap()["stage"].clone())
+        .collect();
+    assert_eq!(
+        stages,
+        [
+            serde_json::Value::Null,
+            serde_json::Value::Null,
+            "checking_model".into(),
+            "loading_model".into(),
+            serde_json::Value::Null,
+            serde_json::Value::Null,
+        ]
     );
 }
 

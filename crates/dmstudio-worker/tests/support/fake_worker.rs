@@ -1,8 +1,9 @@
 use dmstudio_worker::protocol::{
-    read_frame, write_frame, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerRequest,
-    IMAGE_TO_IMAGE_CAPABILITY, IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY,
-    IMAGE_TO_IMAGE_LORA_CAPABILITY, INPAINTING_CAPABILITY, INPAINTING_FILL_CAPABILITY,
-    INPAINTING_LORA_CAPABILITY, INPAINTING_REGION_CAPABILITY, LORA_CAPABILITY, PROTOCOL_VERSION,
+    read_frame, write_frame, GenerationStage, ResidentModel, WorkerCommand, WorkerEvent,
+    WorkerEventKind, WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY,
+    IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY, IMAGE_TO_IMAGE_LORA_CAPABILITY, INPAINTING_CAPABILITY,
+    INPAINTING_FILL_CAPABILITY, INPAINTING_LORA_CAPABILITY, INPAINTING_REGION_CAPABILITY,
+    LORA_CAPABILITY, PROTOCOL_VERSION, RESIDENCY_CAPABILITY,
 };
 use std::io::{self, Write};
 use std::thread;
@@ -133,6 +134,7 @@ fn main() {
                     INPAINTING_LORA_CAPABILITY.to_owned(),
                     INPAINTING_REGION_CAPABILITY.to_owned(),
                     INPAINTING_FILL_CAPABILITY.to_owned(),
+                    RESIDENCY_CAPABILITY.to_owned(),
                 ]
             },
         },
@@ -145,6 +147,21 @@ fn main() {
         let _ = io::stderr().flush();
         std::process::exit(86);
     }
+
+    // Mirrors the real worker's most-recent-first residency bookkeeping.
+    let mut resident_limit = std::env::args()
+        .skip_while(|arg| arg != "--max-resident")
+        .nth(1)
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(2);
+    let mut resident: Vec<ResidentModel> = Vec::new();
+    let resident_event = |request_id: u64, models: &[ResidentModel]| WorkerEvent {
+        protocol_version: PROTOCOL_VERSION.to_owned(),
+        request_id,
+        event: WorkerEventKind::Resident {
+            models: models.to_vec(),
+        },
+    };
 
     loop {
         let request = match read_frame::<_, WorkerRequest>(&mut io::stdin().lock()) {
@@ -183,6 +200,8 @@ fn main() {
         match command {
             WorkerCommand::Generate {
                 job_id,
+                model_path,
+                components,
                 output_path,
                 offload_to_cpu,
                 steps,
@@ -261,6 +280,27 @@ fn main() {
                     };
                     let _ = write_frame(&mut stdout, &preview);
                 }
+                let loaded = ResidentModel {
+                    model_path,
+                    components,
+                    offload_to_cpu,
+                };
+                let stages = if resident.contains(&loaded) {
+                    vec![GenerationStage::Preparing]
+                } else {
+                    vec![GenerationStage::LoadingModel, GenerationStage::Preparing]
+                };
+                for stage in stages {
+                    let event = WorkerEvent {
+                        protocol_version: PROTOCOL_VERSION.to_owned(),
+                        request_id: request.request_id,
+                        event: WorkerEventKind::Stage {
+                            job_id: job_id.clone(),
+                            stage,
+                        },
+                    };
+                    let _ = write_frame(&mut stdout, &event);
+                }
                 // "slow" streams one step per 40 ms so callers can cancel mid-run.
                 let (reported_steps, delay) = if mode == "slow" {
                     (steps.max(1), Duration::from_millis(40))
@@ -296,6 +336,10 @@ fn main() {
                 }
                 // Best effort: tests may use output paths that cannot be created.
                 let _ = std::fs::write(&output_path, b"P6\n1 1\n255\n\x40\x50\x60");
+                resident.retain(|model| model != &loaded);
+                resident.insert(0, loaded);
+                resident.truncate(resident_limit);
+                let _ = write_frame(&mut stdout, &resident_event(request.request_id, &resident));
                 let complete = WorkerEvent {
                     protocol_version: PROTOCOL_VERSION.to_owned(),
                     request_id: request.request_id,
@@ -305,6 +349,15 @@ fn main() {
                     },
                 };
                 let _ = write_frame(&mut stdout, &complete);
+            }
+            WorkerCommand::UnloadModel { model } => {
+                resident.retain(|loaded| loaded != &model);
+                let _ = write_frame(&mut stdout, &resident_event(request.request_id, &resident));
+            }
+            WorkerCommand::SetResidentLimit { max_models } => {
+                resident_limit = max_models as usize;
+                resident.truncate(resident_limit);
+                let _ = write_frame(&mut stdout, &resident_event(request.request_id, &resident));
             }
             WorkerCommand::Shutdown => std::process::exit(0),
             WorkerCommand::GenerateWithLoras { .. } => std::process::exit(89),
