@@ -1302,7 +1302,7 @@ policy, precision, or the supervisor's offload rules. CUDA keeps one context.
 
 **Dependencies**: DMS-062.
 
-#### DMS-081 · P2 · DONE (2026-11-16) · Resident controls can report a false busy state
+#### DMS-081 · P2 · DONE (2026-11-16; e07e398) · Resident controls can report a false busy state
 
 After generation has completed, the supervisor's idle reaper can hold the
 same state mutex used to infer whether generation is active. On Windows,
@@ -1322,7 +1322,7 @@ notice or reject an unload while no job is running.
 **Related**: DMS-080. Evidence:
 `tmp\dms080-windows-validation-20261115-015750-40360\supervisor-repeat-failures.log`.
 
-#### DMS-082 · P2 · DONE (2026-11-16) · Native progress can mislabel preparation as finishing
+#### DMS-082 · P2 · DONE (2026-11-16; e07e398) · Native progress can mislabel preparation as finishing
 
 The native CUDA callback emits model-tensor and decode progress as well as
 sampling progress. In a 12-step SD 1.5 job, it reported `686/686` before
@@ -1344,7 +1344,7 @@ point, the native UI itself had not been inspected.
 `tmp\dms080-windows-validation-20261115-015750-40360\cuda-run-03\resident.events.jsonl`
 and `native-status-label-result.json` in the same validation directory.
 
-#### DMS-083 · P2 · DONE (2026-11-16) · Restore native validation test coverage
+#### DMS-083 · P2 · DONE (2026-11-16; e07e398) · Restore native validation test coverage
 
 Before these fixes, the ignored native sampling smoke test failed because it
 expected every update to be progress, while the worker also emits DMS-080
@@ -1373,7 +1373,7 @@ and `sdxl-app-path.log` in the same directory; post-fix tracing evidence:
 `tmp\dms080-windows-validation-20261115-015750-40360\fix-green-trace-old-bridge.log`.
 The 36-generation allocation study was not rerun.
 
-#### DMS-084 · P2 · DONE (2026-11-16) · Create can overwrite an early model selection
+#### DMS-084 · P2 · DONE (2026-11-16; e07e398) · Create can overwrite an early model selection
 
 The model options can render before the default-selection effect runs. A
 selection made immediately can then be replaced by the stale default; an
@@ -2409,10 +2409,10 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
-| 2026-11-16 | DMS-081 · DONE | Separate active generation from idle housekeeping for resident controls; owner verified on Windows. | pending |
-| 2026-11-16 | DMS-082 · DONE | Report sampling-only native progress and reject older bridges; owner verified on Windows. | pending |
-| 2026-11-16 | DMS-083 · DONE | Restore native test coverage and the optional CUDA tracing proxy; Windows checks passed. | pending |
-| 2026-11-16 | DMS-084 · DONE | Preserve immediate Create model selection; owner verified on Windows. | pending |
+| 2026-11-16 | DMS-081 · DONE | Separate active generation from idle housekeeping for resident controls; owner verified on Windows. | e07e398 |
+| 2026-11-16 | DMS-082 · DONE | Report sampling-only native progress and reject older bridges; owner verified on Windows. | e07e398 |
+| 2026-11-16 | DMS-083 · DONE | Restore native test coverage and the optional CUDA tracing proxy; Windows checks passed. | e07e398 |
+| 2026-11-16 | DMS-084 · DONE | Preserve immediate Create model selection; owner verified on Windows. | e07e398 |
 | 2026-11-11 | DMS-078 · DONE | Model-page library with inline local-file details and download progress; owner confirmed the native macOS walkthrough. Windows/Linux pending. | 6011c74 |
 | 2026-11-11 | DMS-064 · DONE | Masked inpainting with Around mask, dedicated checkpoints, fill and LoRAs; owner accepted after native use. The full desktop walkthrough was not separately confirmed; Windows/Linux unsupported. | 3d81f60, 57f14d1, bd83f83, dbc1af2 |
 | 2026-11-08 | DMS-063 · DONE | Image-to-image for SD 1.5, SDXL, and FLUX.1 on macOS/Metal with optional LoRAs, PNG/JPEG/BMP references, and Gallery re-runs. Owner checked SD 1.5 and SDXL with/without LoRA; FLUX.1, JPEG/BMP, and missing-source re-runs rely on automated/app-path evidence. Windows/Linux unsupported. | fd7ae05, 9322f40, 22cbb7b |
