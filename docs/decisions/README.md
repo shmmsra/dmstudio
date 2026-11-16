@@ -75,9 +75,9 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0014](0014-creative-first-desktop-experience.md) | Creative-first desktop experience | Accepted; extended by ADR-024 |
 | [0015](0015-model-file-lifecycle.md) | Reviewed model file removal and cooperative cancellation | Accepted |
 | [0016](0016-download-queue-and-header-checks.md) | Persistent download queue and header-only compatibility checks | Accepted |
-| [0017](0017-generation-queue-and-previews.md) | Text-to-image job queue, previews, and verified recipe defaults | Accepted; extended by ADR-020 |
+| [0017](0017-generation-queue-and-previews.md) | Text-to-image job queue, previews, and verified recipe defaults | Accepted; extended by ADR-020 and sampling-progress amendment |
 | [0018](0018-advisory-fit-estimates.md) | Advisory size-based fit estimates; measured profiles optional | Accepted |
-| [0019](0019-native-runtime-submodule-and-dev-build.md) | Native runtime as a git submodule with a fixed development build | Accepted |
+| [0019](0019-native-runtime-submodule-and-dev-build.md) | Native runtime as a git submodule with a fixed development build | Accepted; sampling-progress patch amendment |
 | [0020](0020-model-family-settings-cards.md) | Model-family settings cards and complete-checkpoint readiness | Accepted |
 | [0021](0021-generation-metadata-and-gallery.md) | Generation metadata in saved PNGs and a file-backed gallery | Accepted; amended by ADR-028 and ADR-032 |
 | [0022](0022-output-parity-validation.md) | Fixed-seed output parity against ComfyUI references | Accepted |
@@ -97,7 +97,7 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0036](0036-reference-image-formats.md) | Reference image formats and retained sources | Accepted; owner walkthrough pending |
 | [0037](0037-mask-based-inpainting.md) | Mask-based inpainting and bounded feathering | Accepted; owner closed after native use, full walkthrough not separately confirmed |
 | [0038](0038-app-hosted-mcp-server.md) | App-hosted MCP server for local agent access | Accepted |
-| [0039](0039-resident-context-reuse.md) | Resident context reuse for LoRAs and model switches | Accepted; owner manual verification pending |
+| [0039](0039-resident-context-reuse.md) | Resident context reuse for LoRAs and model switches | Accepted; idle-control amendment; owner manual verification pending |
 
 *Add new rows as ADRs accumulate.*
 

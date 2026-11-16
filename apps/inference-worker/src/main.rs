@@ -1035,6 +1035,20 @@ fn c_string_pointer(value: &Option<CString>) -> *const c_char {
         .map_or(std::ptr::null(), |value| value.as_ptr())
 }
 
+fn require_sampling_progress(library: &Library) -> Result<(), String> {
+    let capability = unsafe { library.get::<unsafe extern "C" fn() -> i32>(b"dms_sd_sampling_progress_v1\0") }
+        .map_err(|error| {
+            format!("bridge_incompatible:native inference bridge lacks sampling-specific progress; rebuild it with `make native`: {error}")
+        })?;
+    if unsafe { capability() } != 1 {
+        return Err(
+            "bridge_incompatible:native inference bridge has an unsupported sampling-progress capability; rebuild it with `make native`"
+                .to_owned(),
+        );
+    }
+    Ok(())
+}
+
 fn image_lora_generator(library: &Library) -> Result<GenerateWithLoras, String> {
     unsafe { library.get::<GenerateWithLoras>(b"dms_sd_generate_with_image_and_loras\0") }
         .map(|symbol| *symbol)
@@ -1066,6 +1080,7 @@ fn load_model(
     let bridge_path =
         std::env::var_os("DMS_SD_BRIDGE").ok_or("native inference bridge is not configured")?;
     let library = unsafe { Library::new(bridge_path) }.map_err(|error| error.to_string())?;
+    require_sampling_progress(&library)?;
     let create: Create = *unsafe { library.get(b"dms_sd_create_with_loras\0") }
         .map_err(|error| {
             format!("bridge_incompatible:native inference bridge is outdated or missing required flash-attention or LoRA support; rebuild it with `make native`: {error}")

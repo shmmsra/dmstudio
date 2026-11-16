@@ -1,0 +1,73 @@
+diff --git a/include/stable-diffusion.h b/include/stable-diffusion.h
+--- a/include/stable-diffusion.h
++++ b/include/stable-diffusion.h
+@@ -498,2 +498,5 @@
+ SD_API void sd_set_progress_callback(sd_progress_cb_t cb, void* data);
++#define DMSTUDIO_SAMPLING_PROGRESS 1
++// Receives sampling progress in addition to the existing general callback.
++SD_API void sd_set_sampling_progress_callback(sd_progress_cb_t cb, void* data);
+ // In each sampling pass, a positive interval previews every Nth denoiser step, while a
+diff --git a/src/core/util.h b/src/core/util.h
+--- a/src/core/util.h
++++ b/src/core/util.h
+@@ -87,2 +87,3 @@
+ void pretty_progress(int step, int steps, float time);
++void pretty_sampling_progress(int step, int steps, float time);
+ void pretty_bytes_progress(int step, int steps, uint64_t bytes_processed, float elapsed_seconds);
+@@ -102,2 +103,3 @@
+ sd_progress_cb_t sd_get_progress_callback();
++sd_progress_cb_t sd_get_sampling_progress_callback();
+ void* sd_get_progress_callback_data();
+diff --git a/src/core/util.cpp b/src/core/util.cpp
+--- a/src/core/util.cpp
++++ b/src/core/util.cpp
+@@ -376,4 +376,6 @@
+ static sd_progress_cb_t sd_progress_cb = nullptr;
+ void* sd_progress_cb_data              = nullptr;
++static sd_progress_cb_t sd_sampling_progress_cb = nullptr;
++static void* sd_sampling_progress_cb_data        = nullptr;
+ 
+ static sd_preview_info_t sd_preview_info = {};
+@@ -624,3 +626,10 @@
+ }
+ 
++void pretty_sampling_progress(int step, int steps, float time) {
++    pretty_progress(step, steps, time);
++    if (sd_sampling_progress_cb) {
++        sd_sampling_progress_cb(step, steps, time, sd_sampling_progress_cb_data);
++    }
++}
++
+ void pretty_bytes_progress(int step, int steps, uint64_t bytes_processed, float elapsed_seconds) {
+@@ -720,5 +729,9 @@
+ void sd_set_progress_callback(sd_progress_cb_t cb, void* data) {
+     sd_progress_cb      = cb;
+     sd_progress_cb_data = data;
+ }
++void sd_set_sampling_progress_callback(sd_progress_cb_t cb, void* data) {
++    sd_sampling_progress_cb      = cb;
++    sd_sampling_progress_cb_data = data;
++}
+ void sd_set_preview_callback(sd_preview_cb_t cb, preview_t mode, int interval, bool denoised, bool noisy, void* data) {
+@@ -778,5 +791,8 @@
+ sd_progress_cb_t sd_get_progress_callback() {
+     return sd_progress_cb;
+ }
++sd_progress_cb_t sd_get_sampling_progress_callback() {
++    return sd_sampling_progress_cb;
++}
+ void* sd_get_progress_callback_data() {
+     return sd_progress_cb_data;
+diff --git a/src/pipeline/diffusion_engine.cpp b/src/pipeline/diffusion_engine.cpp
+--- a/src/pipeline/diffusion_engine.cpp
++++ b/src/pipeline/diffusion_engine.cpp
+@@ -2244,3 +2244,3 @@
+                                  : 0.f;
+-        pretty_progress(showstep, (int)total_steps, step_seconds);
++        pretty_sampling_progress(showstep, (int)total_steps, step_seconds);
+         if (last_progress_us != nullptr) {
+@@ -2440,3 +2440,3 @@
+         if (step == 1 || step == -1) {
+-            pretty_progress(0, (int)steps, 0);
++            pretty_sampling_progress(0, (int)steps, 0);
+             last_progress_us = ggml_time_us();

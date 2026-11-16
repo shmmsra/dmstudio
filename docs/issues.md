@@ -1246,6 +1246,39 @@ resident. Returning to a resident model skips its load (SD 1.5 14.3 s to
 10.4 s, SDXL 19.1 s to 12.7 s at 512 px and 12 steps). Outputs match fresh
 workers exactly. See [ADR-039](decisions/0039-resident-context-reuse.md).
 
+**Windows validation before the fixes (2026-11-15)**: On the Windows 11
+RTX A1000 4 GiB device, `make native` and a later `make check` passed.
+Earlier gate runs failed once in a Create test and once in the residency race
+tracked below. Direct CUDA SD 1.5 checks reused the context across LoRA
+additions, weight changes, stacks, and removal; repeated and fresh-worker
+images were byte-identical. SDXL model switches, CPU-offload changes, and
+unload/reload also completed with matching SD 1.5 output. A multi-file FLUX
+context was reused after reordering components, and its repeated and
+after-unload images were byte-identical; the measured 512-pixel jobs took
+38.3 s cold and 10.5 s warm. These are individual timings, not a benchmark.
+The SD 1.5 desktop-core parity test passed all six cases (SSIM 0.9584–0.9988,
+threshold 0.90). The SDXL desktop-core test completed four presets,
+previews, cancellation, and recovery but could not finish its macOS-only
+image-to-image section. See DMS-081–083 for the discovered regressions and
+test gaps. The native desktop UI walkthrough had not yet been run. Windows
+intentionally retains full verification rather than the Unix checksum cache.
+Evidence is under `tmp\dms080-windows-validation-20261115-015750-40360\`,
+`tmp\dms080-win-app-parity-20261115-021908-31948\`, and
+`tmp\dms080-win-sdxl-20261115-022335-33140\`.
+
+**Windows validation after the fixes**: SD 1.5 desktop-core parity again
+passed all six cases (SSIM 0.9584–0.9988). SDXL and FLUX completed their four
+text-to-image presets, preview, cancellation, and recovery checks; each
+rejected an unsupported Windows image-to-image request and recorded the
+comparison as skipped. These tests bypass Tauri IPC and React. Native
+sampling, preview and bridge-compatibility checks passed; the formerly
+intermittent supervisor test passed 50 consecutive runs, and the two Create
+selection regressions passed a 30-repeat run. The owner confirmed the native
+Windows UI walkthrough passed. `make check` passed with 499 Rust and 396 UI
+tests (22 Rust tests ignored). Evidence is under
+`tmp\dms080-fixes-20261115-030514-19248\` and
+`tmp\dms080-windows-validation-20261115-015750-40360\`.
+
 **Acceptance criteria**:
 
 - [x] Benchmark quantization, UCache, Spectrum, TAESD decode, and flash
@@ -1268,6 +1301,95 @@ policy, precision, or the supervisor's offload rules. CUDA keeps one context.
 **Related**: DMS-062, DMS-052, DMS-020 (LoRAs), ADR-033.
 
 **Dependencies**: DMS-062.
+
+#### DMS-081 · P2 · DONE (2026-11-16) · Resident controls can report a false busy state
+
+After generation has completed, the supervisor's idle reaper can hold the
+same state mutex used to infer whether generation is active. On Windows,
+`resident_models_are_reported_limited_unloaded_and_cleared` failed 5 of 30
+isolated repetitions: an idle snapshot reported `busy`, or `unload_all`
+returned `Busy`. Settings can therefore temporarily show a generating
+notice or reject an unload while no job is running.
+
+**Acceptance criteria**:
+
+- [x] Idle residency snapshots and unload actions do not mistake idle-reaper
+      lock contention for a running generation.
+- [x] Unload actions still reject a genuinely running generation; add
+      deterministic regression coverage for both states.
+- [x] Confirm residency controls in the native Windows UI.
+
+**Related**: DMS-080. Evidence:
+`tmp\dms080-windows-validation-20261115-015750-40360\supervisor-repeat-failures.log`.
+
+#### DMS-082 · P2 · DONE (2026-11-16) · Native progress can mislabel preparation as finishing
+
+The native CUDA callback emits model-tensor and decode progress as well as
+sampling progress. In a 12-step SD 1.5 job, it reported `686/686` before
+sampling `1/12` and `2/140` after `12/12`. The queue forwards these totals
+to Create. Replaying the events through its label function returned
+**Finishing image** before sampling and **Step 2 of 140** afterward. At that
+point, the native UI itself had not been inspected.
+
+**Acceptance criteria**:
+
+- [x] Preparation, sampling, and finishing labels and progress reflect the
+      actual generation phase, including native callbacks with non-sampling
+      totals.
+- [x] Add regression coverage for native multi-phase progress without
+      losing real sampling or completion updates.
+- [x] Confirm labels and incompatible-bridge guidance in the native Windows UI.
+
+**Related**: DMS-080. Evidence:
+`tmp\dms080-windows-validation-20261115-015750-40360\cuda-run-03\resident.events.jsonl`
+and `native-status-label-result.json` in the same validation directory.
+
+#### DMS-083 · P2 · DONE (2026-11-16) · Restore native validation test coverage
+
+Before these fixes, the ignored native sampling smoke test failed because it
+expected every update to be progress, while the worker also emits DMS-080
+stage updates. On Windows, `sdxl_app_path` completed text-to-image checks
+but failed when it attempted unsupported image-to-image; the FLUX test had
+the same unconditional section. These were test coverage gaps, not evidence
+that Windows image-to-image is supported. The optional Windows CUDA study
+also rejected stage and residency events, and its test-only tracing proxy
+predated the LoRA and sampling-progress bridge ABI.
+
+**Acceptance criteria**:
+
+- [x] Update the native sampling smoke test for stage events while retaining
+      its sampling-override and preview checks.
+- [x] Run SDXL and FLUX desktop-core tests to completion on Windows for
+      supported workflows, without dropping macOS/Metal image-to-image
+      coverage or claiming unsupported Windows behavior.
+- [x] Restore the optional CUDA tracing proxy and study's event handling;
+      verify tracing and rejection of an incompatible underlying bridge.
+- [x] Update the Windows validation runbook to match the executable tests.
+
+**Related**: DMS-080. Evidence:
+`tmp\dms080-windows-validation-20261115-015750-40360\native-sampling-smoke.log`
+and `sdxl-app-path.log` in the same directory; post-fix tracing evidence:
+`tmp\dms010-windows-study\proxy-smoke-9160\` and
+`tmp\dms080-windows-validation-20261115-015750-40360\fix-green-trace-old-bridge.log`.
+The 36-generation allocation study was not rerun.
+
+#### DMS-084 · P2 · DONE (2026-11-16) · Create can overwrite an early model selection
+
+The model options can render before the default-selection effect runs. A
+selection made immediately can then be replaced by the stale default; an
+automated Create test intermittently observed the default instead of the
+requested model. Initial selection now runs before the options can be
+interacted with.
+
+**Acceptance criteria**:
+
+- [x] An immediate choice remains selected, with the existing settings
+      preservation and compatibility validation intact.
+- [x] Add a regression that selects the model as soon as its option appears.
+- [x] Confirm model selection in the native Windows UI.
+
+**Related**: DMS-080. The initial failure is retained in
+`tmp\dms080-windows-validation-20261115-015750-40360\make-check.log`.
 
 #### DMS-015 · P1 · DEFERRED · First release readiness
 
@@ -2279,7 +2401,7 @@ No VAE implementation or expanded support claim is approved by this ticket.
 
 ---
 
-_Add new tickets to their phase section using the next sequential ID (next: DMS-081). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
+_Add new tickets to their phase section using the next sequential ID (next: DMS-085). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
 
 ---
 
@@ -2287,6 +2409,10 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| 2026-11-16 | DMS-081 · DONE | Separate active generation from idle housekeeping for resident controls; owner verified on Windows. | pending |
+| 2026-11-16 | DMS-082 · DONE | Report sampling-only native progress and reject older bridges; owner verified on Windows. | pending |
+| 2026-11-16 | DMS-083 · DONE | Restore native test coverage and the optional CUDA tracing proxy; Windows checks passed. | pending |
+| 2026-11-16 | DMS-084 · DONE | Preserve immediate Create model selection; owner verified on Windows. | pending |
 | 2026-11-11 | DMS-078 · DONE | Model-page library with inline local-file details and download progress; owner confirmed the native macOS walkthrough. Windows/Linux pending. | 6011c74 |
 | 2026-11-11 | DMS-064 · DONE | Masked inpainting with Around mask, dedicated checkpoints, fill and LoRAs; owner accepted after native use. The full desktop walkthrough was not separately confirmed; Windows/Linux unsupported. | 3d81f60, 57f14d1, bd83f83, dbc1af2 |
 | 2026-11-08 | DMS-063 · DONE | Image-to-image for SD 1.5, SDXL, and FLUX.1 on macOS/Metal with optional LoRAs, PNG/JPEG/BMP references, and Gallery re-runs. Owner checked SD 1.5 and SDXL with/without LoRA; FLUX.1, JPEG/BMP, and missing-source re-runs rely on automated/app-path evidence. Windows/Linux unsupported. | fd7ae05, 9322f40, 22cbb7b |

@@ -5,6 +5,9 @@
 #if !defined(DMSTUDIO_REQUIRED_LORA_VERIFICATION) || DMSTUDIO_REQUIRED_LORA_VERIFICATION != 1
 #error "DM Studio requires the pinned fail-closed LoRA runtime patch"
 #endif
+#if !defined(DMSTUDIO_SAMPLING_PROGRESS) || DMSTUDIO_SAMPLING_PROGRESS != 1
+#error "DM Studio requires the pinned sampling-progress runtime patch"
+#endif
 
 #include <cstdio>
 #include <atomic>
@@ -89,6 +92,23 @@ void progress_callback(int step, int steps, float, void* user_data) {
 }
 
 void suppress_progress(int, int, float, void*) {}
+
+class ScopedRuntimeCallbacks {
+public:
+    explicit ScopedRuntimeCallbacks(ProgressContext* context) {
+        sd_set_progress_callback(suppress_progress, nullptr);
+        sd_set_sampling_progress_callback(progress_callback, context);
+        sd_set_preview_callback(nullptr, PREVIEW_NONE, 0, false, false, nullptr);
+    }
+
+    ~ScopedRuntimeCallbacks() {
+        sd_set_sampling_progress_callback(nullptr, nullptr);
+        sd_set_preview_callback(nullptr, PREVIEW_NONE, 0, false, false, nullptr);
+    }
+
+    ScopedRuntimeCallbacks(const ScopedRuntimeCallbacks&) = delete;
+    ScopedRuntimeCallbacks& operator=(const ScopedRuntimeCallbacks&) = delete;
+};
 
 void log_to_stderr(enum sd_log_level_t, const char* text, void*) {
     if (text != nullptr) {
@@ -233,6 +253,10 @@ bool parse_scheduler(const char* name, scheduler_t* scheduler) {
 
 }  // namespace
 
+extern "C" int dms_sd_sampling_progress_v1(void) {
+    return 1;
+}
+
 static dms_sd_context* create_context(
     const dms_sd_model_file* files,
     size_t file_count,
@@ -375,7 +399,7 @@ extern "C" int dms_sd_generate(
     try {
         generation_out_of_memory.store(false);
         ProgressContext progress_context{progress, progress_user_data};
-        sd_set_progress_callback(progress_callback, &progress_context);
+        ScopedRuntimeCallbacks callbacks(&progress_context);
         sd_img_gen_params_t params;
         sd_img_gen_params_init(&params);
         params.prompt = prompt;
@@ -475,7 +499,7 @@ static int generate_with_adapters(
             request->height};
         const CompositeContext* compositing = mask == nullptr ? nullptr : &composite;
         PreviewContext preview_context{preview, user_data, request->preview_path, compositing};
-        sd_set_progress_callback(progress_callback, &progress_context);
+        ScopedRuntimeCallbacks callbacks(&progress_context);
         if (request->preview_path != nullptr && preview != nullptr) {
             sd_set_preview_callback(preview_callback, PREVIEW_PROJ, 1, true, false, &preview_context);
         } else {
@@ -526,7 +550,6 @@ static int generate_with_adapters(
 
         sd_image_generation_result_t* result = nullptr;
         const bool generated = generate_image(context->runtime, &params, &result) && result != nullptr;
-        sd_set_preview_callback(nullptr, PREVIEW_NONE, 0, false, false, nullptr);
         if (!generated) {
             if (generation_out_of_memory.exchange(false)) {
                 set_error(error, error_capacity, "inference ran out of memory");
@@ -549,7 +572,6 @@ static int generate_with_adapters(
         }
         return 0;
     } catch (const std::exception& exception) {
-        sd_set_preview_callback(nullptr, PREVIEW_NONE, 0, false, false, nullptr);
         if (generation_out_of_memory.exchange(false) || is_memory_failure(exception.what())) {
             set_error(error, error_capacity, "inference ran out of memory");
             return 2;
@@ -557,7 +579,6 @@ static int generate_with_adapters(
         set_error(error, error_capacity, exception.what());
         return 1;
     } catch (...) {
-        sd_set_preview_callback(nullptr, PREVIEW_NONE, 0, false, false, nullptr);
         set_error(error, error_capacity, "unknown exception during image generation");
         return 1;
     }

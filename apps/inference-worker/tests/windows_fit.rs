@@ -171,24 +171,35 @@ impl NativeWorker {
         .map_err(|error| error.to_string())?;
         let deadline = Instant::now() + Duration::from_secs(30 * 60);
         let mut progress = false;
+        let mut resident = false;
         loop {
             let event = self.receive(deadline)?;
             if event.request_id != seed as u64 || event.protocol_version != PROTOCOL_VERSION {
                 return Err("generation response identity/version mismatch".to_owned());
             }
             match event.event {
+                WorkerEventKind::Stage { job_id: actual, .. } if actual == job_id => {}
                 WorkerEventKind::Progress { job_id: actual, .. } if actual == job_id => {
                     progress = true;
+                }
+                WorkerEventKind::Resident { models } => {
+                    if !models.iter().any(|entry| {
+                        entry.model_path == model.to_string_lossy()
+                            && entry.offload_to_cpu == offload
+                    }) {
+                        return Err("worker omitted the generated model from residency".to_owned());
+                    }
+                    resident = true;
                 }
                 WorkerEventKind::Completed {
                     job_id: actual,
                     output_path,
                 } if actual == job_id && output_path == output.to_string_lossy() => {
                     let image = std::fs::read(output).map_err(|error| error.to_string())?;
-                    return if progress && valid_image(&image) {
+                    return if progress && resident && valid_image(&image) {
                         Ok(())
                     } else {
-                        Err("missing progress or invalid/nonuniform image".to_owned())
+                        Err("missing progress/residency or invalid/nonuniform image".to_owned())
                     };
                 }
                 WorkerEventKind::Failed {
@@ -871,6 +882,7 @@ fn verifies_native_cuda_bridge_trace() {
         .unwrap();
     let active = cuda_memory::read_trace(&trace, worker.child.id()).unwrap();
     assert!(!active.finished, "trace ended before context cleanup");
+    assert!(active.allocations > 0, "generation must record allocations");
     worker.shutdown().unwrap();
     let summary = cuda_memory::read_trace(&trace, worker.child.id()).unwrap();
     assert!(summary.finished, "missing tracing unsubscribe boundary");
@@ -878,6 +890,53 @@ fn verifies_native_cuda_bridge_trace() {
         "DMS010 CUDA proxy smoke evidence={} summary={}",
         directory.display(),
         summary.json()
+    );
+}
+
+#[test]
+#[ignore = "requires the native tracing proxy and an older CUDA bridge"]
+fn rejects_an_incompatible_bridge_through_the_cuda_trace_proxy() {
+    let tracer = PathBuf::from(
+        std::env::var_os("DMS_CUDA_MEMORY_TRACER").expect("set DMS_CUDA_MEMORY_TRACER"),
+    )
+    .canonicalize()
+    .unwrap();
+    let bridge =
+        PathBuf::from(std::env::var_os("DMS_OLD_SD_BRIDGE").expect("set DMS_OLD_SD_BRIDGE"))
+            .canonicalize()
+            .unwrap();
+    let model = PathBuf::from(std::env::var_os("DMS_SD_MODEL").expect("set DMS_SD_MODEL"))
+        .canonicalize()
+        .unwrap();
+    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../tmp/dms010-windows-study/proxy-incompatible-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    let trace = directory.join("allocations.jsonl");
+    let output = directory.join("image.ppm");
+    let mut worker = NativeWorker::start(
+        &bridge,
+        &directory.join("worker.stderr.log"),
+        Some((&tracer, &trace)),
+    )
+    .unwrap();
+    let error = worker.generate(&model, &output, 1901, false).unwrap_err();
+    assert!(
+        error.contains("bridge_incompatible:")
+            && error.contains("unsupported sampling-progress capability"),
+        "{error}"
+    );
+    assert!(!output.exists(), "an incompatible bridge must not generate");
+    worker.shutdown().unwrap();
+    let rows = std::fs::read_to_string(&trace).unwrap();
+    let events = rows
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert!(
+        events.iter().any(|event| event["event"] == "finished"),
+        "tracing must unsubscribe before unloading the proxy"
     );
 }
 

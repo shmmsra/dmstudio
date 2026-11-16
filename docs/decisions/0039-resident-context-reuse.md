@@ -55,6 +55,12 @@ resident set with a `resident` event and accepts `unload_model` and
 `set_resident_limit` commands behind the `residency_v1` capability. The
 setting is saved and passed to new workers as `--max-resident`.
 
+**DMS-081 amendment (2026-11-15)**: The supervisor tracks active generation
+separately from its worker-state mutex. Idle housekeeping can hold that
+mutex without making Settings report a generation or reject an unload.
+Unload operations still reject active generation; a limit changed during
+generation is saved and applied before a subsequent job.
+
 ## Rationale
 
 The native test

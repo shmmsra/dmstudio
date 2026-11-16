@@ -3786,6 +3786,41 @@ describe("Create", () => {
     );
   });
 
+  it("preserves a selection made as soon as the model options appear", async () => {
+    const larger = {
+      ...fileModel,
+      options: {
+        ...sd15Options,
+        width: { minimum: 768, maximum: 1024 },
+        height: { minimum: 768, maximum: 1024 },
+      },
+    };
+    mockCore({}, optionsResponse({ files: [larger] }));
+    const selection = new Promise<void>((resolve) => {
+      const observer = new MutationObserver(() => {
+        const select =
+          document.querySelector<HTMLSelectElement>("#create-model");
+        if (
+          !select ||
+          ![...select.options].some((option) => option.value === larger.id)
+        )
+          return;
+        observer.disconnect();
+        fireEvent.change(select, { target: { value: larger.id } });
+        resolve();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+    renderCreate();
+    await selection;
+    await waitFor(() =>
+      expect(screen.getByLabelText("Model")).toHaveValue(larger.id),
+    );
+    expect(
+      screen.getByText(/Update these settings.*Width, Height/),
+    ).toBeVisible();
+  });
+
   it("retains a no-model prefill and applies it when a model becomes ready", async () => {
     let response = optionsResponse({ readiness: "needs_files" });
     mockCore({ get_generation_options: () => response });

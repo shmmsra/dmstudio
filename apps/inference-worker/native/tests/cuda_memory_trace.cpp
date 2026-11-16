@@ -298,11 +298,14 @@ extern "C" __declspec(dllexport) int InitializeInjection() {
 namespace {
 
 struct Bridge {
+    decltype(&dms_sd_sampling_progress_v1) sampling_progress = nullptr;
     decltype(&dms_sd_create) create = nullptr;
     decltype(&dms_sd_create_ex) create_ex = nullptr;
     decltype(&dms_sd_create_with_flash_attention) create_with_flash_attention = nullptr;
+    decltype(&dms_sd_create_with_loras) create_with_loras = nullptr;
     decltype(&dms_sd_generate) generate = nullptr;
     decltype(&dms_sd_generate_ex) generate_ex = nullptr;
+    decltype(&dms_sd_generate_with_loras) generate_with_loras = nullptr;
     decltype(&dms_sd_cancel) cancel = nullptr;
     decltype(&dms_sd_destroy) destroy = nullptr;
     bool ready = false;
@@ -319,34 +322,59 @@ void load_bridge() {
     const DWORD length = GetEnvironmentVariableW(L"DMS_CUDA_TRACE_BRIDGE", nullptr, 0);
     if (length == 0) {
         emit("error", "proxy", "missing_bridge_path", 0, 0);
+        finish_trace();
         return;
     }
     std::vector<wchar_t> path(length);
     if (GetEnvironmentVariableW(L"DMS_CUDA_TRACE_BRIDGE", path.data(), length) != length - 1) {
         emit("error", "proxy", "invalid_bridge_path", 0, 0);
+        finish_trace();
         return;
     }
     HMODULE library = LoadLibraryW(path.data());
     if (library == nullptr) {
         emit("error", "proxy", "bridge_load_failed", 0, 0, 0, 0, 0, GetLastError());
+        finish_trace();
         return;
     }
+    bridge.sampling_progress = reinterpret_cast<decltype(bridge.sampling_progress)>(
+        GetProcAddress(library, "dms_sd_sampling_progress_v1"));
     bridge.create = reinterpret_cast<decltype(bridge.create)>(GetProcAddress(library, "dms_sd_create"));
     bridge.create_ex = reinterpret_cast<decltype(bridge.create_ex)>(GetProcAddress(library, "dms_sd_create_ex"));
     bridge.create_with_flash_attention = reinterpret_cast<decltype(bridge.create_with_flash_attention)>(
         GetProcAddress(library, "dms_sd_create_with_flash_attention"));
+    bridge.create_with_loras = reinterpret_cast<decltype(bridge.create_with_loras)>(
+        GetProcAddress(library, "dms_sd_create_with_loras"));
     bridge.generate = reinterpret_cast<decltype(bridge.generate)>(GetProcAddress(library, "dms_sd_generate"));
     bridge.generate_ex = reinterpret_cast<decltype(bridge.generate_ex)>(GetProcAddress(library, "dms_sd_generate_ex"));
+    bridge.generate_with_loras = reinterpret_cast<decltype(bridge.generate_with_loras)>(
+        GetProcAddress(library, "dms_sd_generate_with_loras"));
     bridge.cancel = reinterpret_cast<decltype(bridge.cancel)>(GetProcAddress(library, "dms_sd_cancel"));
     bridge.destroy = reinterpret_cast<decltype(bridge.destroy)>(GetProcAddress(library, "dms_sd_destroy"));
-    bridge.ready = bridge.create && bridge.create_ex && bridge.create_with_flash_attention &&
-                   bridge.generate && bridge.generate_ex && bridge.cancel && bridge.destroy;
+    bridge.ready = bridge.sampling_progress && bridge.create && bridge.create_ex &&
+                   bridge.create_with_flash_attention && bridge.create_with_loras &&
+                   bridge.generate && bridge.generate_ex && bridge.generate_with_loras &&
+                   bridge.cancel && bridge.destroy;
     if (!bridge.ready) {
         emit("error", "proxy", "missing_bridge_exports", 0, 0);
+        finish_trace();
     }
 }
 
 } // namespace
+
+extern "C" int dms_sd_sampling_progress_v1() {
+    std::call_once(bridge_initialization, load_bridge);
+    if (!bridge.ready || !tracing_ready) {
+        return 0;
+    }
+    const int version = bridge.sampling_progress();
+    if (version != 1) {
+        emit("error", "proxy", "unsupported_sampling_progress", 0, 0);
+        finish_trace();
+    }
+    return version;
+}
 
 extern "C" dms_sd_context* dms_sd_create(
     const char* model, const char* backend, int offload, int threads, char* error, size_t capacity) {
@@ -402,6 +430,25 @@ extern "C" dms_sd_context* dms_sd_create_with_flash_attention(
     return context;
 }
 
+extern "C" dms_sd_context* dms_sd_create_with_loras(
+    const dms_sd_model_file* files, size_t count, const char* backend, int offload, int threads,
+    const char* flash_attention, char* error, size_t capacity) {
+    std::call_once(bridge_initialization, load_bridge);
+    if (!bridge.ready || !tracing_ready) {
+        if (error != nullptr && capacity > 0) {
+            std::snprintf(error, capacity, "test-only CUDA tracing proxy failed to initialize; inspect stderr and trace");
+        }
+        finish_trace();
+        return nullptr;
+    }
+    auto* context = bridge.create_with_loras(
+        files, count, backend, offload, threads, flash_attention, error, capacity);
+    if (context == nullptr) {
+        finish_trace();
+    }
+    return context;
+}
+
 extern "C" int dms_sd_generate(
     dms_sd_context* context, const char* prompt, const char* output, int width, int height,
     int steps, long long seed, dms_sd_progress_callback progress, void* user, char* error, size_t capacity) {
@@ -424,6 +471,19 @@ extern "C" int dms_sd_generate_ex(
         return 1;
     }
     return bridge.generate_ex(context, params, progress, preview, user, error, capacity);
+}
+
+extern "C" int dms_sd_generate_with_loras(
+    dms_sd_context* context, const dms_sd_generation_params* params,
+    const dms_sd_lora* loras, size_t count, dms_sd_progress_callback progress,
+    dms_sd_preview_callback preview, void* user, char* error, size_t capacity) {
+    if (!bridge.ready) {
+        if (error != nullptr && capacity > 0) {
+            std::snprintf(error, capacity, "test-only CUDA tracing proxy is not initialized");
+        }
+        return 1;
+    }
+    return bridge.generate_with_loras(context, params, loras, count, progress, preview, user, error, capacity);
 }
 
 extern "C" void dms_sd_cancel(dms_sd_context* context) {

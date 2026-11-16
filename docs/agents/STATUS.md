@@ -1,6 +1,6 @@
 # DM Studio — Current Status & Backlog
 
-> Updated: 2026-11-14
+> Updated: 2026-11-16
 > For the full feature history see [`docs/CHANGELOG.md`](../CHANGELOG.md).
 > For per-ticket detail see [`docs/issues.md`](../issues.md).
 > For the full phase breakdown see [`docs/requirements.md`](../requirements.md).
@@ -379,8 +379,21 @@ Hardware SHA-256 on ARM64 cut that cold hash to about 3 s, successful checks
 persist across restarts on Unix (schema 17), and Create names the checking,
 loading, preparing, sampling, and finishing stages. The owner responded
 "lgtm" and requested a commit; individual walkthrough steps were not reported.
-Windows and Linux native verification remains pending; Windows retains full
-checksums for jobs requiring model identity verification.
+On 2026-11-15, Windows CUDA context reuse and SD 1.5 desktop-core parity
+passed, but validation found a residency-control race, misleading native
+progress, ignored-test gaps, and an early Create selection race
+(DMS-081–084 in the [issue tracker](../issues.md)). The fixes separate
+generation activity from idle housekeeping, forward sampling-only progress,
+preserve early selection, and restore the native test paths. SD 1.5 parity
+and SDXL/FLUX text-to-image desktop-core tests passed on Windows; the latter
+explicitly rejected and skipped unsupported image-to-image comparisons.
+The tests bypass React and Tauri IPC. The optional CUDA tracer passed its
+self-check, one traced generation, and incompatible-bridge rejection; its
+full 36-generation study was not rerun. The Windows `make check` passed with
+499 Rust and 396 UI tests (22 Rust tests ignored). The owner confirmed the
+Windows native UI walkthrough passed; validation of these fixes on macOS and
+Linux remains pending. Windows retains full checksums for jobs requiring model
+identity verification.
 
 The earlier queue-only DMS-061 gate passed 306 Rust and 132 UI tests, with 16
 ignored integration tests.

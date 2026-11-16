@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::sync::{Arc, Condvar, Mutex, RwLock, RwLockReadGuard, TryLockError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -303,6 +303,7 @@ struct State {
 struct Inner {
     config: WorkerConfig,
     flash_attention: Result<FlashAttentionMode, &'static str>,
+    generation: RwLock<()>,
     state: Mutex<State>,
     idle_wakeup: Condvar,
     resident: Arc<Mutex<Vec<ResidentModel>>>,
@@ -338,6 +339,7 @@ impl WorkerSupervisor {
         let inner = Arc::new(Inner {
             config,
             flash_attention,
+            generation: RwLock::new(()),
             state: Mutex::new(State::default()),
             idle_wakeup: Condvar::new(),
             resident: Arc::default(),
@@ -355,9 +357,21 @@ impl WorkerSupervisor {
                 .lock()
                 .map(|models| models.clone())
                 .unwrap_or_default(),
-            busy: self.inner.state.try_lock().is_err(),
+            busy: self.inner.generation.try_read().is_err(),
             limit: self.resident_limit(),
         }
+    }
+
+    fn idle_access(&self) -> Result<RwLockReadGuard<'_, ()>, WorkerError> {
+        self.inner
+            .generation
+            .try_read()
+            .map_err(|error| match error {
+                TryLockError::WouldBlock => WorkerError::Busy,
+                TryLockError::Poisoned(_) => {
+                    WorkerError::Configuration("worker generation lock was poisoned".into())
+                }
+            })
     }
 
     pub fn resident_limit(&self) -> Option<u32> {
@@ -377,15 +391,29 @@ impl WorkerSupervisor {
                 "the loaded model limit must be from 1 to {MAX_RESIDENT_LIMIT}"
             )));
         }
-        if let Ok(mut stored) = self.inner.resident_limit.lock() {
-            *stored = limit;
-        }
-        let Ok(mut state) = self.inner.state.try_lock() else {
-            return Ok(());
+        *self
+            .inner
+            .resident_limit
+            .lock()
+            .map_err(|_| WorkerError::Configuration("resident limit lock was poisoned".into()))? =
+            limit;
+        let _idle = match self.idle_access() {
+            Ok(idle) => idle,
+            Err(WorkerError::Busy) => return Ok(()),
+            Err(error) => return Err(error),
         };
+        let mut state = self
+            .inner
+            .state
+            .lock()
+            .map_err(|_| WorkerError::Configuration("worker state lock was poisoned".into()))?;
         let Some(process) = state.process.as_mut() else {
             return Ok(());
         };
+        let limit =
+            *self.inner.resident_limit.lock().map_err(|_| {
+                WorkerError::Configuration("resident limit lock was poisoned".into())
+            })?;
         // The backend default cannot be restored in place; restart on next use.
         let restart = limit.is_none() && process.resident_limit.is_some();
         if restart
@@ -401,7 +429,12 @@ impl WorkerSupervisor {
 
     /// Frees one resident model. Fails with `Busy` while a job runs.
     pub fn unload_model(&self, model: &ResidentModel) -> Result<(), WorkerError> {
-        let mut state = self.inner.state.try_lock().map_err(|_| WorkerError::Busy)?;
+        let _idle = self.idle_access()?;
+        let mut state = self
+            .inner
+            .state
+            .lock()
+            .map_err(|_| WorkerError::Configuration("worker state lock was poisoned".into()))?;
         let Some(process) = state.process.as_mut() else {
             return Ok(());
         };
@@ -428,7 +461,12 @@ impl WorkerSupervisor {
     /// Stops the worker, freeing every resident model. Fails with `Busy`
     /// while a job runs.
     pub fn unload_all(&self) -> Result<(), WorkerError> {
-        let mut state = self.inner.state.try_lock().map_err(|_| WorkerError::Busy)?;
+        let _idle = self.idle_access()?;
+        let mut state = self
+            .inner
+            .state
+            .lock()
+            .map_err(|_| WorkerError::Configuration("worker state lock was poisoned".into()))?;
         state.process = None;
         state.last_active = None;
         Ok(())
@@ -640,6 +678,9 @@ impl WorkerSupervisor {
                 "validated offload profile does not match the generation request".to_owned(),
             ));
         }
+        let _generation = self.inner.generation.write().map_err(|_| {
+            WorkerError::Configuration("worker generation lock was poisoned".into())
+        })?;
         let start_with_offload = request
             .offload_retry_profile
             .as_ref()
@@ -1261,6 +1302,94 @@ fn spawn_idle_reaper(inner: Weak<Inner>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn idle_supervisor() -> WorkerSupervisor {
+        WorkerSupervisor::new(WorkerConfig {
+            executable: PathBuf::new(),
+            arguments: Vec::new(),
+            environment: Vec::new(),
+            bridge_library: None,
+            backend: Backend::for_current_platform().unwrap_or(Backend::Metal),
+            startup_timeout: Duration::from_secs(1),
+            request_timeout: Duration::from_secs(1),
+            idle_ttl: Duration::from_secs(60),
+        })
+    }
+
+    #[test]
+    fn idle_state_contention_does_not_report_a_generation() {
+        let supervisor = idle_supervisor();
+        let state = supervisor.inner.state.lock().unwrap();
+        let snapshot = supervisor.resident_models();
+        drop(state);
+        assert!(!snapshot.busy, "idle housekeeping is not a generation");
+    }
+
+    fn assert_idle_control_waits(
+        operation: impl FnOnce(WorkerSupervisor) -> Result<(), WorkerError> + Send + 'static,
+    ) {
+        let supervisor = idle_supervisor();
+        let state = supervisor.inner.state.lock().unwrap();
+        let worker = supervisor.clone();
+        let (entered, entered_rx) = mpsc::channel();
+        let (completed, completed_rx) = mpsc::channel();
+        let thread = thread::spawn(move || {
+            entered.send(()).unwrap();
+            completed.send(operation(worker)).unwrap();
+        });
+        entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        let early = completed_rx.recv_timeout(Duration::from_millis(100));
+        drop(state);
+        let (returned_early, result) = match early {
+            Ok(result) => (true, result),
+            Err(RecvTimeoutError::Timeout) => (
+                false,
+                completed_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            ),
+            Err(error) => panic!("control thread disconnected: {error}"),
+        };
+        thread.join().unwrap();
+        assert!(!returned_early, "idle state contention must be waited out");
+        assert_eq!(result, Ok(()));
+    }
+
+    #[test]
+    fn unloading_waits_for_idle_state_contention() {
+        assert_idle_control_waits(|supervisor| supervisor.unload_all());
+        assert_idle_control_waits(|supervisor| {
+            supervisor.unload_model(&ResidentModel {
+                model_path: "/models/test.safetensors".to_owned(),
+                components: Vec::new(),
+                offload_to_cpu: false,
+            })
+        });
+    }
+
+    #[test]
+    fn setting_a_limit_waits_for_idle_state_contention() {
+        assert_idle_control_waits(|supervisor| supervisor.set_resident_limit(Some(1)));
+    }
+
+    #[test]
+    fn a_poisoned_idle_state_is_reported_as_an_error_not_busy() {
+        let supervisor = idle_supervisor();
+        let inner = Arc::clone(&supervisor.inner);
+        assert!(thread::spawn(move || {
+            let _state = inner.state.lock().unwrap();
+            panic!("poison state for regression test");
+        })
+        .join()
+        .is_err());
+        assert!(!supervisor.resident_models().busy);
+        assert!(matches!(
+            supervisor.unload_all(),
+            Err(WorkerError::Configuration(message)) if message.contains("poisoned")
+        ));
+        assert!(matches!(
+            supervisor.set_resident_limit(Some(1)),
+            Err(WorkerError::Configuration(message)) if message.contains("poisoned")
+        ));
+    }
 
     #[test]
     fn flash_attention_modes_are_explicit_and_have_distinct_policies() {

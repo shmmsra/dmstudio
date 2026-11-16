@@ -98,6 +98,15 @@ it("explains opt-in local MCP access and its security boundary offline", () => {
   expect(explanation).toHaveTextContent("app must remain open");
 });
 
+it("distinguishes Windows checksum verification from Unix reuse", () => {
+  render(<Help initialTopic="Loaded models" />);
+  const explanation = screen.getByRole("region", {
+    name: "Concept explanation",
+  });
+  expect(explanation).toHaveTextContent(/Windows.*full checksum/i);
+  expect(explanation).toHaveTextContent(/macOS.*reuse.*unchanged/i);
+});
+
 it("groups the offline reference into chapters with complete concept subsections", () => {
   render(<Help />);
   expect(screen.getAllByRole("button")).toHaveLength(7);

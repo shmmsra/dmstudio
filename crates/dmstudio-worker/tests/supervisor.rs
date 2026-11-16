@@ -197,8 +197,25 @@ fn residency_changes_wait_for_a_running_generation() {
         offload_to_cpu: false,
     };
     assert_eq!(supervisor.unload_model(&model), Err(WorkerError::Busy));
+    supervisor.set_resident_limit(Some(1)).unwrap();
+    assert_eq!(supervisor.resident_models().limit, Some(1));
     job.join().unwrap().unwrap();
     assert_eq!(supervisor.resident_models().models, [model]);
+    supervisor
+        .generate(
+            &GenerationRequest {
+                model_path: "/models/next.safetensors".to_owned(),
+                ..request()
+            },
+            &AtomicBool::new(false),
+            |_, _| {},
+        )
+        .unwrap();
+    assert_eq!(supervisor.resident_models().models.len(), 1);
+    assert_eq!(
+        supervisor.resident_models().models[0].model_path,
+        "/models/next.safetensors"
+    );
 }
 
 #[test]

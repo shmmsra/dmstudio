@@ -29,29 +29,33 @@ changes the checkout. `cargo clean` also removes `target/native/`; rerun
 `make native-source` applies `patches/stable-diffusion.cpp/` and
 `patches/ggml/` to separate generated copies; the pinned submodules stay
 unmodified. The DMS-020 runtime patch makes selected LoRAs required and checks
-for an applied compatible tensor pair. CMake rejects a missing or stale patch;
+for an applied compatible tensor pair. The DMS-082 patch separates sampling
+progress from loading and decoding. CMake rejects a missing or stale patch;
 rerun `make native-source` rather than editing the generated copy.
 
 Debug desktop builds (`npm run tauri dev`) load the bridge from
 `target/native/bin/` automatically. Set `DMS_SD_BRIDGE` to use a different
-bridge library, for example a retained measured build under `tmp/`. Native
-test harnesses still require `DMS_SD_BRIDGE` explicitly. Rebuilding the
+bridge library, for example a compatible retained measured build under `tmp/`.
+Native test harnesses still require `DMS_SD_BRIDGE` explicitly. Rebuilding the
 bridge changes its digest, so the optional measured fit profile stops matching
-unless the build is byte-identical; advisory estimates are unaffected.
+unless the build is byte-identical; advisory estimates are unaffected. A
+retained bridge without the sampling-progress capability cannot be used with
+the current worker even if it matches an older measured profile.
 
-The worker requires both `dms_sd_generate_ex` and the DMS-052
-`dms_sd_create_with_flash_attention` export. Rebuild an older bridge with
-`make native`; an incompatible bridge reports a runtime error with rebuild
-guidance. The original `dms_sd_create` and `dms_sd_create_ex` signatures remain
-available and default to flash attention on.
+The worker requires `dms_sd_generate_ex`, the LoRA-aware create/generate
+exports, and `dms_sd_sampling_progress_v1()` returning `1`. Rebuild an older
+bridge with `make native`; an incompatible bridge reports a runtime error
+with rebuild guidance. The original `dms_sd_create` and `dms_sd_create_ex`
+signatures remain available and default to flash attention on.
 
 LoRA requests additionally require `dms_sd_create_with_loras` and
 `dms_sd_generate_with_loras`, and use the distinct `generate_with_loras`
 protocol command after `lora_v1` capability negotiation. Selected adapter
 hashes and SafeTensors headers are checked before dispatch. The worker forces
-runtime application and recreates the resident context when adapter
+runtime application and reuses the resident model context when adapter
 identities or weights change; failures are not silently ignored. See
-[ADR-033](../../docs/decisions/0033-lora-integration.md).
+[ADR-033](../../docs/decisions/0033-lora-integration.md) and
+[ADR-039](../../docs/decisions/0039-resident-context-reuse.md).
 
 Image-to-image jobs use `generate_with_image` after negotiating
 `image_to_image_v1`. Jobs combining a source with one or more LoRAs require the

@@ -8,6 +8,17 @@
 LoRA snapshots, adapter-aware failure handling, and conservative fit-profile
 behavior without changing the existing no-adapter queue contract.
 
+**DMS-082 amendment (2026-11-15)**: The native runtime's general progress
+callback also reports loading and decoding/tiling, so it cannot identify
+sampling from numeric totals. A patch to the generated runtime copy adds a
+sampling-specific callback while preserving the general callback for other
+consumers. The bridge forwards only sampling progress, including the
+runtime's effective total for source-image jobs. The current worker requires
+the bridge's `dms_sd_sampling_progress_v1` marker and rejects older bridges
+with rebuild guidance; protocol v1 and its existing events are unchanged.
+Rebuilding can invalidate exact measured-fit profiles, without affecting
+advisory estimates.
+
 ## Context
 
 DMS-026 adds the first image-creation screen. The worker protocol (DMS-024)

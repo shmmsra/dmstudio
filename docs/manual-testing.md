@@ -76,6 +76,72 @@ the selected model and generation parameters.
 **Fail indicators**: Wrong model selected, wrong Models section, missing
 details, or changed generation parameters.
 
+## DMS-081–084 residency, progress, and model selection (native Windows)
+
+**Test command(s)** (PowerShell from the repository root):
+
+```powershell
+$node = (Resolve-Path 'tmp\windows-validation-20261031-160027-255\node\node-v24.16.0-win-x64').Path
+$env:PATH = "$node;$env:PATH"
+& $env:ComSpec /d /c 'call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" >nul && make native'
+if ($LASTEXITCODE -ne 0) { throw "make native failed: $LASTEXITCODE" }
+if (Test-Path Env:\DMS_SD_BRIDGE) { Remove-Item Env:\DMS_SD_BRIDGE }
+npm run tauri dev
+```
+
+**Setup**: Quit other DM Studio instances before rebuilding. Use the CUDA
+device and two ready models, including an SD 1.5 model; adjust the Node and
+Visual Studio paths if needed. Retained SD 1.5 and SDXL files are at
+`tmp\dms021-sd15.safetensors` and
+`tmp\windows-validation-20261102\models\sdxl\sd_xl_base_1.0.safetensors`
+if models need importing. Use a fixed seed and 12 steps. Windows keeps only
+one model resident and still performs a full checksum whenever identity
+verification is required. Image-to-image remains unsupported on Windows.
+
+**What to observe**:
+
+1. Open Create and select the second model as soon as its option appears.
+   The choice remains selected. Enter a distinctive prompt and fixed seed,
+   switch models and switch back; the entered values remain. If the other
+   model does not support a preserved setting, a warning requires correcting
+   it before generating.
+2. Select SD 1.5 and generate. Watch the cold job: when visible, Loading
+   model precedes Preparing image, then Step N of 12, Finishing image, and
+   Done. Generate the same job again; it should not reload the model.
+3. Increase the steps to 50 and start another job. During it, open Settings >
+   Loaded models. Unload and Unload all are disabled while generating. After
+   the job ends, the notice clears; unload the model and confirm the list
+   becomes empty. Restore 12 steps, generate again, and confirm the model
+   loads and the fixed-seed output matches step 2.
+4. Open Help and search for loaded models. It says Windows performs a full
+   checksum whenever verification is required; it does not promise a warm
+   checksum-cache hit on Windows.
+5. To check an older bridge, quit the app and run the following in the same
+   PowerShell, then attempt an SD 1.5 generation:
+
+   ```powershell
+   $env:DMS_SD_BRIDGE = (Resolve-Path 'tmp\dms080-windows-validation-20261115-015750-40360\old-dmstudio-sdcpp-bridge.dll').Path
+   npm run tauri dev
+   ```
+
+   The job fails rather than generating, and its Technical details mention
+   sampling-specific progress and `make native`. Quit, remove the override
+   with `Remove-Item Env:\DMS_SD_BRIDGE`, and restart `npm run tauri dev`
+   to restore the current bridge.
+
+**Pass criteria**: The selection stays on the chosen model; sampling labels
+count only the actual 12 steps; controls are disabled during generation and
+work promptly when idle; unload/reload and fixed-seed generation work; Help
+and the old-bridge failure give the guidance above.
+
+**Fail indicators**: The selection snaps back, Finishing image appears before
+sampling, a loading/decoding count appears as a step, idle unload reports
+busy, unload is possible while generating, or the old bridge silently runs.
+
+**Verification state**: The owner confirmed this native Windows
+walkthrough passed. Validation of these fixes on macOS and Linux remains
+pending.
+
 ## DMS-080 resident context reuse (native macOS)
 
 **Test command(s)**:
@@ -650,6 +716,12 @@ individual feature sections for fixture checksums and desktop walkthroughs.
 The run ID below preserves earlier app-path evidence. Stop any DM Studio
 process using the bridge or worker before rebuilding them.
 
+**Platform boundary (DMS-083)**: On Windows the SDXL and FLUX app-path tests
+run their text-to-image checks and assert that image-to-image is rejected;
+their image-to-image output comparisons remain enabled on macOS/Metal only.
+These tests do not enable Windows image-to-image. The loop stops on the first
+failure.
+
 ```powershell
 $node = (Resolve-Path 'tmp\windows-validation-20261031-160027-255\node\node-v24.16.0-win-x64').Path
 $env:PATH = "$node;$env:PATH"
@@ -666,11 +738,24 @@ foreach ($test in @('app_path_parity', 'sdxl_app_path', 'flux_app_path')) {
     cargo test -p dmstudio --lib --locked $test -- --ignored --nocapture
     if ($LASTEXITCODE -ne 0) { throw "$test failed: $LASTEXITCODE" }
 }
+& $env:ComSpec /d /c 'call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" >nul && cmake --build target\native\build --target dmstudio-sampling-progress-self-check --parallel 2'
+if ($LASTEXITCODE -ne 0) { throw "sampling callback self-check build failed" }
+& 'target\native\bin\dmstudio-sampling-progress-self-check.exe'
+if ($LASTEXITCODE -ne 0) { throw "sampling callback self-check failed" }
+cargo test -p dmstudio-inference-worker --test native_smoke applies_sampling_overrides_and_streams_previews_through_the_native_worker --locked -- --ignored --nocapture
+if ($LASTEXITCODE -ne 0) { throw "native sampling smoke failed" }
+$env:DMS_OLD_SD_BRIDGE = (Resolve-Path 'tmp\dms080-windows-validation-20261115-015750-40360\old-dmstudio-sdcpp-bridge.dll').Path
+cargo test -p dmstudio-inference-worker --test native_smoke rejects_a_bridge_without_sampling_specific_progress --locked -- --ignored --nocapture
+if ($LASTEXITCODE -ne 0) { throw "old-bridge rejection failed" }
+Remove-Item Env:\DMS_OLD_SD_BRIDGE
 ```
 
 The app-path tests use the desktop core, queue, native worker, and saved-image
 metadata, but do not exercise Tauri IPC or the React interface. The full
-native desktop walkthrough is separate.
+native desktop walkthrough is separate. The sampling smoke's reduced-step
+source-image case exercises the worker ABI directly; it does not enable that
+workflow in the Windows desktop. The old-bridge check uses a retained
+pre-fix DLL; adjust the path only to another bridge without the marker.
 
 ## DMS-030 release, install, and update
 
@@ -4076,18 +4161,28 @@ See the research record's matrix, detailed maxima, and activation prerequisites.
 
 ### DMS-010 Windows CUDA allocation tracing
 
-**Test command(s)** (PowerShell, repository root; the existing pinned native
-source, build directory, bridge, and licensed checkpoint must be present):
+**Test command(s)** (PowerShell, repository root; run `make native` first):
 
 ```powershell
 # Keep MSVC environment setup and native build in the same cmd.exe process.
-& $env:ComSpec /c 'call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" >nul && cmake -S apps\inference-worker\native -B tmp\dms024-build-windows-cuda -DDMS_BUILD_CUDA_MEMORY_TRACE=ON && cmake --build tmp\dms024-build-windows-cuda --target dmstudio-cuda-memory-trace dmstudio-cuda-memory-self-check --parallel 2'
+& $env:ComSpec /d /c 'call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" >nul && cmake -S apps\inference-worker\native -B target\native\build -DDMS_BUILD_CUDA_MEMORY_TRACE=ON && cmake --build target\native\build --target dmstudio-cuda-memory-trace dmstudio-cuda-memory-self-check --parallel 2'
 if ($LASTEXITCODE -ne 0) { throw "CUDA trace targets failed to build" }
-$env:DMS_CUDA_MEMORY_TRACER = (Resolve-Path tmp\dms024-build-windows-cuda\bin\dmstudio-cuda-memory-trace.dll).Path
-$env:DMS_SD_BRIDGE = (Resolve-Path tmp\dms024-build-windows-cuda\bin\dmstudio-sdcpp-bridge.dll).Path
+$env:DMS_CUDA_MEMORY_TRACER = (Resolve-Path target\native\bin\dmstudio-cuda-memory-trace.dll).Path
+$env:DMS_SD_BRIDGE = (Resolve-Path target\native\bin\dmstudio-sdcpp-bridge.dll).Path
 $env:DMS_SD_MODEL = (Resolve-Path tmp\dms021-sd15.safetensors).Path
 cargo test -p dmstudio-inference-worker --test windows_fit verifies_native_cuda --locked -- --ignored --nocapture --test-threads=1
 if ($LASTEXITCODE -ne 0) { throw "CUDA allocation self-check or proxy smoke failed" }
+$env:DMS_OLD_SD_BRIDGE = (Resolve-Path 'tmp\dms080-windows-validation-20261115-015750-40360\old-dmstudio-sdcpp-bridge.dll').Path
+cargo test -p dmstudio-inference-worker --test windows_fit rejects_an_incompatible_bridge_through_the_cuda_trace_proxy --locked -- --ignored --nocapture
+if ($LASTEXITCODE -ne 0) { throw "CUDA tracing proxy compatibility check failed" }
+Remove-Item Env:\DMS_OLD_SD_BRIDGE
+& $env:ComSpec /d /c 'call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" >nul && cmake -S apps\inference-worker\native -B target\native\build -DDMS_BUILD_CUDA_MEMORY_TRACE=OFF'
+if ($LASTEXITCODE -ne 0) { throw "Could not disable the optional trace build" }
+```
+
+The following 36-generation study is separate from the proxy smoke checks:
+
+```powershell
 $stamp = Get-Date -Format yyyyMMdd-HHmmss
 cargo test -p dmstudio-inference-worker --test windows_fit records_windows_cuda_calibration_and_verification --locked -- --ignored --nocapture > "tmp\dms010-windows-study\cuda-attributed-$stamp.log" 2>&1
 $studyExitCode = $LASTEXITCODE
@@ -4100,6 +4195,11 @@ and runtime is required only for these optional targets. Adjust the VS setup
 path if the installed edition differs. Building just the two named targets
 does not rebuild the production bridge; retain its existing hash. Do not set
 `CUDA_INJECTION64_PATH` globally or attach tracing to unrelated applications.
+The old-bridge check uses a retained pre-fix DLL without the
+sampling-progress marker; adjust the path only to another such bridge.
+If stopping after the smoke checks, remove `DMS_CUDA_MEMORY_TRACER` from the
+PowerShell environment. Disabling the CMake option keeps the already-built
+test DLL available for a separately started study.
 Avoid concurrent inference, do not stop unrelated apps, and do not force
 system-wide memory exhaustion. Do not run `make check` while study workers
 are running, because Windows locks their executable.
@@ -4115,6 +4215,9 @@ allocations, not an inference requirement.
 For inference workers the test-only tracer DLL also acts as a forwarding
 bridge: it initializes CUPTI explicitly, loads the unchanged real bridge from
 the child-only `DMS_CUDA_TRACE_BRIDGE` path, and delegates the existing ABI.
+It forwards the current worker's LoRA-aware entry points and sampling-progress
+capability; an incompatible underlying bridge is rejected rather than being
+advertised as compatible.
 The original bridge digest and tracer/proxy digest are recorded separately.
 The tracer's directory is prepended only to the child's DLL search `PATH`
 so its matching CUPTI dependency can load. Before the worker unloads the
@@ -4165,6 +4268,13 @@ The research record preserves bring-up failures and details the proposed
 calibration-only 3.75 GiB GPU / 9 GiB system budgets. At that checkpoint they
 were not yet frozen or activated. The later owner-approved frozen-candidate
 evaluation below did not meet its denominator.
+
+**Compatibility recheck (2026-11-15)**: On the Windows RTX A1000 device, the
+updated proxy passed the synthetic accounting self-check, one traced native
+generation with balanced shutdown, and an incompatible-bridge rejection.
+Evidence is under `tmp\dms010-windows-study\proxy-smoke-9160\` and
+`tmp\dms080-windows-validation-20261115-015750-40360\`.
+The full 36-generation allocation study was not rerun.
 
 ### DMS-010 frozen Windows candidate evaluation
 

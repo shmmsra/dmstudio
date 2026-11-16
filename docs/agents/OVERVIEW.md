@@ -123,7 +123,7 @@ If the project later requires credentials, document the variables in `docs/dev-s
 │   └── stable-diffusion.cpp/ # Pinned runtime git submodule (ADR-019); fetched by `make native`
 ├── patches/
 │   ├── ggml/               # Runtime fixes applied to a ggml copy (DMS-062)
-│   └── stable-diffusion.cpp/ # Required LoRA checks applied to a runtime copy (DMS-020)
+│   └── stable-diffusion.cpp/ # LoRA checks and sampling progress applied to a runtime copy
 ├── spikes/
 │   └── native-worker/      # Disposable DMS-021 harness; separate Cargo lockfile
 ├── docs/                   # All project documentation

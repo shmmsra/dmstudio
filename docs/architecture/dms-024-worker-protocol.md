@@ -209,7 +209,10 @@ Events for a generation use that request ID and include:
 - `stage`: `job_id` and `stage`. The worker sends `loading_model` only when it
   creates a context, then `preparing` before the native generate call. Older
   workers send none; the desktop adds `checking_model` while it hashes files.
-- `progress`: `job_id`, completed `step`, and `total_steps`.
+- `progress`: `job_id`, sampling `step`, and the runtime's effective
+  `total_steps`. The initial sampling update can be step zero; with a source
+  image, the effective total can be less than the requested step count.
+  Model loading and decoding/tiling do not produce sampling updates.
 - `preview`: `job_id`, `step`, and `total_steps`, only when the request set
   `preview_path`. An unrequested preview is a protocol error.
 - `completed`: `job_id` and `output_path`.
@@ -222,6 +225,13 @@ Events for a generation use that request ID and include:
   has the `model_path` or `components` it was loaded from and
   `offload_to_cpu`. A worker advertising `residency_v1` sends it before
   `completed`.
+
+The current worker requires the native bridge to export
+`dms_sd_sampling_progress_v1()` returning `1`; an older bridge fails with
+`bridge_incompatible` and rebuild guidance rather than reporting non-sampling
+progress as steps. This is a bridge ABI requirement, not a new protocol
+capability. Older v1 workers remain protocol-compatible but do not guarantee
+sampling-only progress.
 
 A `residency_v1` worker also accepts `unload_model` with one `model` from a
 `resident` event, and `set_resident_limit` with `max_models` from 1 to 3.

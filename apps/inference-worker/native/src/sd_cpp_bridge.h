@@ -60,6 +60,8 @@ typedef struct dms_sd_mask_params {
     int height;
 } dms_sd_mask_params;
 
+/* Returns 1 when progress callbacks report sampling steps only. */
+DMS_SD_EXPORT int dms_sd_sampling_progress_v1(void);
 DMS_SD_EXPORT dms_sd_context* dms_sd_create(
     const char* model_path,
     const char* backend,

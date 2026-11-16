@@ -28,7 +28,7 @@ fetched by hand-copied README commands.
 - The worker `CMakeLists.txt` defaults `SDCPP_SOURCE_DIR` to the patched build
   copy under `target/native/sdcpp-src`. It verifies, without fetching or
   changing anything, that the checkout matches the pin in the repository
-  index, its `ggml` matches stable-diffusion.cpp's own pin, and the required
+  index, its `ggml` matches stable-diffusion.cpp's own pin, and each required
   stable-diffusion.cpp patch is present. `make native-source` applies
   `patches/stable-diffusion.cpp/` and `patches/ggml/` to separate generated
   copies, refreshing each when its pin or patch set changes. The submodules
@@ -71,9 +71,15 @@ baseline).
   `make native` bridge (`032e184a…`) differs from the measured DMS-026 bridge
   (`29422be8…`), so the optional "Measured on this device" reference profile
   stops matching and is hidden. Advisory estimates are unaffected, and
-  re-measurement is optional (ADR-018). Use `DMS_SD_BRIDGE` to run against the
-  retained measured bridge when needed.
+  re-measurement is optional (ADR-018). `DMS_SD_BRIDGE` can select a retained
+  measured bridge only if it supports all ABI requirements of the current
+  worker. As of DMS-082, bridges lacking `dms_sd_sampling_progress_v1`
+  must be rebuilt or replaced even when they match an older fit profile.
 - Bumping stable-diffusion.cpp means updating the submodule commit, which
   changes the bridge digest and needs native re-verification.
 - Native test harnesses (`native_smoke`, `windows_fit`) still require an
   explicit `DMS_SD_BRIDGE`.
+
+**DMS-082 amendment (2026-11-15)**: The stable-diffusion.cpp patch set also
+adds a sampling-specific progress callback. CMake verifies both the LoRA and
+sampling patches in the generated copy; the pinned submodule stays unchanged.

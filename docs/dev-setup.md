@@ -401,7 +401,9 @@ The repo carries workspace settings for the IDEs the team uses. Open the repo in
 
 `DMS_SD_BRIDGE` overrides the debug desktop's automatically discovered native
 bridge. Build the current bridge and worker with `make native`; older bridges
-without `dms_sd_create_with_flash_attention` need rebuilding.
+without `dms_sd_sampling_progress_v1` and the required LoRA exports need
+rebuilding. A rebuilt bridge has a different digest and may not match an
+older exact measured-fit profile; advisory estimates remain available.
 
 `DMS_FLASH_ATTN` is a developer-only troubleshooting override, read when the
 desktop supervisor or standalone worker starts. Leave it unset or set it to

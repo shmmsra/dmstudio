@@ -6,6 +6,34 @@
 
 ---
 
+## 2026-11-15 — DMS-081–084 Windows validation fixes
+
+Windows validation exposed false residency busy states when the idle reaper
+held the worker mutex, native loading/tiling progress mislabeled as sampling,
+stale ignored native tests, and an early Create model-selection race. The
+supervisor now separates generation activity from idle housekeeping, while
+retaining busy rejection and deferred limit changes. Create initializes its
+selection before the options can be used, and Help distinguishes Windows
+full checksum verification from Unix reuse.
+
+A patch to the generated stable-diffusion.cpp copy supplies sampling-only
+progress without changing the general callback; the worker rejects older
+bridges that lack the capability with rebuild guidance. A rebuilt bridge
+can stop matching an exact measured-fit profile; advisory estimates are
+unchanged. Native smoke coverage retains stages, previews, overrides, and
+the runtime's effective image-to-image step total. SDXL and FLUX app-path
+tests keep macOS/Metal image-to-image cases and explicitly check rejection on
+Windows. The optional CUDA allocation tracer forwards the current bridge
+ABI, and its study accepts stage and residency events. The tracing
+self-check, one traced Windows generation, and incompatible-bridge
+rejection passed; the 36-generation study was not rerun.
+
+On the Windows device, SD 1.5 desktop-core parity and SDXL/FLUX
+text-to-image desktop-core tests passed, as did `make check` (499 Rust and
+396 UI tests; 22 Rust tests ignored). The owner confirmed the Windows native
+desktop walkthrough passed; validation on macOS and Linux remains pending.
+Windows desktop image-to-image and inpainting remain unsupported.
+
 ## 2026-11-14 — Windows model verification test fix
 
 The replacement-file verification test now opens its fixture with write access

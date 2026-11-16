@@ -77,6 +77,15 @@ set_target_properties(dmstudio-sdcpp-bridge PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${DMS_RUNTIME_OUTPUT_DIR}"
 )
 
+add_executable(dmstudio-sampling-progress-self-check EXCLUDE_FROM_ALL
+    tests/sampling_progress.cpp src/sd_cpp_bridge.cpp)
+target_include_directories(dmstudio-sampling-progress-self-check PRIVATE
+    "${SDCPP_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(dmstudio-sampling-progress-self-check PRIVATE stable-diffusion)
+target_compile_features(dmstudio-sampling-progress-self-check PRIVATE cxx_std_17)
+set_target_properties(dmstudio-sampling-progress-self-check PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${DMS_RUNTIME_OUTPUT_DIR}")
+
 option(DMS_BUILD_CUDA_MEMORY_TRACE "Build native Windows test-only CUPTI allocation tracing" OFF)
 if(DMS_BUILD_CUDA_MEMORY_TRACE)
     if(NOT WIN32)

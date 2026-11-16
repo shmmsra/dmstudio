@@ -1544,7 +1544,7 @@ export default function Create({
         : [],
     ) ?? [];
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (readyModels.length === 0 || checkingRerun) return;
     let target = readyModels.find((candidate) => candidate.id === modelId);
     let usedPreference = false;

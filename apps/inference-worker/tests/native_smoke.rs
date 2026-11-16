@@ -469,83 +469,99 @@ fn reports_an_older_bridge_as_a_runtime_error_with_rebuild_guidance() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let artifacts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
+    let artifacts_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
         "../../tmp/dms052-legacy-bridge/{run_id}-{}",
         std::process::id()
     ));
-    std::fs::create_dir_all(&artifacts).expect("create repository-local test artifacts");
-    let source = artifacts.join("legacy.rs");
-    std::fs::write(
-        &source,
-        "#[no_mangle]\npub extern \"C\" fn dms_sd_create_ex() {}\n",
-    )
-    .unwrap();
-    let bridge = artifacts.join(format!(
-        "{}legacy{}",
-        std::env::consts::DLL_PREFIX,
-        std::env::consts::DLL_SUFFIX
-    ));
-    let compilation = std::process::Command::new("rustc")
-        .args(["--crate-type", "cdylib", "--edition", "2021"])
-        .arg(&source)
-        .arg("-o")
-        .arg(&bridge)
-        .env("TMPDIR", &artifacts)
-        .env("TEMP", &artifacts)
-        .output()
-        .expect("compile a legacy bridge fixture");
-    assert!(
-        compilation.status.success(),
-        "could not compile fixture: {}",
-        String::from_utf8_lossy(&compilation.stderr)
-    );
-    let model = artifacts.join("model.safetensors");
-    std::fs::write(&model, b"fixture").unwrap();
-    let supervisor = WorkerSupervisor::new(WorkerConfig {
-        executable: PathBuf::from(env!("CARGO_BIN_EXE_dmstudio-inference-worker")),
-        arguments: Vec::new(),
-        environment: vec![("DMS_FLASH_ATTN".into(), "on".into())],
-        bridge_library: Some(bridge),
-        backend: Backend::for_current_platform().unwrap(),
-        startup_timeout: Duration::from_secs(10),
-        request_timeout: Duration::from_secs(10),
-        idle_ttl: Duration::from_secs(30),
-    });
-    let error = supervisor
-        .generate(
-            &GenerationRequest {
-                job_id: "legacy-bridge".to_owned(),
-                model_path: model.to_string_lossy().into_owned(),
-                output_path: artifacts.join("output.ppm").to_string_lossy().into_owned(),
-                prompt: "test".to_owned(),
-                width: 64,
-                height: 64,
-                steps: 1,
-                seed: 1,
-                sampling: SamplingOptions::default(),
-                preview_path: None,
-                hardware_key: None,
-                fit_query: dmstudio_resolver::FitQuery {
-                    recipe_id: "test".to_owned(),
-                    quantization: None,
+    let cases = [
+        ("missing-sampling", "", "lacks sampling-specific progress"),
+        (
+            "unsupported-sampling",
+            "#[no_mangle]\npub extern \"C\" fn dms_sd_sampling_progress_v1() -> i32 { 0 }\n",
+            "unsupported sampling-progress capability",
+        ),
+        (
+            "missing-lora",
+            "#[no_mangle]\npub extern \"C\" fn dms_sd_sampling_progress_v1() -> i32 { 1 }\n",
+            "native inference bridge is outdated",
+        ),
+    ];
+    for (name, marker, expected) in cases {
+        let artifacts = artifacts_root.join(name);
+        std::fs::create_dir_all(&artifacts).expect("create repository-local test artifacts");
+        let source = artifacts.join("legacy.rs");
+        std::fs::write(
+            &source,
+            format!("{marker}#[no_mangle]\npub extern \"C\" fn dms_sd_create_ex() {{}}\n"),
+        )
+        .unwrap();
+        let bridge = artifacts.join(format!(
+            "{}legacy{}",
+            std::env::consts::DLL_PREFIX,
+            std::env::consts::DLL_SUFFIX
+        ));
+        let compilation = std::process::Command::new("rustc")
+            .args(["--crate-type", "cdylib", "--edition", "2021"])
+            .arg(&source)
+            .arg("-o")
+            .arg(&bridge)
+            .env("TMPDIR", &artifacts)
+            .env("TEMP", &artifacts)
+            .output()
+            .expect("compile a legacy bridge fixture");
+        assert!(
+            compilation.status.success(),
+            "could not compile fixture: {}",
+            String::from_utf8_lossy(&compilation.stderr)
+        );
+        let model = artifacts.join("model.safetensors");
+        std::fs::write(&model, b"fixture").unwrap();
+        let supervisor = WorkerSupervisor::new(WorkerConfig {
+            executable: PathBuf::from(env!("CARGO_BIN_EXE_dmstudio-inference-worker")),
+            arguments: Vec::new(),
+            environment: vec![("DMS_FLASH_ATTN".into(), "on".into())],
+            bridge_library: Some(bridge),
+            backend: Backend::for_current_platform().unwrap(),
+            startup_timeout: Duration::from_secs(10),
+            request_timeout: Duration::from_secs(10),
+            idle_ttl: Duration::from_secs(30),
+        });
+        let error = supervisor
+            .generate(
+                &GenerationRequest {
+                    job_id: "legacy-bridge".to_owned(),
+                    model_path: model.to_string_lossy().into_owned(),
+                    output_path: artifacts.join("output.ppm").to_string_lossy().into_owned(),
+                    prompt: "test".to_owned(),
                     width: 64,
                     height: 64,
-                    workload: None,
+                    steps: 1,
+                    seed: 1,
+                    sampling: SamplingOptions::default(),
+                    preview_path: None,
+                    hardware_key: None,
+                    fit_query: dmstudio_resolver::FitQuery {
+                        recipe_id: "test".to_owned(),
+                        quantization: None,
+                        width: 64,
+                        height: 64,
+                        workload: None,
+                    },
+                    offload_retry_profile: None,
+                    components: Vec::new(),
                 },
-                offload_retry_profile: None,
-                components: Vec::new(),
-            },
-            &AtomicBool::new(false),
-            |_, _| {},
-        )
-        .expect_err("an old bridge must not silently use auto attention");
-    assert!(
-        matches!(&error, WorkerError::Protocol(message) if message.contains("native inference bridge is outdated")),
-        "unexpected error: {error}"
-    );
-    let failure = GenerationFailure::from_worker_error(&error).unwrap();
-    assert_eq!(failure.code, "runtime_error");
-    assert!(failure.recovery.contains("rebuild or reinstall"));
+                &AtomicBool::new(false),
+                |_, _| {},
+            )
+            .expect_err("an incompatible bridge must not generate");
+        assert!(
+            matches!(&error, WorkerError::Protocol(message) if message.contains(expected)),
+            "unexpected error for {name}: {error}"
+        );
+        let failure = GenerationFailure::from_worker_error(&error).unwrap();
+        assert_eq!(failure.code, "runtime_error");
+        assert!(failure.recovery.contains("rebuild or reinstall"));
+    }
 }
 
 #[test]
@@ -612,6 +628,10 @@ fn native_bridge_exposes_distinct_lora_entry_points() {
         library
             .get::<*const ()>(b"dms_sd_generate_with_image_and_loras\0")
             .expect("combined source-image and LoRA generation export");
+        let sampling = library
+            .get::<unsafe extern "C" fn() -> i32>(b"dms_sd_sampling_progress_v1\0")
+            .expect("sampling-only progress capability");
+        assert_eq!(sampling(), 1);
     }
 }
 
@@ -2109,7 +2129,7 @@ fn evaluates_frozen_fit_profile_on_sixty_native_jobs() {
 #[test]
 #[ignore = "requires a locally built native bridge and licensed SD 1.5 model"]
 fn applies_sampling_overrides_and_streams_previews_through_the_native_worker() {
-    use dmstudio_worker::protocol::{Sampler, Scheduler};
+    use dmstudio_worker::protocol::{GenerationStage, Sampler, Scheduler, WorkerImageInput};
     use dmstudio_worker::supervisor::GenerationUpdate;
     let bridge = PathBuf::from(std::env::var_os("DMS_SD_BRIDGE").expect("set DMS_SD_BRIDGE"));
     let model = PathBuf::from(std::env::var_os("DMS_SD_MODEL").expect("set DMS_SD_MODEL"));
@@ -2125,49 +2145,77 @@ fn applies_sampling_overrides_and_streams_previews_through_the_native_worker() {
         request_timeout: Duration::from_secs(30 * 60),
         idle_ttl: Duration::from_secs(10 * 60),
     });
-    let generate = |name: &str, sampling: SamplingOptions, preview: bool| {
-        let output = artifacts.join(format!("{name}-{}.ppm", std::process::id()));
-        let preview_path = artifacts.join(format!("{name}-{}.preview.ppm", std::process::id()));
-        let mut updates = Vec::new();
-        supervisor
-            .generate_with_updates(
-                &GenerationRequest {
-                    job_id: format!("{name}-{}", std::process::id()),
-                    model_path: model.to_string_lossy().into_owned(),
-                    output_path: output.to_string_lossy().into_owned(),
-                    prompt: "a red paper kite in a blue sky".to_owned(),
+    let generate =
+        |name: &str, sampling: SamplingOptions, preview: bool, image: Option<&WorkerImageInput>| {
+            let output = artifacts.join(format!("{name}-{}.ppm", std::process::id()));
+            let preview_path = artifacts.join(format!("{name}-{}.preview.ppm", std::process::id()));
+            let mut updates = Vec::new();
+            let request = GenerationRequest {
+                job_id: format!("{name}-{}", std::process::id()),
+                model_path: model.to_string_lossy().into_owned(),
+                output_path: output.to_string_lossy().into_owned(),
+                prompt: "a red paper kite in a blue sky".to_owned(),
+                width: 512,
+                height: 512,
+                steps: 12,
+                seed: 7,
+                sampling,
+                preview_path: preview.then(|| preview_path.to_string_lossy().into_owned()),
+                hardware_key: None,
+                fit_query: dmstudio_resolver::FitQuery {
+                    recipe_id: "stable-diffusion-1-5".to_owned(),
+                    quantization: None,
                     width: 512,
                     height: 512,
-                    steps: 12,
-                    seed: 7,
-                    sampling,
-                    preview_path: preview.then(|| preview_path.to_string_lossy().into_owned()),
-                    hardware_key: None,
-                    fit_query: dmstudio_resolver::FitQuery {
-                        recipe_id: "stable-diffusion-1-5".to_owned(),
-                        quantization: None,
-                        width: 512,
-                        height: 512,
-                        workload: None,
-                    },
-                    offload_retry_profile: None,
-                    components: Vec::new(),
+                    workload: None,
                 },
-                &AtomicBool::new(false),
-                |update| updates.push(update),
-            )
-            .expect("native generation succeeds");
-        let image = std::fs::read(&output).unwrap();
-        assert!(
-            valid_reference_image(&image),
-            "{name} produced a valid image"
+                offload_retry_profile: None,
+                components: Vec::new(),
+            };
+            let result = if let Some(image) = image {
+                supervisor.generate_with_image(&request, image, &AtomicBool::new(false), |update| {
+                    updates.push(update)
+                })
+            } else {
+                supervisor.generate_with_updates(&request, &AtomicBool::new(false), |update| {
+                    updates.push(update)
+                })
+            };
+            result.expect("native generation succeeds");
+            let image = std::fs::read(&output).unwrap();
+            assert!(
+                valid_reference_image(&image),
+                "{name} produced a valid image"
+            );
+            (image, updates, preview_path)
+        };
+    let (defaults, default_updates, _) =
+        generate("defaults", SamplingOptions::default(), false, None);
+    assert!(default_updates.contains(&GenerationUpdate::Stage(GenerationStage::LoadingModel)));
+    assert!(default_updates.contains(&GenerationUpdate::Stage(GenerationStage::Preparing)));
+    let assert_sampling_progress = |updates: &[GenerationUpdate], expected_total| {
+        let progress = updates
+            .iter()
+            .filter_map(|update| match update {
+                GenerationUpdate::Progress { step, total_steps } => Some((*step, *total_steps)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(progress.first(), Some(&(0, expected_total)), "{progress:?}");
+        assert_eq!(
+            progress.last(),
+            Some(&(expected_total, expected_total)),
+            "{progress:?}"
         );
-        (image, updates, preview_path)
+        assert!(
+            progress
+                .iter()
+                .all(|(step, total)| *total == expected_total && *step <= *total)
+                && progress.windows(2).all(|pair| pair[0].0 <= pair[1].0),
+            "only monotonic sampling progress is reported: {progress:?}"
+        );
     };
-    let (defaults, default_updates, _) = generate("defaults", SamplingOptions::default(), false);
-    assert!(default_updates
-        .iter()
-        .all(|update| matches!(update, GenerationUpdate::Progress { .. })));
+    assert_sampling_progress(&default_updates, 12);
     let (explicit_defaults, _, _) = generate(
         "explicit-defaults",
         SamplingOptions {
@@ -2177,6 +2225,7 @@ fn applies_sampling_overrides_and_streams_previews_through_the_native_worker() {
             scheduler: Some(Scheduler::Discrete),
         },
         false,
+        None,
     );
     assert_eq!(
         defaults, explicit_defaults,
@@ -2191,8 +2240,10 @@ fn applies_sampling_overrides_and_streams_previews_through_the_native_worker() {
             scheduler: Some(Scheduler::Karras),
         },
         true,
+        None,
     );
     assert_ne!(defaults, overridden, "overrides change the generated image");
+    assert_sampling_progress(&updates, 12);
     assert!(
         updates
             .iter()
@@ -2203,6 +2254,83 @@ fn applies_sampling_overrides_and_streams_previews_through_the_native_worker() {
     assert!(
         preview.starts_with(b"P6\n64 64\n255\n"),
         "SD 1.5 latent preview is 64x64"
+    );
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../recipes/parity/stable-diffusion-1-5/defaults-portrait.png");
+    let sha256 = dmstudio_worker::supervisor::file_sha256(&source).unwrap();
+    let retained = artifacts.join(format!("{sha256}.png"));
+    std::fs::copy(source, &retained).expect("retain source PNG");
+    let image = WorkerImageInput {
+        path: retained.to_string_lossy().into_owned(),
+        sha256,
+        strength: 0.5,
+    };
+    let (_, image_updates, _) = generate(
+        "source-half",
+        SamplingOptions::default(),
+        false,
+        Some(&image),
+    );
+    assert_sampling_progress(&image_updates, 7);
+    assert!(
+        image_updates
+            .iter()
+            .all(|update| !matches!(update, GenerationUpdate::Preview { .. })),
+        "preview callbacks do not leak between jobs"
+    );
+}
+
+#[test]
+#[ignore = "requires an older native bridge and licensed SD 1.5 model"]
+fn rejects_a_bridge_without_sampling_specific_progress() {
+    use dmstudio_worker::supervisor::WorkerError;
+    let bridge =
+        PathBuf::from(std::env::var_os("DMS_OLD_SD_BRIDGE").expect("set DMS_OLD_SD_BRIDGE"));
+    let model = PathBuf::from(std::env::var_os("DMS_SD_MODEL").expect("set DMS_SD_MODEL"));
+    let artifacts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp/dms026-native-smoke");
+    std::fs::create_dir_all(&artifacts).expect("create repository-local test artifacts");
+    let supervisor = WorkerSupervisor::new(WorkerConfig {
+        executable: PathBuf::from(env!("CARGO_BIN_EXE_dmstudio-inference-worker")),
+        arguments: Vec::new(),
+        environment: Vec::new(),
+        bridge_library: Some(bridge),
+        backend: Backend::for_current_platform().expect("supported native backend"),
+        startup_timeout: Duration::from_secs(10),
+        request_timeout: Duration::from_secs(30 * 60),
+        idle_ttl: Duration::from_secs(10 * 60),
+    });
+    let result = supervisor.generate(
+        &GenerationRequest {
+            job_id: format!("old-bridge-{}", std::process::id()),
+            model_path: model.to_string_lossy().into_owned(),
+            output_path: artifacts
+                .join(format!("old-bridge-{}.ppm", std::process::id()))
+                .to_string_lossy()
+                .into_owned(),
+            prompt: "a red paper kite in a blue sky".to_owned(),
+            width: 512,
+            height: 512,
+            steps: 4,
+            seed: 7,
+            sampling: SamplingOptions::default(),
+            preview_path: None,
+            hardware_key: None,
+            fit_query: dmstudio_resolver::FitQuery {
+                recipe_id: "stable-diffusion-1-5".to_owned(),
+                quantization: None,
+                width: 512,
+                height: 512,
+                workload: None,
+            },
+            offload_retry_profile: None,
+            components: Vec::new(),
+        },
+        &AtomicBool::new(false),
+        |_, _| {},
+    );
+    assert!(
+        matches!(&result, Err(WorkerError::Protocol(message)) if message.contains("sampling") && message.contains("make native")),
+        "an outdated bridge must fail with rebuild guidance: {result:?}"
     );
 }
 
