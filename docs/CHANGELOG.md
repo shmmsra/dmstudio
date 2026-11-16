@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-11-16 — macOS native performance recheck
+
+The native measurement helper now accepts generation-stage and residency
+events, restoring older ignored performance tests without changing production
+behavior. With the rebuilt bridge on macOS/Metal, LoRA context reuse,
+SD 1.5/SDXL model switching, flash attention, and cold/warm worker generation
+tests passed. Model switching first hit the available-memory gate and passed
+on an isolated retry. These worker tests do not replace a desktop walkthrough
+or verify every macOS performance path.
+
 ## 2026-11-15 — DMS-081–084 Windows validation fixes
 
 Windows validation exposed false residency busy states when the idle reaper
@@ -33,6 +43,14 @@ text-to-image desktop-core tests passed, as did `make check` (499 Rust and
 396 UI tests; 22 Rust tests ignored). The owner confirmed the Windows native
 desktop walkthrough passed; validation on macOS and Linux remains pending.
 Windows desktop image-to-image and inpainting remain unsupported.
+
+## 2026-11-15 — DMS-085 image-family support plan
+
+Recorded the owner-directed plan for first-class MOSS-Image, Krea 2, and both
+original and 2.1 Qwen-Image, including compatible local companion matching and
+confirmed missing-component downloads. The plan covers native protocol and
+sampling, RGBA output, licensing, existing workflows, and validation. No model
+support has been implemented or verified, and the runtime pin is unchanged.
 
 ## 2026-11-14 — Windows model verification test fix
 

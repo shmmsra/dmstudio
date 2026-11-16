@@ -1391,6 +1391,180 @@ interacted with.
 **Related**: DMS-080. The initial failure is retained in
 `tmp\dms080-windows-validation-20261115-015750-40360\make-check.log`.
 
+#### DMS-085 · P2 · OPEN · First-class MOSS-Image, Krea 2, and Qwen-Image families
+
+**Make these image-generation families work through the normal DM Studio
+workflow**
+
+**Owner direction (2026-11-15)**: Plan first-class MOSS-Image, Krea 2, and
+Qwen-Image support alongside the existing image families. Include both original
+Qwen-Image and Qwen-Image 2.1. Match compatible installed companions and offer
+downloads for missing files, with confirmation before downloading. This is a
+planning decision, not approval to implement or a change to the historical
+first-release boundary.
+
+**Proposed initial variants and component sets**:
+
+| Model variants to verify | Companions indicated by the pinned runtime |
+| ------------------------ | ------------------------------------------ |
+| MOSS-Image Base and SFT | Qwen3.5 9B text encoder, FLUX.2 VAE, external tokenizer JSON |
+| Krea 2 Raw and Turbo | Qwen3-VL 4B text encoder, Wan 2.1 VAE |
+| Original Qwen-Image | Qwen2.5-VL 7B text encoder, Qwen-Image VAE |
+| Qwen-Image 2.1 and 2.1 Turbo | Qwen3-VL 8B text encoder, distinct Qwen-Image 2.1 VAE; GGUF reference-image editing also requires vision weights |
+
+These are candidates to validate, not claims that all variants, precisions,
+hardware combinations, or existing editing features already work. The runtime
+is pinned to `e41fbcf455e0fbb45e08bd535b00d6cba865e921`, which includes all
+three families. Its MOSS INT8 ConvRot path documents CPU fallback; a newer
+runtime may improve Metal acceleration, but a pin upgrade is not an established
+prerequisite. INT8 ConvRot requires the runtime's patched GGML build, which
+must also be verified. Native compatibility, output quality, memory use, and
+speed remain unmeasured here.
+
+**Implementation plan, subject to approval**:
+
+1. Establish reference configurations for each proposed variant using the
+   pinned runtime guides and actual artifacts. Record exact model revisions,
+   component hashes, source access, licenses, recommended defaults, native
+   outputs, memory, and timing. Keep the existing pin unless evidence requires
+   a change; if upgrading, review DM Studio's patches and rerun existing-model
+   parity and regression tests. Investigate the later upstream Krea LoRA fix.
+2. Extend the trusted family/recipe and resolver contracts for the distinct
+   architectures and variants. Add curated, pinned setups and generation
+   defaults; detect compatible imported and catalog files by validated
+   identity/metadata, not filenames alone. Match installed companions, request
+   a choice for ambiguous matches, and present missing compatible downloads
+   for approval. Persist exact associations, reuse verified local bytes, and
+   report unsupported, incompatible, or unavailable components explicitly.
+   Handle the MOSS tokenizer as a validated, checksummed non-weight asset without
+   opening arbitrary paths or weakening recipe trust.
+3. Carry the required text-encoder, VAE, tokenizer, and, where needed, vision
+   components through model readiness, worker protocol, native bridge, and
+   model-residency identity. Negotiate capabilities and fail explicitly with
+   older workers rather than silently ignoring required fields. Preserve the
+   active-generation/idle distinction and sampling-only progress bridge check
+   from DMS-081 and DMS-082. Propagate variant-specific sampler, scheduler,
+   flow shift, dimensions, and steps; Qwen-Image 2.1 needs the `flux` scheduler,
+   and its Turbo variant needs the fixed eight-step sigma schedule rather than
+   ordinary `normal` scheduling.
+4. Integrate discovery, model details/setup, Create, queue, Gallery and
+   reproducible re-runs, fit estimates, offline Help, and MCP using the same
+   product paths as existing models. Retain the native test coverage and early
+   Create selection fixes from DMS-083 and DMS-084. Preserve Qwen-Image 2.1
+   RGBA transparency from the native output through previews and stored PNGs;
+   if that cannot be supported, block the affected output explicitly instead of
+   dropping alpha.
+5. Investigate and verify existing LoRA, image-to-image, and inpainting
+   workflows per family/variant. Enable each only where the runtime and a
+   complete native app path work; otherwise explain and gate it, and obtain an
+   owner decision before accepting any reduced first-class scope. Do not infer
+   support from another family or from the runtime's text-to-image support.
+6. Add focused automated coverage, native app-path tests, measured fit guidance,
+   and an owner walkthrough. Document actual supported models and limitations;
+   apply the existing stable-recipe parity gate rather than treating integration
+   alone as proof of stable support.
+
+**Planned files**:
+
+- Add `recipes/families/{moss-image,krea-2,qwen-image,qwen-image-2-1}.yaml`
+  and curated variant recipes
+  `recipes/{moss-image-base,moss-image-sft,krea-2-raw,krea-2-turbo,qwen-image,qwen-image-2-1,qwen-image-2-1-turbo}.yaml`;
+  update `recipes/index.lock.json` for trusted, pinned setups and defaults.
+- Update `crates/dmstudio-resolver/src/{lib,family,header,recipe,dependency,generation,estimate,fit,lora,recipe_lock}.rs`
+  and the corresponding existing resolver tests in
+  `crates/dmstudio-resolver/tests/{detection,family,recipe,dependencies,generation,estimate,fit,lora,recipe_lock,parser_hardening,parity}.rs`
+  for classification, validated component matching, scheduling, trust,
+  compatibility, estimates, and regressions.
+- Update `crates/dmstudio-data/src/{lib,download,gallery,gallery_index}.rs` for
+  asset identity and reproducibility; update
+  `crates/dmstudio-worker/src/{protocol,backend,supervisor,queue}.rs`,
+  `apps/inference-worker/src/main.rs`, and
+  `apps/inference-worker/native/src/sd_cpp_bridge.{h,cpp}` for the negotiated
+  runtime inputs, sampling, output channels, and residency. Extend
+  `apps/inference-worker/tests/{native_smoke,parity}.rs`.
+- Update `apps/desktop/src-tauri/src/{lib,generation,gallery,mcp,loaded_models}.rs`
+  and add `apps/desktop/src-tauri/src/model_families_app_path.rs` for app-path
+  coverage. Update
+  `apps/desktop/src/{App,ModelSetup,ModelDetails,Create,Gallery,ImageDetailDialog,Help}.tsx`,
+  `apps/desktop/src/{core,modelLabels}.ts`,
+  `apps/desktop/src/{App,Create,Gallery,ImageDetailDialog,Help,modelLabels}.test.tsx`,
+  and `apps/desktop/src/core.test.ts` for normal UI, IPC, and re-run behavior.
+- Add `docs/decisions/0040-next-generation-image-families.md` and update
+  `docs/{recipe-format,resolver-contract,manual-testing,requirements,issues,CHANGELOG}.md`,
+  `docs/architecture/dms-024-worker-protocol.md`,
+  `docs/agents/STATUS.md`, and `README.md` for the decision, interfaces,
+  actual support boundary, and verification. If a runtime upgrade is justified,
+  also update the `third_party/stable-diffusion.cpp` submodule pin and any
+  affected local patches; seek approval for material changes to this plan.
+
+**Acceptance criteria**:
+
+- [ ] Each proposed variant is recognized correctly in representative local
+      and catalog imports, has a pinned usable setup, and has variant-specific
+      native text-to-image output on the release-blocking macOS M3 Max/48 GB
+      baseline. Record the exact tested artifacts and settings; do not imply
+      blanket support for every derivative or quantization.
+- [ ] Compatible installed components are reused by verified identity; missing
+      components are offered for confirmed download. Ambiguous choices,
+      incompatible files, missing tokenizer/vision assets, gated access, and
+      checksum failures are actionable and never silently substituted.
+- [ ] New protocol fields, required component roles, dimensions, scheduling,
+      flow shift, Turbo sigmas, and model-residency keys survive the complete
+      request path; old workers fail closed when they cannot honor them.
+- [ ] Preserve the DMS-081–084 regression fixes for resident controls,
+      sampling-only progress, native coverage, and early Create selection.
+- [ ] Create, queue, Gallery, and MCP use the resolved setup; saved PNGs retain
+      alpha, model/component identities, and generation settings. Re-runs
+      reproduce those settings and handle changed or unavailable assets
+      explicitly.
+- [ ] Existing LoRA, image-to-image, and inpainting capability is tested and
+      presented accurately for each supported family/variant, including
+      representative native LoRA, source-image, and mask paths. Unsupported
+      combinations are blocked with an explanation, not silently degraded.
+- [ ] Advisory fit estimates and guidance reflect measured configurations and
+      do not promise unmeasured hardware fit. Offline Help, license/access
+      information, setup instructions, and manual tests describe actual results.
+- [ ] Before offering downloads, show each selected model's relevant license
+      and access restrictions, including Qwen-Image 2.1's research-only terms
+      and Krea's applicable terms; honor authenticated source access.
+- [ ] Focused resolver, protocol, bridge, UI, Gallery/re-run, security, and
+      existing SD 1.5/SDXL/FLUX.1 regression coverage passes. Complete the owner
+      native macOS walkthrough and applicable output-parity gate before marking
+      support stable; `make check` must pass before any commit. Windows RTX
+      A1000/4 GB remains non-blocking and pending until tested natively.
+
+**Licensing and access**: MOSS-Image Base/SFT and original Qwen-Image model
+cards declare Apache 2.0. Qwen-Image 2.1 and Turbo use the
+[Qwen Research License](https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE),
+restricted to non-commercial research/evaluation. Official Krea 2 Raw/Turbo
+repositories are gated and use the Krea 2 Community License; ungated
+conversions do not remove inherited obligations. Review the license and access
+requirements of every selected component and source, including applicable
+Krea deployment requirements, before offering it. Do not bypass gating or
+represent DM Studio's MIT license as covering model weights.
+
+**Out of scope**: Prompt enhancement, separate specialized edit/layered models,
+multi-reference editing, video, training, and bundled chat. These exclusions do
+not waive investigation of the existing single-source editing and inpainting
+workflows above. No containers, VMs, emulators, or remote testing.
+
+**References**: Pinned runtime guides
+[MOSS-Image](../third_party/stable-diffusion.cpp/docs/moss_image.md),
+[Krea 2](../third_party/stable-diffusion.cpp/docs/krea2.md),
+[Qwen-Image](../third_party/stable-diffusion.cpp/docs/qwen_image.md), and
+[Qwen-Image 2.1](../third_party/stable-diffusion.cpp/docs/qwen_image_2.1.md);
+model cards for [MOSS](https://huggingface.co/OpenMOSS-Team/MOSS-Image-Base),
+[Krea](https://huggingface.co/krea/Krea-2-Raw),
+[Qwen-Image](https://huggingface.co/Qwen/Qwen-Image), and
+[Qwen-Image 2.1](https://huggingface.co/Qwen/Qwen-Image-2.1).
+
+**Related**: DMS-040, DMS-049, DMS-050, DMS-080, DMS-081–084; ADR-020,
+ADR-023, ADR-025, ADR-028, ADR-033, ADR-034, and ADR-037.
+
+**Dependencies**: Existing multi-file setup and worker infrastructure
+(DMS-040); implementation plan approval. DMS-049 and DMS-050 are related
+follow-ups, not automatically closed by this work.
+
 #### DMS-015 · P1 · DEFERRED · First release readiness
 
 **Harden and document the supported image release**
@@ -2401,7 +2575,7 @@ No VAE implementation or expanded support claim is approved by this ticket.
 
 ---
 
-_Add new tickets to their phase section using the next sequential ID (next: DMS-085). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
+_Add new tickets to their phase section using the next sequential ID (next: DMS-086). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
 
 ---
 

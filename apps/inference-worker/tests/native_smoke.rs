@@ -846,6 +846,8 @@ impl MeasuredWorker {
             };
             match event.event {
                 WorkerEventKind::Progress { job_id: actual, .. } if actual == *job_id => {}
+                WorkerEventKind::Stage { job_id: actual, .. } if actual == *job_id => {}
+                WorkerEventKind::Resident { .. } => {}
                 WorkerEventKind::Preview { job_id: actual, .. }
                     if actual == *job_id && preview_path.is_some() => {}
                 WorkerEventKind::Completed {
@@ -859,7 +861,7 @@ impl MeasuredWorker {
                 } if actual == *job_id => {
                     return Err(format!("{code}: {message}"));
                 }
-                _ => return Err("unexpected generation event".to_owned()),
+                other => return Err(format!("unexpected generation event: {other:?}")),
             }
         }
     }

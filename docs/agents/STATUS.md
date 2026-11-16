@@ -24,6 +24,13 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
+**New image families planned (2026-11-15)**: The owner requested first-class
+MOSS-Image, Krea 2, original Qwen-Image, and Qwen-Image 2.1 support, with
+compatible local companions reused and missing downloads offered for
+confirmation. [DMS-085](../issues.md) records the proposed implementation and
+verification; implementation approval, native validation, and any release
+boundary decision remain pending.
+
 **Windows CI fix (2026-11-14)**: The model replacement verification test now
 opens its fixture with write access before restoring its modification time.
 The native Windows desktop Rust library tests passed (135 passed, 7 ignored).
@@ -391,9 +398,14 @@ The tests bypass React and Tauri IPC. The optional CUDA tracer passed its
 self-check, one traced generation, and incompatible-bridge rejection; its
 full 36-generation study was not rerun. The Windows `make check` passed with
 499 Rust and 396 UI tests (22 Rust tests ignored). The owner confirmed the
-Windows native UI walkthrough passed; validation of these fixes on macOS and
-Linux remains pending. Windows retains full checksums for jobs requiring model
-identity verification.
+Windows native UI walkthrough passed. A macOS/Metal worker recheck with the
+rebuilt bridge passed LoRA reuse, SD 1.5/SDXL model switching, flash attention,
+and cold/warm generation tests after the native measurement helper was updated
+to accept stage and residency events. Model switching passed on retry after an
+initial available-memory gate. These checks bypass the desktop and do not
+cover every macOS performance path; broader macOS and Linux validation remains
+pending. Windows retains full checksums for jobs requiring model identity
+verification.
 
 The earlier queue-only DMS-061 gate passed 306 Rust and 132 UI tests, with 16
 ignored integration tests.
