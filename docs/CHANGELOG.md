@@ -6,6 +6,17 @@
 
 ---
 
+## 2026-11-16 — DMS-086 reusable setup requirements
+
+Recorded the owner's setup-first UX requirements: named custom and cloned
+setups with easily swappable compatible file stacks, multiple LoRAs, saved
+defaults, and editable quick-test prompts. Each supported family should ship
+one or two curated setups balancing quality with performance and size.
+The ticket preserves shared files, recipe trust, and exact generation history,
+and requires consistent, simple UX plus Help updates. Linked overlapping
+settings/component tickets and DMS-085; no implementation or architecture
+change is approved by this documentation update.
+
 ## 2026-11-16 — macOS native performance recheck
 
 The native measurement helper now accepts generation-stage and residency

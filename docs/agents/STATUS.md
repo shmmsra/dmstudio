@@ -24,6 +24,14 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
+**Reusable setups requested (2026-11-16)**: [DMS-086](../issues.md) records
+setup-first generation with named, persistent custom/cloneable file stacks,
+compatibility-filtered component and LoRA selection, editable defaults,
+quick-test prompts, and one or two curated quality/performance-balanced setups
+per supported family. UX must stay simple and consistent with the app.
+Requirements only; implementation plan and ADR approval remain pending.
+Coordinate overlapping setup/settings work and DMS-085 before implementation.
+
 **New image families planned (2026-11-15)**: The owner requested first-class
 MOSS-Image, Krea 2, original Qwen-Image, and Qwen-Image 2.1 support, with
 compatible local companions reused and missing downloads offered for

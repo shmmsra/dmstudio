@@ -1565,6 +1565,97 @@ ADR-023, ADR-025, ADR-028, ADR-033, ADR-034, and ADR-037.
 (DMS-040); implementation plan approval. DMS-049 and DMS-050 are related
 follow-ups, not automatically closed by this work.
 
+#### DMS-086 · P2 · OPEN · Reusable, customizable generation setups
+
+**Make named setups, not individual model files, the primary generation choice**
+
+**Owner direction (2026-11-16)**: A setup contains a stack of one or more
+model files, optional LoRAs, generation defaults, and quick-test prompts.
+Users should be able to clone and customize setups, and create new ones,
+without learning how to match encoders, VAEs, or other companion files.
+Keep the experience simple, elegant, classy, intuitive, and consistent with
+the rest of DM Studio. This ticket records product requirements, not approval
+of an implementation plan or a claim that the behavior exists.
+
+**Acceptance criteria**:
+
+- [ ] Create centers on selecting a named, reusable setup. Remember its
+      component choices so users do not reselect individual files for every
+      generation. Cover complete single-file checkpoints and multi-file
+      families through the same concept; reconcile existing direct-file
+      generation without losing access to compatible downloaded models.
+- [ ] Users can create, name, rename, clone, edit, and delete custom setups.
+      Persist their file associations, defaults, and test prompts across app
+      restarts. Cloning bundled or custom setups creates an independent
+      editable configuration, reusing model bytes rather than copying them.
+      Keep curated bundled definitions intact; deleting a setup does not
+      delete shared model files.
+- [ ] Provide a compact, role-aware file stack with easy add, replace/swap,
+      and remove actions. Represent checkpoint/diffusion weights, encoders,
+      VAE, and any family-required tokenizer or vision assets as applicable,
+      without requiring redundant external files for bundled checkpoints.
+      Required roles cannot be omitted from a runnable setup.
+- [ ] File pickers offer only compatible downloaded/imported local files for
+      the selected role and the entire current stack. Use verified component
+      identity/metadata and family/variant/runtime constraints, not filename
+      guesses or family labels alone. Unknown or ambiguous compatibility is
+      not selectable as compatible; explain empty choices and unresolved
+      requirements in plain language. Revalidate dependent choices after
+      every change, especially a base-model swap, and block generation until
+      conflicts are resolved. Never silently substitute files.
+- [ ] Include zero or more supported LoRAs with add/swap/remove controls and
+      editable weights, applying the same compatibility rules to the complete
+      combination. Save all supported setup-level generation defaults and
+      other model parameters with family-specific bounds and capability
+      checks. Per-generation experiments do not silently overwrite saved
+      defaults; distinguish saving setup changes from trying overrides.
+- [ ] Users can add, edit, remove, and quickly run named setup test prompts.
+      Trials use the selected setup and its settings through the normal
+      generation/queue path, without repeatedly assembling components.
+- [ ] Every supported model family includes one or two curated, bundled
+      state-of-the-art setup choices balancing output quality against
+      performance, memory, and download size. Record selection rationale,
+      exact pinned artifacts, licenses/access requirements, tested defaults,
+      and native quality/performance evidence; avoid unmeasured "best" or fit
+      claims. Apply this requirement to existing families and future family
+      support, including DMS-085.
+- [ ] Clearly show Ready, missing-file, and incompatible/unsupported states.
+      Reuse verified shared local files, including exact imported matches;
+      offer missing downloads with explicit confirmation and relevant size
+      and access information. Revalidate removed/changed files before running.
+- [ ] Preserve the exact resolved components, LoRA weights, and effective
+      settings with each queued job and saved image. Editing a setup must not
+      mutate an already queued job or historical re-run; retain existing
+      explicit warnings/confirmation for unavailable re-run components.
+- [ ] Use existing navigation, visual language, controls, and interaction
+      patterns; keep common actions obvious and technical details secondary,
+      not a node graph or mandatory technical form. Provide keyboard-accessible
+      file actions rather than gesture-only swapping. Review wide/narrow
+      layouts and light/dark themes in the owner walkthrough.
+- [ ] Before implementation, obtain approval for a file-level plan and ADR
+      covering setup persistence/identity, bundled-versus-custom provenance,
+      compatibility enforcement, existing recipe trust, and migration from
+      current Create/file/settings behavior. Reconcile overlapping tickets
+      explicitly rather than silently superseding their requirements.
+- [ ] Add focused resolver, persistence, UI, and job/re-run regressions plus a
+      native owner walkthrough covering cloning, new setups, swaps, invalid
+      combinations, LoRA stacks, defaults, test prompts, restart persistence,
+      and missing files. Update `apps/desktop/src/Help.tsx`, its tests, the
+      manual runbook, and affected setup/recipe documentation with actual
+      supported behavior.
+
+**Related**: DMS-036 (UX foundation), DMS-044 (settings visibility),
+DMS-049 (imported setup files), DMS-050 (companion selection), DMS-066
+(Create parameter preservation), DMS-085 (new families), and DMS-019
+(recipe ecosystem/trust); ADR-020, ADR-023, ADR-025, ADR-028, and ADR-033.
+This does not authorize arbitrary recipe execution, remote recipe import,
+unsupported component combinations, training, or a node-based workflow editor.
+
+**Dependencies**: Existing recipe, multi-file resolver, and LoRA foundations
+(DMS-012, DMS-040, DMS-020); approved implementation plan and ADR.
+New family support and this UX work must coordinate, not form a circular
+dependency.
+
 #### DMS-015 · P1 · DEFERRED · First release readiness
 
 **Harden and document the supported image release**
@@ -2575,7 +2666,7 @@ No VAE implementation or expanded support claim is approved by this ticket.
 
 ---
 
-_Add new tickets to their phase section using the next sequential ID (next: DMS-086). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
+_Add new tickets to their phase section using the next sequential ID (next: DMS-087). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
 
 ---
 
