@@ -481,6 +481,34 @@ Owner native macOS verification passed 2026-11-05.
 
 **Dependencies**: DMS-025 and DMS-055 (complete).
 
+---
+
+#### DMS-087 · P2 · OPEN · Navigation and shell consistency
+
+**Add back and forward navigation and refine the app shell**
+
+Owner request (2026-11-17): add back and forward controls, probably at the
+left side of the top bar; align the macOS traffic lights vertically; reduce
+Models, Gallery, and Help side margins to match Create; and remove the
+unnecessary "Local workspace" caption. Navigation is currently a single
+`activeSection` state in [App.tsx](../apps/desktop/src/App.tsx), so there is
+no history. The macOS overlay top bar is 28px tall, and the affected tabs
+currently have wider side padding than Create.
+
+**Acceptance criteria**:
+
+- [ ] Define what counts as a history entry: at least changes to the main sidebar section; decide and document whether in-section views (for example a model detail, a Gallery image, or a Help chapter) are included. Transient UI such as dialogs, menus, and form edits is excluded.
+- [ ] Add accessible Back and Forward icon buttons at the left of the top bar, after the macOS traffic lights and clear of the window-drag region. Buttons are disabled when unavailable, have labels and tooltips, and match existing shell styling. Define the placement on Windows, which has no overlay title bar.
+- [ ] Support standard shortcuts (macOS `Cmd+[` / `Cmd+]`; Windows `Alt+Left` / `Alt+Right`) and mouse back and forward buttons, without stealing those keys from focused text inputs.
+- [ ] Navigating back or forward does not lose in-progress Create inputs or interrupt running generations or downloads. A new navigation after going back clears the forward entries. History is per-session only and is not persisted.
+- [ ] Choose a macOS top bar height, a native traffic light position (for example Tauri `trafficLightPosition`), or both, so the traffic lights are vertically centered when visible in default, maximized, and full-screen window states. Update the `--title-bar-height` dependents (skip link, sidebar, and full-height workspaces) and any affected Rust config tests.
+- [ ] Preserve native window decorations on Windows and other platforms without the overlay title bar.
+- [ ] Models, Gallery, and Help use the same horizontal content padding as Create, including the existing responsive breakpoints. Settings follows the same rule unless the plan records a reason not to. No content clipping, horizontal scrolling, or loss of the Help reading width is introduced.
+- [ ] Remove the static "Local workspace" caption and its unused styling without changing workspace functionality.
+- [ ] Add or update UI tests for history, button states, shortcuts, and affected layouts. Update offline Help and the manual runbook, including native macOS and Windows checks and macOS screenshots comparing the tabs.
+
+**Dependencies**: DMS-036 (shell design foundation, complete).
+
 ### Phase 3 — Curated image workflow
 
 #### DMS-012 · P1 · DONE · Dependency resolution
@@ -2666,7 +2694,7 @@ No VAE implementation or expanded support claim is approved by this ticket.
 
 ---
 
-_Add new tickets to their phase section using the next sequential ID (next: DMS-087). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
+_Add new tickets to their phase section using the next sequential ID (next: DMS-088). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
 
 ---
 
