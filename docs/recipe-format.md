@@ -31,8 +31,8 @@ Bundled definitions remain immutable. Custom generation IDs include the
 configuration revision; queued jobs and PNGs keep their resolved file,
 adapter-weight and effective-setting snapshots. See
 [ADR-040](decisions/0040-reusable-generation-setups.md). The existing curated
-recipes below are reused without new quality/performance claims; the broader
-DMS-086 per-family evidence requirement is still pending.
+recipes below are reused without new quality/performance claims. The owner
+closed DMS-086 with broader comparative per-family evidence not completed.
 
 ### Bundled profile lifecycle
 

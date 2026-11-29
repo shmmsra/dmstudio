@@ -24,7 +24,13 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
-**Reusable setups in progress (2026-11-18)**: The owner approved the
+**Reusable setups complete (DMS-086, 2026-11-29; implementation `4f6adae`)**:
+The owner accepted the existing bundled setups and requested closure. Detailed
+native walkthrough results and broader comparative per-family curation evidence
+were not reported or claimed as complete. DMS-085 and the remaining related
+tickets stay open.
+
+**Implementation history (2026-11-18)**: The owner approved the
 [DMS-086](../issues.md) file-level plan and [ADR-040](../decisions/0040-reusable-generation-setups.md)
 direction. Manage setups in Models' Setups previews stores named
 editable/cloneable configurations
@@ -32,15 +38,15 @@ with exact-stack file checks, saved defaults, weighted LoRAs and named queueable
 test prompts. SQLite schema 18 separates custom configurations from trusted
 bundled recipes. Create overrides are not automatic saves; stale revisions
 cannot silently resolve a different stack. Model search has OR multi-select
-type filters with explicit provider limitations. Native owner verification
-and curated quality/performance evidence remain pending; DMS-086 is not closed.
+type filters with explicit provider limitations. At that stage, native owner
+verification and curated quality/performance evidence remained pending.
 DMS-085 new-family implementation and remaining DMS-044/049/050/066 scope are
 not automatically included or completed.
 Owner review refinements move New setup to the Setups header, add optional
 subtitle/description metadata and informative previews, remove redundant
 preview badges, and refine the File types dropdown. Create links back to Models
 and blocks stale/deleted setup selections rather than silently choosing another
-model. Native owner review remains pending. Before the second UX review,
+model. Native owner review had not yet been reported. Before the second UX review,
 the `make check` gate passed on native macOS: frontend formatting, lint, type checking, production
 build and 411 UI tests pass; Rust formatting, workspace Clippy/check and 513
 tests pass with 49 ignored. A local Chromium fixture exercised the real Models
@@ -56,7 +62,7 @@ to setup rows, with Delete limited to custom configurations. Provider, runtime,
 schema and recipe-lock behavior are unchanged. Related regression expectations
 and the manual runbook are updated. No full test/check rerun was performed at
 this UX step, per owner direction; the preceding counts do not validate it.
-Native UX review remains pending.
+Native UX review had not yet been reported.
 The next approved review removes the visible Description heading and duplicate
 Use saved defaults CTA, consolidating custom generation/LoRA restoration into
 Create's existing Advanced reset. [ADR-041](../decisions/0041-app-wide-toasts.md)
@@ -67,7 +73,7 @@ sync/deletion and Settings copy/access completions now use them; errors,
 readiness and compatibility warnings remain inline. Focus-safe modal outlets
 retain toast access without changing dialog trapping. Formatting/type checking
 passes; notification/reset regressions are updated but not run, and no full
-gate was rerun, per owner direction. Native review remains pending.
+gate was rerun, per owner direction. Native review had not yet been reported.
 On 2026-11-29 the owner reviewed the changes, requested removal of the redundant
 catalog info dismiss link, and subsequently said "lgtm for now" and requested
 a commit. Detailed native walkthrough results were not reported; curated

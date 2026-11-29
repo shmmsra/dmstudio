@@ -176,12 +176,13 @@ or downloads, missing components ignored, silent default overwrites, changed
 queued/history settings, shared bytes deleted with a setup, stale writes
 accepted, unsupported-only searches broadened, hidden failures or inaccessible
 controls. New-family support and fresh best-in-class curated evidence are not
-claimed by this walkthrough; those criteria remain open until supplied.
+claimed by this walkthrough; those results require separate evidence.
 
 **Result**: On 2026-11-29 the owner reviewed the changes and said "lgtm for
 now"; detailed walkthrough results and curated evidence were not reported.
 The pre-commit `make check` passed with 513 Rust tests (49 ignored) and 418 UI
-tests.
+tests. The owner subsequently closed DMS-086 on the existing scope without
+claiming the detailed walkthrough or broader curation evidence complete.
 
 ## App-wide transient notifications (native macOS)
 

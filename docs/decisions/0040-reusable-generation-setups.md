@@ -1,7 +1,7 @@
 # ADR-040: Reusable Generation Setups with Exact-Stack Compatibility
 
 **Date**: 2026-11-18
-**Status**: Accepted direction; native owner walkthrough and curated evidence pending
+**Status**: Accepted; owner closed DMS-086 with detailed walkthrough and broader curation evidence unreported
 **Decider**: Owner-approved DMS-086 implementation plan
 
 ## Context
@@ -115,8 +115,9 @@ explicit current-base selection rather than automatic substitution.
 The editor intentionally does not make arbitrary downloaded encoders, VAEs
 or LoRAs selectable. Expanding verified combinations requires reviewed
 artifact/structural evidence and native validation. Existing curated files,
-licenses, access restrictions and evidence remain unchanged. DMS-086 stays
-in progress until its native walkthrough and per-family curation/evidence
-criteria are met. DMS-085 adds new families separately and must extend this
-contract for any new required roles, not bypass it. DMS-044/049/050/066 remain
-open for their remaining scope; DMS-019 still owns remote recipe trust.
+licenses, access restrictions and evidence remain unchanged. The owner closed
+DMS-086 with the existing choices; detailed native walkthrough results and
+broader comparative per-family curation evidence were not reported as complete.
+DMS-085 adds new families separately and must extend this contract for any new
+required roles, not bypass it. DMS-044/049/050/066 remain open for their
+remaining scope; DMS-019 still owns remote recipe trust.

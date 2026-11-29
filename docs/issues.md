@@ -1593,7 +1593,7 @@ ADR-023, ADR-025, ADR-028, ADR-033, ADR-034, and ADR-037.
 (DMS-040); implementation plan approval. DMS-049 and DMS-050 are related
 follow-ups, not automatically closed by this work.
 
-#### DMS-086 · P2 · IN PROGRESS · Reusable, customizable generation setups
+#### DMS-086 · P2 · DONE (2026-11-29; implementation 4f6adae) · Reusable, customizable generation setups
 
 **Make named setups, not individual model files, the primary generation choice**
 
@@ -1652,7 +1652,17 @@ walkthrough results. The pre-commit `make check` passed with 513 Rust tests
 (49 ignored) and 418 UI tests. Remaining walkthrough and curation acceptance
 criteria are not assumed complete.
 
-**Acceptance criteria**:
+**Owner closure (2026-11-29)**: After being informed of the existing bundled choices
+for SD 1.5, SDXL and FLUX.1 and the outstanding evidence, the owner said
+"thats fine for now, then lets close the ticket". Close on the implemented
+scope and existing evidence. The complete native walkthrough was not reported,
+and broader comparative per-family quality/performance curation was not
+completed; neither is claimed as passed. Existing bundled recipes were reused,
+not newly curated as part of this ticket. DMS-085 and the remaining related
+tickets stay open.
+
+**Original acceptance criteria** (unchecked items are not claimed fully
+verified; the owner accepted closure as described above):
 
 - [x] Replace the LoRA-only search filter with an accessible OR multi-select
       for Checkpoint, Diffusion model, Text encoder, VAE, and LoRA. Apply
@@ -1717,7 +1727,7 @@ criteria are not assumed complete.
       not a node graph or mandatory technical form. Provide keyboard-accessible
       file actions rather than gesture-only swapping. Review wide/narrow
       layouts and light/dark themes in the owner walkthrough.
-- [ ] Before implementation, obtain approval for a file-level plan and ADR
+- [x] Before implementation, obtain approval for a file-level plan and ADR
       covering setup persistence/identity, bundled-versus-custom provenance,
       compatibility enforcement, existing recipe trust, and migration from
       current Create/file/settings behavior. Reconcile overlapping tickets
@@ -2763,6 +2773,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Commit  |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| 2026-11-29 | DMS-086 · DONE | Reusable setups, model type filters and UI refinements; owner accepted existing bundled choices and closed with detailed walkthrough and broader curation evidence unreported. | 4f6adae (implementation) |
 | 2026-11-16 | DMS-081 · DONE | Separate active generation from idle housekeeping for resident controls; owner verified on Windows. | e07e398 |
 | 2026-11-16 | DMS-082 · DONE | Report sampling-only native progress and reject older bridges; owner verified on Windows. | e07e398 |
 | 2026-11-16 | DMS-083 · DONE | Restore native test coverage and the optional CUDA tracing proxy; Windows checks passed. | e07e398 |

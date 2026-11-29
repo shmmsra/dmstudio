@@ -6,6 +6,14 @@
 
 ---
 
+## 2026-11-29 — DMS-086 owner closure
+
+The owner accepted the existing bundled SD 1.5, SDXL and FLUX.1 setups and
+closed DMS-086 on the implemented scope (`4f6adae`). Detailed native
+walkthrough results and broader comparative per-family quality/performance
+evidence were not reported and are not claimed as complete. DMS-085 and the
+other related tickets remain open.
+
 ## 2026-11-29 — DMS-086 pre-commit review
 
 Removed the redundant catalog information dismiss link; Escape, pointer exit and
