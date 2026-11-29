@@ -57,6 +57,173 @@ temporarily renames an isolated VAE copy, not the original model file.
 <symptoms that mean the feature is broken or another feature has regressed>
 ```
 
+## DMS-086 reusable setups and model search categories (native macOS)
+
+**Test command(s)** (repository root):
+
+```bash
+npm run tauri dev
+```
+
+**Setup**: Use the native macOS device; back up app data before the schema-18
+upgrade if a downgrade may be needed. Have a supported complete checkpoint,
+and optionally the existing FLUX.1 schnell files and one of the bundled
+LoRA-backed setups. Do not copy model weights just to clone a configuration.
+Runtime/bridge installation is unchanged. Other platforms remain pending.
+
+**What to observe**:
+
+1. In **Models > My models > Setups**, inspect the different purpose subtitles
+   on the six bundled setup cards and the description text beneath each preview
+   header. No redundant **Description** heading should appear.
+   Select the row's **Clone** icon: no configuration changes before confirmation.
+   Cancel once, then confirm cloning. Open **Manage setups** in the new preview
+   header beside the bookmark/close controls. Name it, add a subtitle and
+   description, adjust steps and a valid sampler/scheduler, add a named test prompt and negative
+   prompt, then **Save setup**. Close the editor; the custom card's subtitle
+   and preview's description, defaults and positive/negative sample prompts
+   must reflect the saved values. The copy initially inherits the bundled
+   subtitle/description. Descriptive text, the ready **Create** action and
+   **Sample prompts** must appear before **Required files**. Prompt rows align
+   with the other content without list indentation; clicking a ready row
+   prefills both prompts in Create without generating. Missing-file setups
+   show disabled prompt rows. No redundant Setup badge appears above the
+   preview title. Select the saved configuration in Create.
+   Change generation controls, follow its model-name link back to Models,
+   reopen the editor and confirm saved defaults
+   are unchanged. There is no **Use saved defaults** button. In Create,
+   **Advanced > Reset to recommended settings** restores saved generation
+   settings and, for custom setups, saved LoRA weights. It retains the existing
+   reset behavior of clearing the negative prompt and selecting a random seed.
+2. Select **New setup** in the Models Setups header, name it and choose a
+   supported local checkpoint.
+   The dialog has one **Save setup** CTA on the right, with space beneath its
+   heading/explanation and no floating footer or New/Clone/Delete buttons.
+   Save it; rename it in Manage setups and clone it using the confirmed row action.
+   Edit one clone and confirm
+   the original retains its name, subtitle, description, defaults, files and
+   prompts. Quit/restart DM Studio and inspect both saved entries in Models.
+   Create must have no Manage setups editor entry point; its setup-name link
+   opens the matching preview in Models.
+3. Inspect a multi-file clone's role-aware stack. Remove a required encoder
+   or VAE and save the draft: Create must show missing-file status and block
+   Generate. Only present, exact compatible file matches are selectable.
+   Choose another base and verify retained companions/adapters become visibly
+   conflicting rather than being silently replaced. Restore correct choices.
+   Unknown same-family files must not be selectable merely by their names.
+4. On a clone of a bundled LoRA setup, adjust weights, remove and re-add its
+   verified local adapter and save. Unrelated or unknown adapters must not
+   appear as compatible. The existing direct-file Advanced LoRA flow retains
+   its distinct explicit-compatibility behavior. Save a named trial, select
+   **Run**, and observe a normal queue job with saved defaults, prompt and
+   negative prompt. Unsaved prompt/default changes disable Run. A runtime
+   failure must be visible, not reported as a successful trial.
+5. Queue a trial, edit the setup and choose the clone's row **Delete** icon.
+   Cancel once: the setup must remain unchanged. Then confirm deletion;
+   bundled rows must have no Delete action. The queued job retains its original settings, files and
+   LoRA weights; original setup, shared files and Gallery images remain.
+   Re-run its saved output and confirm recorded parameters survive; if the
+   original configuration is gone, any provenance/replacement warning must
+   remain explicit. Do not assume a replacement is identical. Return to
+   Create after editing/deleting its selected setup: Generate must stay blocked
+   with an explicit changed/deleted message until a current setup is selected.
+   A trial queued in Models must also appear in Create's normal generation queue.
+6. With a cloned setup selected, remove an isolated test import through the
+   normal reviewed file-removal flow (never delete a shared original just for
+   this test). Refresh Create/editor. Missing files must block generation.
+   Follow **Review files and downloads in Models** for a missing bundled
+   component; inspect license, size/access and download confirmation, with no
+   automatic download. Restoring/importing the exact file should restore
+   readiness. Stale editor revisions must show a reload error if another
+   editor changed or deleted the configuration.
+7. In **Models > Find a model**, open **File types**. Select VAE and LoRA,
+   search a term known to the providers, and inspect results. Clear all
+   selections using **Clear** to search all supported categories. Confirm the
+   trigger count updates and the search controls remain aligned, including
+   **Include any of these types** inside the dropdown rather than overlapping
+   its border. Hover, focus or click the **Catalog coverage and limitations**
+   info icon for provider details; no large coverage block is shown by default.
+   Dismiss it with Escape, by moving the pointer away, or by moving focus away. Select only
+   Text encoder
+   and/or Diffusion model: CivitAI must not silently return checkpoints.
+   Hugging Face may omit unclassified/gated repositories; offline Help
+   documents its bounded discovery, not a complete-catalog promise. Inspect a
+   CivitAI VAE and verify it remains a component, not a standalone generation
+   model.
+   Mature-content preferences and normal download safeguards must still work.
+8. Use Tab/Shift+Tab, Enter/Space and Escape in the filter/editor. Check
+   wide/narrow windows in light and dark themes. Switch between Create, Models,
+   Gallery, Help and Settings: their outer padding must match (18px normally,
+   12px at widths up to 480px). Required files must have no surplus bottom
+   margin or doubled separators. Long file and setup names
+   must wrap/truncate without hiding actions. Close returns focus to the
+   opening control, or the saved preview's Manage setups button after a save.
+   A confirmed clone focuses its preview manager; deletion focuses the remaining
+   preview manager or New setup when no preview remains. Cancelling a row action
+   returns focus to its icon. Escape closes the filter and returns focus to
+   its trigger; clicking outside dismisses it. Search Help offline for
+   **Reusable generation setups** and **Model search filters**.
+
+**Pass criteria**: Configurations survive restart independently, clone/delete
+never copy/delete shared weights, invalid stacks cannot generate, saved versus
+temporary settings are distinct, quick trials and re-runs preserve effective
+snapshots, filters use OR semantics with honest provider coverage, errors are
+visible and keyboard/theme/layout checks pass. Record exact artifacts, device,
+settings and output observations for any curation quality/performance claim.
+
+**Fail indicators**: Unknown files labeled compatible, automatic substitutions
+or downloads, missing components ignored, silent default overwrites, changed
+queued/history settings, shared bytes deleted with a setup, stale writes
+accepted, unsupported-only searches broadened, hidden failures or inaccessible
+controls. New-family support and fresh best-in-class curated evidence are not
+claimed by this walkthrough; those criteria remain open until supplied.
+
+**Result**: On 2026-11-29 the owner reviewed the changes and said "lgtm for
+now"; detailed walkthrough results and curated evidence were not reported.
+The pre-commit `make check` passed with 513 Rust tests (49 ignored) and 418 UI
+tests.
+
+## App-wide transient notifications (native macOS)
+
+**Test command(s)**: `npm run tauri dev` from the repository root.
+
+**Setup**: Use disposable setup clones for deletion; do not delete shared weights
+or valued Gallery images. Settings' MCP Copy URL action can produce a toast
+without changing access settings or displaying a credential.
+
+**What to observe**:
+
+1. Save a setup, confirm a row clone/delete, or copy the Settings MCP URL.
+   A bottom-center overlay shows the completion message without inserting a
+   notice block into the page. Switching Models/Create/Gallery/Help/Settings
+   must not dismiss it. It expires after about six seconds when untouched.
+2. Hover a toast or Tab to its Close button for longer than six seconds:
+   it remains visible. Move away; the remaining countdown resumes. Close
+   dismisses immediately without stealing focus when a toast first appears.
+3. Save from the setup dialog: its toast is visible and its Close button is
+   reachable within the dialog's Tab/Shift+Tab loop. Dismissing it returns focus
+   to the dialog's close control. Closing the editor while a toast is active
+   keeps that toast visible in the app for its remaining lifetime.
+4. Trigger several completions quickly: no more than three toasts remain;
+   the oldest is replaced, and each Close button dismisses only its own toast.
+   Check narrow windows and both themes for readable messages and visible Close
+   controls. Toasts disappear on app restart.
+5. Check a missing/incompatible setup, unavailable catalog or failed action:
+   blocking errors, file readiness, actionable warnings and ongoing progress
+   remain inline rather than auto-expiring. Confirming an action still happens
+   before mutation; a toast is not a substitute for confirmation.
+
+**Pass criteria**: Toasts overlay rather than shift content, survive tab/dialog
+navigation, time out only when unpaused, stay keyboard-accessible and never
+replace a blocking error or expose copied credential values.
+
+**Fail indicators**: Premature dismissal on navigation, duplicate inline success
+notices, inaccessible Close buttons, clipped overlays, lost modal focus,
+persisting timers after dismissal, or a failure reported as success.
+
+**Result**: On 2026-11-29 the owner said "lgtm for now"; detailed notification
+walkthrough results were not reported. The pre-commit `make check` passed.
+
 ## Create model-name link (native macOS)
 
 **Test command(s)**: `make dev`.

@@ -23,6 +23,10 @@ import {
   type LocalImportsResponse,
   type CivitaiVersionExamplesResponse,
   type ModelBookmark,
+  type CustomSetup,
+  type GenerationOptions,
+  type GenerationModel,
+  type SavedSetup,
 } from "./core";
 import { usesOverlayTitleBar } from "./desktopWindow";
 
@@ -570,6 +574,9 @@ describe("application shell", () => {
           },
           models: [],
         };
+      }
+      if (command === "get_setup_editor") {
+        return { apiVersion: "1.0", setups: [], templates: [] };
       }
       if (command === "list_generation_jobs") {
         return { apiVersion: "1.0", jobs: [] };
@@ -3115,10 +3122,10 @@ describe("application shell", () => {
     });
   });
 
-  it("searches CivitAI LoRAs separately without querying Hugging Face", async () => {
+  it("searches LoRAs across both providers and combines selected types with OR", async () => {
     const defaultInvoke = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (command, args) => {
-      if (command === "search_civitai_loras")
+      if (command === "search_civitai_models")
         return {
           apiVersion: "1.0",
           models: [{ ...civitaiModel, name: "Example style", kind: "lora" }],
@@ -3128,19 +3135,110 @@ describe("application shell", () => {
     });
     render(<App />);
     await openSearch();
-    fireEvent.click(screen.getByRole("radio", { name: /^LoRAs$/i }));
+    fireEvent.click(screen.getByText("File types: All"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "LoRA" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "VAE" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Search models" }), {
       target: { value: "style" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     expect(await screen.findByText("Example style")).toBeVisible();
-    expect(invokeMock).toHaveBeenCalledWith("search_civitai_loras", {
+    expect(invokeMock).toHaveBeenCalledWith("search_civitai_models", {
       query: "style",
+      modelTypes: ["lora", "vae"],
     });
-    expect(invokeMock).not.toHaveBeenCalledWith(
-      "search_hugging_face_models",
-      expect.anything(),
+    expect(invokeMock).toHaveBeenCalledWith("search_hugging_face_models", {
+      query: "style",
+      modelTypes: ["lora", "vae"],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.getByRole("checkbox", { name: "LoRA" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "VAE" })).not.toBeChecked();
+    expect(screen.queryByText("Example style")).not.toBeInTheDocument();
+    expect(screen.getByText("File types: All")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await screen.findByText("Example style");
+    expect(invokeMock).toHaveBeenCalledWith("search_hugging_face_models", {
+      query: "style",
+      modelTypes: [],
+    });
+    expect(invokeMock).toHaveBeenCalledWith("search_civitai_models", {
+      query: "style",
+      modelTypes: [],
+    });
+  });
+
+  it("dismisses the file-type dropdown with Escape or an outside click", async () => {
+    render(<App />);
+    await openSearch();
+    const summary = screen.getByText("File types: All").closest("summary")!;
+    const dropdown = summary.closest("details")!;
+    fireEvent.click(summary);
+    expect(dropdown).toHaveAttribute("open");
+    fireEvent.keyDown(screen.getByRole("checkbox", { name: "VAE" }), {
+      key: "Escape",
+    });
+    expect(dropdown).not.toHaveAttribute("open");
+    expect(summary).toHaveFocus();
+    fireEvent.click(summary);
+    fireEvent.pointerDown(
+      screen.getByRole("textbox", { name: "Search models" }),
     );
+    expect(dropdown).not.toHaveAttribute("open");
+  });
+
+  it("keeps catalog coverage compact and accessible on hover, focus and dismissal", async () => {
+    render(<App />);
+    await openSearch();
+    const info = screen.getByRole("button", {
+      name: "Catalog coverage and limitations",
+    });
+    expect(
+      screen.queryByRole("region", {
+        name: "Catalog coverage and limitations",
+      }),
+    ).toBeNull();
+    fireEvent.mouseEnter(info.parentElement!);
+    expect(
+      screen.getByRole("region", {
+        name: "Catalog coverage and limitations",
+      }),
+    ).toHaveTextContent("12 bounded metadata/header reads");
+    fireEvent.mouseLeave(info.parentElement!);
+    expect(info).toHaveAttribute("aria-expanded", "false");
+    fireEvent.focus(info);
+    expect(info).toHaveAttribute("aria-expanded", "true");
+    fireEvent.keyDown(info, { key: "Escape" });
+    expect(info).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(info);
+    expect(info).toHaveAttribute("aria-expanded", "true");
+    expect(
+      screen.queryByRole("button", { name: "Dismiss catalog information" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps Hugging Face LoRA discovery when CivitAI is unavailable", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "search_civitai_models") throw new Error("Offline");
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    await openSearch();
+    fireEvent.click(screen.getByText("File types: All"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "LoRA" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Search models" }), {
+      target: { value: "style" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(
+      await screen.findByRole("button", { name: /^owner\/sdxl-model/ }),
+    ).toBeVisible();
+    expect(screen.getByText("CivitAI: Offline")).toBeVisible();
+    expect(invokeMock).toHaveBeenCalledWith("search_hugging_face_models", {
+      query: "style",
+      modelTypes: ["lora"],
+    });
   });
 
   it("reviews and queues a SafeTensors LoRA while blocking GGUF and unscanned files", async () => {
@@ -3167,7 +3265,7 @@ describe("application shell", () => {
     };
     const defaultInvoke = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (command, args) => {
-      if (command === "search_civitai_loras")
+      if (command === "search_civitai_models")
         return { apiVersion: "1.0", models: [adapter], matureHidden: true };
       if (command === "get_civitai_model")
         return {
@@ -3195,7 +3293,8 @@ describe("application shell", () => {
     });
     render(<App />);
     await openSearch();
-    fireEvent.click(screen.getByRole("radio", { name: /^LoRAs$/i }));
+    fireEvent.click(screen.getByText("File types: All"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "LoRA" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Search models" }), {
       target: { value: "style" },
     });
@@ -3250,7 +3349,7 @@ describe("application shell", () => {
     const adapter = { ...civitaiModel, name: "Example style", kind: "lora" };
     const defaultInvoke = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (command, args) => {
-      if (command === "search_civitai_loras")
+      if (command === "search_civitai_models")
         return { apiVersion: "1.0", models: [adapter], matureHidden: true };
       if (command === "get_civitai_model")
         return {
@@ -3276,7 +3375,8 @@ describe("application shell", () => {
     });
     render(<App />);
     await openSearch();
-    fireEvent.click(screen.getByRole("radio", { name: /^LoRAs$/i }));
+    fireEvent.click(screen.getByText("File types: All"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "LoRA" }));
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(
       await screen.findByRole("button", { name: /^Example style/ }),
@@ -3330,6 +3430,7 @@ describe("application shell", () => {
     ).toBeVisible();
     expect(invokeMock).toHaveBeenCalledWith("search_civitai_models", {
       query: "dreamshaper",
+      modelTypes: [],
     });
 
     fireEvent.click(screen.getByRole("button", { name: /^DreamShaper/ }));
@@ -5161,6 +5262,304 @@ describe("application shell", () => {
     );
   });
 
+  it("manages custom setups from Models and previews saved metadata, defaults and prompts", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const options: GenerationOptions = {
+      defaults: {
+        width: 512,
+        height: 512,
+        steps: 20,
+        cfgScale: 7,
+        sampler: "euler_a",
+        scheduler: "normal",
+      },
+      presets: [{ label: "Square", width: 512, height: 512 }],
+      steps: { minimum: 1, maximum: 100 },
+      cfgScale: { minimum: 1, maximum: 20 },
+      width: { minimum: 256, maximum: 1024 },
+      height: { minimum: 256, maximum: 1024 },
+      dimensionMultiple: 64,
+      samplers: ["euler_a"],
+      schedulers: ["normal"],
+    };
+    const configuration: CustomSetup = {
+      name: "Portrait setup",
+      subtitle: "Natural daylight portraits",
+      description: "A reusable portrait stack.",
+      profile: { kind: "family", id: "stable-diffusion-1-5", revision: 1 },
+      files: [{ slot: "checkpoint", sha256: "a".repeat(64) }],
+      loras: [],
+      defaults: options.defaults,
+      prompts: [
+        {
+          name: "Lighting trial",
+          prompt: "portrait in daylight",
+          negativePrompt: "blur",
+        },
+      ],
+    };
+    let setups: SavedSetup[] = [
+      { id: "portraits", revision: 1, configuration },
+    ];
+    let failCopyDeletion = true;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "get_setup_editor")
+        return {
+          apiVersion: "1.0",
+          setups,
+          templates: [
+            {
+              modelId: "file:" + "a".repeat(64),
+              displayName: "Local portrait checkpoint",
+              inpaintingOnly: false,
+              configuration,
+              options,
+              files: [
+                {
+                  ...configuration.files[0],
+                  displayName: "portrait.safetensors",
+                  available: true,
+                },
+              ],
+              loras: [],
+            },
+          ],
+        };
+      if (command === "get_generation_options") {
+        const models: GenerationModel[] = setups.map((saved) => ({
+          id: `custom:${saved.id}:${saved.revision}`,
+          kind: "setup",
+          displayName: saved.configuration.name,
+          architecture: "stable-diffusion-1.5",
+          settings: {
+            kind: "setup",
+            id: `custom:${saved.id}`,
+            revision: saved.revision,
+          },
+          settingsName: saved.configuration.name,
+          modelSha256: "a".repeat(64),
+          weightBytes: 1024,
+          readiness: "ready",
+          message: null,
+          imageToImageSupport: { supported: false, reason: null },
+          options: { ...options, defaults: saved.configuration.defaults },
+        }));
+        return {
+          apiVersion: "1.0",
+          models,
+          runtime: { available: true, message: null, recovery: null },
+        };
+      }
+      if (command === "save_custom_setup") {
+        if (args && "id" in args && args.id === null) {
+          const cloned = {
+            ...setups[0].configuration,
+            name: "Portrait setup copy",
+          };
+          expect(args).toEqual({
+            id: null,
+            revision: null,
+            configuration: cloned,
+          });
+          const result = {
+            id: "portraits-copy",
+            revision: 1,
+            configuration: cloned,
+          };
+          setups = [...setups, result];
+          return result;
+        }
+        const updated = {
+          ...configuration,
+          description: "Updated portrait notes.",
+          defaults: { ...configuration.defaults, steps: 32 },
+        };
+        expect(args).toEqual({
+          id: "portraits",
+          revision: 1,
+          configuration: updated,
+        });
+        setups = [
+          {
+            id: "portraits",
+            revision: 2,
+            configuration: updated,
+          },
+        ];
+        return setups[0];
+      }
+      if (command === "delete_custom_setup") {
+        if (!args || !("id" in args))
+          throw new Error("Missing setup deletion identity");
+        const id = args.id;
+        if (id === "portraits-copy" && failCopyDeletion) {
+          failCopyDeletion = false;
+          throw new Error("Setup storage unavailable");
+        }
+        setups = setups.filter((saved) => saved.id !== id);
+        return null;
+      }
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Portrait setup, Custom/ }),
+    );
+    const preview = screen.getByRole("region", { name: "Model details" });
+    expect(
+      within(preview).getByText("Natural daylight portraits"),
+    ).toBeVisible();
+    expect(
+      within(preview).getByText("A reusable portrait stack."),
+    ).toBeVisible();
+    expect(within(preview).getByText("Lighting trial")).toBeVisible();
+    expect(
+      within(preview)
+        .getByText(/Negative prompt:/)
+        .closest(".setup-prompt-text"),
+    ).toHaveTextContent("blur");
+    expect(
+      within(preview).getByRole("region", { name: "Generation defaults" }),
+    ).toHaveTextContent("20");
+    expect(within(preview).queryByText("Setup", { exact: true })).toBeNull();
+    expect(
+      within(preview).getByRole("region", { name: "Description" }),
+    ).toHaveTextContent("A reusable portrait stack.");
+    expect(
+      within(preview).queryByRole("heading", { name: "Description" }),
+    ).toBeNull();
+    const promptRow = within(preview).getByRole("button", {
+      name: "Use in Create: portrait in daylight",
+    });
+    expect(promptRow).toHaveTextContent("Lighting trial");
+    expect(
+      promptRow.compareDocumentPosition(
+        within(preview).getByRole("region", { name: "Required files" }),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    fireEvent.click(
+      within(preview).getByRole("button", { name: "Manage setups" }),
+    );
+    const editor = await screen.findByRole("dialog");
+    fireEvent.change(await within(editor).findByLabelText("Description"), {
+      target: { value: "Updated portrait notes." },
+    });
+    fireEvent.change(within(editor).getByLabelText("Steps"), {
+      target: { value: "32" },
+    });
+    fireEvent.click(within(editor).getByRole("button", { name: "Save setup" }));
+    await within(editor).findByText(/Setup saved/);
+    fireEvent.click(
+      within(editor).getByRole("button", { name: "Close setup editor" }),
+    );
+    const notifications = screen.getByRole("region", { name: "Notifications" });
+    expect(within(notifications).getByText("Setup saved.")).toBeVisible();
+    expect(within(preview).queryByText("Setup saved.")).toBeNull();
+    expect(
+      await within(preview).findByText("Updated portrait notes."),
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        within(preview).getByRole("button", { name: "Manage setups" }),
+      ).toHaveFocus(),
+    );
+    fireEvent.click(
+      within(preview).getByRole("button", { name: "Create with this setup" }),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("Model")).toHaveValue("custom:portraits:2"),
+    );
+    expect(within(notifications).getByText("Setup saved.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Manage setups" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Portrait setup" }));
+    const clone = await screen.findByRole("button", {
+      name: "Clone Portrait setup",
+    });
+    const savesBeforeClone = invokeMock.mock.calls.filter(
+      ([command]) => command === "save_custom_setup",
+    ).length;
+    fireEvent.click(clone);
+    expect(
+      invokeMock.mock.calls.filter(
+        ([command]) => command === "save_custom_setup",
+      ),
+    ).toHaveLength(savesBeforeClone);
+    const cloneConfirmation = screen.getByRole("group", {
+      name: "Confirm setup cloning",
+    });
+    fireEvent.click(
+      within(cloneConfirmation).getByRole("button", { name: "Cancel" }),
+    );
+    expect(clone).toHaveFocus();
+    fireEvent.click(clone);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Confirm clone setup" }),
+    );
+    expect(
+      await screen.findByRole("button", {
+        name: /^Portrait setup copy, Custom/,
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: /^Portrait setup, Custom/ }),
+    ).toBeVisible();
+    expect(
+      within(preview).getByRole("region", { name: "Description" }),
+    ).toHaveTextContent("Updated portrait notes.");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete Portrait setup copy" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Confirm delete setup" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Setup storage unavailable",
+    );
+    expect(
+      screen.getByRole("button", { name: /^Portrait setup copy, Custom/ }),
+    ).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Confirm delete setup" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: /^Portrait setup copy, Custom/ }),
+      ).toBeNull(),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete Portrait setup" }),
+    );
+    expect(invokeMock).not.toHaveBeenCalledWith("delete_custom_setup", {
+      id: "portraits",
+      revision: 2,
+    });
+    fireEvent.click(
+      within(
+        screen.getByRole("group", { name: "Confirm setup deletion" }),
+      ).getByRole("button", { name: "Cancel" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete Portrait setup" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Confirm delete setup" }),
+    );
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("delete_custom_setup", {
+        id: "portraits",
+        revision: 2,
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: /^Portrait setup, Custom/ }),
+      ).toBeNull(),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "New setup" })).toHaveFocus(),
+    );
+  });
+
   it("opens a setup's sample prompt in Create with its LoRA", async () => {
     const defaultInvoke = invokeMock.getMockImplementation()!;
     const lora = { sha256: "e".repeat(64), displayName: "Stickers", weight: 1 };
@@ -5240,6 +5639,11 @@ describe("application shell", () => {
     });
     render(<App />);
     await openSetup();
+    const preview = screen.getByRole("region", { name: "Model details" });
+    expect(
+      within(preview).getByRole("button", { name: "Manage setups" }),
+    ).toBeEnabled();
+    expect(within(preview).queryByText("Setup", { exact: true })).toBeNull();
     expect(await screen.findByText("Stickers at weight 1")).toBeInTheDocument();
     fireEvent.click(
       await screen.findByRole("button", {
@@ -6324,6 +6728,8 @@ describe("application shell", () => {
   it("shows explicit download failures such as gated sources", async () => {
     invokeMock.mockImplementation(async (command) => {
       switch (command) {
+        case "get_setup_editor":
+          return { apiVersion: "1.0", setups: [], templates: [] };
         case "list_partial_downloads":
           return { apiVersion: "1.0", downloads: [] };
         case "list_download_jobs":

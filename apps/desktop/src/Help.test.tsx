@@ -4,6 +4,63 @@ import Help from "./Help";
 
 afterEach(cleanup);
 
+it("explains toast lifetime, cross-tab visibility and persistent inline errors offline", () => {
+  render(<Help initialTopic="Notifications" />);
+  const explanation = screen.getByRole("region", {
+    name: "Concept explanation",
+  });
+  expect(explanation).toHaveTextContent("bottom-center toast");
+  expect(explanation).toHaveTextContent("switch tabs");
+  expect(explanation).toHaveTextContent("six seconds of unpaused time");
+  expect(explanation).toHaveTextContent("Close button");
+  expect(explanation).toHaveTextContent("Blocking errors");
+  expect(explanation).toHaveTextContent("stay inline");
+});
+
+it("explains explicit setup saves, exact-stack compatibility and immutable history offline", () => {
+  render(<Help initialTopic="Reusable generation setups" />);
+  const explanation = screen.getByRole("region", {
+    name: "Concept explanation",
+  });
+  expect(explanation).toHaveTextContent("Manage setups");
+  expect(explanation).toHaveTextContent("In Models, My models");
+  expect(explanation).toHaveTextContent("Optional subtitle and description");
+  expect(explanation).toHaveTextContent("does not host the setup editor");
+  expect(explanation).toHaveTextContent("matching family names");
+  expect(explanation).toHaveTextContent("Changes in Create are temporary");
+  expect(explanation).toHaveTextContent("normal generation queue");
+  expect(explanation).toHaveTextContent("cannot mutate an already queued job");
+  expect(explanation).toHaveTextContent("never deletes shared model files");
+  expect(explanation).toHaveTextContent("Both require explicit confirmation");
+  expect(explanation).toHaveTextContent("one Save setup button on the right");
+  expect(explanation).toHaveTextContent("clickable sample prompt rows");
+  expect(explanation).toHaveTextContent("without a redundant heading");
+  expect(explanation).toHaveTextContent("Reset to recommended settings");
+  expect(explanation).toHaveTextContent(
+    "saved generation settings and LoRA weights",
+  );
+});
+
+it("makes provider category limitations searchable without claiming compatibility", () => {
+  render(<Help initialTopic="Model search filters" />);
+  const explanation = screen.getByRole("region", {
+    name: "Concept explanation",
+  });
+  expect(explanation).toHaveTextContent(
+    "Multiple selections match any selected category",
+  );
+  expect(explanation).toHaveTextContent("no separate supported category");
+  expect(explanation).toHaveTextContent("Clear removes all selections");
+  expect(explanation).toHaveTextContent("Catalog coverage and limitations");
+  expect(explanation).toHaveTextContent("Hover, focus or click");
+  expect(explanation).toHaveTextContent("info icon");
+  expect(explanation).toHaveTextContent("12 additional range reads");
+  expect(explanation).toHaveTextContent("can omit valid repositories");
+  expect(explanation).toHaveTextContent(
+    "not a guarantee of runtime compatibility",
+  );
+});
+
 it("explains source-page grouping and expandable local controls offline", () => {
   render(<Help initialTopic="Checkpoints and companion files" />);
   const explanation = screen.getByRole("region", {
@@ -163,6 +220,7 @@ it("explains that runtime updates can change a fixed-seed re-run", () => {
   fireEvent.change(screen.getByRole("searchbox"), {
     target: { value: "seed" },
   });
+  fireEvent.click(screen.getByRole("button", { name: /Inference controls/ }));
   expect(
     screen.getByText(/runtime updates can change a re-run/i),
   ).toBeVisible();

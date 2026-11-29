@@ -11,6 +11,31 @@ and values outside the enums below are rejected.
 
 ## Versioning and lifecycle
 
+### Custom generation configurations (DMS-086)
+
+Custom setups are not recipes and do not change this YAML schema or the recipe
+lock. SQLite schema 18 stores them separately with a stable ID, optimistic
+revision, pinned recipe/family profile, role/checksum associations, generation
+defaults, up to eight weighted LoRAs and up to sixteen named test prompts.
+Names are bounded to 100 characters; prompts and negative prompts to 2,000
+characters each. Clones reuse model bytes and deleting a setup keeps files.
+
+The app validates custom defaults against trusted profile bounds. Complete
+standalone checkpoints require supported detection/variant evidence; multi-file
+stacks require exact pinned profile identities. LoRA choices require a bundled
+declaration for the same complete base stack. Missing or conflicting drafts
+may persist but cannot generate. Custom data cannot supply detection rules,
+runtime flags, URLs, recipe YAML or wider parameter bounds.
+
+Bundled definitions remain immutable. Custom generation IDs include the
+configuration revision; queued jobs and PNGs keep their resolved file,
+adapter-weight and effective-setting snapshots. See
+[ADR-040](decisions/0040-reusable-generation-setups.md). The existing curated
+recipes below are reused without new quality/performance claims; the broader
+DMS-086 per-family evidence requirement is still pending.
+
+### Bundled profile lifecycle
+
 - `schema_version` is the integer major version. An incompatible schema change
   requires a new major version. Version 2 accepts only fields defined here;
   unknown fields are not ignored. The resolver does not silently migrate

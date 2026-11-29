@@ -15,6 +15,7 @@ import Create, { jobStatusLabel, setupLoras, switchedLoras } from "./Create";
 import {
   isGenerationJob,
   type CivitaiExampleRerunPrefill,
+  type CustomSetup,
   type GalleryRerunResponse,
   type GenerationJob,
 } from "./core";
@@ -4569,7 +4570,7 @@ describe("Create", () => {
     expect(screen.getByLabelText("Negative prompt")).toHaveValue("blurry");
   });
 
-  it("shows only ready files when no setup is ready", async () => {
+  it("starts with a ready file and keeps missing setups visible with generation blocked", async () => {
     mockCore(
       {},
       optionsResponse({ readiness: "needs_files", files: [fileModel] }),
@@ -4578,8 +4579,180 @@ describe("Create", () => {
     const select = await screen.findByLabelText("Model");
     expect(select).toHaveValue(fileModel.id);
     expect(
-      within(select).queryByRole("group", { name: "Setups" }),
-    ).not.toBeInTheDocument();
+      within(select).getByRole("group", { name: "Setups" }),
+    ).toBeInTheDocument();
+    fireEvent.change(select, {
+      target: { value: setupModel("needs_files").id },
+    });
+    expect(
+      screen.getByText(
+        "Download this setup's files in Models before creating images.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Manage setups" })).toBeNull();
+  });
+
+  it("activates a saved setup revision and restores its defaults without saving temporary overrides", async () => {
+    const adapter = {
+      sha256: "c".repeat(64),
+      displayName: "Portrait LoRA",
+      family: "stable-diffusion-1.5",
+      sizeBytes: 1024,
+      available: true,
+    };
+    const configuration: CustomSetup = {
+      name: "Portrait setup",
+      profile: { kind: "family", id: "stable-diffusion-1-5", revision: 1 },
+      files: [{ slot: "checkpoint", sha256: "b".repeat(64) }],
+      loras: [{ sha256: adapter.sha256, weight: 0.8 }],
+      defaults: {
+        ...sd15Options.defaults,
+        sampler: "euler_a",
+        scheduler: "normal",
+      },
+      prompts: [],
+    };
+    const updated = {
+      ...configuration,
+      defaults: { ...configuration.defaults, steps: 32 },
+    };
+    const revision = 2;
+    const customModel = () => ({
+      ...setupModel("ready"),
+      id: `custom:portraits:${revision}`,
+      displayName: configuration.name,
+      settings: { kind: "setup", id: "custom:portraits", revision },
+      components: [],
+      defaultLoras: [
+        { ...configuration.loras[0], displayName: adapter.displayName },
+      ],
+      options: {
+        ...sd15Options,
+        defaults: updated.defaults,
+      },
+    });
+    mockCore({
+      get_generation_options: () => ({
+        ...optionsResponse(),
+        models: [setupModel("ready"), customModel()],
+        loras: [adapter],
+      }),
+    });
+    const onOpenModels = vi.fn();
+    renderCreate(onOpenModels, "custom:portraits:2");
+    const model = await screen.findByLabelText("Model");
+    await waitFor(() => expect(model).toHaveValue("custom:portraits:2"));
+    expect(screen.queryByRole("button", { name: "Manage setups" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Portrait setup" }));
+    expect(onOpenModels).toHaveBeenCalledWith("custom:portraits:2");
+    openAdvanced();
+    expect(screen.getByLabelText("Steps")).toHaveValue(32);
+    fireEvent.change(screen.getByLabelText("Steps"), {
+      target: { value: "40" },
+    });
+    expect(
+      screen.queryByRole("button", { name: "Use saved defaults" }),
+    ).toBeNull();
+    const weight = screen.getByLabelText("Weight for Portrait LoRA");
+    fireEvent.change(weight, { target: { value: "0.3" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Reset to recommended settings" }),
+    );
+    expect(screen.getByLabelText("Steps")).toHaveValue(32);
+    expect(weight).toHaveValue(0.8);
+    expect(
+      invokeMock.mock.calls.filter(
+        ([command]) => command === "save_custom_setup",
+      ),
+    ).toHaveLength(0);
+    fireEvent.change(screen.getByLabelText("Prompt"), {
+      target: { value: "portrait in daylight" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("enqueue_generation", {
+        input: expect.objectContaining({
+          modelId: "custom:portraits:2",
+          settings: updated.defaults,
+          loras: configuration.loras,
+        }),
+      }),
+    );
+  });
+
+  it("blocks a setup edited in Models until a current revision is explicitly selected", async () => {
+    let revision = 1;
+    mockCore({
+      get_generation_options: () => ({
+        ...optionsResponse(),
+        models: [
+          setupModel("ready"),
+          {
+            ...setupModel("ready"),
+            id: `custom:portraits:${revision}`,
+            displayName: "Portrait setup",
+            settings: { kind: "setup", id: "custom:portraits", revision },
+            options: {
+              ...sd15Options,
+              defaults: {
+                ...sd15Options.defaults,
+                steps: revision === 1 ? 20 : 32,
+              },
+            },
+          },
+        ],
+      }),
+    });
+    const props = {
+      preferredModelId: "custom:portraits:1",
+      onOpenModels: vi.fn(),
+    };
+    const view = render(<Create {...props} active />);
+    await waitFor(() =>
+      expect(screen.getByLabelText("Model")).toHaveValue("custom:portraits:1"),
+    );
+    fireEvent.change(screen.getByLabelText("Prompt"), {
+      target: { value: "portrait in daylight" },
+    });
+    view.rerender(<Create {...props} active={false} />);
+    revision = 2;
+    view.rerender(<Create {...props} active />);
+    expect(
+      await screen.findByText(
+        "This saved setup changed or was deleted. Select a current setup before generating.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByLabelText("Model")).toHaveValue("custom:portraits:1");
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Model"), {
+      target: { value: "custom:portraits:2" },
+    });
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+    openAdvanced();
+    expect(screen.getByLabelText("Steps")).toHaveValue(32);
+  });
+
+  it("records trials queued from Models while Create is inactive", async () => {
+    const trial = job({
+      id: "setup-trial",
+      status: "queued",
+      spec: { ...job().spec, prompt: "portrait trial from Models" },
+    });
+    mockCore({
+      list_generation_jobs: () => ({ apiVersion: "1.0", jobs: [trial] }),
+    });
+    const props = { preferredModelId: null, onOpenModels: vi.fn() };
+    const view = render(<Create {...props} active={false} />);
+    view.rerender(
+      <Create {...props} active={false} queuedSetupTrial={trial} />,
+    );
+    view.rerender(<Create {...props} active queuedSetupTrial={trial} />);
+    expect(
+      await screen.findByRole("button", {
+        name: /portrait trial from Models.*Waiting in queue/,
+      }),
+    ).toHaveAttribute("aria-pressed", "true");
   });
 
   it("explains a model file that fails to load and keeps it retryable", async () => {

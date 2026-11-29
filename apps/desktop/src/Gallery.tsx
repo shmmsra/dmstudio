@@ -28,6 +28,7 @@ import { jobSchedulerLabels, samplerLabels } from "./Create";
 import { architectureLabel, errorMessage, formatBytes } from "./modelLabels";
 import ImageContentRating from "./ImageContentRating";
 import ImageDetailDialog from "./ImageDetailDialog";
+import { useToast } from "./Toasts";
 
 const PAGE_SIZE = 48;
 type SortMode = "date" | "model" | "nsfw";
@@ -934,7 +935,7 @@ export default function Gallery({
   const [refresh, setRefresh] = useState(0);
   const [selectedName, setSelectedName] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
-  const [notice, setNotice] = useState<string | null>(null);
+  const notify = useToast();
   const [includeNsfwOverride, setIncludeNsfwOverride] = useState<
     boolean | null
   >(null);
@@ -1003,7 +1004,7 @@ export default function Gallery({
       imageRevision.current += 1;
       setSourceRevision((value) => value + 1);
       setListError(null);
-      setNotice("Folder synchronized.");
+      notify("Folder synchronized.");
       setVisibleCount(PAGE_SIZE);
       if (unchanged) setImages(response.images);
       else setRefresh((value) => value + 1);
@@ -1297,11 +1298,6 @@ export default function Gallery({
             {syncError}
           </p>
         )}
-        {notice && (
-          <p className="muted-copy" role="status">
-            {notice}
-          </p>
-        )}
         {listError && (
           <p className="dependency-error" role="alert">
             {listError}
@@ -1328,7 +1324,6 @@ export default function Gallery({
                   galleryContentRating(image).state === "potential_nsfw"
                 }
                 onClick={() => {
-                  setNotice(null);
                   setSelectedName(image.name);
                 }}
                 title={imageLabel(image)}
@@ -1377,7 +1372,7 @@ export default function Gallery({
                 (current ?? []).filter((image) => image.name !== name),
               );
               setSelectedName(null);
-              setNotice("Image deleted.");
+              notify("Image deleted.");
             }}
             onRerun={onRerun}
           />

@@ -26,6 +26,7 @@ import {
   type HardwareFitResponse,
   type LoadedModels as LoadedModelsState,
   type McpConnectionSettings,
+  type GenerationJob,
 } from "./core";
 import Create, {
   type CreateExamplePrefill,
@@ -40,6 +41,7 @@ import {
 import Gallery from "./Gallery";
 import Help from "./Help";
 import ModelSetup from "./ModelSetup";
+import ToastProvider, { useToast } from "./Toasts";
 
 const sections = [
   { id: "models", label: "Models" },
@@ -291,7 +293,7 @@ function McpAccess() {
   const [settings, setSettings] = useState<McpConnectionSettings | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const notify = useToast();
   const [showToken, setShowToken] = useState(false);
 
   useEffect(() => {
@@ -319,7 +321,6 @@ function McpAccess() {
   ) {
     setBusy(true);
     setError(null);
-    setNotice(null);
     try {
       setSettings(await action());
     } catch (cause) {
@@ -335,10 +336,9 @@ function McpAccess() {
 
   async function copy(value: string, label: string) {
     setError(null);
-    setNotice(null);
     try {
       await navigator.clipboard.writeText(value);
-      setNotice(`${label} copied.`);
+      notify(`${label} copied.`);
     } catch {
       setError(`Could not copy the ${label.toLowerCase()}.`);
     }
@@ -444,7 +444,6 @@ function McpAccess() {
         </>
       )}
       {busy && <p role="status">Updating MCP server…</p>}
-      {notice && <p role="status">{notice}</p>}
       {error && (
         <p role="alert" className="dependency-error">
           {error}
@@ -697,7 +696,7 @@ function CatalogCredential({
   const [replacing, setReplacing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const notify = useToast();
   const [attempt, setAttempt] = useState(0);
   const statusRequest = useRef(0);
 
@@ -728,7 +727,6 @@ function CatalogCredential({
     statusRequest.current += 1;
     setBusy(true);
     setError(null);
-    setNotice(null);
     try {
       if (remove) {
         await removeCatalogCredential(provider);
@@ -739,7 +737,7 @@ function CatalogCredential({
       setReplacing(false);
       setAvailable(!remove);
       onCredentialChange?.(!remove);
-      setNotice(remove ? copy.removedNotice : copy.savedNotice);
+      notify(remove ? copy.removedNotice : copy.savedNotice);
     } catch (failure: unknown) {
       setError(
         failure instanceof Error
@@ -838,7 +836,6 @@ function CatalogCredential({
         </div>
       </form>
       {busy && <p role="status">Updating catalog access…</p>}
-      {notice && <p role="status">{notice}</p>}
       {error && (
         <div>
           <p role="alert" className="dependency-error">
@@ -962,6 +959,14 @@ function CatalogAccess({
 }
 
 export default function App() {
+  return (
+    <ToastProvider>
+      <Workspace />
+    </ToastProvider>
+  );
+}
+
+function Workspace() {
   const mainRef = useRef<HTMLElement>(null);
   const [activeSection, setActiveSection] = useState<SectionId>("models");
   const [coreStatus, setCoreStatus] = useState<CoreStatus | null>(null);
@@ -978,6 +983,9 @@ export default function App() {
     boolean | null
   >(null);
   const [createModelId, setCreateModelId] = useState<string | null>(null);
+  const [setupTrialJob, setSetupTrialJob] = useState<GenerationJob | null>(
+    null,
+  );
   const [modelNavigation, setModelNavigation] = useState<{
     modelId: string;
     nonce: number;
@@ -1235,6 +1243,8 @@ export default function App() {
           )}
           {coreStatus && !requestError && (
             <ModelSetup
+              active={activeSection === "models"}
+              onGenerated={setSetupTrialJob}
               modelNavigation={modelNavigation}
               hardwareFit={hardwareFit}
               catalogCredentialAvailable={catalogCredentialAvailable}
@@ -1280,6 +1290,7 @@ export default function App() {
               active={activeSection === "generation"}
               preferredModelId={createModelId}
               samplePrompt={createSamplePrompt}
+              queuedSetupTrial={setupTrialJob}
               rerun={createRerun}
               examplePrefill={createExamplePrefill}
               onOpenModels={(modelId) => {

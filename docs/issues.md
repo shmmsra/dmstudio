@@ -1593,7 +1593,7 @@ ADR-023, ADR-025, ADR-028, ADR-033, ADR-034, and ADR-037.
 (DMS-040); implementation plan approval. DMS-049 and DMS-050 are related
 follow-ups, not automatically closed by this work.
 
-#### DMS-086 · P2 · OPEN · Reusable, customizable generation setups
+#### DMS-086 · P2 · IN PROGRESS · Reusable, customizable generation setups
 
 **Make named setups, not individual model files, the primary generation choice**
 
@@ -1605,17 +1605,74 @@ Keep the experience simple, elegant, classy, intuitive, and consistent with
 the rest of DM Studio. This ticket records product requirements, not approval
 of an implementation plan or a claim that the behavior exists.
 
+**Implementation update (2026-11-18)**: The owner approved the file-level plan
+and ADR direction in this session. [ADR-040](decisions/0040-reusable-generation-setups.md)
+records separate SQLite custom configurations, optimistic revisions, exact-stack
+compatibility, explicit saves, shared-file clones and existing immutable
+generation snapshots. Create's Manage setups adds file/default/LoRA editing and
+named prompt trials. Catalog search now has OR multi-select category filters;
+CivitAI cannot supply separate diffusion/text-encoder categories, while Hugging
+Face uses bounded metadata/header classification and can omit unknown matches.
+No category is compatibility proof. Native walkthrough and per-family curated
+quality/performance evidence remain pending; acceptance boxes below are not
+blanket completion claims. No new-family implementation or automatic closure
+of DMS-044/049/050/066/085 is implied.
+
+**Owner review refinement (2026-11-29)**: Setup management now belongs in
+Models' Setups previews, with New setup in the section header and no editor
+entry point in Create. Custom subtitles/descriptions persist alongside
+defaults and prompts; previews show saved metadata, defaults and positive/
+negative prompts without redundant Setup title badges. File types uses a
+compact dropdown with Clear and explicit dismiss behavior; provider coverage
+is available through a hover/focus/click info icon. The second approved UX
+revision aligns tab padding with Create, gives bundled cards individual purpose
+summaries and labeled descriptions, puts Manage in the preview header, and moves
+clickable prompts/Create before required files with reduced whitespace.
+The editor uses one right-side Save CTA; confirmed Clone/Delete actions live on
+setup rows, with Delete limited to custom configurations. Bundled copies inherit
+editable purpose metadata without changing recipe trust locks or runtime behavior.
+Related regressions/docs are updated; no full test/check rerun was performed at
+this step, per owner direction. Native review is still pending.
+
+**Further approved review (2026-11-29)**: Preview descriptions now appear directly
+without a redundant heading. Removed Use saved defaults from Create, keeping
+restoration of custom saved generation settings and LoRA weights in the
+existing Advanced reset. [ADR-041](decisions/0041-app-wide-toasts.md) replaces
+transient action-success blocks with app-wide bottom-center toasts: manual
+Close, six-second unpaused lifetime, hover/focus pause, three-message bound,
+and cross-tab/dialog visibility. Blocking errors, readiness and compatibility
+warnings remain inline. Formatting/type consistency passes; regressions/docs
+are updated without a full gate/test rerun, per owner direction. Native review
+and DMS-086's remaining curation criteria stay pending.
+
+**Pre-commit review (2026-11-29)**: The redundant catalog info dismiss link was
+removed; Escape, pointer exit and focus exit still close the overlay. The owner
+said "lgtm for now" and requested a commit, without reporting detailed native
+walkthrough results. The pre-commit `make check` passed with 513 Rust tests
+(49 ignored) and 418 UI tests. Remaining walkthrough and curation acceptance
+criteria are not assumed complete.
+
 **Acceptance criteria**:
 
+- [x] Replace the LoRA-only search filter with an accessible OR multi-select
+      for Checkpoint, Diffusion model, Text encoder, VAE, and LoRA. Apply
+      provider-supported categories to both Hugging Face and CivitAI; do not
+      broaden unsupported-only CivitAI selections. Keep Hugging Face
+      classification bounded and discovery separate from compatibility.
+      Provider limitations are documented in offline Help and the manual
+      runbook, with provider regression tests.
 - [ ] Create centers on selecting a named, reusable setup. Remember its
       component choices so users do not reselect individual files for every
       generation. Cover complete single-file checkpoints and multi-file
       families through the same concept; reconcile existing direct-file
       generation without losing access to compatible downloaded models.
 - [ ] Users can create, name, rename, clone, edit, and delete custom setups.
-      Persist their file associations, defaults, and test prompts across app
+      Manage them from Models' Setups previews. Persist their subtitles,
+      descriptions, file associations, defaults, and test prompts across app
       restarts. Cloning bundled or custom setups creates an independent
       editable configuration, reusing model bytes rather than copying them.
+      Clone/Delete row actions require confirmation; the editor keeps only
+      its Save CTA, and previews explain purpose before required files.
       Keep curated bundled definitions intact; deleting a setup does not
       delete shared model files.
 - [ ] Provide a compact, role-aware file stack with easy add, replace/swap,
@@ -1843,7 +1900,11 @@ filed as DMS-052. The requested generation-time metadata is DMS-053.
 - [x] Document API terms, credentials handling, limitations, and supported content behavior (ADR-026).
 - [x] Owner native verification of the [DMS-016 manual test](manual-testing.md#dms-016-civitai-search-and-downloads) (2026-11-02, "mostly seems fine"). Windows pending.
 
-**Out of scope**: LoRA, VAE, and other CivitAI resource types (LoRA is DMS-020); preview images; OAuth; pickle and `.sft` files; CivitAI sources in recipes or dependency plans.
+**Out of scope at DMS-016 closure**: LoRA, VAE, and other CivitAI resource
+types (LoRA was added by DMS-020); preview images; OAuth; pickle and `.sft`
+files; CivitAI sources in recipes or dependency plans. DMS-086/ADR-040 later
+adds VAE catalog discovery without changing the no-standalone-generation or
+explicit download-safety requirements.
 
 **Dependencies**: DMS-015 (owner waived for this implementation, 2026-11-01).
 

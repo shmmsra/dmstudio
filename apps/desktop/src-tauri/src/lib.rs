@@ -1538,13 +1538,25 @@ struct HuggingFaceModelsResponse {
 #[tauri::command]
 async fn search_hugging_face_models(
     query: String,
+    model_types: Option<Vec<String>>,
     storage: State<'_, StorageState>,
 ) -> Result<HuggingFaceModelsResponse, String> {
+    let token = if model_types.is_some() {
+        storage
+            .credentials
+            .get_optional(CatalogProvider::HuggingFace)
+            .map_err(|error| error.to_string())?
+    } else {
+        None
+    };
     let registry = storage.registry.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let sequence = registry.begin_catalog_observation();
         let models = HuggingFaceClient::new()
-            .and_then(|client| client.search_models(&query))
+            .and_then(|client| match model_types {
+                Some(types) => client.search_model_types(&query, &types, token.as_deref()),
+                None => client.search_models(&query),
+            })
             .map_err(|error| error.to_string())?;
         let bookmark_warning = sequence
             .and_then(|sequence| {
@@ -1734,9 +1746,15 @@ fn finish_civitai_search(
 #[tauri::command]
 async fn search_civitai_models(
     query: String,
+    model_types: Option<Vec<String>>,
     storage: State<'_, StorageState>,
 ) -> Result<CivitaiModelsResponse, String> {
-    search_civitai_kind(query, storage, CivitaiModelKind::Checkpoint).await
+    search_civitai_types(
+        query,
+        storage,
+        model_types.unwrap_or_else(|| vec!["checkpoint".to_owned()]),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -1744,23 +1762,20 @@ async fn search_civitai_loras(
     query: String,
     storage: State<'_, StorageState>,
 ) -> Result<CivitaiModelsResponse, String> {
-    search_civitai_kind(query, storage, CivitaiModelKind::Lora).await
+    search_civitai_types(query, storage, vec!["lora".to_owned()]).await
 }
 
-async fn search_civitai_kind(
+async fn search_civitai_types(
     query: String,
     storage: State<'_, StorageState>,
-    kind: CivitaiModelKind,
+    model_types: Vec<String>,
 ) -> Result<CivitaiModelsResponse, String> {
     let include_mature = show_mature_catalog_results(&storage)?;
     let registry = storage.registry.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let sequence = registry.begin_catalog_observation();
         let models = CivitaiClient::new()
-            .and_then(|client| match kind {
-                CivitaiModelKind::Checkpoint => client.search_models(&query, include_mature),
-                CivitaiModelKind::Lora => client.search_loras(&query, include_mature),
-            })
+            .and_then(|client| client.search_model_types(&query, include_mature, &model_types))
             .map_err(|error| error.to_string())?;
         finish_civitai_search(&registry, sequence, models)
     })
@@ -3891,6 +3906,9 @@ pub fn run() {
             get_dependency_plan,
             confirm_dependency_download,
             generation::get_generation_options,
+            generation::get_setup_editor,
+            generation::save_custom_setup,
+            generation::delete_custom_setup,
             generation::pick_generation_source_image,
             generation::use_gallery_image_as_source,
             generation::use_civitai_example_as_source,

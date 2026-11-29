@@ -10,8 +10,11 @@ import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   cancelDownloadJob,
+  deleteCustomSetup,
   CivitaiVisibilityError,
   getDependencyPlan,
+  getGenerationOptions,
+  getSetupEditor,
   importLocalModels,
   listCatalogRecipes,
   listDownloadJobs,
@@ -22,15 +25,17 @@ import {
   pickLocalModelPaths,
   removePartialDownload,
   retryDownloadJob,
-  searchCivitaiLoras,
+  saveCustomSetup,
   searchCivitaiModels,
   searchHuggingFaceModels,
   setModelBookmark,
   type CatalogRecipe,
+  type CustomSetup,
   type RecipeSamplePrompt,
   type CivitaiExampleRerunPrefill,
   type CivitaiModel,
   type DependencyPlan,
+  type DependencyRole,
   type DownloadJob,
   type HardwareFitResponse,
   type HuggingFaceModel,
@@ -38,6 +43,10 @@ import {
   type ModelBookmark,
   type ModelBookmarksResponse,
   type PartialDownload,
+  type GenerationJob,
+  type GenerationModel,
+  type SavedSetup,
+  type SetupEditorResponse,
 } from "./core";
 import {
   CivitaiDetail,
@@ -45,6 +54,9 @@ import {
   HuggingFaceDetail,
   LocalFileDetail,
   RecipeSetup,
+  CustomSetupDetail,
+  recipeSubtitle,
+  recipeDescription,
   UnavailableBookmarkDetail,
 } from "./ModelDetails";
 import {
@@ -68,14 +80,22 @@ import {
   recipesUsingFile,
   retryableJobStatuses,
 } from "./modelLabels";
+import SetupEditor, { matchingTemplate } from "./SetupEditor";
+import InfoPopover from "./InfoPopover";
+import { useToast } from "./Toasts";
 
 type Mode = "library" | "search" | "bookmarks";
 type FocusedFile = { sourcePath: string; remotePath?: string };
 type Selection =
   | { kind: "recipe"; id: string }
+  | { kind: "custom"; id: string }
   | { kind: "file"; sourcePath: string }
   | { kind: "hf"; modelId: string; focusedFile?: FocusedFile }
   | { kind: "civitai"; modelId: number; focusedFile?: FocusedFile };
+
+type SetupAction =
+  | { kind: "clone"; key: string; configuration: CustomSetup }
+  | { kind: "delete"; key: string; saved: SavedSetup };
 
 /** One search result from either connected catalog. */
 type SearchResult =
@@ -144,6 +164,8 @@ function sameSelection(left: Selection | null, right: Selection): boolean {
   switch (right.kind) {
     case "recipe":
       return left.kind === "recipe" && left.id === right.id;
+    case "custom":
+      return left.kind === "custom" && left.id === right.id;
     case "file":
       return left.kind === "file" && left.sourcePath === right.sourcePath;
     case "hf":
@@ -185,6 +207,7 @@ function bookmarkSelection(
 }
 
 export default function ModelSetup({
+  active = true,
   modelNavigation = null,
   hardwareFit,
   catalogCredentialAvailable,
@@ -193,7 +216,9 @@ export default function ModelSetup({
   onOpenSettings,
   onCreate,
   onRerunExample,
+  onGenerated,
 }: {
+  active?: boolean;
   modelNavigation?: { modelId: string; nonce: number } | null;
   hardwareFit: HardwareFitResponse | null;
   catalogCredentialAvailable: boolean | null;
@@ -206,6 +231,7 @@ export default function ModelSetup({
    */
   onCreate: (modelId: string, sample?: RecipeSamplePrompt) => void;
   onRerunExample: (prefill: CivitaiExampleRerunPrefill) => void;
+  onGenerated: (job: GenerationJob) => void;
 }) {
   const [mode, setMode] = useState<Mode>("library");
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -219,6 +245,27 @@ export default function ModelSetup({
   const [plans, setPlans] = useState<Record<string, DependencyPlan | null>>({});
   const [planErrors, setPlanErrors] = useState<Record<string, string>>({});
   const [inventoryRevision, setInventoryRevision] = useState(0);
+  const [setupSnapshot, setSetupSnapshot] =
+    useState<SetupEditorResponse | null>(null);
+  const [customModels, setCustomModels] = useState<GenerationModel[]>([]);
+  const [setupsError, setSetupsError] = useState<string | null>(null);
+  const [setupEditorTarget, setSetupEditorTarget] = useState<{
+    modelId: string | null;
+  } | null>(null);
+  const [setupAction, setSetupAction] = useState<SetupAction | null>(null);
+  const [setupActionBusy, setSetupActionBusy] = useState(false);
+  const [setupActionError, setSetupActionError] = useState<string | null>(null);
+  const setupActionTrigger = useRef<HTMLButtonElement | null>(null);
+  const editorRecipe = recipes?.find(
+    (recipe) => `setup:${recipe.id}` === setupEditorTarget?.modelId,
+  );
+  const setupsRequest = useRef(0);
+  const filter = useRef<HTMLDetailsElement>(null);
+  const detailPane = useRef<HTMLElement>(null);
+  const newSetupButton = useRef<HTMLButtonElement>(null);
+  const pendingEditorSelection = useRef<Selection | null | undefined>(
+    undefined,
+  );
   const onFilesChanged = useCallback(
     () => setInventoryRevision((value) => value + 1),
     [],
@@ -226,7 +273,8 @@ export default function ModelSetup({
 
   const [imports, setImports] = useState<LocalImport[] | null>(null);
   const [libraryError, setLibraryError] = useState<string | null>(null);
-  const [libraryNotice, setLibraryNotice] = useState<string | null>(null);
+  const notify = useToast();
+  const [libraryWarning, setLibraryWarning] = useState<string | null>(null);
   const [partials, setPartials] = useState<PartialDownload[] | null>(null);
   const [partialError, setPartialError] = useState<string | null>(null);
   const [confirmPartialId, setConfirmPartialId] = useState<string | null>(null);
@@ -243,7 +291,7 @@ export default function ModelSetup({
   const [importError, setImportError] = useState<string | null>(null);
 
   const [query, setQuery] = useState("");
-  const [searchKind, setSearchKind] = useState<"models" | "loras">("models");
+  const [searchTypes, setSearchTypes] = useState<DependencyRole[]>([]);
   const [results, setResults] = useState<SearchResult[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [searchErrors, setSearchErrors] = useState<string[]>([]);
@@ -384,6 +432,223 @@ export default function ModelSetup({
       bookmarkRequest.current += 1;
     };
   }, []);
+
+  const refreshSetups = useCallback(async () => {
+    const request = ++setupsRequest.current;
+    try {
+      const snapshot = await getSetupEditor();
+      const models = snapshot.setups.length
+        ? (await getGenerationOptions()).models
+        : [];
+      if (!mounted.current || request !== setupsRequest.current) return;
+      setSetupSnapshot(snapshot);
+      setCustomModels(models);
+      setSetupsError(null);
+    } catch (failure: unknown) {
+      if (mounted.current && request === setupsRequest.current)
+        setSetupsError(errorMessage(failure));
+      throw failure;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!active) return;
+    const load = () =>
+      void refreshSetups().catch((failure: unknown) => {
+        if (mounted.current) setSetupsError(errorMessage(failure));
+      });
+    load();
+    window.addEventListener("focus", load);
+    return () => {
+      window.removeEventListener("focus", load);
+      setupsRequest.current += 1;
+    };
+  }, [active, inventoryRevision, refreshSetups]);
+
+  useEffect(() => {
+    const dismiss = (event: PointerEvent) => {
+      if (
+        filter.current?.open &&
+        event.target instanceof Node &&
+        !filter.current.contains(event.target)
+      )
+        filter.current.open = false;
+    };
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, []);
+
+  const setupSaved = async (saved: SavedSetup) => {
+    await refreshSetups();
+    setMode("library");
+    pendingEditorSelection.current = { kind: "custom", id: saved.id };
+    setLibraryWarning(null);
+  };
+
+  const confirmSetupAction = async () => {
+    if (!setupAction || setupActionBusy) return;
+    setSetupActionBusy(true);
+    setSetupActionError(null);
+    try {
+      if (setupAction.kind === "clone") {
+        const configuration = setupAction.configuration;
+        const saved = await saveCustomSetup(
+          {
+            ...configuration,
+            name: `${configuration.name.slice(0, 95)} copy`,
+          },
+          null,
+        );
+        setSetupSnapshot(
+          (current) =>
+            current && { ...current, setups: [...current.setups, saved] },
+        );
+        setSelection({ kind: "custom", id: saved.id });
+        notify("Setup cloned. Shared model files were kept in place.");
+      } else {
+        const saved = setupAction.saved;
+        await deleteCustomSetup(saved);
+        setSetupSnapshot(
+          (current) =>
+            current && {
+              ...current,
+              setups: current.setups.filter((item) => item.id !== saved.id),
+            },
+        );
+        setSelection((current) =>
+          current?.kind === "custom" && current.id === saved.id
+            ? null
+            : current,
+        );
+        notify("Setup deleted. Shared files and saved images are unchanged.");
+      }
+      // Clear the confirmation before refreshing so a failed read cannot
+      // invite a second, already-successful clone or deletion.
+      setSetupAction(null);
+      await refreshSetups().catch((failure: unknown) => {
+        setSetupsError(errorMessage(failure));
+      });
+      requestAnimationFrame(() => {
+        const manager = detailPane.current?.querySelector<HTMLButtonElement>(
+          "[data-setup-manager]",
+        );
+        (manager ?? newSetupButton.current)?.focus();
+      });
+    } catch (failure: unknown) {
+      setSetupActionError(errorMessage(failure));
+    } finally {
+      setSetupActionBusy(false);
+    }
+  };
+
+  const setupRowActions = (
+    key: string,
+    name: string,
+    configuration: CustomSetup | undefined,
+    saved?: SavedSetup,
+  ) => (
+    <>
+      <button
+        aria-label={`Clone ${name}`}
+        title={configuration ? `Clone ${name}` : "Base setup is unavailable"}
+        className="bookmark-button setup-row-action"
+        type="button"
+        disabled={setupActionBusy || !configuration}
+        onClick={(event) => {
+          if (!configuration) return;
+          setupActionTrigger.current = event.currentTarget;
+          setSetupActionError(null);
+          setSetupAction({ kind: "clone", key, configuration });
+        }}
+      >
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <rect x="8" y="8" width="12" height="12" rx="2" />
+          <path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" />
+        </svg>
+      </button>
+      {saved && (
+        <button
+          aria-label={`Delete ${name}`}
+          title={`Delete ${name}`}
+          className="bookmark-button setup-row-action"
+          type="button"
+          disabled={setupActionBusy}
+          onClick={(event) => {
+            setupActionTrigger.current = event.currentTarget;
+            setSetupActionError(null);
+            setSetupAction({ kind: "delete", key, saved });
+          }}
+        >
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7" />
+          </svg>
+        </button>
+      )}
+    </>
+  );
+
+  const setupRowConfirmation = (key: string) =>
+    setupAction?.key === key ? (
+      <div
+        className="setup-row-confirmation"
+        role="group"
+        aria-label={
+          setupAction.kind === "clone"
+            ? "Confirm setup cloning"
+            : "Confirm setup deletion"
+        }
+      >
+        <p>
+          {setupAction.kind === "clone"
+            ? `Clone ${setupAction.configuration.name}? The new setup reuses the same model files.`
+            : `Delete ${setupAction.saved.configuration.name}? Shared model files and saved images will not be deleted.`}
+        </p>
+        {setupActionError && (
+          <p role="alert" className="dependency-error">
+            {setupActionError}
+          </p>
+        )}
+        <div className="detail-actions">
+          <button
+            className="button-primary button-small"
+            type="button"
+            disabled={setupActionBusy}
+            onClick={() => void confirmSetupAction()}
+          >
+            {setupActionBusy
+              ? "Working..."
+              : setupAction.kind === "clone"
+                ? "Confirm clone setup"
+                : "Confirm delete setup"}
+          </button>
+          <button
+            className="button-secondary button-small"
+            type="button"
+            disabled={setupActionBusy}
+            onClick={() => {
+              setSetupAction(null);
+              setSetupActionError(null);
+              setupActionTrigger.current?.focus();
+            }}
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+    ) : null;
+
+  const closeSetupEditor = () => {
+    setSetupEditorTarget(null);
+    if (pendingEditorSelection.current === undefined) return;
+    setSelection(pendingEditorSelection.current);
+    pendingEditorSelection.current = undefined;
+    requestAnimationFrame(() => {
+      const target = detailPane.current?.querySelector<HTMLButtonElement>(
+        "[data-setup-manager]",
+      );
+      (target ?? newSetupButton.current)?.focus();
+    });
+  };
 
   useEffect(() => {
     const load = () => void refreshBookmarks();
@@ -594,7 +859,7 @@ export default function ModelSetup({
 
   const pickImport = async (folder: boolean) => {
     setImportError(null);
-    setLibraryNotice(null);
+    setLibraryWarning(null);
     try {
       const paths = await pickLocalModelPaths(folder);
       if (paths.length > 0) setPendingImport(paths);
@@ -624,7 +889,7 @@ export default function ModelSetup({
       ).length;
       setImports(response.imports);
       setPendingImport(null);
-      setLibraryNotice(
+      notify(
         added.length === 0
           ? "Those files were already in My models."
           : `Added ${added.length} ${added.length === 1 ? "file" : "files"}: ${ready} ready to generate, ${adapters ? `${adapters} LoRA ${adapters === 1 ? "adapter" : "adapters"}, ` : ""}${added.length - ready - adapters} can't generate. Select a file to see details.`,
@@ -643,16 +908,8 @@ export default function ModelSetup({
     setSearching(true);
     setSearchErrors([]);
     const [huggingFace, civitai] = await Promise.allSettled([
-      searchKind === "models"
-        ? searchHuggingFaceModels(query)
-        : Promise.resolve({
-            apiVersion: "1.0",
-            models: [],
-            bookmarkWarning: null,
-          }),
-      searchKind === "models"
-        ? searchCivitaiModels(query)
-        : searchCivitaiLoras(query),
+      searchHuggingFaceModels(query, searchTypes),
+      searchCivitaiModels(query, searchTypes),
     ]);
     const warnings = [
       huggingFace.status === "fulfilled" && huggingFace.value.bookmarkWarning
@@ -694,8 +951,7 @@ export default function ModelSetup({
       civitai.status === "fulfilled" ? civitai.value.matureHidden : false,
     );
     setResults(
-      errors.length === 2 ||
-        (searchKind === "loras" && civitai.status === "rejected")
+      errors.length === 2
         ? null
         : interleave(
             huggingFace.status === "fulfilled" ? huggingFace.value.models : [],
@@ -732,7 +988,7 @@ export default function ModelSetup({
     void removePartialDownload(item.id)
       .then(() => {
         setConfirmPartialId(null);
-        setLibraryNotice("Partial download deleted.");
+        notify("Partial download deleted.");
         return refreshQueue();
       })
       .catch((failure: unknown) => setPartialError(errorMessage(failure)));
@@ -756,6 +1012,10 @@ export default function ModelSetup({
   const selectedFile =
     selection?.kind === "file"
       ? imports?.find((item) => item.sourcePath === selection.sourcePath)
+      : undefined;
+  const selectedCustom =
+    selection?.kind === "custom"
+      ? setupSnapshot?.setups.find((item) => item.id === selection.id)
       : undefined;
   const visibleResults = results?.filter(
     (result) =>
@@ -886,17 +1146,27 @@ export default function ModelSetup({
   const navigationSetupId = modelNavigation?.modelId.startsWith("setup:")
     ? modelNavigation.modelId.slice(6)
     : null;
+  const navigationCustomId = modelNavigation?.modelId.startsWith("custom:")
+    ? modelNavigation.modelId.split(":")[1]
+    : null;
   if (
     modelNavigation &&
     appliedNavigation !== modelNavigation &&
-    (navigationSetupId
-      ? recipes || recipesError
-      : (imports || libraryError) && (bookmarks || bookmarksLoadError))
+    (navigationCustomId
+      ? setupSnapshot || setupsError
+      : navigationSetupId
+        ? recipes || recipesError
+        : (imports || libraryError) && (bookmarks || bookmarksLoadError))
   ) {
     setAppliedNavigation(modelNavigation);
     setMode("library");
-    setLibraryNotice(null);
+    setLibraryWarning(null);
     if (
+      navigationCustomId &&
+      setupSnapshot?.setups.some((item) => item.id === navigationCustomId)
+    ) {
+      setSelection({ kind: "custom", id: navigationCustomId });
+    } else if (
       navigationSetupId &&
       recipes?.some((recipe) => recipe.id === navigationSetupId)
     ) {
@@ -915,7 +1185,7 @@ export default function ModelSetup({
       );
     } else {
       setSelection(null);
-      setLibraryNotice(
+      setLibraryWarning(
         "The selected model is no longer available in My models.",
       );
     }
@@ -935,7 +1205,7 @@ export default function ModelSetup({
     },
     onOpenRecipe: (id: string) => setSelection({ kind: "recipe", id }),
     onRemoved: (message: string) => {
-      setLibraryNotice(message);
+      notify(message);
       void refreshImports();
       onFilesChanged();
     },
@@ -1156,9 +1426,9 @@ export default function ModelSetup({
                 {message}
               </p>
             ))}
-            {libraryNotice && (
+            {libraryWarning && (
               <p className="dependency-notice" role="status">
-                {libraryNotice}
+                {libraryWarning}
               </p>
             )}
 
@@ -1290,7 +1560,74 @@ export default function ModelSetup({
               </LibraryGroup>
             )}
 
-            <LibraryGroup title="Setups">
+            <LibraryGroup
+              title="Setups"
+              actions={
+                <button
+                  className="button-secondary button-small"
+                  type="button"
+                  ref={newSetupButton}
+                  onClick={() => setSetupEditorTarget({ modelId: null })}
+                >
+                  New setup
+                </button>
+              }
+            >
+              {setupsError && (
+                <li className="library-message">
+                  <p className="dependency-error" role="alert">
+                    {setupsError}
+                  </p>
+                  <button
+                    className="button-secondary"
+                    type="button"
+                    onClick={() => onFilesChanged()}
+                  >
+                    Retry saved setups
+                  </button>
+                </li>
+              )}
+              {!setupSnapshot && !setupsError && (
+                <li className="library-message">
+                  <p role="status">Loading saved setups…</p>
+                </li>
+              )}
+              {setupSnapshot?.setups.map((saved) => {
+                const next: Selection = { kind: "custom", id: saved.id };
+                const model = customModels.find(
+                  (item) => item.id === `custom:${saved.id}:${saved.revision}`,
+                );
+                const template = matchingTemplate(
+                  saved.configuration,
+                  setupSnapshot.templates,
+                );
+                return (
+                  <SelectableRow
+                    key={`custom:${saved.id}`}
+                    badge="Custom"
+                    bookmarkControls={bookmarkControls}
+                    name={saved.configuration.name}
+                    subtitle={
+                      saved.configuration.subtitle ||
+                      `Based on ${template?.displayName ?? saved.configuration.profile.id}`
+                    }
+                    onSelect={(trigger) => select(next, trigger)}
+                    selected={sameSelection(selection, next)}
+                    size={formatBytes(model?.weightBytes ?? null)}
+                    status={
+                      model?.readiness === "ready" ? "Ready" : "Needs review"
+                    }
+                    tone={model?.readiness === "ready" ? "complete" : "muted"}
+                    actions={setupRowActions(
+                      `custom:${saved.id}`,
+                      saved.configuration.name,
+                      saved.configuration,
+                      saved,
+                    )}
+                    confirmation={setupRowConfirmation(`custom:${saved.id}`)}
+                  />
+                );
+              })}
               {recipesError && (
                 <li className="library-message">
                   <p className="dependency-error" role="alert">
@@ -1324,6 +1661,9 @@ export default function ModelSetup({
               )}
               {recipes?.map((recipe) => {
                 const next: Selection = { kind: "recipe", id: recipe.id };
+                const template = setupSnapshot?.templates.find(
+                  (item) => item.modelId === `setup:${recipe.id}`,
+                );
                 return (
                   <SelectableRow
                     badge="Setup"
@@ -1331,11 +1671,25 @@ export default function ModelSetup({
                     bookmarkControls={bookmarkControls}
                     key={recipe.id}
                     name={recipe.displayName}
+                    subtitle={recipeSubtitle(recipe)}
                     onSelect={(trigger) => select(next, trigger)}
                     selected={sameSelection(selection, next)}
                     size={formatBytes(planTotalBytes(plans[recipe.id]))}
                     status={planStatusLabel(plans[recipe.id])}
                     tone={plans[recipe.id]?.status ?? "muted"}
+                    actions={setupRowActions(
+                      `setup:${recipe.id}`,
+                      recipe.displayName,
+                      template
+                        ? {
+                            ...template.configuration,
+                            name: recipe.displayName,
+                            subtitle: recipeSubtitle(recipe),
+                            description: recipeDescription(recipe),
+                          }
+                        : undefined,
+                    )}
+                    confirmation={setupRowConfirmation(`setup:${recipe.id}`)}
                   />
                 );
               })}
@@ -1409,37 +1763,6 @@ export default function ModelSetup({
               className="model-search"
               onSubmit={(event) => void search(event)}
             >
-              <fieldset className="model-search-kind">
-                <legend>Search for</legend>
-                <label>
-                  <input
-                    type="radio"
-                    name="model-search-kind"
-                    checked={searchKind === "models"}
-                    disabled={searching}
-                    onChange={() => {
-                      setSearchKind("models");
-                      setResults(null);
-                      setSearchErrors([]);
-                    }}
-                  />{" "}
-                  Models
-                </label>
-                <label>
-                  <input
-                    type="radio"
-                    name="model-search-kind"
-                    checked={searchKind === "loras"}
-                    disabled={searching}
-                    onChange={() => {
-                      setSearchKind("loras");
-                      setResults(null);
-                      setSearchErrors([]);
-                    }}
-                  />{" "}
-                  LoRAs
-                </label>
-              </fieldset>
               <label htmlFor="hugging-face-query">Search models</label>
               <input
                 autoCapitalize="off"
@@ -1452,6 +1775,94 @@ export default function ModelSetup({
                 spellCheck={false}
                 value={query}
               />
+              <details
+                className="model-type-filter"
+                ref={filter}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && filter.current?.open) {
+                    event.preventDefault();
+                    filter.current.open = false;
+                    filter.current.querySelector("summary")?.focus();
+                  }
+                }}
+              >
+                <summary>
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 20 20"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                  >
+                    <path d="M3 5h14M5 10h10M7 15h6" />
+                  </svg>
+                  <span>
+                    File types:{" "}
+                    {searchTypes.length
+                      ? `${searchTypes.length} selected`
+                      : "All"}
+                  </span>
+                  <svg
+                    className="filter-chevron"
+                    aria-hidden="true"
+                    viewBox="0 0 20 20"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                  >
+                    <path d="m6 8 4 4 4-4" />
+                  </svg>
+                </summary>
+                <fieldset disabled={searching}>
+                  <legend className="visually-hidden">File types</legend>
+                  <div className="model-filter-heading">
+                    Include any of these types
+                  </div>
+                  {(
+                    [
+                      ["checkpoint", "Checkpoint"],
+                      ["diffusion-model", "Diffusion model"],
+                      ["text-encoder", "Text encoder"],
+                      ["vae", "VAE"],
+                      ["lora", "LoRA"],
+                    ] as const
+                  ).map(([type, label]) => (
+                    <label key={type}>
+                      <input
+                        type="checkbox"
+                        checked={searchTypes.includes(type)}
+                        onChange={(event) => {
+                          setSearchTypes((types) =>
+                            event.target.checked
+                              ? [...types, type]
+                              : types.filter((value) => value !== type),
+                          );
+                          setResults(null);
+                          setSearchErrors([]);
+                          setMatureHidden(false);
+                        }}
+                      />{" "}
+                      {label}
+                    </label>
+                  ))}
+                  <div className="model-filter-footer">
+                    <span>No selection includes all supported categories.</span>
+                    <button
+                      className="link-button"
+                      type="button"
+                      disabled={!searchTypes.length}
+                      onClick={() => {
+                        setSearchTypes([]);
+                        setResults(null);
+                        setSearchErrors([]);
+                        setMatureHidden(false);
+                      }}
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </fieldset>
+              </details>
               <button
                 className="button-primary"
                 disabled={searching}
@@ -1460,11 +1871,37 @@ export default function ModelSetup({
                 {searching ? "Searching…" : "Search"}
               </button>
             </form>
-            <p className="model-search-hint" id="model-search-source">
-              {searchKind === "loras"
-                ? "Searching CivitAI for SafeTensors LoRA adapters. Check each file and its creator's permissions before downloading."
-                : "Searching Hugging Face and CivitAI. Choose a result to check which files DM Studio can use before downloading."}
-            </p>
+            <div className="model-search-guidance">
+              <p className="model-search-hint" id="model-search-source">
+                Searching Hugging Face and CivitAI. Match any selected file
+                type.
+              </p>
+              <InfoPopover
+                id="catalog-coverage"
+                label="Catalog coverage and limitations"
+                guidanceLabel="Catalog coverage and limitations"
+              >
+                {() => (
+                  <>
+                    <strong>Catalog coverage and limitations</strong>
+                    <span>
+                      Types are discovery hints, not compatibility guarantees.
+                      No selection includes all supported categories.
+                    </span>
+                    <span>
+                      Hugging Face inspects at most 20 repositories and 12
+                      bounded metadata/header reads; unidentified repositories
+                      are omitted.
+                    </span>
+                    <span>
+                      CivitAI supports Checkpoint, VAE and LoRA types only, not
+                      separate diffusion models or text encoders. Check files
+                      and permissions before downloading.
+                    </span>
+                  </>
+                )}
+              </InfoPopover>
+            </div>
             {(matureHidden || results !== null) &&
               !showMatureCatalogResults && (
                 <p className="model-search-hint">
@@ -1559,7 +1996,16 @@ export default function ModelSetup({
         )}
       </section>
 
-      <section aria-label="Model details" className="model-browser-detail">
+      <section
+        aria-label="Model details"
+        className="model-browser-detail"
+        ref={detailPane}
+      >
+        {selectedCustom && setupsError && (
+          <p className="dependency-error" role="alert">
+            {setupsError}
+          </p>
+        )}
         {selection &&
           mode !== "library" &&
           [queueError, queueListenerError, libraryError]
@@ -1580,6 +2026,14 @@ export default function ModelSetup({
         )}
         {selectedRecipe && (
           <RecipeSetup
+            onManage={() =>
+              setSetupEditorTarget({ modelId: `setup:${selectedRecipe.id}` })
+            }
+            defaults={
+              setupSnapshot?.templates.find(
+                (item) => item.modelId === `setup:${selectedRecipe.id}`,
+              )?.configuration.defaults
+            }
             fileControls={fileControls}
             bookmarkControls={bookmarkControls}
             hardwareFit={hardwareFit}
@@ -1630,6 +2084,47 @@ export default function ModelSetup({
             recipe={selectedRecipe}
           />
         )}
+        {selectedCustom && (
+          <CustomSetupDetail
+            key={selectedCustom.id}
+            saved={selectedCustom}
+            model={customModels.find(
+              (item) =>
+                item.id ===
+                `custom:${selectedCustom.id}:${selectedCustom.revision}`,
+            )}
+            template={
+              setupSnapshot
+                ? matchingTemplate(
+                    selectedCustom.configuration,
+                    setupSnapshot.templates,
+                  )
+                : undefined
+            }
+            imports={imports}
+            onManage={() =>
+              setSetupEditorTarget({
+                modelId: `custom:${selectedCustom.id}:${selectedCustom.revision}`,
+              })
+            }
+            onClose={() => setSelection(null)}
+            onCreate={(sample) =>
+              onCreate(
+                `custom:${selectedCustom.id}:${selectedCustom.revision}`,
+                sample,
+              )
+            }
+            onOpenFile={(sourcePath) =>
+              setSelection({ kind: "file", sourcePath })
+            }
+          />
+        )}
+        {selection?.kind === "custom" && !selectedCustom && (
+          <p className="dependency-error" role="status">
+            {setupsError ??
+              "This saved setup is no longer available. Reload the Setups list."}
+          </p>
+        )}
         {selection?.kind === "recipe" &&
           !selectedRecipe &&
           recipes &&
@@ -1651,7 +2146,7 @@ export default function ModelSetup({
             onOpenRecipe={(id) => setSelection({ kind: "recipe", id })}
             onRemoved={(message) => {
               setSelection(null);
-              setLibraryNotice(message);
+              notify(message);
               void refreshImports();
               onFilesChanged();
             }}
@@ -1719,6 +2214,39 @@ export default function ModelSetup({
           />
         )}
       </section>
+      {active && setupEditorTarget && (
+        <SetupEditor
+          initialModelId={setupEditorTarget.modelId}
+          initialSubtitle={
+            editorRecipe ? recipeSubtitle(editorRecipe) : undefined
+          }
+          initialDescription={
+            editorRecipe ? recipeDescription(editorRecipe) : undefined
+          }
+          onClose={closeSetupEditor}
+          onSaved={setupSaved}
+          onGenerated={onGenerated}
+          onOpenModels={(modelId) => {
+            pendingEditorSelection.current = undefined;
+            setSetupEditorTarget(null);
+            setMode("library");
+            if (modelId.startsWith("setup:")) {
+              setSelection({ kind: "recipe", id: modelId.slice(6) });
+            } else {
+              const file = imports?.find(
+                (item) => `file:${item.sha256}` === modelId,
+              );
+              setSelection(
+                file ? { kind: "file", sourcePath: file.sourcePath } : null,
+              );
+              if (!file)
+                setLibraryWarning(
+                  "The base file is no longer available in My models.",
+                );
+            }
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -1726,13 +2254,18 @@ export default function ModelSetup({
 function LibraryGroup({
   title,
   children,
+  actions,
 }: {
   title: string;
   children: ReactNode;
+  actions?: ReactNode;
 }) {
   return (
     <section aria-label={title} className="library-group">
-      <h3>{title}</h3>
+      <div className="section-heading">
+        <h3>{title}</h3>
+        {actions}
+      </div>
       <ul className="library-list">{children}</ul>
     </section>
   );
@@ -1740,6 +2273,7 @@ function LibraryGroup({
 
 function SelectableRow({
   name,
+  subtitle,
   badge,
   bookmark,
   bookmarkControls,
@@ -1748,8 +2282,11 @@ function SelectableRow({
   size,
   selected,
   onSelect,
+  actions,
+  confirmation,
 }: {
   name: string;
+  subtitle?: string;
   badge: string;
   bookmark?: ModelBookmark;
   bookmarkControls: BookmarkControls;
@@ -1758,9 +2295,11 @@ function SelectableRow({
   size: string;
   selected: boolean;
   onSelect: (trigger: HTMLButtonElement) => void;
+  actions?: ReactNode;
+  confirmation?: ReactNode;
 }) {
   return (
-    <li className="bookmark-row">
+    <li className={`bookmark-row${actions ? " setup-library-row" : ""}`}>
       <button
         aria-label={`${name}, ${badge}, ${status}, ${size}`}
         aria-pressed={selected}
@@ -1772,6 +2311,11 @@ function SelectableRow({
           <span className="library-name" title={name}>
             {name}
           </span>
+          {subtitle && (
+            <span className="library-subtitle" title={subtitle}>
+              {subtitle}
+            </span>
+          )}
           <span className="library-meta">
             <span className="type-badge">{badge}</span>
             <span className="library-status" data-tone={tone}>
@@ -1787,6 +2331,8 @@ function SelectableRow({
       {bookmark && (
         <BookmarkButton bookmark={bookmark} controls={bookmarkControls} />
       )}
+      {actions && <div className="setup-row-actions">{actions}</div>}
+      {confirmation}
     </li>
   );
 }

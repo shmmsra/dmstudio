@@ -151,9 +151,14 @@ public REST API on 2026-11-01 found:
   apply. DM Studio searches, inspects headers, shows selected-version example
   images, and downloads files a user confirms. It does not mirror or
   bulk-download.
-- CivitAI sources are not used in recipes or dependency plans. VAE and other
-  resource types, OAuth, and pickle files remain out of scope; LoRA discovery
-  is extended by ADR-033.
+- CivitAI sources are not used in recipes or dependency plans. The original
+  DMS-016 scope excluded VAE and other resource types, OAuth, and pickle files;
+  [ADR-040](0040-reusable-generation-setups.md) amends catalog discovery to add
+  Checkpoint, VAE, and LoRA search categories. CivitAI has no separate
+  diffusion-model or text-encoder category. VAE results remain components, not
+  standalone generation models, and downloads retain the existing file
+  safety, checksum, and explicit-confirmation requirements. LoRA eligibility
+  remains governed by [ADR-033](0033-lora-integration.md).
 
 ## Alternatives considered
 

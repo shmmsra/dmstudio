@@ -38,8 +38,13 @@ import {
   type ModelBookmark,
   type ModelBookmarksResponse,
   type RecipeSamplePrompt,
+  type GenerationModel,
+  type GenerationSettings,
+  type SavedSetup,
+  type SetupTemplate,
   type RemoteFileCompatibility,
 } from "./core";
+import { setupRoleLabels } from "./SetupEditor";
 import {
   BookmarkButton,
   civitaiBookmark,
@@ -69,6 +74,7 @@ import {
 } from "./FitEstimate";
 import ImageDetailDialog from "./ImageDetailDialog";
 import ModelDescription from "./ModelDescription";
+import { useToast } from "./Toasts";
 
 const MAX_FILE_ESTIMATES = 200;
 
@@ -385,13 +391,17 @@ function DetailHeading({
   badge,
   bookmark,
   providerLink,
+  actions,
+  subtitle,
   onClose,
 }: {
   id: string;
   title: string;
-  badge: string;
+  badge?: string;
+  subtitle?: string;
   bookmark?: ReactNode;
   providerLink?: ReactNode;
+  actions?: ReactNode;
   onClose: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -399,17 +409,287 @@ function DetailHeading({
   return (
     <div className="detail-heading">
       <div>
-        <span className="type-badge">{badge}</span>
+        {badge && <span className="type-badge">{badge}</span>}
         <h2 id={id} ref={heading} tabIndex={-1}>
           {title}
         </h2>
+        {subtitle && <p className="setup-subtitle">{subtitle}</p>}
       </div>
       <div className="detail-heading-actions">
+        {actions}
         {bookmark}
         {providerLink}
         <CloseDetails onClose={onClose} />
       </div>
     </div>
+  );
+}
+
+const recipePresentation: Record<
+  string,
+  { subtitle: string; description: string }
+> = {
+  "stable-diffusion-1-5": {
+    subtitle: "General-purpose images at 512 × 512",
+    description:
+      "A general-purpose starting point for text-to-image experiments, illustrations and portraits. This single-checkpoint setup defaults to 512 × 512 and can serve as a base for compatible SD 1.5 LoRAs. Use it when you want to explore prompts before choosing a more specialized style.",
+  },
+  "stable-diffusion-xl": {
+    subtitle: "General-purpose images at 1024 × 1024",
+    description:
+      "A general-purpose SDXL base for larger compositions, illustrations and portraits. This single-checkpoint setup defaults to 1024 × 1024 and can serve as a base for compatible SDXL LoRAs. Use it for higher-resolution prompt experiments; memory requirements depend on your device and settings.",
+  },
+  "flux-1-schnell": {
+    subtitle: "Four-step generation with a multi-file FLUX stack",
+    description:
+      "A distilled FLUX.1 setup that defaults to four sampling steps with guidance fixed at 1. It combines diffusion weights, CLIP-L and T5 text encoders, and a VAE. Use it for short-step text-to-image experiments; fewer steps do not guarantee faster runs or lower memory use on every device.",
+  },
+  "stable-diffusion-1-5-stickers": {
+    subtitle: "Sticker-style illustrations with the Stickers Redmond LoRA",
+    description:
+      'Pairs SD 1.5 with the Stickers Redmond LoRA at weight 1 for sticker-style characters and objects. Start prompts with "Stickers, Sticker", as in the examples below. Useful for exploring outlined sticker designs; this experimental style setup is not a guarantee of print-ready results.',
+  },
+  "stable-diffusion-xl-pixel-art": {
+    subtitle: "Pixel-art scenes and characters with the Pixel Art XL LoRA",
+    description:
+      'Pairs SDXL with the Pixel Art XL LoRA at weight 1 and CFG 8 for pixel-art scenes, characters and game-inspired concepts. Include "pixel art" in your prompt. This experimental style setup is a starting point for exploration, not a guarantee of grid-aligned or production-ready sprites.',
+  },
+  "stable-diffusion-xl-inpainting": {
+    subtitle: "Masked edits to existing images; source and mask required",
+    description:
+      "A dedicated SDXL inpainting checkpoint for replacing or refining painted regions of an existing image, such as clothing or an object. Open Create, choose a source image, paint a mask and describe the desired change. It cannot run as a text-only trial. Experimental: results depend on the source, mask, prompt and strength; identity or anatomy preservation is not guaranteed.",
+  },
+};
+
+export function recipeSubtitle(recipe: CatalogRecipe): string {
+  return (
+    recipePresentation[recipe.id]?.subtitle ??
+    `${describeModelKind(recipe.architecture, null)} · Pinned file stack`
+  );
+}
+
+export function recipeDescription(recipe: CatalogRecipe): string {
+  return (
+    recipePresentation[recipe.id]?.description ??
+    `A curated ${describeModelKind(recipe.architecture, null)} setup with pinned, checksum-verified files. Review its defaults, license and required files before use.`
+  );
+}
+
+function SetupDefaults({ defaults }: { defaults: GenerationSettings }) {
+  return (
+    <section aria-label="Generation defaults">
+      <h3>Generation defaults</h3>
+      <dl className="detail-facts">
+        <div>
+          <dt>Image size</dt>
+          <dd>
+            {defaults.width} × {defaults.height}
+          </dd>
+        </div>
+        <div>
+          <dt>Steps</dt>
+          <dd>{defaults.steps}</dd>
+        </div>
+        <div>
+          <dt>Guidance (CFG)</dt>
+          <dd>{defaults.cfgScale}</dd>
+        </div>
+        <div>
+          <dt>Sampler / scheduler</dt>
+          <dd>
+            {defaults.sampler} / {defaults.scheduler}
+          </dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
+
+function SetupPrompts({
+  prompts,
+  ready,
+  onCreate,
+}: {
+  prompts: (RecipeSamplePrompt & { name?: string })[];
+  ready: boolean;
+  onCreate: (sample: RecipeSamplePrompt) => void;
+}) {
+  if (!prompts.length) return null;
+  return (
+    <section aria-label="Sample prompts" className="sample-prompts">
+      <h3>Sample prompts</h3>
+      <p className="muted-copy">
+        {ready
+          ? "Open a prompt in Create to review it. Nothing runs until you choose Generate."
+          : "These prompts open in Create once this setup is ready."}
+      </p>
+      <ul>
+        {prompts.map((sample, index) => (
+          <li key={index}>
+            <button
+              aria-label={`Use in Create: ${sample.prompt}`}
+              className="setup-prompt-row"
+              disabled={!ready}
+              onClick={() => onCreate(sample)}
+              type="button"
+            >
+              <span className="setup-prompt-content">
+                {sample.name && <strong>{sample.name}</strong>}
+                <span className="setup-prompt-text">{sample.prompt}</span>
+                {sample.negativePrompt && (
+                  <span className="muted-copy setup-prompt-text">
+                    <strong>Negative prompt:</strong> {sample.negativePrompt}
+                  </span>
+                )}
+              </span>
+              <span aria-hidden="true">→</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+export function CustomSetupDetail({
+  saved,
+  model,
+  template,
+  imports,
+  onManage,
+  onClose,
+  onCreate,
+  onOpenFile,
+}: {
+  saved: SavedSetup;
+  model: GenerationModel | undefined;
+  template: SetupTemplate | undefined;
+  imports: LocalImport[] | null;
+  onManage: () => void;
+  onClose: () => void;
+  onCreate: (sample?: RecipeSamplePrompt) => void;
+  onOpenFile: (sourcePath: string) => void;
+}) {
+  const configuration = saved.configuration;
+  const ready = model?.readiness === "ready";
+  const titleId = `custom-setup-${saved.id}`;
+  return (
+    <article
+      aria-labelledby={titleId}
+      className="detail-card custom-setup-detail"
+    >
+      <DetailHeading
+        id={titleId}
+        title={configuration.name}
+        subtitle={
+          configuration.subtitle ||
+          `Based on ${template?.displayName ?? configuration.profile.id}`
+        }
+        onClose={onClose}
+        actions={
+          <button
+            className="button-secondary button-small"
+            type="button"
+            onClick={onManage}
+            data-setup-manager
+          >
+            Manage setups
+          </button>
+        }
+      />
+      <section aria-label="Description">
+        <p className="detail-lead setup-description">
+          {configuration.description ||
+            "No description yet. Add notes in Manage setups to explain when to use this setup."}
+        </p>
+      </section>
+      {ready && (
+        <div className="detail-actions">
+          <button
+            className="button-primary"
+            type="button"
+            onClick={() => onCreate()}
+          >
+            Create with this setup <span aria-hidden="true">→</span>
+          </button>
+        </div>
+      )}
+      <SetupPrompts
+        prompts={configuration.prompts}
+        ready={ready}
+        onCreate={onCreate}
+      />
+      <hr className="model-files-separator" />
+      <section aria-label="Required files" className="dependency-plan">
+        <h3>Required files</h3>
+        <p role="status" className={ready ? "muted-copy" : "dependency-error"}>
+          {model?.message ??
+            (ready
+              ? "This setup is ready to generate."
+              : "This setup is not currently available for generation. Review its file stack in Manage setups.")}
+        </p>
+        <ul className="dependency-components">
+          {configuration.files.map((file) => {
+            const local = imports?.find(
+              (item) =>
+                item.sha256?.toLowerCase() === file.sha256.toLowerCase() &&
+                item.available,
+            );
+            const name =
+              local?.displayName ??
+              template?.files.find(
+                (item) =>
+                  item.sha256.toLowerCase() === file.sha256.toLowerCase(),
+              )?.displayName ??
+              file.sha256;
+            return (
+              <li className="setup-component" key={file.slot}>
+                <strong>{setupRoleLabels[file.slot]}</strong>
+                {local ? (
+                  <button
+                    className="link-button"
+                    type="button"
+                    onClick={() => onOpenFile(local.sourcePath)}
+                  >
+                    {name}
+                  </button>
+                ) : (
+                  <span>{name}</span>
+                )}
+                <span
+                  className="library-status"
+                  data-tone={local ? "complete" : "muted"}
+                >
+                  {local ? "On this device" : "Missing or unverified"}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+      <hr className="model-files-separator" />
+      <dl className="detail-facts">
+        <div>
+          <dt>Base setup</dt>
+          <dd>{template?.displayName ?? configuration.profile.id}</dd>
+        </div>
+        <div>
+          <dt>Revision</dt>
+          <dd>{saved.revision}</dd>
+        </div>
+        {configuration.loras.map((lora) => (
+          <div key={lora.sha256}>
+            <dt>Included LoRA</dt>
+            <dd>
+              {template?.loras.find((item) => item.sha256 === lora.sha256)
+                ?.displayName ?? lora.sha256}{" "}
+              at weight {lora.weight}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <SetupDefaults defaults={configuration.defaults} />
+    </article>
   );
 }
 
@@ -426,6 +706,8 @@ export function RecipeSetup({
   onClose,
   onCreate,
   onOpenFile,
+  onManage,
+  defaults,
 }: {
   fileControls: FileControls;
   recipe: CatalogRecipe;
@@ -439,6 +721,8 @@ export function RecipeSetup({
   onClose: () => void;
   /** Opens Create; a sample prompt is prefilled without starting a run. */
   onCreate: (sample?: RecipeSamplePrompt) => void;
+  onManage: () => void;
+  defaults?: GenerationSettings;
   onOpenFile: (
     sourcePath: string,
     source: DependencyPlan["components"][number]["source"],
@@ -447,15 +731,14 @@ export function RecipeSetup({
   const [confirmed, setConfirmed] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const notify = useToast();
 
   const download = async (approvedPlan: DependencyPlan) => {
     setDownloading(true);
     setError(null);
-    setNotice(null);
     try {
       const result = await confirmDependencyDownload(recipe.id, approvedPlan);
-      setNotice(
+      notify(
         `Added ${result.job.displayName} to the download queue. Track it in My models.`,
       );
       onQueued(result.job);
@@ -485,9 +768,11 @@ export function RecipeSetup({
     (job) => job.source?.kind === "recipe" && job.source.recipeId === recipe.id,
   );
   return (
-    <article aria-labelledby={titleId} className="detail-card">
+    <article
+      aria-labelledby={titleId}
+      className="detail-card recipe-setup-detail"
+    >
       <DetailHeading
-        badge="Setup"
         bookmark={
           <BookmarkButton
             bookmark={recipeBookmark(recipe)}
@@ -497,8 +782,40 @@ export function RecipeSetup({
         id={titleId}
         onClose={onClose}
         title={recipe.displayName}
+        subtitle={recipeSubtitle(recipe)}
+        actions={
+          <button
+            className="button-secondary button-small"
+            onClick={onManage}
+            type="button"
+            data-setup-manager
+          >
+            Manage setups
+          </button>
+        }
       />
-
+      <section aria-label="Description">
+        <p className="detail-lead setup-description">
+          {recipeDescription(recipe)}
+        </p>
+      </section>
+      {plan?.status === "complete" && (
+        <div className="detail-actions">
+          <button
+            className="button-primary"
+            onClick={() => onCreate()}
+            type="button"
+          >
+            Create with this model <span aria-hidden="true">→</span>
+          </button>
+        </div>
+      )}
+      <SetupPrompts
+        prompts={recipe.samplePrompts ?? []}
+        ready={plan?.status === "complete"}
+        onCreate={onCreate}
+      />
+      <hr className="model-files-separator" />
       <section aria-label="Required files" className="dependency-plan">
         {setupJob && (
           <FileDownloadStatus job={setupJob} controls={fileControls} />
@@ -629,11 +946,6 @@ export function RecipeSetup({
             )}
           </>
         )}
-        {notice && (
-          <p className="dependency-notice" role="status">
-            {notice}
-          </p>
-        )}
         {error && (
           <p className="dependency-error" role="alert">
             {error}
@@ -641,10 +953,6 @@ export function RecipeSetup({
         )}
       </section>
       <hr className="model-files-separator" />
-      <p className="detail-lead">
-        A curated {describeModelKind(recipe.architecture, null)} setup that DM
-        Studio knows how to run. Its files are pinned and verified by checksum.
-      </p>
       <dl className="detail-facts">
         <div>
           <dt>Status</dt>
@@ -668,45 +976,7 @@ export function RecipeSetup({
         files are on this device, you can create images with it.
       </p>
       {estimate && <FitEstimateSummary estimate={estimate} />}
-      {plan?.status === "complete" && (
-        <div className="detail-actions">
-          <button
-            className="button-primary"
-            onClick={() => onCreate()}
-            type="button"
-          >
-            Create with this model <span aria-hidden="true">→</span>
-          </button>
-        </div>
-      )}
-      {(recipe.samplePrompts?.length ?? 0) > 0 && (
-        <section aria-label="Sample prompts" className="sample-prompts">
-          <h3>Sample prompts</h3>
-          <p className="muted-copy">
-            {plan?.status === "complete"
-              ? "Open one in Create to try this setup. Nothing runs until you choose Create."
-              : "These include the words this setup's LoRA was trained on. They open in Create once its files are on this device."}
-          </p>
-          <ul>
-            {recipe.samplePrompts?.map((sample) => (
-              <li key={sample.prompt}>
-                {plan?.status === "complete" ? (
-                  <button
-                    aria-label={`Use in Create: ${sample.prompt}`}
-                    className="sample-prompt-button"
-                    onClick={() => onCreate(sample)}
-                    type="button"
-                  >
-                    {sample.prompt}
-                  </button>
-                ) : (
-                  <span>{sample.prompt}</span>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      {defaults && <SetupDefaults defaults={defaults} />}
 
       {hardwareFit?.reference.recipeId === recipe.id &&
         hardwareFit.fit.status !== "unknown" && (
@@ -840,7 +1110,7 @@ export function HuggingFaceDetail({
   const [confirmed, setConfirmed] = useState(false);
   const [queueing, setQueueing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const notify = useToast();
   const accessAvailable = catalogCredentialAvailable ?? credentialAvailable;
   const [description, setDescription] = useState<string | null>(null);
   const [descriptionError, setDescriptionError] = useState<string | null>(null);
@@ -981,7 +1251,6 @@ export function HuggingFaceDetail({
     if (!model || !selectedFiles.length || !confirmed || queueing) return;
     setQueueing(true);
     setError(null);
-    setNotice(null);
     const queued: DownloadJob[] = [];
     const failures: string[] = [];
     for (const file of selectedFiles) {
@@ -994,7 +1263,7 @@ export function HuggingFaceDetail({
     }
     if (queued.length > 0) {
       onQueued(queued);
-      setNotice(
+      notify(
         `Added ${queued.length} ${queued.length === 1 ? "file" : "files"} to the download queue. Track progress in My models; you can keep searching.`,
       );
     }
@@ -1192,7 +1461,6 @@ export function HuggingFaceDetail({
                         );
                         setConfirmed(false);
                         setError(null);
-                        setNotice(null);
                       }}
                     />
                     <span className="model-file-info">
@@ -1290,11 +1558,6 @@ export function HuggingFaceDetail({
                   : `Add ${selectedFiles.length} ${selectedFiles.length === 1 ? "file" : "files"} to queue`}
               </button>
             </div>
-          )}
-          {notice && (
-            <p className="dependency-notice" role="status">
-              {notice}
-            </p>
           )}
           {error && (
             <p className="dependency-error" role="alert">
@@ -1595,7 +1858,7 @@ export function CivitaiDetail({
   const [confirmed, setConfirmed] = useState(false);
   const [queueing, setQueueing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const notify = useToast();
   const mounted = useRef(true);
   const checkRequest = useRef(0);
   const [checkProgress, setCheckProgress] = useState({ done: 0, total: 0 });
@@ -1794,7 +2057,9 @@ export function CivitaiDetail({
   const sortedFiles = [...files].sort(
     (left, right) => Number(eligible(right)) - Number(eligible(left)),
   );
-  const estimatedFiles = (model?.kind === "lora" ? [] : sortedFiles)
+  const estimatedFiles = (
+    model?.kind === "lora" || model?.kind === "vae" ? [] : sortedFiles
+  )
     .filter((file) => eligible(file) && file.sizeBytes !== null)
     .slice(0, MAX_FILE_ESTIMATES);
   const fileEstimateResults = useFitEstimates(
@@ -1822,7 +2087,6 @@ export function CivitaiDetail({
     setRerunCheck(null);
     setConfirmed(false);
     setError(null);
-    setNotice(null);
   };
 
   const checkCompatibility = async () => {
@@ -1867,7 +2131,6 @@ export function CivitaiDetail({
       return;
     setQueueing(true);
     setError(null);
-    setNotice(null);
     const queued: DownloadJob[] = [];
     const failures: string[] = [];
     for (const file of selectedFiles) {
@@ -1880,7 +2143,7 @@ export function CivitaiDetail({
     }
     if (queued.length > 0) {
       onQueued(queued);
-      setNotice(
+      notify(
         `Added ${queued.length} ${queued.length === 1 ? "file" : "files"} to the download queue. Track progress in My models; you can keep searching.`,
       );
     }
@@ -2094,7 +2357,6 @@ export function CivitaiDetail({
                         );
                         setConfirmed(false);
                         setError(null);
-                        setNotice(null);
                       }}
                     />
                     <span className="model-file-info">
@@ -2190,11 +2452,6 @@ export function CivitaiDetail({
               </button>
             </div>
           )}
-          {notice && (
-            <p className="dependency-notice" role="status">
-              {notice}
-            </p>
-          )}
           {error && (
             <p className="dependency-error" role="alert">
               {error}
@@ -2210,10 +2467,12 @@ export function CivitaiDetail({
           />
           <hr className="model-files-separator" />
           <dl className="detail-facts">
-            {model.kind === "lora" && (
+            {(model.kind === "lora" || model.kind === "vae") && (
               <div>
                 <dt>Resource</dt>
-                <dd>LoRA adapter</dd>
+                <dd>
+                  {model.kind === "vae" ? "VAE component" : "LoRA adapter"}
+                </dd>
               </div>
             )}
             <div>
@@ -2642,7 +2901,7 @@ export function UnavailableBookmarkDetail({
   return (
     <article aria-labelledby="saved-unavailable-title" className="detail-card">
       <DetailHeading
-        badge={local ? "Local file" : "Setup"}
+        badge={local ? "Local file" : undefined}
         bookmark={
           <BookmarkButton bookmark={bookmark} controls={bookmarkControls} />
         }

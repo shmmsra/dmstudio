@@ -8,6 +8,7 @@ import {
   getGalleryImageUrl,
   CivitaiVisibilityError,
   getHuggingFaceModel,
+  getSetupEditor,
   listModelBookmarks,
   listDownloadJobs,
   prepareCivitaiExampleRerun,
@@ -31,6 +32,52 @@ vi.mock("./diagnostics", () => ({ invoke: vi.fn() }));
 
 const invokeMock = vi.mocked(invoke);
 const checkpointSha = "a".repeat(64);
+
+it("accepts older setups without descriptions and rejects malformed preview metadata", async () => {
+  const configuration = {
+    name: "Portraits",
+    profile: { kind: "family", id: "sd15", revision: 1 },
+    files: [{ slot: "checkpoint", sha256: checkpointSha }],
+    loras: [],
+    defaults: {
+      width: 512,
+      height: 512,
+      steps: 20,
+      cfgScale: 7,
+      sampler: "euler_a",
+      scheduler: "normal",
+    },
+    prompts: [],
+  };
+  const response = (metadata: Record<string, unknown>) => ({
+    apiVersion: "1.0",
+    templates: [],
+    setups: [
+      {
+        id: "local",
+        revision: 1,
+        configuration: { ...configuration, ...metadata },
+      },
+    ],
+  });
+  invokeMock.mockResolvedValueOnce(response({}));
+  expect((await getSetupEditor()).setups[0].configuration.name).toBe(
+    "Portraits",
+  );
+  invokeMock.mockResolvedValueOnce(
+    response({ subtitle: "Daylight", description: "Saved notes" }),
+  );
+  expect((await getSetupEditor()).setups[0].configuration.description).toBe(
+    "Saved notes",
+  );
+  for (const metadata of [
+    { subtitle: 123 },
+    { description: { html: "invalid" } },
+  ]) {
+    invokeMock.mockResolvedValueOnce(response(metadata));
+    await expect(getSetupEditor()).rejects.toThrow();
+  }
+});
 
 describe("download source identity", () => {
   it("retains exact file identity and rejects malformed source contracts", async () => {
@@ -393,6 +440,38 @@ describe("Gallery folder synchronization", () => {
 });
 
 describe("CivitAI LoRA search contract", () => {
+  it("passes explicit OR types and all-types without changing legacy defaults", async () => {
+    invokeMock.mockResolvedValue({
+      apiVersion: "1.0",
+      models: [{ ...model, kind: "vae" }],
+      matureHidden: true,
+    });
+    await searchCivitaiModels("component", ["vae", "lora"]);
+    expect(invokeMock).toHaveBeenLastCalledWith("search_civitai_models", {
+      query: "component",
+      modelTypes: ["vae", "lora"],
+    });
+    await searchCivitaiModels("component", []);
+    expect(invokeMock).toHaveBeenLastCalledWith("search_civitai_models", {
+      query: "component",
+      modelTypes: [],
+    });
+    await searchCivitaiModels("component");
+    expect(invokeMock).toHaveBeenLastCalledWith("search_civitai_models", {
+      query: "component",
+    });
+    invokeMock.mockResolvedValue({ apiVersion: "1.0", models: [] });
+    await searchHuggingFaceModels("style", ["lora"]);
+    expect(invokeMock).toHaveBeenLastCalledWith("search_hugging_face_models", {
+      query: "style",
+      modelTypes: ["lora"],
+    });
+    await searchHuggingFaceModels("style");
+    expect(invokeMock).toHaveBeenLastCalledWith("search_hugging_face_models", {
+      query: "style",
+    });
+  });
+
   it("accepts only explicitly typed LoRA results", async () => {
     invokeMock.mockResolvedValueOnce({
       apiVersion: "1.0",

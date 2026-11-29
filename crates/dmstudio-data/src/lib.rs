@@ -15,6 +15,9 @@ mod download;
 pub mod gallery;
 mod gallery_index;
 mod hugging_face;
+mod setups;
+
+pub use setups::SavedSetup;
 
 pub use bookmarks::{
     BookmarkKind, BookmarkLink, BookmarkLocalState, DownloadedModel, ModelBookmark, ModelBookmarks,
@@ -30,7 +33,7 @@ pub use download::{
 };
 pub use hugging_face::{HuggingFaceClient, HuggingFaceFile, HuggingFaceModel};
 
-pub const SCHEMA_VERSION: i64 = 17;
+pub const SCHEMA_VERSION: i64 = 18;
 const SETTINGS_KEY: &str = "user_preferences";
 
 #[derive(Debug)]
@@ -1462,6 +1465,18 @@ fn open_and_migrate(path: &Path) -> Result<(), DataError> {
                  stamp TEXT NOT NULL
              );
              PRAGMA user_version = 17;",
+        )?;
+        transaction.commit()?;
+    }
+    if version < 18 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute_batch(
+            "CREATE TABLE IF NOT EXISTS custom_setups (
+                 id TEXT PRIMARY KEY,
+                 revision INTEGER NOT NULL CHECK (revision > 0),
+                 configuration TEXT NOT NULL
+             );
+             PRAGMA user_version = 18;",
         )?;
         transaction.commit()?;
     }

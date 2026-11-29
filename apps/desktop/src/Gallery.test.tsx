@@ -1,8 +1,9 @@
+import type { ReactNode } from "react";
 import {
   act,
   cleanup,
   fireEvent,
-  render,
+  render as renderUI,
   screen,
   waitFor,
   within,
@@ -10,6 +11,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import Gallery from "./Gallery";
+import ToastProvider from "./Toasts";
 import type { GalleryImage, GenerationMetadata } from "./core";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -28,6 +30,10 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 const invokeMock = vi.mocked(invoke);
+function render(ui: ReactNode) {
+  return renderUI(ui, { wrapper: ToastProvider });
+}
+
 const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 const SHA = "6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa";
 
@@ -1685,6 +1691,11 @@ describe("Gallery", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete image" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm deletion" }));
     expect(await screen.findByText("Image deleted.")).toBeVisible();
+    expect(
+      within(screen.getByRole("region", { name: "Notifications" })).getByRole(
+        "status",
+      ),
+    ).toHaveTextContent("Image deleted.");
     expect(invokeMock).toHaveBeenCalledWith("delete_gallery_image", {
       name: "gen-2-1.png",
       confirmed: true,

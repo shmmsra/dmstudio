@@ -6,6 +6,95 @@
 
 ---
 
+## 2026-11-29 — DMS-086 pre-commit review
+
+Removed the redundant catalog information dismiss link; Escape, pointer exit and
+focus exit retain dismissal. Corrected the custom setup reset test fixture to
+include its resolved component list. The owner said "lgtm for now" and requested
+a commit; detailed native walkthrough results and curated evidence were not
+reported. The pre-commit `make check` passed with 513 Rust tests (49 ignored)
+and 418 UI tests.
+
+## 2026-11-29 — DMS-086 app-wide toasts and simpler previews (native review pending)
+
+Removed redundant Description headings from setup previews while retaining
+their text and accessible section names. Removed the duplicate Use saved
+defaults button in Create; Advanced's existing reset now also restores a custom
+setup's saved LoRA weights, without writing the setup or changing the reset's
+negative-prompt/random-seed behavior.
+
+Added the dependency-free app-wide notification provider in ADR-041. Completion
+messages overlay the bottom center, survive tab/dialog navigation, auto-dismiss
+after six unpaused seconds, pause on hover/focus and have individual Close
+buttons. At most three remain visible. Modal outlets keep them inside the focus
+boundary. Migrated existing Models/setup editing, download queuing, Gallery
+sync/deletion and Settings copy/catalog access success messages. Errors,
+compatibility warnings, readiness and progress stay inline.
+
+Rejected per-page timers, an external library, durable toast storage and
+auto-expiring blockers. No backend/schema/inference or recipe-lock change.
+Formatting/type consistency passes; focused regressions and Help/manual docs
+are updated but tests/full gates were not rerun, per owner direction. Native
+owner review and curated setup evidence remain pending.
+
+## 2026-11-29 — DMS-086 second UX review (native review pending)
+
+Aligned Models, Gallery, Help and Settings outer padding with Create. Replaced
+the coverage disclosure block with the existing hover/focus/click info-overlay
+pattern and fixed the file-type dropdown heading. Setup cards now have individual
+purpose summaries and previews have labeled descriptions, header management
+actions, and clickable prompt rows/Create above required files without surplus
+file-section spacing. Bundled copies inherit editable descriptive notes.
+
+The editor now has a single right-side Save CTA with clearer spacing. Clone
+icons on setup rows and Delete icons on custom rows require confirmation;
+Cancel changes nothing. Bundled definitions, shared model bytes, snapshots,
+provider semantics and runtime/schema behavior remain unchanged. Rejected
+floating/duplicated editor CTAs and new quality claims. Regression expectations,
+offline Help and the manual runbook were updated; no full test/check rerun was
+performed, per owner direction. Earlier gate counts apply to the prior revision,
+not this UX step. Native review and curated evidence remain pending.
+
+## 2026-11-29 — DMS-086 owner review refinements (native review pending)
+
+Moved setup management from Create into Models' Setups previews, with New
+setup in the section header. Custom configurations now store optional subtitle
+and description fields without a new SQLite migration. Cards show subtitles;
+previews show notes, defaults, required files and positive/negative prompts.
+Removed the redundant Setup badge above preview titles. Create still restores
+saved defaults and links to Models, and requires an explicit current selection
+when a saved setup changes or is deleted.
+
+Refined File types into a compact checkbox dropdown with Clear, keyboard/outside
+dismissal and expandable provider coverage. Provider semantics and compatibility
+rules are unchanged. Rejected new UI dependencies and invented bundled quality
+claims; native owner review and curated evidence remain pending.
+The full `make check` gate passes with 513 Rust tests (49 ignored) and 411 UI
+tests. Mocked-IPC Chromium checks cover real-component layout, not native
+catalog or generation behavior.
+
+## 2026-11-18 — DMS-086 custom setups and catalog type filters (in progress)
+
+Added separately persisted, revision-checked custom generation configurations,
+Create's Manage setups editor, explicit saved defaults, shared-file clones,
+role-aware exact-stack choices, weighted LoRAs and named test-prompt trials
+through the existing queue. Missing or incompatible drafts cannot generate.
+Custom revision IDs prevent stale forms from resolving newly edited stacks;
+existing queue and PNG snapshots retain their effective files and settings.
+Deleting a configuration keeps model bytes and saved images.
+
+Replaced the LoRA-only search mode with OR multi-select Checkpoint, Diffusion
+model, Text encoder, VAE and LoRA discovery. CivitAI uses native categories
+where available; unsupported-only selections do not issue an unfiltered query.
+Hugging Face uses bounded repository metadata/header classification, which can
+omit unrecognized or inaccessible files. Categories do not prove compatibility.
+
+Rejected family-name-only compatibility and editable arbitrary recipe imports.
+Bundled recipes and their existing evidence/licenses are unchanged. No new
+model-family support or unmeasured quality/performance claim is made. Native
+owner walkthrough, updated curation evidence and final ticket closure remain
+pending; related setup/settings tickets are not implicitly closed.
+
 ## 2026-11-16 — DMS-086 reusable setup requirements
 
 Recorded the owner's setup-first UX requirements: named custom and cloned

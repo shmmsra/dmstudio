@@ -11,6 +11,12 @@ mod lora;
 mod parity;
 mod recipe;
 mod recipe_lock;
+mod setup;
+
+pub use setup::{
+    setup_stack_problems, CustomSetup, SetupFile, SetupLora, SetupProfile, SetupProfileKind,
+    SetupPrompt,
+};
 
 pub use dependency::{
     plan_catalog_dependencies, plan_dependencies, DependencyPlan, DependencyPlanStatus,

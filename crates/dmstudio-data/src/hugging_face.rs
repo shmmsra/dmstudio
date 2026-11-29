@@ -10,7 +10,25 @@ use std::time::Duration;
 const HUB_API: &str = "https://huggingface.co/api/";
 const MAX_SEARCH_RESULTS: usize = 20;
 const MAX_API_RESPONSE_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_DISCOVERY_READS: usize = 12;
+const MAX_DISCOVERY_BYTES: u64 = 256 * 1024;
 pub const MAX_RANGE_BYTES: u64 = 16 * 1024 * 1024 + 8;
+
+pub(crate) fn validate_model_types(model_types: &[String]) -> Result<(), DataError> {
+    if model_types.len() > 5
+        || model_types.iter().any(|kind| {
+            !matches!(
+                kind.as_str(),
+                "checkpoint" | "diffusion-model" | "text-encoder" | "vae" | "lora"
+            )
+        })
+    {
+        return Err(DataError::new(
+            "Select checkpoint, diffusion-model, text-encoder, vae or lora.",
+        ));
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -77,6 +95,27 @@ impl HuggingFaceClient {
     }
 
     pub fn search_models(&self, query: &str) -> Result<Vec<HuggingFaceModel>, DataError> {
+        self.search(query, None, None)
+    }
+
+    /// Repository discovery hints only, never compatibility evidence. Unknown
+    /// repositories are omitted from typed searches; no weights are downloaded.
+    pub fn search_model_types(
+        &self,
+        query: &str,
+        model_types: &[String],
+        token: Option<&str>,
+    ) -> Result<Vec<HuggingFaceModel>, DataError> {
+        validate_model_types(model_types)?;
+        self.search(query, Some(model_types), token)
+    }
+
+    fn search(
+        &self,
+        query: &str,
+        model_types: Option<&[String]>,
+        token: Option<&str>,
+    ) -> Result<Vec<HuggingFaceModel>, DataError> {
         let query = query.trim();
         if query.is_empty() || query.len() > 200 {
             return Err(DataError::new(
@@ -98,10 +137,108 @@ impl HuggingFaceClient {
             .send()
             .map_err(|error| api_request_error("search", error))?;
         let models = parse_response::<Vec<ApiModel>>(response, "search")?;
-        models
-            .into_iter()
-            .map(|model| model.into_public(Vec::new()))
-            .collect()
+        let mut reads_left = MAX_DISCOVERY_READS;
+        let mut results = Vec::new();
+        for model in models.into_iter().take(MAX_SEARCH_RESULTS) {
+            if let Some(selected) = model_types {
+                validate_repo_id(&model.id)?;
+                let mut categories = discovery_metadata(&model);
+                let matches = |categories: &[&str]| {
+                    categories.iter().any(|kind| {
+                        selected.is_empty() || selected.iter().any(|value| value == kind)
+                    })
+                };
+                if !matches(&categories) {
+                    if let Some(revision) = model.sha.as_deref().filter(|sha| {
+                        sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    }) {
+                        // Paths choose bounded inspection candidates, not their category.
+                        for file in model
+                            .siblings
+                            .iter()
+                            .filter(|file| {
+                                matches!(
+                                    file.rfilename.as_str(),
+                                    "model_index.json" | "config.json" | "adapter_config.json"
+                                ) || file.rfilename.ends_with("/config.json")
+                            })
+                            .take(3)
+                        {
+                            if reads_left == 0 {
+                                break;
+                            }
+                            reads_left -= 1;
+                            if let Ok(bytes) = self.read_file_range(
+                                &model.id,
+                                revision,
+                                &file.rfilename,
+                                0,
+                                MAX_DISCOVERY_BYTES + 1,
+                                token,
+                            ) {
+                                if bytes.len() as u64 <= MAX_DISCOVERY_BYTES {
+                                    if let Ok(config) = serde_json::from_slice::<Value>(&bytes) {
+                                        categories.extend(discovery_config(&config));
+                                    }
+                                }
+                            }
+                            if matches(&categories) {
+                                break;
+                            }
+                        }
+                        if !matches(&categories) {
+                            for file in model
+                                .siblings
+                                .iter()
+                                .filter(|file| file.rfilename.ends_with(".safetensors"))
+                                .take(2)
+                            {
+                                if reads_left < 2 {
+                                    break;
+                                }
+                                reads_left -= 2;
+                                let header = self
+                                    .read_file_range(
+                                        &model.id,
+                                        revision,
+                                        &file.rfilename,
+                                        0,
+                                        8,
+                                        token,
+                                    )
+                                    .ok()
+                                    .and_then(|bytes| <[u8; 8]>::try_from(bytes).ok())
+                                    .map(u64::from_le_bytes)
+                                    .filter(|length| *length > 0 && *length <= MAX_DISCOVERY_BYTES)
+                                    .and_then(|length| {
+                                        self.read_file_range(
+                                            &model.id,
+                                            revision,
+                                            &file.rfilename,
+                                            8,
+                                            length,
+                                            token,
+                                        )
+                                        .ok()
+                                    })
+                                    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+                                if let Some(header) = header {
+                                    categories.extend(discovery_tensors(&header));
+                                }
+                                if matches(&categories) {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                if !matches(&categories) {
+                    continue;
+                }
+            }
+            results.push(model.into_public(Vec::new())?);
+        }
+        Ok(results)
     }
 
     pub fn get_model(
@@ -230,6 +367,104 @@ struct ApiModel {
     card_data: Option<CardData>,
     #[serde(default)]
     siblings: Vec<ApiFile>,
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    config: Option<Value>,
+}
+
+fn discovery_metadata(model: &ApiModel) -> Vec<&'static str> {
+    let mut kinds = model
+        .tags
+        .iter()
+        .filter_map(|tag| match tag.as_str() {
+            "lora" => Some("lora"),
+            "vae" => Some("vae"),
+            "checkpoint" => Some("checkpoint"),
+            "diffusion-model" => Some("diffusion-model"),
+            "text-encoder" => Some("text-encoder"),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if let Some(config) = &model.config {
+        kinds.extend(discovery_config(config));
+    }
+    kinds
+}
+
+fn discovery_config(config: &Value) -> Vec<&'static str> {
+    let mut kinds = Vec::new();
+    let mut classes = Vec::new();
+    if let Some(class) = config.get("_class_name").and_then(Value::as_str) {
+        classes.push(class);
+    }
+    if let Some(architectures) = config.get("architectures").and_then(Value::as_array) {
+        classes.extend(architectures.iter().filter_map(Value::as_str));
+    }
+    for key in [
+        "unet",
+        "transformer",
+        "vae",
+        "text_encoder",
+        "text_encoder_2",
+        "text_encoder_3",
+    ] {
+        if let Some(class) = config
+            .get(key)
+            .and_then(|value| value.get(1))
+            .and_then(Value::as_str)
+        {
+            classes.push(class);
+        }
+    }
+    for class in classes {
+        match class {
+            "AutoencoderKL" | "AutoencoderTiny" => kinds.push("vae"),
+            "CLIPTextModel"
+            | "CLIPTextModelWithProjection"
+            | "T5EncoderModel"
+            | "UMT5EncoderModel" => kinds.push("text-encoder"),
+            "UNet2DConditionModel" | "FluxTransformer2DModel" | "SD3Transformer2DModel" => {
+                kinds.push("diffusion-model")
+            }
+            _ => {}
+        }
+    }
+    if config.get("peft_type").and_then(Value::as_str) == Some("LORA") {
+        kinds.push("lora");
+    }
+    kinds
+}
+
+fn discovery_tensors(header: &Value) -> Vec<&'static str> {
+    let Some(tensors) = header.as_object() else {
+        return Vec::new();
+    };
+    let has = |prefix: &str| tensors.keys().any(|key| key.starts_with(prefix));
+    let mut kinds = Vec::new();
+    if tensors.keys().any(|key| {
+        key.contains(".lora_A.") || key.contains(".lora_down.") || key.starts_with("lora_unet_")
+    }) {
+        return vec!["lora"];
+    }
+    let diffusion =
+        has("model.diffusion_model.") || has("double_blocks.") || has("diffusion_model.");
+    let encoder = has("cond_stage_model.") || has("conditioner.embedders.");
+    let vae = has("first_stage_model.");
+    if diffusion && encoder && vae {
+        kinds.push("checkpoint");
+    } else {
+        if diffusion {
+            kinds.push("diffusion-model");
+        }
+        if encoder || has("text_model.encoder.") || has("encoder.block.") {
+            kinds.push("text-encoder");
+        }
+        if vae || (has("decoder.") && has("encoder.") && has("quant_conv.")) {
+            kinds.push("vae");
+        }
+    }
+    kinds
 }
 
 #[derive(Debug, Deserialize)]
@@ -385,7 +620,7 @@ fn api_request_error(operation: &str, error: reqwest::Error) -> DataError {
 
 #[cfg(test)]
 mod tests {
-    use super::HuggingFaceClient;
+    use super::{discovery_config, discovery_tensors, HuggingFaceClient};
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::thread;
@@ -434,6 +669,118 @@ mod tests {
         assert_eq!(models[0].id, "owner/model");
         assert_eq!(models[0].license.as_deref(), Some("openrail"));
         assert!(!models[0].gated);
+    }
+
+    #[test]
+    fn typed_discovery_uses_metadata_or_semantics_not_filenames() {
+        let body = r#"[
+            {"id":"owner/style","tags":["lora"]},
+            {"id":"owner/encoder","config":{"architectures":["CLIPTextModel"]}},
+            {"id":"owner/unknown","siblings":[{"rfilename":"vae-lora-checkpoint.safetensors"}]},
+            {"id":"owner/vae","tags":["vae"]}
+        ]"#;
+        let (base, server) = serve_once("200 OK", body, None);
+        let models = HuggingFaceClient::with_base_url(&base)
+            .unwrap()
+            .search_model_types(
+                "model",
+                &["lora".to_owned(), "text-encoder".to_owned()],
+                None,
+            )
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(
+            models
+                .iter()
+                .map(|model| model.id.as_str())
+                .collect::<Vec<_>>(),
+            ["owner/style", "owner/encoder"]
+        );
+
+        let (base, server) = serve_once("200 OK", body, None);
+        let models = HuggingFaceClient::with_base_url(&base)
+            .unwrap()
+            .search_model_types("model", &[], None)
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(
+            models.len(),
+            3,
+            "all supported categories still excludes unknowns"
+        );
+        assert!(HuggingFaceClient::new()
+            .unwrap()
+            .search_model_types("model", &["typo".to_owned()], None)
+            .is_err());
+    }
+
+    #[test]
+    fn config_and_tensor_discovery_distinguish_components_from_full_checkpoints() {
+        let config = serde_json::json!({
+            "_class_name": "FluxPipeline",
+            "transformer": ["diffusers", "FluxTransformer2DModel"],
+            "text_encoder": ["transformers", "CLIPTextModel"],
+            "vae": ["diffusers", "AutoencoderKL"]
+        });
+        assert_eq!(
+            discovery_config(&config),
+            ["diffusion-model", "vae", "text-encoder"]
+        );
+        let header = serde_json::json!({
+            "model.diffusion_model.input_blocks.0.weight": {},
+            "cond_stage_model.transformer.weight": {},
+            "first_stage_model.encoder.weight": {}
+        });
+        assert_eq!(discovery_tensors(&header), ["checkpoint"]);
+        assert_eq!(
+            discovery_tensors(&serde_json::json!({"double_blocks.0.weight": {}})),
+            ["diffusion-model"]
+        );
+        assert_eq!(
+            discovery_tensors(&serde_json::json!({"layer.lora_A.weight": {}})),
+            ["lora"]
+        );
+        assert!(discovery_tensors(&serde_json::json!({"unknown.weight": {}})).is_empty());
+    }
+
+    #[test]
+    fn typed_discovery_inspects_only_bounded_config_at_a_pinned_revision() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let revision = "b".repeat(40);
+        let search = format!(
+            r#"[{{"id":"owner/model","sha":"{revision}","siblings":[{{"rfilename":"config.json"}}]}}]"#
+        );
+        let server = thread::spawn(move || {
+            for (index, body) in [search, r#"{"_class_name":"AutoencoderKL"}"#.to_owned()]
+                .into_iter()
+                .enumerate()
+            {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut bytes = [0; 4096];
+                let count = stream.read(&mut bytes).unwrap();
+                let request = String::from_utf8_lossy(&bytes[..count]).to_ascii_lowercase();
+                if index == 1 {
+                    assert!(
+                        request.contains(&format!("/owner/model/resolve/{revision}/config.json"))
+                    );
+                    assert!(request.contains("range: bytes=0-262144"));
+                    assert!(request.contains("authorization: bearer test-token"));
+                }
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let models = HuggingFaceClient::with_base_url(&format!("http://{address}/api/"))
+            .unwrap()
+            .search_model_types("vae", &["vae".to_owned()], Some("test-token"))
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(models[0].id, "owner/model");
     }
 
     #[test]

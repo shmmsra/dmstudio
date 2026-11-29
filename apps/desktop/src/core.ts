@@ -327,7 +327,7 @@ export interface CivitaiVersion {
 export interface CivitaiModel {
   id: number;
   name: string;
-  kind?: "checkpoint" | "lora";
+  kind?: "checkpoint" | "lora" | "vae";
   creator: string | null;
   description?: string | null;
   nsfw: boolean;
@@ -1086,6 +1086,7 @@ function isCivitaiModel(value: unknown): value is CivitaiModel {
     typeof value.name === "string" &&
     (value.kind === undefined ||
       value.kind === "checkpoint" ||
+      value.kind === "vae" ||
       value.kind === "lora") &&
     isOptionalString(value.creator) &&
     (value.description === undefined || isOptionalString(value.description)) &&
@@ -1599,10 +1600,11 @@ export function setModelBookmark(
 
 export function searchHuggingFaceModels(
   query: string,
+  modelTypes?: DependencyRole[],
 ): Promise<HuggingFaceModelsResponse> {
   return requestDependency(
     "search_hugging_face_models",
-    { query },
+    { query, ...(modelTypes === undefined ? {} : { modelTypes }) },
     isHuggingFaceModelsResponse,
   );
 }
@@ -1696,10 +1698,11 @@ function handleCivitaiError(error: unknown): never {
 /** Checkpoint search; mature models are excluded unless enabled in Settings. */
 export function searchCivitaiModels(
   query: string,
+  modelTypes?: DependencyRole[],
 ): Promise<CivitaiModelsResponse> {
   return requestDependency(
     "search_civitai_models",
-    { query },
+    { query, ...(modelTypes === undefined ? {} : { modelTypes }) },
     isCivitaiModelsResponse,
   ).catch(handleCivitaiError);
 }
@@ -2129,6 +2132,47 @@ export interface GenerationModel {
   samplePrompts?: RecipeSamplePrompt[];
 }
 
+export type SetupSlot =
+  "checkpoint" | "diffusion-model" | "clip-l" | "t5-xxl" | "vae";
+
+export interface CustomSetup {
+  name: string;
+  subtitle?: string;
+  description?: string;
+  profile: { kind: "recipe" | "family"; id: string; revision: number };
+  files: { slot: SetupSlot; sha256: string }[];
+  loras: LoraSelection[];
+  defaults: GenerationSettings;
+  prompts: { name: string; prompt: string; negativePrompt: string }[];
+}
+
+export interface SavedSetup {
+  id: string;
+  revision: number;
+  configuration: CustomSetup;
+}
+
+export interface SetupTemplate {
+  modelId: string;
+  displayName: string;
+  inpaintingOnly: boolean;
+  configuration: CustomSetup;
+  options: GenerationOptions;
+  files: {
+    slot: SetupSlot;
+    sha256: string;
+    displayName: string;
+    available: boolean;
+  }[];
+  loras: RecipeLora[];
+}
+
+export interface SetupEditorResponse {
+  apiVersion: string;
+  setups: SavedSetup[];
+  templates: SetupTemplate[];
+}
+
 export interface CivitaiExampleRerunPrefill {
   modelSha256: string | null;
   modelName: string;
@@ -2168,7 +2212,7 @@ export function prepareCivitaiExampleRerun(
       .map((resource) => resource.hash),
   ].map((hash) => hash?.trim().toLowerCase());
   const file =
-    model.kind === "lora"
+    model.kind === "lora" || model.kind === "vae"
       ? undefined
       : version.files.find(
           (candidate) =>
@@ -2862,6 +2906,127 @@ export function getGenerationOptions(): Promise<GenerationOptionsResponse> {
     {},
     isGenerationOptionsResponse,
   );
+}
+
+const SETUP_SLOTS: readonly string[] = [
+  "checkpoint",
+  "diffusion-model",
+  "clip-l",
+  "t5-xxl",
+  "vae",
+];
+
+function isCustomSetup(value: unknown): value is CustomSetup {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    (value.subtitle === undefined || typeof value.subtitle === "string") &&
+    (value.description === undefined ||
+      typeof value.description === "string") &&
+    isRecord(value.profile) &&
+    (value.profile.kind === "recipe" || value.profile.kind === "family") &&
+    typeof value.profile.id === "string" &&
+    isCount(value.profile.revision) &&
+    Array.isArray(value.files) &&
+    value.files.every(
+      (file) =>
+        isRecord(file) &&
+        typeof file.slot === "string" &&
+        SETUP_SLOTS.includes(file.slot) &&
+        typeof file.sha256 === "string" &&
+        /^[a-f0-9]{64}$/i.test(file.sha256),
+    ) &&
+    Array.isArray(value.loras) &&
+    value.loras.every(
+      (lora) =>
+        isRecord(lora) &&
+        typeof lora.sha256 === "string" &&
+        /^[a-f0-9]{64}$/i.test(lora.sha256) &&
+        typeof lora.weight === "number" &&
+        Number.isFinite(lora.weight) &&
+        lora.weight >= -2 &&
+        lora.weight <= 2,
+    ) &&
+    isGenerationSettings(value.defaults) &&
+    Array.isArray(value.prompts) &&
+    value.prompts.every(
+      (prompt) =>
+        isRecord(prompt) &&
+        typeof prompt.name === "string" &&
+        typeof prompt.prompt === "string" &&
+        typeof prompt.negativePrompt === "string",
+    )
+  );
+}
+
+function isSavedSetup(value: unknown): value is SavedSetup {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    isCount(value.revision) &&
+    isCustomSetup(value.configuration)
+  );
+}
+
+function isSetupEditorResponse(value: unknown): value is SetupEditorResponse {
+  return (
+    supportsContractVersion(value) &&
+    Array.isArray(value.setups) &&
+    value.setups.every(isSavedSetup) &&
+    Array.isArray(value.templates) &&
+    value.templates.every(
+      (template) =>
+        isRecord(template) &&
+        typeof template.modelId === "string" &&
+        typeof template.displayName === "string" &&
+        typeof template.inpaintingOnly === "boolean" &&
+        isCustomSetup(template.configuration) &&
+        isGenerationOptions(template.options) &&
+        Array.isArray(template.files) &&
+        template.files.every(
+          (file) =>
+            isRecord(file) &&
+            typeof file.slot === "string" &&
+            SETUP_SLOTS.includes(file.slot) &&
+            typeof file.sha256 === "string" &&
+            /^[a-f0-9]{64}$/i.test(file.sha256) &&
+            typeof file.displayName === "string" &&
+            typeof file.available === "boolean",
+        ) &&
+        Array.isArray(template.loras) &&
+        isRecipeLoras(template.loras),
+    )
+  );
+}
+
+export function getSetupEditor(): Promise<SetupEditorResponse> {
+  return requestDependency("get_setup_editor", {}, isSetupEditorResponse);
+}
+
+export function saveCustomSetup(
+  configuration: CustomSetup,
+  saved: SavedSetup | null,
+): Promise<SavedSetup> {
+  return requestDependency(
+    "save_custom_setup",
+    {
+      configuration,
+      id: saved?.id ?? null,
+      revision: saved?.revision ?? null,
+    },
+    isSavedSetup,
+  );
+}
+
+export function deleteCustomSetup(saved: SavedSetup): Promise<void> {
+  return requestDependency(
+    "delete_custom_setup",
+    {
+      id: saved.id,
+      revision: saved.revision,
+    },
+    (value): value is null => value === null,
+  ).then(() => undefined);
 }
 
 export function enqueueGeneration(

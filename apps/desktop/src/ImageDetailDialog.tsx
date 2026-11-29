@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { ToastOutlet } from "./Toasts";
 
 export default function ImageDetailDialog({
   alt,
@@ -131,6 +132,7 @@ export default function ImageDetailDialog({
           <h2 id={titleId}>{title}</h2>
           {children}
         </aside>
+        <ToastOutlet />
       </section>
     </div>,
     document.body,

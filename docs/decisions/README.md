@@ -98,6 +98,8 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0037](0037-mask-based-inpainting.md) | Mask-based inpainting and bounded feathering | Accepted; owner closed after native use, full walkthrough not separately confirmed |
 | [0038](0038-app-hosted-mcp-server.md) | App-hosted MCP server for local agent access | Accepted |
 | [0039](0039-resident-context-reuse.md) | Resident context reuse for LoRAs and model switches | Accepted; idle-control amendment; owner manual verification pending |
+| [0040](0040-reusable-generation-setups.md) | Reusable generation setups with exact-stack compatibility | Accepted direction; owner walkthrough and curated evidence pending |
+| [0041](0041-app-wide-toasts.md) | App-wide transient notifications | Accepted direction; native owner review pending |
 
 *Add new rows as ADRs accumulate.*
 

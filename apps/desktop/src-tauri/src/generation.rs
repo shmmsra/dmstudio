@@ -10,12 +10,13 @@ use dmstudio_data::gallery::{
     self, AppInfo, ComponentInfo, GenerationMetadata, ImageToImageInfo, InpaintingInfo, LoraInfo,
     ModelInfo, RuntimeInfo, SettingsInfo,
 };
-use dmstudio_data::{ComponentStore, Registry};
+use dmstudio_data::{ComponentStore, Registry, SavedSetup};
 use dmstudio_resolver::{
     family_generation_options, generation_options, missing_required_components,
-    plan_catalog_dependencies, validate_generation_settings, AllowedCategory, ComponentRequirement,
-    DependencyPlanStatus, DependencyRole, FileUsability, GenerationOptions, GenerationSettings,
-    ModelSlot, Recipe, SourceReference,
+    plan_catalog_dependencies, setup_stack_problems, validate_generation_settings, AllowedCategory,
+    ComponentRequirement, CustomSetup, DependencyPlanStatus, DependencyRole, FileUsability,
+    GenerationOptions, GenerationSettings, ModelSlot, Recipe, SetupFile, SetupLora, SetupProfile,
+    SetupProfileKind, SetupPrompt, SourceReference,
 };
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::inpaint::{
@@ -45,7 +46,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 pub const GENERATION_QUEUE_EVENT: &str = "generation-queue-changed";
 const MAX_PROMPT_CHARS: usize = 2_000;
@@ -2439,7 +2440,7 @@ fn file_models(
 }
 
 /// Every bundled setup, followed by recognized files ready with family settings.
-pub(crate) fn generation_models(
+fn base_generation_models(
     registry: &Registry,
     store: &ComponentStore,
 ) -> Result<Vec<(GenerationModel, Option<ReadyModel>)>, String> {
@@ -2458,6 +2459,506 @@ pub(crate) fn generation_models(
             .map(|(model, ready)| (model, Some(ready))),
     );
     Ok(models)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupFileChoice {
+    slot: ModelSlot,
+    sha256: String,
+    display_name: String,
+    available: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupTemplate {
+    model_id: String,
+    display_name: String,
+    inpainting_only: bool,
+    configuration: CustomSetup,
+    options: GenerationOptions,
+    files: Vec<SetupFileChoice>,
+    loras: Vec<RecipeLora>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupEditorResponse {
+    api_version: &'static str,
+    setups: Vec<SavedSetup<CustomSetup>>,
+    templates: Vec<SetupTemplate>,
+}
+
+fn requirement_identity(requirement: &ComponentRequirement) -> Option<String> {
+    match &requirement.source {
+        Some(SourceReference::HuggingFace {
+            sha256: Some(hash), ..
+        }) => Some(hash.to_ascii_lowercase()),
+        _ => None,
+    }
+}
+
+fn recipe_stack(recipe: &Recipe) -> Result<Vec<(ModelSlot, String)>, String> {
+    recipe
+        .dependencies
+        .iter()
+        .filter(|item| item.role != DependencyRole::Lora)
+        .map(|item| {
+            Ok((
+                item.slot()
+                    .ok_or("This setup has an unsupported component role.")?,
+                requirement_identity(item).ok_or("This setup has an unpinned component.")?,
+            ))
+        })
+        .collect()
+}
+
+fn same_stack(left: &[(ModelSlot, String)], right: &[(ModelSlot, String)]) -> bool {
+    left.len() == right.len() && left.iter().all(|item| right.contains(item))
+}
+
+fn verified_setup_files(
+    registry: &Registry,
+    store: &ComponentStore,
+    hashes: impl IntoIterator<Item = String>,
+) -> Result<std::collections::BTreeSet<String>, String> {
+    let mut verification = ModelVerification::new(registry.clone());
+    let mut verified = std::collections::BTreeSet::new();
+    for hash in hashes {
+        let Some(path) = model_file(store, registry, &hash) else {
+            continue;
+        };
+        match verification.verify_file(&path, &hash, file_sha256, &mut || {}) {
+            Ok(()) => {
+                verified.insert(hash.to_ascii_lowercase());
+            }
+            Err(_) => {
+                crate::logging::event("setup_file_verification_failed");
+            }
+        }
+    }
+    Ok(verified)
+}
+
+fn trusted_setup_loras(stack: &[(ModelSlot, String)]) -> Result<Vec<RecipeLora>, String> {
+    let mut loras = Vec::new();
+    for bundled in bundled_recipes()? {
+        if same_stack(stack, &recipe_stack(&bundled.recipe)?) {
+            for lora in recipe_loras(&bundled.recipe) {
+                if !loras
+                    .iter()
+                    .any(|entry: &RecipeLora| entry.sha256 == lora.sha256)
+                {
+                    loras.push(lora);
+                }
+            }
+        }
+    }
+    Ok(loras)
+}
+
+fn setup_profile(
+    configuration: &CustomSetup,
+    registry: &Registry,
+    store: &ComponentStore,
+) -> Result<(GenerationModel, Vec<(ModelSlot, String)>), String> {
+    let catalog = DetectionCatalog::bundled()?;
+    let profile = &configuration.profile;
+    match profile.kind {
+        SetupProfileKind::Recipe => {
+            let bundled = bundled_recipes()?.into_iter().find(|item| {
+                item.recipe.id == profile.id && item.recipe.revision == profile.revision
+            }).ok_or("The original bundled setup revision is unavailable. Choose a current base setup.")?;
+            let stack = recipe_stack(&bundled.recipe)?;
+            let (model, _) = setup_readiness(&bundled.recipe, &catalog, registry, store)?;
+            Ok((model, stack))
+        }
+        SetupProfileKind::Family => {
+            let family = catalog.families.iter().find(|item| {
+                item.id == profile.id && item.revision == profile.revision
+            }).ok_or("The original family settings revision is unavailable. Choose a current base setup.")?;
+            let options = family_generation_options(family).map_err(|error| error.to_string())?;
+            let checkpoint = configuration
+                .files
+                .iter()
+                .find(|file| file.slot == ModelSlot::Checkpoint);
+            let hash = checkpoint
+                .map(|file| file.sha256.clone())
+                .unwrap_or_default();
+            let mut inpainting_only = false;
+            if let Some(path) = model_file(store, registry, &hash) {
+                // Use the registered format-bearing name, never a user-supplied filename.
+                let record = registry
+                    .list_local_imports()
+                    .map_err(|error| error.to_string())?
+                    .into_iter()
+                    .find(|file| file.sha256.as_deref() == Some(&hash))
+                    .ok_or("Import this checkpoint before adding it to a custom setup.")?;
+                let outcome =
+                    super::detect_model_file_named(&path, &record.display_name, &catalog)?;
+                match catalog.usability(&outcome) {
+                    FileUsability::Ready { architecture, .. }
+                        if architecture == family.architecture => {}
+                    _ => {
+                        let recognized = dmstudio_resolver::inpainting_checkpoint_usability(
+                            &outcome,
+                            &catalog.families,
+                        )
+                        .filter(|item| item.architecture == family.architecture)
+                        .ok_or("The checkpoint is not verified for this family and variant.")?;
+                        inpainting_only = recognized.inpainting_only;
+                    }
+                }
+            }
+            Ok((
+                GenerationModel {
+                    id: String::new(),
+                    kind: GenerationModelKind::Setup,
+                    display_name: configuration.name.clone(),
+                    architecture: family.architecture.as_str().to_owned(),
+                    settings: SettingsSource {
+                        kind: SettingsKind::Family,
+                        id: family.id.clone(),
+                        revision: family.revision,
+                    },
+                    settings_name: family.display_name.clone(),
+                    model_sha256: None,
+                    components: Vec::new(),
+                    weight_bytes: None,
+                    readiness: GenerationReadiness::NeedsFiles,
+                    message: None,
+                    options: Some(options),
+                    image_to_image_support: ImageToImageSupport {
+                        supported: false,
+                        reason: Some(IMAGE_TO_IMAGE_UNVERIFIED_REASON.to_owned()),
+                    },
+                    inpainting_support: ImageToImageSupport {
+                        supported: false,
+                        reason: Some(INPAINTING_UNVERIFIED_REASON.to_owned()),
+                    },
+                    inpainting_only,
+                    default_loras: Vec::new(),
+                    sample_prompts: Vec::new(),
+                },
+                vec![(ModelSlot::Checkpoint, hash)],
+            ))
+        }
+    }
+}
+
+fn custom_setup_readiness(
+    saved: &SavedSetup<CustomSetup>,
+    registry: &Registry,
+    store: &ComponentStore,
+) -> Result<(GenerationModel, Option<ReadyModel>), String> {
+    let configuration = &saved.configuration;
+    let (mut model, required) = setup_profile(configuration, registry, store)?;
+    let mut options = model
+        .options
+        .clone()
+        .ok_or("This base has no verified generation settings.")?;
+    configuration.validate(&options)?;
+    let verified = verified_setup_files(
+        registry,
+        store,
+        configuration
+            .files
+            .iter()
+            .map(|file| file.sha256.clone())
+            .chain(configuration.loras.iter().map(|lora| lora.sha256.clone())),
+    )?;
+    let mut problems = setup_stack_problems(&configuration.files, &required, &verified);
+    let trusted_loras = trusted_setup_loras(&required)?;
+    for lora in &configuration.loras {
+        if !trusted_loras.iter().any(|item| item.sha256 == lora.sha256) {
+            problems.push(
+                "A selected LoRA has no verified compatibility with this exact stack.".to_owned(),
+            );
+        } else if !verified.contains(&lora.sha256) {
+            problems.push("A selected LoRA is missing or changed.".to_owned());
+        }
+    }
+    options.defaults = configuration.defaults.clone();
+    model.id = format!("custom:{}:{}", saved.id, saved.revision);
+    model.kind = GenerationModelKind::Setup;
+    model.display_name = configuration.name.clone();
+    model.settings = SettingsSource {
+        kind: SettingsKind::Setup,
+        id: format!("custom:{}", saved.id),
+        revision: saved.revision,
+    };
+    model.settings_name = configuration.name.clone();
+    model.options = Some(options.clone());
+    model.default_loras = configuration
+        .loras
+        .iter()
+        .map(|lora| RecipeLora {
+            sha256: lora.sha256.clone(),
+            display_name: trusted_loras
+                .iter()
+                .find(|item| item.sha256 == lora.sha256)
+                .map(|item| item.display_name.clone())
+                .unwrap_or_else(|| "Unverified LoRA".to_owned()),
+            weight: lora.weight,
+        })
+        .collect();
+    model.sample_prompts = configuration
+        .prompts
+        .iter()
+        .map(|prompt| RecipeSamplePrompt {
+            prompt: prompt.prompt.clone(),
+            negative_prompt: Some(prompt.negative_prompt.clone()),
+        })
+        .collect();
+    model.weight_bytes = None;
+    model.model_sha256 = None;
+    model.components.clear();
+    if !problems.is_empty() {
+        model.readiness = GenerationReadiness::NeedsFiles;
+        model.message = Some(problems.join(" "));
+        return Ok((model, None));
+    }
+    let base = configuration
+        .files
+        .iter()
+        .find(|file| matches!(file.slot, ModelSlot::Checkpoint | ModelSlot::DiffusionModel))
+        .ok_or("This setup needs checkpoint or diffusion weights.")?;
+    let components = configuration
+        .files
+        .iter()
+        .filter(|file| file.slot != ModelSlot::Checkpoint)
+        .map(|file| {
+            let slot = match file.slot {
+                ModelSlot::DiffusionModel => ComponentSlot::DiffusionModel,
+                ModelSlot::ClipL => ComponentSlot::ClipL,
+                ModelSlot::T5Xxl => ComponentSlot::T5xxl,
+                ModelSlot::Vae => ComponentSlot::Vae,
+                ModelSlot::Checkpoint => {
+                    return Err("A checkpoint cannot be a companion component.")
+                }
+            };
+            Ok(SpecComponent {
+                slot,
+                sha256: file.sha256.clone(),
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    model.readiness = GenerationReadiness::Ready;
+    model.message = None;
+    model.model_sha256 = Some(base.sha256.clone());
+    model.components = components.clone();
+    let ready = ReadyModel {
+        display_name: model.display_name.clone(),
+        architecture: model.architecture.clone(),
+        settings: model.settings.clone(),
+        options,
+        model_sha256: base.sha256.clone(),
+        components,
+        inpainting_only: model.inpainting_only,
+    };
+    Ok((model, Some(ready)))
+}
+
+pub(crate) fn generation_models(
+    registry: &Registry,
+    store: &ComponentStore,
+) -> Result<Vec<(GenerationModel, Option<ReadyModel>)>, String> {
+    let mut models = base_generation_models(registry, store)?;
+    for saved in registry
+        .list_setups::<CustomSetup>()
+        .map_err(|error| error.to_string())?
+    {
+        match custom_setup_readiness(&saved, registry, store) {
+            Ok(model) => models.push(model),
+            Err(error) => {
+                // Keep invalid configurations visible and editable instead of losing the library.
+                let mut model = models
+                    .first()
+                    .map(|(model, _)| model.clone())
+                    .ok_or("No bundled generation profiles are available.")?;
+                model.id = format!("custom:{}:{}", saved.id, saved.revision);
+                model.kind = GenerationModelKind::Setup;
+                model.display_name = saved.configuration.name.clone();
+                model.readiness = GenerationReadiness::Unavailable;
+                model.message = Some(error);
+                model.options = None;
+                model.model_sha256 = None;
+                model.components.clear();
+                model.default_loras.clear();
+                model.sample_prompts.clear();
+                models.push((model, None));
+            }
+        }
+    }
+    Ok(models)
+}
+
+fn setup_editor(
+    registry: &Registry,
+    store: &ComponentStore,
+) -> Result<SetupEditorResponse, String> {
+    let mut templates = Vec::new();
+    for (model, _) in base_generation_models(registry, store)? {
+        let Some(options) = &model.options else {
+            continue;
+        };
+        let (profile, required, file_names) = if model.kind == GenerationModelKind::Setup {
+            let bundled = super::bundled_recipe(&model.settings.id)?;
+            let recipe = &bundled.recipe;
+            let names = recipe
+                .dependencies
+                .iter()
+                .filter_map(|requirement| {
+                    Some((
+                        requirement_identity(requirement)?,
+                        match &requirement.source {
+                            Some(SourceReference::HuggingFace { file, .. }) => file.clone(),
+                            _ => return None,
+                        },
+                    ))
+                })
+                .collect::<HashMap<_, _>>();
+            (
+                SetupProfile {
+                    kind: SetupProfileKind::Recipe,
+                    id: recipe.id.clone(),
+                    revision: recipe.revision,
+                },
+                recipe_stack(recipe)?,
+                names,
+            )
+        } else {
+            let Some(hash) = &model.model_sha256 else {
+                continue;
+            };
+            (
+                SetupProfile {
+                    kind: SetupProfileKind::Family,
+                    id: model.settings.id.clone(),
+                    revision: model.settings.revision,
+                },
+                vec![(ModelSlot::Checkpoint, hash.clone())],
+                HashMap::from([(hash.clone(), model.display_name.clone())]),
+            )
+        };
+        let trusted_loras = trusted_setup_loras(&required)?;
+        let verified = verified_setup_files(
+            registry,
+            store,
+            required
+                .iter()
+                .map(|(_, hash)| hash.clone())
+                .chain(trusted_loras.iter().map(|item| item.sha256.clone())),
+        )?;
+        templates.push(SetupTemplate {
+            model_id: model.id.clone(),
+            display_name: model.display_name.clone(),
+            inpainting_only: model.inpainting_only,
+            configuration: CustomSetup {
+                name: format!("{} copy", model.display_name),
+                subtitle: String::new(),
+                description: String::new(),
+                profile,
+                files: required
+                    .iter()
+                    .map(|(slot, sha256)| SetupFile {
+                        slot: *slot,
+                        sha256: sha256.clone(),
+                    })
+                    .collect(),
+                loras: model
+                    .default_loras
+                    .iter()
+                    .map(|item| SetupLora {
+                        sha256: item.sha256.clone(),
+                        weight: item.weight,
+                    })
+                    .collect(),
+                defaults: options.defaults.clone(),
+                prompts: model
+                    .sample_prompts
+                    .iter()
+                    .enumerate()
+                    .map(|(index, item)| SetupPrompt {
+                        name: format!("Example {}", index + 1),
+                        prompt: item.prompt.clone(),
+                        negative_prompt: item.negative_prompt.clone().unwrap_or_default(),
+                    })
+                    .collect(),
+            },
+            options: options.clone(),
+            files: required
+                .into_iter()
+                .map(|(slot, sha256)| SetupFileChoice {
+                    slot,
+                    display_name: file_names
+                        .get(&sha256)
+                        .cloned()
+                        .unwrap_or_else(|| sha256.clone()),
+                    available: verified.contains(&sha256),
+                    sha256,
+                })
+                .collect(),
+            loras: trusted_loras
+                .into_iter()
+                .filter(|item| verified.contains(&item.sha256))
+                .collect(),
+        });
+    }
+    Ok(SetupEditorResponse {
+        api_version: API_VERSION,
+        setups: registry.list_setups().map_err(|error| error.to_string())?,
+        templates,
+    })
+}
+
+#[tauri::command]
+pub async fn get_setup_editor(
+    storage: State<'_, StorageState>,
+) -> Result<SetupEditorResponse, String> {
+    let registry = storage.registry.clone();
+    let store = storage.component_store.clone();
+    tauri::async_runtime::spawn_blocking(move || setup_editor(&registry, &store))
+        .await
+        .map_err(|error| format!("Cannot inspect setup files: {error}"))?
+}
+
+#[tauri::command]
+pub fn save_custom_setup(
+    configuration: CustomSetup,
+    id: Option<String>,
+    revision: Option<u64>,
+    storage: State<'_, StorageState>,
+) -> Result<SavedSetup<CustomSetup>, String> {
+    let existing = match (&id, revision) {
+        (Some(id), Some(revision)) => Some((id.as_str(), revision)),
+        (None, None) => None,
+        _ => return Err("An edit needs both the setup ID and revision.".to_owned()),
+    };
+    let (model, _) = setup_profile(&configuration, &storage.registry, &storage.component_store)?;
+    configuration.validate(
+        model
+            .options
+            .as_ref()
+            .ok_or("No generation settings are available.")?,
+    )?;
+    storage
+        .registry
+        .save_setup(existing, configuration)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn delete_custom_setup(
+    id: String,
+    revision: u64,
+    storage: State<'_, StorageState>,
+) -> Result<(), String> {
+    storage
+        .registry
+        .delete_setup(&id, revision)
+        .map_err(|error| error.to_string())
 }
 
 /// Each ready model's id and name with the files the worker loads for it.
@@ -2551,35 +3052,46 @@ fn runtime_status(worker: &WorkerSupervisor) -> GenerationRuntime {
 }
 
 #[tauri::command]
-pub fn get_generation_options(
+pub async fn get_generation_options(
     storage: State<'_, StorageState>,
     worker: State<'_, WorkerSupervisor>,
 ) -> Result<GenerationOptionsResponse, String> {
-    let metal_on_macos =
-        cfg!(target_os = "macos") && matches!(Backend::for_current_platform(), Ok(Backend::Metal));
-    let inpainting_backend = current_inpainting_backend_supported();
-    let mut models = generation_models(&storage.registry, &storage.component_store)?
-        .into_iter()
-        .map(|(model, _)| model)
-        .collect::<Vec<_>>();
-    for model in &mut models {
-        model.image_to_image_support = image_to_image_support(model, metal_on_macos);
-        let supported = inpainting_backend
-            && model.readiness == GenerationReadiness::Ready
-            && model.model_sha256.as_deref().is_some_and(|sha256| {
-                inpainting_model_identity_supported(&model.architecture, sha256, &model.components)
-            });
-        model.inpainting_support = ImageToImageSupport {
-            supported,
-            reason: (!supported).then(|| INPAINTING_UNVERIFIED_REASON.to_owned()),
-        };
-    }
-    Ok(GenerationOptionsResponse {
-        api_version: API_VERSION,
-        runtime: runtime_status(&worker),
-        models,
-        loras: generation_loras(&storage.registry, &storage.component_store)?,
+    let registry = storage.registry.clone();
+    let store = storage.component_store.clone();
+    let worker = worker.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let metal_on_macos = cfg!(target_os = "macos")
+            && matches!(Backend::for_current_platform(), Ok(Backend::Metal));
+        let inpainting_backend = current_inpainting_backend_supported();
+        let mut models = generation_models(&registry, &store)?
+            .into_iter()
+            .map(|(model, _)| model)
+            .collect::<Vec<_>>();
+        for model in &mut models {
+            model.image_to_image_support = image_to_image_support(model, metal_on_macos);
+            let supported = inpainting_backend
+                && model.readiness == GenerationReadiness::Ready
+                && model.model_sha256.as_deref().is_some_and(|sha256| {
+                    inpainting_model_identity_supported(
+                        &model.architecture,
+                        sha256,
+                        &model.components,
+                    )
+                });
+            model.inpainting_support = ImageToImageSupport {
+                supported,
+                reason: (!supported).then(|| INPAINTING_UNVERIFIED_REASON.to_owned()),
+            };
+        }
+        Ok(GenerationOptionsResponse {
+            api_version: API_VERSION,
+            runtime: runtime_status(&worker),
+            models,
+            loras: generation_loras(&registry, &store)?,
+        })
     })
+    .await
+    .map_err(|error| format!("Cannot inspect generation setups: {error}"))?
 }
 
 fn sampler(category: AllowedCategory) -> Result<Sampler, String> {
@@ -2851,32 +3363,39 @@ pub(super) fn rerun_recorded_loras(
 }
 
 #[tauri::command]
-pub fn enqueue_generation(
+pub async fn enqueue_generation(
     input: GenerationInput,
-    storage: State<'_, StorageState>,
-    worker: State<'_, WorkerSupervisor>,
-    generation: State<'_, GenerationState>,
+    app: AppHandle,
 ) -> Result<GenerationJobResponse, String> {
-    if let Some(image) = &input.image_to_image {
-        validate_retained_source_image(&generation.paths, &image.source_sha256)?;
-    }
-    let recorded = input
-        .lora_rerun
-        .as_ref()
-        .map(|rerun| rerun_recorded_loras(rerun, &generation.paths.outputs_dir, &generation.queue))
-        .transpose()?;
-    Ok(GenerationJobResponse {
-        api_version: API_VERSION,
-        job: enqueue_masked_job(
-            input,
-            &generation.paths,
-            &storage.registry,
-            &storage.component_store,
-            &worker,
-            &generation.queue,
-            recorded.as_deref(),
-        )?,
+    tauri::async_runtime::spawn_blocking(move || {
+        let storage = app.state::<StorageState>();
+        let generation = app.state::<GenerationState>();
+        let worker = app.state::<WorkerSupervisor>();
+        if let Some(image) = &input.image_to_image {
+            validate_retained_source_image(&generation.paths, &image.source_sha256)?;
+        }
+        let recorded = input
+            .lora_rerun
+            .as_ref()
+            .map(|rerun| {
+                rerun_recorded_loras(rerun, &generation.paths.outputs_dir, &generation.queue)
+            })
+            .transpose()?;
+        Ok(GenerationJobResponse {
+            api_version: API_VERSION,
+            job: enqueue_masked_job(
+                input,
+                &generation.paths,
+                &storage.registry,
+                &storage.component_store,
+                &worker,
+                &generation.queue,
+                recorded.as_deref(),
+            )?,
+        })
     })
+    .await
+    .map_err(|error| format!("Cannot prepare this generation: {error}"))?
 }
 
 /// Checks a request's retained mask, then queues it; around-mask requests get
@@ -2949,6 +3468,44 @@ fn enqueue_job_with_recorded_loras(
             .clone()
             .unwrap_or_else(|| "This model isn't ready to generate.".to_owned())
     })?;
+    if input.model_id.starts_with("custom:") {
+        let stack = if ready.components.is_empty() {
+            vec![(ModelSlot::Checkpoint, ready.model_sha256.clone())]
+        } else {
+            ready
+                .components
+                .iter()
+                .map(|component| {
+                    (
+                        match component.slot {
+                            ComponentSlot::DiffusionModel => ModelSlot::DiffusionModel,
+                            ComponentSlot::ClipL => ModelSlot::ClipL,
+                            ComponentSlot::T5xxl => ModelSlot::T5Xxl,
+                            ComponentSlot::Vae => ModelSlot::Vae,
+                        },
+                        component.sha256.clone(),
+                    )
+                })
+                .collect()
+        };
+        let trusted = trusted_setup_loras(&stack)?;
+        let selections = input.loras.get_or_insert_with(|| {
+            model
+                .default_loras
+                .iter()
+                .map(|item| LoraSelection {
+                    sha256: item.sha256.clone(),
+                    weight: item.weight,
+                })
+                .collect()
+        });
+        if selections
+            .iter()
+            .any(|selection| !trusted.iter().any(|item| item.sha256 == selection.sha256))
+        {
+            return Err("This LoRA is not verified for the custom setup's exact file stack. Edit the setup or choose a verified adapter.".to_owned());
+        }
+    }
     let seed = input.seed.unwrap_or_else(random_seed);
     apply_around_mask_region(&mut input, &ready, geometry)?;
     validate_lora_rerun(&input, &ready, recorded)?;
@@ -5168,6 +5725,128 @@ mod tests {
     const SDXL_BASE: &[u8] = include_bytes!(
         "../../../../crates/dmstudio-resolver/tests/fixtures/held-out/sdxl-base.header.json"
     );
+
+    #[test]
+    fn setup_metadata_is_backward_compatible_bounded_and_persisted() {
+        let (root, registry, store) = storage("setup-metadata");
+        let hash = import_checkpoint(&registry, &root, "portrait.safetensors", REALISTIC_VISION);
+        let template = setup_editor(&registry, &store)
+            .unwrap()
+            .templates
+            .into_iter()
+            .find(|template| template.model_id == file_id(&hash))
+            .unwrap();
+        let mut json = serde_json::to_value(&template.configuration).unwrap();
+        json.as_object_mut().unwrap().remove("subtitle");
+        json.as_object_mut().unwrap().remove("description");
+        let mut configuration: CustomSetup = serde_json::from_value(json).unwrap();
+        assert!(configuration.subtitle.is_empty());
+        assert!(configuration.description.is_empty());
+        configuration.subtitle = "Natural daylight portraits".to_owned();
+        configuration.description = "A reusable portrait setup.".to_owned();
+        configuration.validate(&template.options).unwrap();
+        let saved = registry.save_setup(None, configuration.clone()).unwrap();
+        let restored = registry
+            .list_setups::<CustomSetup>()
+            .unwrap()
+            .into_iter()
+            .find(|item| item.id == saved.id)
+            .unwrap();
+        assert_eq!(restored.configuration, configuration);
+        configuration.subtitle = "x".repeat(161);
+        assert!(configuration
+            .validate(&template.options)
+            .unwrap_err()
+            .contains("subtitle"));
+        configuration.subtitle.clear();
+        configuration.description = "x".repeat(2001);
+        assert!(configuration
+            .validate(&template.options)
+            .unwrap_err()
+            .contains("description"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn custom_setup_defaults_and_file_snapshots_are_independent_of_later_edits_and_deletion() {
+        let (root, registry, store) = storage("custom-setup-snapshot");
+        let hash = import_checkpoint(&registry, &root, "portrait.safetensors", REALISTIC_VISION);
+        let editor = setup_editor(&registry, &store).unwrap();
+        let mut configuration = editor
+            .templates
+            .into_iter()
+            .find(|template| template.model_id == file_id(&hash))
+            .unwrap()
+            .configuration;
+        configuration.name = "Portraits".to_owned();
+        configuration.defaults.steps = 25;
+        configuration.prompts = vec![SetupPrompt {
+            name: "Quick portrait".to_owned(),
+            prompt: "portrait in daylight".to_owned(),
+            negative_prompt: "blur".to_owned(),
+        }];
+        let saved = registry.save_setup(None, configuration.clone()).unwrap();
+        let (model, ready) = custom_setup_readiness(&saved, &registry, &store).unwrap();
+        assert_eq!(model.readiness, GenerationReadiness::Ready);
+        let ready = ready.unwrap();
+        let request = GenerationInput {
+            model_id: model.id.clone(),
+            settings: configuration.defaults.clone(),
+            ..input("portrait in daylight")
+        };
+        let spec = generation_spec(request, &ready, 42).unwrap();
+        assert_eq!(spec.steps, 25);
+        assert_eq!(spec.model_sha256, hash);
+        configuration.defaults.steps = 30;
+        configuration.name = "Edited".to_owned();
+        let updated = registry
+            .save_setup(Some((&saved.id, saved.revision)), configuration)
+            .unwrap();
+        assert!(!generation_models(&registry, &store)
+            .unwrap()
+            .iter()
+            .any(|(item, _)| item.id == model.id));
+        registry.delete_setup(&saved.id, updated.revision).unwrap();
+        assert_eq!(spec.steps, 25);
+        assert_eq!(spec.settings.revision, 1);
+        assert_eq!(spec.model_display_name, "Portraits");
+        assert!(model_file(&store, &registry, &hash).is_some());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn custom_setups_block_unverified_adapters_and_modified_checkpoint_bytes() {
+        let (root, registry, store) = storage("custom-setup-safety");
+        let hash = import_checkpoint(&registry, &root, "portrait.safetensors", REALISTIC_VISION);
+        let mut configuration = setup_editor(&registry, &store)
+            .unwrap()
+            .templates
+            .into_iter()
+            .find(|template| template.model_id == file_id(&hash))
+            .unwrap()
+            .configuration;
+        configuration.loras.push(SetupLora {
+            sha256: "b".repeat(64),
+            weight: 1.0,
+        });
+        let mut saved = registry.save_setup(None, configuration).unwrap();
+        let (model, ready) = custom_setup_readiness(&saved, &registry, &store).unwrap();
+        assert!(ready.is_none());
+        assert!(model.message.unwrap().contains("no verified compatibility"));
+        saved.configuration.loras.clear();
+        assert!(custom_setup_readiness(&saved, &registry, &store)
+            .unwrap()
+            .1
+            .is_some());
+        let path = root.join("portrait.safetensors");
+        let mut bytes = fs::read(&path).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        fs::write(&path, bytes).unwrap();
+        let (model, ready) = custom_setup_readiness(&saved, &registry, &store).unwrap();
+        assert!(ready.is_none());
+        assert!(model.message.unwrap().contains("missing or changed"));
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn recognized_files_are_ready_with_family_defaults_once_per_checksum() {

@@ -985,6 +985,30 @@ mod tests {
     }
 
     #[test]
+    fn editing_or_deleting_a_custom_setup_keeps_recorded_settings_for_the_exact_files() {
+        let mut recorded = metadata();
+        recorded.settings.id = "custom:portraits".to_owned();
+        recorded.settings.revision = 1;
+        let mut models = ready_setup(SHA);
+        models[0].0.id = "custom:portraits:2".to_owned();
+        let ready = models[0].1.as_mut().unwrap();
+        ready.settings.id = "custom:portraits".to_owned();
+        ready.settings.revision = 2;
+        ready.options.defaults.steps = 40;
+        let (_, differences, request) = rerun_check(&recorded, &models, &runtime());
+        assert!(!differences.is_empty());
+        let request = request.unwrap();
+        assert_eq!(request.settings.steps, recorded.steps);
+        assert_eq!(request.settings.cfg_scale, f64::from(recorded.cfg_scale));
+        assert_eq!(request.seed, Some(u64::try_from(recorded.seed).unwrap()));
+        // Deleting the configuration still permits the exact local file through
+        // another ready setup, with the existing explicit provenance warning.
+        let (_, differences, request) = rerun_check(&recorded, &ready_setup(SHA), &runtime());
+        assert!(!differences.is_empty());
+        assert_eq!(request.unwrap().settings.steps, recorded.steps);
+    }
+
+    #[test]
     #[cfg(target_os = "macos")]
     fn image_to_image_reruns_restore_the_retained_source_and_strength() {
         use dmstudio_data::gallery::ImageToImageInfo;

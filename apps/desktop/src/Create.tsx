@@ -6,7 +6,6 @@ import {
   useReducer,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
 import {
   cancelGeneration,
@@ -51,6 +50,7 @@ import {
 import type { RerunRequest } from "./Gallery";
 import ImageContentRating from "./ImageContentRating";
 import ImageDetailDialog from "./ImageDetailDialog";
+import CreateInfo from "./InfoPopover";
 import MaskEditor, { maskOverlayImage } from "./MaskEditor";
 import { sizeRules } from "./inpaint";
 import { architectureLabel } from "./modelLabels";
@@ -99,64 +99,6 @@ type RerunSourceImage =
   | { kind: "civitai"; url: string; prompt: string };
 
 type SelectedSourceImage = GenerationSourceImage & { strength: number };
-
-function CreateInfo({
-  id,
-  label,
-  guidanceLabel,
-  children,
-}: {
-  id: string;
-  label: string;
-  guidanceLabel: string;
-  children: (dismiss: () => void) => ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <span
-      className="create-info"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={(event) => {
-        if (!event.currentTarget.contains(document.activeElement))
-          setOpen(false);
-      }}
-      onFocus={() => setOpen(true)}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          setOpen(false);
-          event.stopPropagation();
-        }
-      }}
-    >
-      <button
-        className="create-info-button"
-        type="button"
-        aria-label={label}
-        aria-expanded={open}
-        aria-controls={id}
-        onClick={() => setOpen(true)}
-      >
-        <svg aria-hidden="true" viewBox="0 0 24 24">
-          <circle cx="12" cy="12" r="9" />
-          <path d="M12 11v6M12 7h.01" />
-        </svg>
-      </button>
-      {open && (
-        <span
-          id={id}
-          className="create-info-overlay"
-          role="region"
-          aria-label={guidanceLabel}
-        >
-          {children(() => setOpen(false))}
-        </span>
-      )}
-    </span>
-  );
-}
 
 function maskOutputKey(aroundMask: boolean, width: number, height: number) {
   return aroundMask ? "around_mask" : `${width}:${height}`;
@@ -783,12 +725,14 @@ export default function Create({
   rerun = null,
   examplePrefill = null,
   samplePrompt = null,
+  queuedSetupTrial = null,
   onOpenModels,
   onOpenLoraHelp,
 }: {
   active: boolean;
   preferredModelId: string | null;
   samplePrompt?: CreateSamplePrompt | null;
+  queuedSetupTrial?: GenerationJob | null;
   rerun?: CreateRerun | null;
   examplePrefill?: CreateExamplePrefill | null;
   onOpenModels: (modelId?: string) => void;
@@ -815,6 +759,9 @@ export default function Create({
   const [preparingHistory, setPreparingHistory] = useState(false);
   const historyRequest = useRef(0);
   const [modelId, setModelId] = useState<string | null>(null);
+  const [appliedSetupTrialId, setAppliedSetupTrialId] = useState<string | null>(
+    null,
+  );
   const [prompt, setPrompt] = useState("");
   const [negativePrompt, setNegativePrompt] = useState("");
   const [settings, setSettings] = useState<GenerationSettings | null>(null);
@@ -1194,6 +1141,15 @@ export default function Create({
     dispatchQueue({ type: "job", job });
   }, []);
 
+  if (queuedSetupTrial && queuedSetupTrial.id !== appliedSetupTrialId) {
+    setAppliedSetupTrialId(queuedSetupTrial.id);
+    setSelectedJobId(queuedSetupTrial.id);
+    setSourceImage(null);
+  }
+  useEffect(() => {
+    if (queuedSetupTrial) recordJob(queuedSetupTrial);
+  }, [queuedSetupTrial, recordJob]);
+
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | null = null;
@@ -1441,6 +1397,11 @@ export default function Create({
   const loraPickerOptions = loraInventory
     .filter(
       (adapter) =>
+        !model?.id.startsWith("custom:") ||
+        model.defaultLoras?.some((lora) => lora.sha256 === adapter.sha256),
+    )
+    .filter(
+      (adapter) =>
         !loras.some(
           (entry) =>
             entry.sha256.toLowerCase() === adapter.sha256.toLowerCase(),
@@ -1561,6 +1522,17 @@ export default function Create({
         usedPreference = true;
       }
     }
+    if (
+      !target &&
+      !usedPreference &&
+      !rerunNotice &&
+      (modelId?.startsWith("custom:") ||
+        options?.models.some(
+          (candidate) =>
+            candidate.id === modelId && candidate.readiness !== "ready",
+        ))
+    )
+      return;
     target ??= readyModels[0];
     if (exampleSource.current) {
       if (target.id !== modelId || settings === null) {
@@ -1607,6 +1579,7 @@ export default function Create({
     unverifiedRerun,
     applyExample,
     checkingRerun,
+    options,
   ]);
 
   const appliedSamplePrompt = useRef<number | null>(null);
@@ -2041,7 +2014,7 @@ export default function Create({
     );
     return preset ? [preset] : [];
   });
-  const setupModels = readyModels.filter(
+  const setupModels = options.models.filter(
     (candidate) => candidate.kind === "setup",
   );
   const fileModels = readyModels.filter(
@@ -2051,6 +2024,9 @@ export default function Create({
     <option key={candidate.id} value={candidate.id}>
       {candidate.displayName}
       {candidate.inpaintingOnly ? " (inpainting only)" : ""}
+      {candidate.readiness !== "ready"
+        ? ` (${candidate.readiness === "needs_files" ? "missing files" : "unavailable"})`
+        : ""}
     </option>
   );
   const runtimeBlocked = !options.runtime.available;
@@ -2227,7 +2203,7 @@ export default function Create({
             id="create-model"
             value={modelId ?? ""}
             onChange={(event) => {
-              const next = readyModels.find(
+              const next = options.models.find(
                 (candidate) => candidate.id === event.target.value,
               );
               if (next) {
@@ -2238,10 +2214,16 @@ export default function Create({
                 exampleSelection.current = undefined;
                 appliedPreference.current = preferredModelId;
                 setModelId(next.id);
-                setSettings((current) => current ?? next.options.defaults);
+                setSettings((current) =>
+                  next.id.startsWith("custom:")
+                    ? (next.options?.defaults ?? null)
+                    : (current ?? next.options?.defaults ?? null),
+                );
                 if (!loraRerun) {
                   setSelectedLoras((current) =>
-                    switchedLoras(current, model, next),
+                    next.id.startsWith("custom:")
+                      ? setupLoras(next)
+                      : switchedLoras(current, model, next),
                   );
                 }
                 if (!unverifiedRerun) {
@@ -2259,6 +2241,12 @@ export default function Create({
             {readyModels.length === 0 && (
               <option value="">No ready local model</option>
             )}
+            {modelId?.startsWith("custom:") &&
+              !options.models.some((candidate) => candidate.id === modelId) && (
+                <option value={modelId} disabled>
+                  Saved setup changed — select a current setup
+                </option>
+              )}
             {fileModels.length === 0 ? (
               setupModels.map(modelOption)
             ) : (
@@ -2274,6 +2262,30 @@ export default function Create({
               </>
             )}
           </select>
+          {model?.id.startsWith("custom:") && (
+            <p className="muted-copy">
+              Changes here are temporary. Manage saved defaults, verified LoRAs
+              and named test prompts in Models.
+            </p>
+          )}
+          {!model &&
+            modelId?.startsWith("custom:") &&
+            !options.models.some((candidate) => candidate.id === modelId) && (
+              <p className="dependency-error" role="status">
+                This saved setup changed or was deleted. Select a current setup
+                before generating.
+              </p>
+            )}
+          {!model &&
+            options.models.find((candidate) => candidate.id === modelId)
+              ?.message && (
+              <p role="status" className="dependency-error">
+                {
+                  options.models.find((candidate) => candidate.id === modelId)
+                    ?.message
+                }
+              </p>
+            )}
           {model && (
             <p className="muted-copy">
               Model name:{" "}
@@ -2968,6 +2980,8 @@ export default function Create({
                 className="link-button"
                 onClick={() => {
                   setSettings(model.options.defaults);
+                  if (model.id.startsWith("custom:"))
+                    setSelectedLoras(setupLoras(model));
                   setNegativePrompt("");
                   setRandomSeed(true);
                 }}

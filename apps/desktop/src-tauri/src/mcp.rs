@@ -132,6 +132,16 @@ struct SearchArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct CatalogSearchArgs {
+    query: String,
+    /// OR categories: checkpoint, diffusion-model, text-encoder, vae, lora.
+    /// Omit for legacy defaults; [] means all supported categories.
+    /// CivitAI has no diffusion-model/text-encoder type and returns no matches
+    /// for those alone. Hugging Face uses bounded discovery hints, not compatibility.
+    model_types: Option<Vec<String>>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct HuggingFaceDownloadArgs {
     repo_id: String,
     file_path: String,
@@ -249,15 +259,21 @@ impl McpTools {
         )
     }
 
-    #[tool(description = "Search Hugging Face for image models.")]
+    #[tool(
+        description = "Search Hugging Face repositories. Optional model_types OR filter uses bounded metadata/header discovery; unknown types are excluded, not compatibility-verified. Omit types for legacy unfiltered discovery."
+    )]
     async fn search_hugging_face_models(
         &self,
-        Parameters(args): Parameters<SearchArgs>,
+        Parameters(args): Parameters<CatalogSearchArgs>,
     ) -> Result<Json<Value>, McpError> {
         to_json(
-            crate::search_hugging_face_models(args.query, self.app.state::<StorageState>())
-                .await
-                .map_err(internal_error)?,
+            crate::search_hugging_face_models(
+                args.query,
+                args.model_types,
+                self.app.state::<StorageState>(),
+            )
+            .await
+            .map_err(internal_error)?,
         )
     }
 
@@ -331,15 +347,21 @@ impl McpTools {
         )
     }
 
-    #[tool(description = "Search CivitAI for checkpoint models.")]
+    #[tool(
+        description = "Search CivitAI. Optional model_types OR filter supports checkpoint, vae, lora; [] means all three. No direct diffusion-model/text-encoder types: these alone return no matches. Omitted filter preserves checkpoint-only default."
+    )]
     async fn search_civitai_models(
         &self,
-        Parameters(args): Parameters<SearchArgs>,
+        Parameters(args): Parameters<CatalogSearchArgs>,
     ) -> Result<Json<Value>, McpError> {
         to_json(
-            crate::search_civitai_models(args.query, self.app.state::<StorageState>())
-                .await
-                .map_err(internal_error)?,
+            crate::search_civitai_models(
+                args.query,
+                args.model_types,
+                self.app.state::<StorageState>(),
+            )
+            .await
+            .map_err(internal_error)?,
         )
     }
 
@@ -508,12 +530,13 @@ impl McpTools {
     #[tool(
         description = "List installed and generation-ready image models and their supported settings."
     )]
-    fn list_generation_options(&self) -> Result<Json<Value>, McpError> {
+    async fn list_generation_options(&self) -> Result<Json<Value>, McpError> {
         let response = crate::generation::get_generation_options(
             self.app.state::<StorageState>(),
             self.app
                 .state::<dmstudio_worker::supervisor::WorkerSupervisor>(),
         )
+        .await
         .map_err(internal_error)?;
         to_json(response)
     }
@@ -530,20 +553,15 @@ impl McpTools {
     #[tool(
         description = "Queue an image generation or supported edit. Supply a GenerationInput JSON object using the model and settings returned by list_generation_options."
     )]
-    fn enqueue_generation(
+    async fn enqueue_generation(
         &self,
         Parameters(args): Parameters<GenerationRequestArgs>,
     ) -> Result<Json<Value>, McpError> {
         let input = serde_json::from_value(args.request)
             .map_err(|error| invalid_params(format!("Invalid generation request: {error}")))?;
-        let response = crate::generation::enqueue_generation(
-            input,
-            self.app.state::<StorageState>(),
-            self.app
-                .state::<dmstudio_worker::supervisor::WorkerSupervisor>(),
-            self.app.state::<crate::generation::GenerationState>(),
-        )
-        .map_err(invalid_params)?;
+        let response = crate::generation::enqueue_generation(input, self.app.clone())
+            .await
+            .map_err(invalid_params)?;
         to_json(response)
     }
 
@@ -845,6 +863,27 @@ pub fn generate_access_token() -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalog_search_distinguishes_legacy_defaults_from_explicit_all_types() {
+        let legacy: CatalogSearchArgs =
+            serde_json::from_value(serde_json::json!({"query":"model"})).unwrap();
+        assert!(legacy.model_types.is_none());
+        let all: CatalogSearchArgs =
+            serde_json::from_value(serde_json::json!({"query":"model","model_types":[]})).unwrap();
+        assert_eq!(all.model_types, Some(Vec::new()));
+        let selected: CatalogSearchArgs = serde_json::from_value(
+            serde_json::json!({"query":"model","model_types":["vae","lora"]}),
+        )
+        .unwrap();
+        assert_eq!(
+            selected.model_types,
+            Some(vec!["vae".to_owned(), "lora".to_owned()])
+        );
+        let lora: SearchArgs =
+            serde_json::from_value(serde_json::json!({"query":"style"})).unwrap();
+        assert_eq!(lora.query, "style");
+    }
 
     #[test]
     fn requires_exact_bearer_token() {

@@ -27,6 +27,7 @@ const MAX_ID: u64 = (1 << 53) - 1;
 pub enum CivitaiModelKind {
     Checkpoint,
     Lora,
+    Vae,
 }
 
 impl CivitaiModelKind {
@@ -34,6 +35,7 @@ impl CivitaiModelKind {
         match self {
             Self::Checkpoint => "Checkpoint",
             Self::Lora => "LORA",
+            Self::Vae => "VAE",
         }
     }
 
@@ -41,8 +43,9 @@ impl CivitaiModelKind {
         match name {
             Some("Checkpoint") => Ok(Self::Checkpoint),
             Some("LORA") => Ok(Self::Lora),
+            Some("VAE") => Ok(Self::Vae),
             _ => Err(DataError::new(
-                "Only CivitAI checkpoints and LoRA adapters are supported.",
+                "Only CivitAI checkpoints, VAEs and LoRA adapters are supported.",
             )),
         }
     }
@@ -232,11 +235,45 @@ impl CivitaiClient {
         include_mature: bool,
         kind: CivitaiModelKind,
     ) -> Result<Vec<CivitaiModel>, DataError> {
+        self.search_kinds(query, include_mature, &[kind])
+    }
+
+    /// OR search across provider-supported categories. CivitAI does not expose
+    /// diffusion-model or text-encoder types; these never become an unfiltered query.
+    pub fn search_model_types(
+        &self,
+        query: &str,
+        include_mature: bool,
+        model_types: &[String],
+    ) -> Result<Vec<CivitaiModel>, DataError> {
+        crate::hugging_face::validate_model_types(model_types)?;
+        let all = model_types.is_empty();
+        let kinds = [
+            ("checkpoint", CivitaiModelKind::Checkpoint),
+            ("vae", CivitaiModelKind::Vae),
+            ("lora", CivitaiModelKind::Lora),
+        ]
+        .into_iter()
+        .filter(|(name, _)| all || model_types.iter().any(|value| value == name))
+        .map(|(_, kind)| kind)
+        .collect::<Vec<_>>();
+        self.search_kinds(query, include_mature, &kinds)
+    }
+
+    fn search_kinds(
+        &self,
+        query: &str,
+        include_mature: bool,
+        kinds: &[CivitaiModelKind],
+    ) -> Result<Vec<CivitaiModel>, DataError> {
         let query = query.trim();
         if query.is_empty() || query.len() > 200 {
             return Err(DataError::new(
                 "Enter a CivitAI search term between 1 and 200 characters.",
             ));
+        }
+        if kinds.is_empty() {
+            return Ok(Vec::new());
         }
         let mut url = self.base_url.join("v1/models").map_err(|error| {
             DataError::new(format!("Cannot construct CivitAI search URL: {error}"))
@@ -245,9 +282,11 @@ impl CivitaiClient {
             let mut pairs = url.query_pairs_mut();
             pairs
                 .append_pair("query", query)
-                .append_pair("limit", &MAX_SEARCH_RESULTS.to_string())
-                .append_pair("types", kind.api_name())
-                .append_pair("sort", "Most Downloaded");
+                .append_pair("limit", &MAX_SEARCH_RESULTS.to_string());
+            for kind in kinds {
+                pairs.append_pair("types", kind.api_name());
+            }
+            pairs.append_pair("sort", "Most Downloaded");
             if !include_mature {
                 pairs.append_pair("nsfw", "false");
             }
@@ -261,7 +300,11 @@ impl CivitaiClient {
         search
             .items
             .into_iter()
-            .filter(|model| model.kind.as_deref() == Some(kind.api_name()))
+            .filter(|model| {
+                kinds
+                    .iter()
+                    .any(|kind| model.kind.as_deref() == Some(kind.api_name()))
+            })
             .filter(|model| include_mature || !model.nsfw)
             .take(MAX_SEARCH_RESULTS)
             .map(ApiModel::into_public)
@@ -883,11 +926,11 @@ impl ApiFile {
     }
 }
 
-/// Files are downloadable only when they are scanned, checksummed checkpoint
+/// Files are downloadable only when they are scanned, checksummed model
 /// weights in a format the resolver reads.
 fn download_block_reason(file: &CivitaiFile) -> Option<&'static str> {
-    if !matches!(file.kind.as_deref(), Some("Model" | "Pruned Model")) {
-        return Some("Only checkpoint model files can be downloaded from CivitAI.");
+    if !matches!(file.kind.as_deref(), Some("Model" | "Pruned Model" | "VAE")) {
+        return Some("Only model weight files can be downloaded from CivitAI.");
     }
     let extension = file
         .name
@@ -1219,6 +1262,64 @@ mod tests {
     }
 
     #[test]
+    fn searches_multiple_types_as_or_and_keeps_mature_and_file_safety_checks() {
+        let safe = file_json(5, "vae.safetensors", "VAE", "SafeTensor", "Success");
+        let unsafe_file = file_json(6, "vae.safetensors", "VAE", "SafeTensor", "Pending");
+        let body = format!(
+            r#"{{"items":[{},{},{},{}]}}"#,
+            model_json(1, false, "VAE", &[safe.clone(), unsafe_file]),
+            model_json(2, false, "LORA", &[]),
+            model_json(3, false, "Checkpoint", &[]),
+            model_json(4, true, "VAE", &[safe])
+        );
+        let (base, server) = serve_once("200 OK", body);
+        let models = CivitaiClient::with_base_url(&base)
+            .unwrap()
+            .search_model_types(
+                "component",
+                false,
+                &[
+                    "vae".to_owned(),
+                    "lora".to_owned(),
+                    "diffusion-model".to_owned(),
+                ],
+            )
+            .unwrap();
+        let request = server.join().unwrap();
+        assert!(request.contains("types=VAE&types=LORA"));
+        assert!(!request.contains("types=Checkpoint"));
+        assert!(request.contains("nsfw=false"));
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].kind, CivitaiModelKind::Vae);
+        assert!(models[0].versions[0].files[0].blocked_reason.is_none());
+        assert!(models[0].versions[0].files[1].blocked_reason.is_some());
+    }
+
+    #[test]
+    fn empty_types_include_supported_types_but_unsupported_only_never_broadens() {
+        let (base, server) = serve_once("200 OK", r#"{"items":[]}"#.to_owned());
+        CivitaiClient::with_base_url(&base)
+            .unwrap()
+            .search_model_types("model", true, &[])
+            .unwrap();
+        let request = server.join().unwrap();
+        assert!(request.contains("types=Checkpoint&types=VAE&types=LORA"));
+        assert!(!request.contains("nsfw=false"));
+        let client = CivitaiClient::with_base_url("http://127.0.0.1:1/api/").unwrap();
+        assert!(client
+            .search_model_types(
+                "model",
+                false,
+                &["text-encoder".to_owned(), "diffusion-model".to_owned()]
+            )
+            .unwrap()
+            .is_empty());
+        assert!(client
+            .search_model_types("model", false, &["typo".to_owned()])
+            .is_err());
+    }
+
+    #[test]
     fn searches_and_reads_only_safe_lora_resources() {
         let safe = file_json(5, "adapter.safetensors", "Model", "SafeTensor", "Success");
         let gguf = file_json(6, "adapter.gguf", "Model", "GGUF", "Success");
@@ -1363,7 +1464,7 @@ mod tests {
         assert!(reasons[1].contains("SafeTensors and GGUF"));
         assert!(reasons[2].contains("SafeTensors and GGUF"));
         assert!(reasons[3].contains("safety scan"));
-        assert!(reasons[4].contains("checkpoint model files"));
+        assert!(reasons[4].contains("model weight files"));
         assert!(reasons[5].contains("SHA-256"));
     }
 
