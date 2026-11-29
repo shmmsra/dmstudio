@@ -44,7 +44,10 @@ try {
     $Zip = Join-Path $Work $Asset
     Write-Host "Downloading $Url"
     Invoke-WebRequest -Uri $Url -OutFile $Zip -UseBasicParsing
-    Expand-Archive -Path $Zip -DestinationPath $Work
+    # Expand-Archive can resolve PowerShell 7's Archive module from
+    # Windows PowerShell 5.1, which calls an overload .NET Framework lacks.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($Zip, $Work)
     $Unpacked = Join-Path $Work "DMStudio"
     foreach ($Required in @(
         "dmstudio.exe", "dmstudio-inference-worker.exe", "dmstudio-sdcpp-bridge.dll",
