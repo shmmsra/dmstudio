@@ -20,6 +20,9 @@ export const setupRoleLabels: Record<SetupSlot, string> = {
   "diffusion-model": "Diffusion weights",
   "clip-l": "CLIP-L text encoder",
   "t5-xxl": "T5 text encoder",
+  llm: "LLM text encoder",
+  "llm-vision": "LLM vision encoder",
+  tokenizer: "Tokenizer",
   vae: "VAE",
 };
 

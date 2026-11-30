@@ -6,6 +6,180 @@
 
 ---
 
+## 2026-11-30 — DMS-091 Setups tab, library sorting and page-only bookmarks
+
+The owner found files and setups hard to scan in one list. Models now has a
+separate Setups tab; My models keeps Downloads and Files. Each tab has a Sort by
+control remembered for the session, and its toolbar holds only the actions that
+apply there: imports in My models, New setup in Setups, Refresh in both. Setup
+bookmark stars were removed because bookmarks are meant for model pages;
+previously saved setup bookmarks stay listed so they can be removed. Opening a
+required file from a setup switches to My models, highlights that file's row
+even when it opens on its source page, and scrolls the row into view; deep
+links into Models reveal their selected row the same way. Closing that file
+page returns focus to the My models tab. Models subtabs, toolbars/search controls
+and introductory text now remain fixed while only their result lists scroll;
+Files, Downloads and All setups headings stick above their rows. The details
+pane retains independent scrolling. No backend changes were needed for this
+layout adjustment. `make check` passes. An earlier hang in
+the Rust download test `resumes_a_truncated_range_capable_response_using_its_etag`
+came from this Mac's system HTTP proxy (127.0.0.1:14025) intercepting the
+test's localhost server. With `NO_PROXY=127.0.0.1,localhost` the test passes in
+under a second. Native owner verification and commit approval remain pending.
+
+## 2026-11-30 — DMS-085 recover downloads after recipe updates
+
+Cancelling and re-queueing Krea exposed an immutable-revision conflict:
+the earlier prompt, license and source edits changed revision 1 after the
+development app had stored it. All seven changed next-generation recipes now
+use revision 2 with refreshed lock hashes. A desktop regression reproduces
+the conflict and verifies new content registers alongside unchanged revision-1
+history; `make check` passes. No database reset, record replacement or retry-policy relaxation is
+needed; completed components keep their checksum identities and remain reusable.
+Restart the app, cancel the failed job and confirm a fresh plan. Native owner
+verification and commit approval remain pending. The earlier assumption that
+unreleased recipes could be changed in place was incorrect once used locally.
+
+## 2026-11-30 — DMS-090 cancel failed and interrupted downloads
+
+My models now offers Cancel alongside Retry for failed and interrupted jobs.
+The registry can cancel these inactive jobs and clear their obsolete errors
+without touching completed files, retained partials or saved transfer state.
+Running jobs keep their existing cancellation/cleanup path. A stale setup plan
+still requires reviewing and confirming a new plan; Retry does not silently
+substitute a different source. Data and UI regressions reproduced the missing
+action and stale error; `make check` passes. Owner native verification and
+commit approval are pending.
+
+## 2026-11-30 — DMS-085 Krea encoder download filename correction
+
+Krea Turbo's encoder download returned HTTP 404 because both Krea recipes
+used `Qwen3-VL-4B-Instruct-Q4_K_M.gguf` instead of the upstream filename
+`Qwen3VL-4B-Instruct-Q4_K_M.gguf`. The pinned repository's LFS metadata
+confirms the existing revision, size and checksum; only the path changed.
+The unreleased recipe lock hashes are refreshed, and a bundled-recipe
+regression covers both variants. Existing downloaded components and gated
+access checks remain unchanged. Queue a new reviewed setup plan after restart;
+Retry retains the old approved source and must reject the changed plan.
+Native download verification is pending.
+
+## 2026-11-30 — DMS-085 gated-access copy and layout refinement
+
+Owner review found repeated acceptance/token instructions after access had
+already succeeded and a duplicate Accept button in the License table. Access
+actions now appear only above that table while the setup is blocked, sharing
+a wrapping row. Shorter Krea license disclosures retain use/deployment and
+companion restrictions without implying access is still missing. The download
+review checkbox remains required, and its panel is spaced from the files.
+Access errors retain the provider's failure reason and repository identity
+without appending another copy of the instructions. Regression tests cover
+the blocked-to-downloadable refresh and required review; `make check` passes.
+Native review of this
+refinement remains pending.
+
+## 2026-11-30 — DMS-085 gated license links
+
+Krea setups told users to accept a license but offered no way to reach it. The
+gated official file moved from hard-coded backend values into an optional
+recipe `gated_access` block, so any recipe can declare one. Setup details now
+show an Accept license and request access button, when
+access is missing, beside the unresolved explanation together with Manage
+access in Settings. The button opens the official Hugging Face page through the
+existing validated command; DM Studio never accepts a license on the user's
+behalf. Only Krea 2 Raw and Turbo declare gated access; their unreleased
+revision-1 lock hashes were updated in place.
+
+## 2026-11-30 — DMS-085 sample prompts for new setups
+
+The seven experimental MOSS-Image, Krea 2, Qwen-Image and Qwen-Image 2.1
+setups showed no sample prompts on their details pages. Each now declares three.
+Qwen prompts exercise in-image text rendering. Turbo setups omit negative
+prompts because CFG 1 ignores them. These recipes are unreleased, so their
+revision-1 lock hashes were updated in place rather than adding revisions.
+
+## 2026-11-30 — DMS-088 multi-file download cancellation lifecycle
+
+Fixed the shared setup-job cancellation control remaining permanently in its
+saving state after the first component. Later components could download fully
+but failed with `Download cancelled before saving.` Retry created a fresh
+control and repeated the failure on the following file. A scoped transfer
+guard now distinguishes a finished commit from live publication and lets only
+the next transfer reopen cancellation. Real cancellation remains sticky, and
+publication remains non-cancellable. Regression fixtures cover sequential
+downloads, cached-file reuse, fully retained files without another transfer,
+and cancelling a later component while preserving completed files. Queue
+ordering, authentication, checksums, explicit retries, UI and stored files are
+unchanged. The owner confirmed the native multi-file Retry check passed.
+Later-file cancellation was not separately confirmed; commit approval remains
+pending.
+
+## 2026-11-29 — DMS-085 alpha groundwork (in progress)
+
+The worker image path can carry RGBA output as PAM without stripping alpha;
+PNG publication and transparent Gallery thumbnails preserve it. Experimental
+new-family support and bounded native model checks are in progress; the
+remaining integration and owner walkthrough are still pending. Extended encoder,
+vision, and tokenizer worker slots negotiate support with the worker and native
+bridge; tokenizer assignment strings are rejected rather than expanded. Dependency planning also reuses an imported local component when
+its content hash exactly matches a trusted recipe pin, even if its imported
+role is unknown; unpinned matches still require a recognized role. Local
+imports now hash unclassified, parseable model files when their size could
+match a pinned requirement, including older kept-in-place imports. A managed
+copy of an unclassified file is made only for an exact pinned match; missing
+or size-changed files no longer appear cached in setup dependency plans.
+Execution still verifies file contents before loading.
+Tokenizer import and setup downloads now require a size-bounded JSON asset
+pinned by revision and SHA-256, with a valid tokenizer model object. Folder
+scans consider only `tokenizer.json` at a trusted size; unrelated JSON is not
+imported. Experimental MOSS Base and SFT setups now pin the shared tokenizer,
+encoder and VAE. Their in-place imports, desktop queue, output metadata and
+Gallery re-run checks passed on the native macOS baseline; download and owner
+UI walkthroughs are pending. A live dependency check downloaded and registered
+the missing tokenizer after reusing the three large Base components; it did
+not exercise the download queue or UI. Schema 19 preserves prior recipe
+associations and permits the LLM, vision-encoder and tokenizer roles needed
+for these downloads. A GGUF whose header exceeds parser bounds may
+be hashed as an unclassified file when its size matches a trusted pin, but is
+usable only for an exact matching checksum. Unverified new-family LoRAs are
+blocked in Create and the backend. Experimental Krea Raw and Turbo setups pin
+the tested files and require verified access to their official gated model
+before setup downloads. Both passed native desktop-core import, generation,
+metadata and re-run reconstruction, producing the requested cat and sign;
+authorized live access and UI validation remain pending. Qwen cards
+identify the tested original and 2.1 GGUFs while rejecting Layered, MAGE and
+conflicting evidence. Original Qwen and 2.1 Base/Turbo experimental setups
+passed native desktop-core import, generation, PNG metadata and Gallery re-run
+checks; 2.1 alpha and Turbo's fixed sigma schedule were retained. Turbo's
+sample showed the kite but not the requested lake. These checks bypass Tauri
+IPC and React, and do not establish parity, fit or owner UI validation.
+Advisory fit estimates report unknown for these new architectures rather than
+claiming likely fit from an uncalibrated existing-family heuristic.
+A MOSS Base worker image-to-image probe at strengths 0.6 and 0.75 did not
+produce the requested kite recoloring; a separate 0.75 CLI probe did. Editing
+remains gated. With the worker's CPU RNG, the CLI produced pixel-identical RGB
+to the 0.75 worker result; this is not the stable-recipe parity gate. Qwen
+2.1's documented reference-image
+editing is distinct from the existing initial-image bridge.
+A Qwen 2.1 Turbo reference-image probe with its vision encoder successfully
+recolored a kite through the new worker/bridge command. Separate edit setups
+and desktop integration remain outstanding.
+A licensed MOSS SFT anime LoRA generated a recognizable worker result; general
+new-family LoRA support remains gated pending app-path validation.
+An isolated native app's MCP queue successfully re-ran Qwen 2.1 Turbo with
+its saved settings and transparency. A separate confirmed MCP download job
+fetched only the missing pinned MOSS tokenizer and made the setup ready.
+The Krea Turbo eight-step worker smoke also confirms that this runtime needs
+CFG 1 for the prompt-conditioned, no-guidance path; the upstream example's CFG
+0 produced an unrelated image. This is not app-path or parity validation.
+Krea Raw also produced the requested scene at 52 steps and CFG 3.5; its
+official card positions Raw as a fine-tuning base rather than the preferred
+inference release.
+Hugging Face LFS metadata has also verified the downloaded Krea companions and
+original Qwen-Image VAE; this is source-integrity evidence, not generation or
+support evidence. Original Qwen-Image now passes a 512x512 worker/native smoke
+with sampling progress and a resident LLM component. Krea 2 Turbo passes the
+same bounded worker/native smoke. App-path parity and fit remain unverified.
+
 ## 2026-11-29 — DMS-086 owner closure
 
 The owner accepted the existing bundled SD 1.5, SDXL and FLUX.1 setups and

@@ -192,6 +192,10 @@ pub struct GenerationMetadata {
     pub sampler: String,
     /// Job scheduler name, for example `discrete`.
     pub scheduler: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow_shift: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sigmas: Option<Vec<f32>>,
     pub seed: i64,
     pub runtime: RuntimeInfo,
     /// Present in adapter-aware metadata, including an explicitly empty list.
@@ -205,8 +209,27 @@ pub struct GenerationMetadata {
     pub inpainting: Option<InpaintingInfo>,
 }
 
+fn valid_sampling_schedule(metadata: &GenerationMetadata) -> bool {
+    if metadata
+        .flow_shift
+        .is_some_and(|flow_shift| !flow_shift.is_finite() || flow_shift <= 0.0)
+    {
+        return false;
+    }
+    let Some(sigmas) = &metadata.sigmas else {
+        return true;
+    };
+    sigmas.len() >= 2
+        && sigmas.len() <= 10_001
+        && sigmas.len() == metadata.steps as usize + 1
+        && sigmas
+            .iter()
+            .all(|sigma| sigma.is_finite() && (0.0..=1.0).contains(sigma))
+        && sigmas.windows(2).all(|pair| pair[0] > pair[1])
+}
+
 pub(crate) fn valid_metadata(metadata: &GenerationMetadata) -> bool {
-    if metadata.schema != METADATA_SCHEMA {
+    if metadata.schema != METADATA_SCHEMA || !valid_sampling_schedule(metadata) {
         return false;
     }
     match (
@@ -466,8 +489,30 @@ pub fn write_png(
     rgb: &[u8],
     metadata: Option<&GenerationMetadata>,
 ) -> Result<(), png::EncodingError> {
+    write_png_pixels(writer, width, height, rgb, metadata, png::ColorType::Rgb)
+}
+
+/// Encodes 8-bit RGBA pixels as PNG, embedding metadata when given.
+pub fn write_png_rgba(
+    writer: impl Write,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    metadata: Option<&GenerationMetadata>,
+) -> Result<(), png::EncodingError> {
+    write_png_pixels(writer, width, height, rgba, metadata, png::ColorType::Rgba)
+}
+
+fn write_png_pixels(
+    writer: impl Write,
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+    metadata: Option<&GenerationMetadata>,
+    color: png::ColorType,
+) -> Result<(), png::EncodingError> {
     let mut encoder = png::Encoder::new(writer, width, height);
-    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_color(color);
     encoder.set_depth(png::BitDepth::Eight);
     if let Some(metadata) = metadata {
         let json = serde_json::to_string(metadata)
@@ -481,7 +526,7 @@ pub fn write_png(
         }
     }
     let mut writer = encoder.write_header()?;
-    writer.write_image_data(rgb)?;
+    writer.write_image_data(pixels)?;
     writer.finish()
 }
 
@@ -494,11 +539,47 @@ pub fn save_png(
     rgb: &[u8],
     metadata: Option<&GenerationMetadata>,
 ) -> Result<(), String> {
+    save_png_pixels(
+        destination,
+        width,
+        height,
+        rgb,
+        metadata,
+        png::ColorType::Rgb,
+    )
+}
+
+/// Atomically saves an RGBA PNG without discarding its alpha channel.
+pub fn save_png_rgba(
+    destination: &Path,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    metadata: Option<&GenerationMetadata>,
+) -> Result<(), String> {
+    save_png_pixels(
+        destination,
+        width,
+        height,
+        rgba,
+        metadata,
+        png::ColorType::Rgba,
+    )
+}
+
+fn save_png_pixels(
+    destination: &Path,
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+    metadata: Option<&GenerationMetadata>,
+    color: png::ColorType,
+) -> Result<(), String> {
     let partial = destination.with_extension("png.partial");
     let result = fs::File::create(&partial)
         .map_err(|error| error.to_string())
         .and_then(|file| {
-            write_png(BufWriter::new(file), width, height, rgb, metadata)
+            write_png_pixels(BufWriter::new(file), width, height, pixels, metadata, color)
                 .map_err(|error| error.to_string())
         })
         .and_then(|()| fs::rename(&partial, destination).map_err(|error| error.to_string()));
@@ -720,6 +801,8 @@ mod tests {
             cfg_scale: 7.5,
             sampler: "dpmpp2m".to_owned(),
             scheduler: "karras".to_owned(),
+            flow_shift: None,
+            sigmas: None,
             seed: 4_294_967_295,
             runtime: RuntimeInfo {
                 name: "stable-diffusion.cpp".to_owned(),
@@ -852,6 +935,63 @@ mod tests {
             .1;
         assert_eq!(parameters, &a1111_parameters(&metadata));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn sampling_schedule_metadata_is_validated_and_round_trips() {
+        let mut metadata = sample_metadata();
+        metadata.steps = 3;
+        metadata.flow_shift = Some(3.0);
+        metadata.sigmas = Some(vec![1.0, 0.875, 0.5, 0.0]);
+        let root = temp_dir("sampling-schedule");
+        let path = root.join("scheduled.png");
+        save_png(&path, 4, 3, &pixels(), Some(&metadata)).unwrap();
+        assert_eq!(
+            read_png_metadata(&path).unwrap().1,
+            MetadataState::Recorded {
+                metadata: Box::new(metadata.clone())
+            }
+        );
+
+        for flow_shift in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            metadata.flow_shift = Some(flow_shift);
+            assert!(!valid_metadata(&metadata));
+        }
+        metadata.flow_shift = None;
+        for sigmas in [
+            vec![],
+            vec![1.0, 0.5],
+            vec![0.0, 0.5, 0.25, 0.0],
+            vec![1.0, 0.5, 0.5, 0.0],
+            vec![1.0, f32::NAN, 0.5, 0.0],
+            vec![1.0, 1.5, 0.5, 0.0],
+        ] {
+            metadata.sigmas = Some(sigmas);
+            assert!(!valid_metadata(&metadata));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rgba_png_retains_pixels_and_generation_metadata() {
+        let root = temp_dir("rgba-round-trip");
+        let path = root.join("alpha.png");
+        let metadata = sample_metadata();
+        let pixels = [12, 34, 56, 0, 78, 90, 123, 128];
+        save_png_rgba(&path, 2, 1, &pixels, Some(&metadata)).unwrap();
+        assert_eq!(
+            read_png_metadata(&path).unwrap().1,
+            MetadataState::Recorded {
+                metadata: Box::new(metadata)
+            }
+        );
+        let mut reader = png::Decoder::new(BufReader::new(fs::File::open(&path).unwrap()))
+            .read_info()
+            .unwrap();
+        let mut decoded = vec![0; reader.output_buffer_size().unwrap()];
+        let frame = reader.next_frame(&mut decoded).unwrap();
+        assert_eq!(frame.color_type, png::ColorType::Rgba);
+        assert_eq!(&decoded[..frame.buffer_size()], &pixels);
     }
 
     #[test]

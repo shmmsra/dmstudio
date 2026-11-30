@@ -81,6 +81,22 @@ fn unknown_architecture_uses_the_most_conservative_activation() {
 }
 
 #[test]
+fn new_image_families_do_not_claim_fit_using_unmeasured_heuristics() {
+    for architecture in ["moss-image", "krea-2", "qwen-image", "qwen-image-2-1"] {
+        let estimate = estimate_memory(
+            &query(Some(architecture), GIB),
+            &unified(Some(40 * GIB), Some(40 * GIB)),
+        );
+        assert_eq!(estimate.status, EstimateStatus::Unknown, "{architecture}");
+        assert_eq!(estimate.required_bytes, None);
+        assert!(estimate
+            .notes
+            .iter()
+            .any(|note| note.contains("not calibrated")));
+    }
+}
+
+#[test]
 fn uses_architecture_default_image_size_when_none_is_given() {
     let estimate = estimate_memory(
         &query(Some("stable-diffusion-1.5"), GIB),

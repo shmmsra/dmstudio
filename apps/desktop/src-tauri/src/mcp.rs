@@ -449,7 +449,7 @@ impl McpTools {
     }
 
     #[tool(description = "Plan the required bundled model files before a setup download.")]
-    fn get_dependency_plan(
+    async fn get_dependency_plan(
         &self,
         Parameters(args): Parameters<DependencyPlanArgs>,
     ) -> Result<Json<Value>, McpError> {
@@ -460,6 +460,7 @@ impl McpTools {
             .map_err(invalid_params)?;
         to_json(
             crate::get_dependency_plan(args.recipe_id, detection, self.app.state::<StorageState>())
+                .await
                 .map_err(invalid_params)?,
         )
     }

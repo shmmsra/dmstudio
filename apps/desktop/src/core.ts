@@ -139,12 +139,22 @@ export interface FitEstimate {
 }
 
 export type DependencyRole =
-  "checkpoint" | "diffusion-model" | "text-encoder" | "vae" | "lora";
+  | "checkpoint"
+  | "diffusion-model"
+  | "text-encoder"
+  | "text-encoder-llm"
+  | "vision-encoder-llm"
+  | "tokenizer"
+  | "vae"
+  | "lora";
 
 const DEPENDENCY_ROLES: DependencyRole[] = [
   "checkpoint",
   "diffusion-model",
   "text-encoder",
+  "text-encoder-llm",
+  "vision-encoder-llm",
+  "tokenizer",
   "vae",
   "lora",
 ];
@@ -177,6 +187,7 @@ export interface DependencyPlan {
 export interface DependencyPlanResponse {
   apiVersion: string;
   plan: DependencyPlan;
+  licenseHint?: string | null;
 }
 
 export interface CatalogRecipe {
@@ -189,6 +200,13 @@ export interface CatalogRecipe {
   /** LoRAs the setup ships and applies by default (DMS-020). */
   loras?: RecipeLora[];
   samplePrompts?: RecipeSamplePrompt[];
+  /** The official gated model whose license page the setup links to. */
+  gatedAccess?: RecipeGatedAccess | null;
+}
+
+export interface RecipeGatedAccess {
+  licenseName: string;
+  repoId: string;
 }
 
 export interface RecipeLora {
@@ -215,6 +233,18 @@ function isRecipeLoras(value: unknown): value is RecipeLora[] | undefined {
           typeof lora.weight === "number" &&
           Number.isFinite(lora.weight),
       ))
+  );
+}
+
+function isRecipeGatedAccess(
+  value: unknown,
+): value is RecipeGatedAccess | null | undefined {
+  return (
+    value === undefined ||
+    value === null ||
+    (isRecord(value) &&
+      typeof value.licenseName === "string" &&
+      typeof value.repoId === "string")
   );
 }
 
@@ -849,7 +879,8 @@ function isCatalogRecipesResponse(
         (recipe.licenseHint === null ||
           typeof recipe.licenseHint === "string") &&
         isRecipeLoras(recipe.loras) &&
-        isRecipeSamplePrompts(recipe.samplePrompts),
+        isRecipeSamplePrompts(recipe.samplePrompts) &&
+        isRecipeGatedAccess(recipe.gatedAccess),
     )
   );
 }
@@ -2075,7 +2106,7 @@ export function confirmDependencyDownload(
 
 export type GenerationSampler = "euler" | "euler_a" | "heun" | "dpmpp2m";
 export type GenerationSchedulerOption =
-  "normal" | "karras" | "exponential" | "sgm_uniform";
+  "normal" | "karras" | "exponential" | "sgm_uniform" | "flux";
 
 export interface GenerationSettings {
   width: number;
@@ -2084,6 +2115,8 @@ export interface GenerationSettings {
   cfgScale: number;
   sampler: GenerationSampler;
   scheduler: GenerationSchedulerOption;
+  flowShift?: number | null;
+  sigmas?: number[] | null;
 }
 
 export interface NumericBounds {
@@ -2098,6 +2131,7 @@ export interface GenerationOptions {
   cfgScale: NumericBounds;
   width: NumericBounds;
   height: NumericBounds;
+  flowShift?: NumericBounds | null;
   dimensionMultiple: number;
   samplers: GenerationSampler[];
   schedulers: GenerationSchedulerOption[];
@@ -2133,7 +2167,14 @@ export interface GenerationModel {
 }
 
 export type SetupSlot =
-  "checkpoint" | "diffusion-model" | "clip-l" | "t5-xxl" | "vae";
+  | "checkpoint"
+  | "diffusion-model"
+  | "clip-l"
+  | "t5-xxl"
+  | "llm"
+  | "llm-vision"
+  | "tokenizer"
+  | "vae";
 
 export interface CustomSetup {
   name: string;
@@ -2374,6 +2415,7 @@ export function resolveCivitaiExampleRerun(
     ["karras", "karras"],
     ["exponential", "exponential"],
     ["sgm uniform", "sgm_uniform"],
+    ["flux", "flux"],
   ]);
   let inferredScheduler: GenerationSchedulerOption | undefined;
   for (const [name, scheduler] of schedulerNames) {
@@ -2538,7 +2580,14 @@ export type GenerationJobStatus =
 /** Named work before the first sampling step. */
 export type GenerationStage = "checking_model" | "loading_model" | "preparing";
 
-export type ComponentSlot = "diffusion_model" | "clip_l" | "t5xxl" | "vae";
+export type ComponentSlot =
+  | "diffusion_model"
+  | "clip_l"
+  | "t5xxl"
+  | "llm"
+  | "llm_vision"
+  | "tokenizer"
+  | "vae";
 export interface SpecComponent {
   slot: ComponentSlot;
   sha256: string;
@@ -2579,6 +2628,9 @@ const COMPONENT_SLOTS: readonly string[] = [
   "diffusion_model",
   "clip_l",
   "t5xxl",
+  "llm",
+  "llm_vision",
+  "tokenizer",
   "vae",
 ];
 
@@ -2666,7 +2718,9 @@ export interface GenerationJob {
     steps: number;
     cfgScale: number;
     sampler: "euler" | "euler_a" | "heun" | "dpmpp2m";
-    scheduler: "discrete" | "karras" | "exponential" | "sgm_uniform";
+    scheduler: "discrete" | "karras" | "exponential" | "sgm_uniform" | "flux";
+    flowShift?: number;
+    sigmas?: number[];
     seed: number;
   };
   status: GenerationJobStatus;
@@ -2715,8 +2769,15 @@ const GENERATION_SCHEDULERS = [
   "karras",
   "exponential",
   "sgm_uniform",
+  "flux",
 ];
-const JOB_SCHEDULERS = ["discrete", "karras", "exponential", "sgm_uniform"];
+const JOB_SCHEDULERS = [
+  "discrete",
+  "karras",
+  "exponential",
+  "sgm_uniform",
+  "flux",
+];
 const JOB_STATUSES = ["queued", "running", "completed", "failed", "cancelled"];
 
 function isCount(value: unknown): value is number {
@@ -2732,6 +2793,34 @@ function isBounds(value: unknown): value is NumericBounds {
   );
 }
 
+function isOptionalFlowShift(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    (typeof value === "number" && Number.isFinite(value) && value > 0)
+  );
+}
+
+function isOptionalSigmas(value: unknown, steps: number): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    (Array.isArray(value) &&
+      value.length >= 2 &&
+      value.length <= 10_001 &&
+      Number.isSafeInteger(steps + 1) &&
+      value.length === steps + 1 &&
+      value.every(
+        (sigma) =>
+          typeof sigma === "number" &&
+          Number.isFinite(sigma) &&
+          sigma >= 0 &&
+          sigma <= 1,
+      ) &&
+      value.slice(1).every((sigma, index) => value[index] > sigma))
+  );
+}
+
 function isGenerationSettings(value: unknown): value is GenerationSettings {
   return (
     isRecord(value) &&
@@ -2739,6 +2828,8 @@ function isGenerationSettings(value: unknown): value is GenerationSettings {
     isCount(value.height) &&
     isCount(value.steps) &&
     typeof value.cfgScale === "number" &&
+    isOptionalFlowShift(value.flowShift) &&
+    isOptionalSigmas(value.sigmas, value.steps) &&
     GENERATION_SAMPLERS.includes(value.sampler as string) &&
     GENERATION_SCHEDULERS.includes(value.scheduler as string)
   );
@@ -2760,6 +2851,9 @@ function isGenerationOptions(value: unknown): value is GenerationOptions {
     isBounds(value.cfgScale) &&
     isBounds(value.width) &&
     isBounds(value.height) &&
+    (value.flowShift === undefined ||
+      value.flowShift === null ||
+      isBounds(value.flowShift)) &&
     isCount(value.dimensionMultiple) &&
     Array.isArray(value.samplers) &&
     value.samplers.every((sampler) => GENERATION_SAMPLERS.includes(sampler)) &&
@@ -2865,6 +2959,8 @@ export function isGenerationJob(value: unknown): value is GenerationJob {
     isCount(spec.height) &&
     isCount(spec.steps) &&
     typeof spec.cfgScale === "number" &&
+    isOptionalFlowShift(spec.flowShift) &&
+    isOptionalSigmas(spec.sigmas, spec.steps) &&
     GENERATION_SAMPLERS.includes(spec.sampler as string) &&
     JOB_SCHEDULERS.includes(spec.scheduler as string) &&
     isCount(spec.seed) &&
@@ -2913,6 +3009,9 @@ const SETUP_SLOTS: readonly string[] = [
   "diffusion-model",
   "clip-l",
   "t5-xxl",
+  "llm",
+  "llm-vision",
+  "tokenizer",
   "vae",
 ];
 
@@ -3319,6 +3418,8 @@ export interface GenerationMetadata {
   cfgScale: number;
   sampler: string;
   scheduler: string;
+  flowShift?: number;
+  sigmas?: number[];
   seed: number;
   runtime: {
     name: string;
@@ -3493,6 +3594,8 @@ function isGenerationMetadata(value: unknown): value is GenerationMetadata {
     isCount(value.height) &&
     isCount(value.steps) &&
     typeof value.cfgScale === "number" &&
+    isOptionalFlowShift(value.flowShift) &&
+    isOptionalSigmas(value.sigmas, value.steps) &&
     typeof value.sampler === "string" &&
     typeof value.scheduler === "string" &&
     typeof value.seed === "number" &&
@@ -3695,9 +3798,14 @@ export async function getGalleryImageUrl(
     throw new DependencyRequestError(
       "The desktop core returned an invalid image.",
     );
+  const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
+  const pngThumbnail =
+    thumbnail &&
+    bytes.length >= pngSignature.length &&
+    pngSignature.every((byte, index) => bytes[index] === byte);
   return URL.createObjectURL(
     new Blob([new Uint8Array(bytes)], {
-      type: thumbnail ? "image/jpeg" : "image/png",
+      type: thumbnail && !pngThumbnail ? "image/jpeg" : "image/png",
     }),
   );
 }

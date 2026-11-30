@@ -65,7 +65,17 @@ pub struct StoredComponent {
 }
 
 #[derive(Debug, Default)]
+/// Shared across a job's sequential files: cancellable (0), cancelled (1),
+/// committing (2), or a finished commit awaiting the next file (3).
 pub struct DownloadCancellation(AtomicU8);
+
+struct DownloadTransfer<'a>(&'a DownloadCancellation);
+
+impl Drop for DownloadTransfer<'_> {
+    fn drop(&mut self) {
+        self.0.finish_transfer();
+    }
+}
 
 impl DownloadCancellation {
     pub fn cancel(&self) -> Result<(), DataError> {
@@ -90,6 +100,24 @@ impl DownloadCancellation {
         } else {
             Ok(())
         }
+    }
+
+    fn begin_transfer(&self) -> Result<DownloadTransfer<'_>, DataError> {
+        match self
+            .0
+            .compare_exchange(3, 0, Ordering::AcqRel, Ordering::Acquire)
+        {
+            Ok(_) | Err(0) | Err(1) => Ok(DownloadTransfer(self)),
+            Err(_) => Err(DataError::new(
+                "Another file in this download is still being saved.",
+            )),
+        }
+    }
+
+    fn finish_transfer(&self) {
+        let _ = self
+            .0
+            .compare_exchange(2, 3, Ordering::AcqRel, Ordering::Acquire);
     }
 
     fn begin_commit(&self) -> Result<(), DataError> {
@@ -329,6 +357,7 @@ impl ComponentStore {
             }
             validate_credential_destination(spec)?;
         }
+        let _transfer = cancellation.begin_transfer()?;
         let result = self.download_with_control(spec, token, Some(cancellation), &mut progress);
         if cancellation.is_cancelled() {
             self.discard_partial(&self.partial_download(spec)?.id, false)?;
@@ -1530,6 +1559,111 @@ mod tests {
     }
 
     #[test]
+    fn shared_job_cancellation_allows_new_cached_and_retained_files() {
+        for cached_first in [false, true] {
+            let directory = temp_dir();
+            let component_store = store(&directory);
+            let first_body = b"first model weights";
+            let second_body = b"second model weights";
+            let (first_url, first_requests) = request_counting_server(first_body);
+            let first_spec = spec(first_url, Some(format!("{:x}", Sha256::digest(first_body))));
+            if cached_first {
+                component_store.download(&first_spec, |_| {}).unwrap();
+            }
+            let cancellation = super::DownloadCancellation::default();
+            let first = component_store
+                .download_cancellable(&first_spec, None, &cancellation, |_| {})
+                .unwrap();
+            let (second_url, second_requests) = request_counting_server(second_body);
+            let second = component_store
+                .download_cancellable(
+                    &spec(
+                        second_url,
+                        Some(format!("{:x}", Sha256::digest(second_body))),
+                    ),
+                    None,
+                    &cancellation,
+                    |progress| {
+                        if progress.phase == DownloadPhase::Saving {
+                            assert!(cancellation.cancel().is_err());
+                        }
+                    },
+                )
+                .unwrap();
+            assert_eq!(fs::read(first.path).unwrap(), first_body);
+            assert_eq!(fs::read(second.path).unwrap(), second_body);
+            assert_eq!(first_requests.load(Ordering::SeqCst), 1);
+            assert_eq!(second_requests.load(Ordering::SeqCst), 1);
+            let retained_body = b"fully downloaded but not yet saved";
+            let retained_sha256 = format!("{:x}", Sha256::digest(retained_body));
+            let retained_spec = spec(
+                "http://127.0.0.1:9/retained-model".to_owned(),
+                Some(retained_sha256.clone()),
+            );
+            let partial = component_store.partial_download(&retained_spec).unwrap();
+            fs::write(&partial.file_path, retained_body).unwrap();
+            super::write_partial_metadata(
+                &partial.file_path.with_extension("json"),
+                &super::PartialMetadata {
+                    source_uri: retained_spec.source_uri.clone(),
+                    expected_sha256: Some(retained_sha256),
+                    etag: Some("\"retained\"".to_owned()),
+                    last_modified: None,
+                    total_bytes: Some(retained_body.len() as u64),
+                },
+            )
+            .unwrap();
+            let retained = component_store
+                .download_cancellable(&retained_spec, None, &cancellation, |_| {})
+                .unwrap();
+            assert_eq!(fs::read(retained.path).unwrap(), retained_body);
+            assert_eq!(component_store.registry.list_components().unwrap().len(), 3);
+            assert!(component_store.list_partial_downloads().unwrap().is_empty());
+            fs::remove_dir_all(directory).unwrap();
+        }
+    }
+
+    #[test]
+    fn shared_job_cancellation_stops_a_later_file_without_removing_completed_files() {
+        let directory = temp_dir();
+        let component_store = store(&directory);
+        let first_body = b"completed model weights";
+        let (first_url, _) = request_counting_server(first_body);
+        let cancellation = super::DownloadCancellation::default();
+        let first = component_store
+            .download_cancellable(
+                &spec(first_url, Some(format!("{:x}", Sha256::digest(first_body)))),
+                None,
+                &cancellation,
+                |_| {},
+            )
+            .unwrap();
+        let second_body = b"cancelled model weights";
+        let (second_url, _) = request_counting_server(second_body);
+        let second_spec = spec(
+            second_url,
+            Some(format!("{:x}", Sha256::digest(second_body))),
+        );
+        let error = component_store
+            .download_cancellable(&second_spec, None, &cancellation, |progress| {
+                if progress.phase == DownloadPhase::Verifying {
+                    cancellation.cancel().unwrap();
+                }
+            })
+            .unwrap_err();
+        assert!(error.to_string().contains("cancelled"));
+        assert!(component_store
+            .download_cancellable(&second_spec, None, &cancellation, |_| {})
+            .unwrap_err()
+            .to_string()
+            .contains("cancelled"));
+        assert_eq!(fs::read(first.path).unwrap(), first_body);
+        assert_eq!(component_store.registry.list_components().unwrap().len(), 1);
+        assert!(component_store.list_partial_downloads().unwrap().is_empty());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn cancellation_stops_writes_and_discards_partial_data_before_publication() {
         let directory = temp_dir();
         let component_store = store(&directory);
@@ -1561,6 +1695,7 @@ mod tests {
             .is_empty());
         let finalizing = super::DownloadCancellation::default();
         finalizing.begin_commit().unwrap();
+        assert!(finalizing.begin_transfer().is_err());
         assert!(finalizing
             .cancel()
             .unwrap_err()

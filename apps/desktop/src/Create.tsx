@@ -314,6 +314,7 @@ const schedulerLabels: Record<GenerationSchedulerOption, string> = {
   karras: "Karras",
   exponential: "Exponential",
   sgm_uniform: "SGM uniform",
+  flux: "Flux",
 };
 
 export const jobSchedulerLabels: Record<
@@ -324,6 +325,7 @@ export const jobSchedulerLabels: Record<
   karras: "Karras",
   exponential: "Exponential",
   sgm_uniform: "SGM uniform",
+  flux: "Flux",
 };
 
 type LoraReason = "missing" | "mismatch" | "unknown";
@@ -359,6 +361,8 @@ function incompatibleSettings(
   options: GenerationOptions,
 ): string[] {
   const invalid: string[] = [];
+  const sigmaValues = settings.sigmas;
+  const expectedSigmas = options.defaults.sigmas;
   if (
     !Number.isInteger(settings.width) ||
     settings.width < options.width.minimum ||
@@ -385,6 +389,41 @@ function incompatibleSettings(
     settings.cfgScale > options.cfgScale.maximum
   )
     invalid.push("Guidance (CFG)");
+  if (
+    (settings.flowShift !== undefined &&
+      settings.flowShift !== null &&
+      (!options.flowShift ||
+        settings.flowShift < options.flowShift.minimum ||
+        settings.flowShift > options.flowShift.maximum)) ||
+    (options.defaults.flowShift !== undefined &&
+      options.defaults.flowShift !== null &&
+      (settings.flowShift === undefined || settings.flowShift === null))
+  )
+    invalid.push("Flow shift");
+  if (
+    (sigmaValues !== undefined &&
+      sigmaValues !== null &&
+      (sigmaValues.length !== settings.steps + 1 ||
+        sigmaValues.length < 2 ||
+        sigmaValues.length > 10_001 ||
+        sigmaValues.some(
+          (sigma, index) =>
+            !Number.isFinite(sigma) ||
+            sigma < 0 ||
+            sigma > 1 ||
+            (index > 0 && sigmaValues[index - 1] <= sigma),
+        ))) ||
+    (expectedSigmas !== undefined &&
+      expectedSigmas !== null &&
+      (sigmaValues === undefined ||
+        sigmaValues === null ||
+        sigmaValues.length !== expectedSigmas.length ||
+        sigmaValues.some(
+          (sigma, index) =>
+            Math.fround(sigma) !== Math.fround(expectedSigmas[index]),
+        )))
+  )
+    invalid.push("Sigma schedule");
   if (!options.samplers.includes(settings.sampler)) invalid.push("Sampler");
   if (!options.schedulers.includes(settings.scheduler))
     invalid.push("Scheduler");
@@ -1380,6 +1419,11 @@ export default function Create({
       : [];
   const loraInventory = options?.loras ?? [];
   const loras = selectedLoras ?? [];
+  const lorasUnsupported = model
+    ? ["moss-image", "krea-2", "qwen-image", "qwen-image-2-1"].includes(
+        model.architecture,
+      )
+    : false;
   const selectedAdapters = loras.map((selection) => ({
     selection,
     adapter: loraInventory.find(
@@ -1431,6 +1475,7 @@ export default function Create({
     loraRerun !== null &&
     JSON.stringify(loraRerun.recordedLoras) !== JSON.stringify(loras);
   const loraBlocked =
+    (lorasUnsupported && loras.length > 0) ||
     missingAdapters.length > 0 ||
     incompatibleAdapters.length > 0 ||
     invalidLoraWeight ||
@@ -1753,6 +1798,8 @@ export default function Create({
           sampler: job.spec.sampler,
           scheduler:
             job.spec.scheduler === "discrete" ? "normal" : job.spec.scheduler,
+          flowShift: job.spec.flowShift,
+          sigmas: job.spec.sigmas,
         };
         const bounds = target?.options;
         const compatible =
@@ -1767,6 +1814,17 @@ export default function Create({
           recorded.steps <= bounds.steps.maximum &&
           recorded.cfgScale >= bounds.cfgScale.minimum &&
           recorded.cfgScale <= bounds.cfgScale.maximum &&
+          (recorded.flowShift === undefined || recorded.flowShift === null
+            ? bounds.defaults.flowShift === undefined ||
+              bounds.defaults.flowShift === null
+            : bounds.flowShift !== undefined &&
+              bounds.flowShift !== null &&
+              recorded.flowShift >= bounds.flowShift.minimum &&
+              recorded.flowShift <= bounds.flowShift.maximum) &&
+          (recorded.sigmas === undefined || recorded.sigmas === null
+            ? bounds.defaults.sigmas === undefined ||
+              bounds.defaults.sigmas === null
+            : true) &&
           bounds.samplers.includes(recorded.sampler) &&
           bounds.schedulers.includes(recorded.scheduler);
         if (target && !exact) {
@@ -2689,18 +2747,26 @@ export default function Create({
                     )}
                   </CreateInfo>
                 </legend>
-                {loraInventory.length === 0 && loras.length === 0 && (
-                  <p className="muted-copy">
-                    Import or download a SafeTensors LoRA in Models to select
-                    it.
+                {lorasUnsupported && (
+                  <p role="status">
+                    LoRA adapters are not yet supported for this model family.
+                    Remove any selected adapters before generating.
                   </p>
                 )}
+                {!lorasUnsupported &&
+                  loraInventory.length === 0 &&
+                  loras.length === 0 && (
+                    <p className="muted-copy">
+                      Import or download a SafeTensors LoRA in Models to select
+                      it.
+                    </p>
+                  )}
                 {loraInventory.length > 0 && (
                   <div className="create-lora-picker">
                     <select
                       aria-label="LoRA adapter to add"
                       value=""
-                      disabled={loras.length >= 8}
+                      disabled={lorasUnsupported || loras.length >= 8}
                       onChange={(event) => {
                         const choice = loraPickerOptions.find(
                           ({ adapter }) =>
@@ -2870,6 +2936,10 @@ export default function Create({
                   <input
                     id="create-steps"
                     type="number"
+                    aria-describedby={
+                      settings.sigmas ? "create-sigma-fixed" : undefined
+                    }
+                    disabled={Boolean(settings.sigmas?.length)}
                     min={model.options.steps.minimum}
                     max={model.options.steps.maximum}
                     step={1}
@@ -2878,6 +2948,12 @@ export default function Create({
                       updateSetting("steps", Number(event.target.value))
                     }
                   />
+                  {settings.sigmas && (
+                    <small id="create-sigma-fixed">
+                      This variant uses a fixed {settings.sigmas.length - 1}
+                      -step sigma schedule.
+                    </small>
+                  )}
                 </div>
                 <div>
                   <label htmlFor="create-cfg">Guidance (CFG)</label>
@@ -2907,6 +2983,27 @@ export default function Create({
                     </small>
                   )}
                 </div>
+                {model.options.flowShift && (
+                  <div>
+                    <label htmlFor="create-flow-shift">Flow shift</label>
+                    <input
+                      id="create-flow-shift"
+                      min={model.options.flowShift.minimum}
+                      max={model.options.flowShift.maximum}
+                      step="any"
+                      type="number"
+                      value={settings.flowShift ?? ""}
+                      onChange={(event) =>
+                        updateSetting(
+                          "flowShift",
+                          event.target.value === ""
+                            ? null
+                            : Number(event.target.value),
+                        )
+                      }
+                    />
+                  </div>
+                )}
                 <div>
                   <label htmlFor="create-sampler">Sampler</label>
                   <select

@@ -7,6 +7,8 @@ use dmstudio_worker::protocol::{
 use dmstudio_worker::supervisor::{GenerationRequest, WorkerConfig, WorkerSupervisor};
 #[cfg(target_os = "macos")]
 use std::io::{BufReader, BufWriter, Write};
+#[cfg(target_os = "macos")]
+use std::path::Path;
 use std::path::PathBuf;
 #[cfg(target_os = "macos")]
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -462,6 +464,7 @@ fn worker_rejects_malformed_masked_adapter_commands_before_loading_a_model() {
 #[test]
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 fn reports_an_older_bridge_as_a_runtime_error_with_rebuild_guidance() {
+    use dmstudio_worker::protocol::{ComponentSlot, ModelComponent};
     use dmstudio_worker::queue::GenerationFailure;
     use dmstudio_worker::supervisor::WorkerError;
 
@@ -484,6 +487,26 @@ fn reports_an_older_bridge_as_a_runtime_error_with_rebuild_guidance() {
             "missing-lora",
             "#[no_mangle]\npub extern \"C\" fn dms_sd_sampling_progress_v1() -> i32 { 1 }\n",
             "native inference bridge is outdated",
+        ),
+        (
+            "missing-extended-components",
+            "#[no_mangle]\npub extern \"C\" fn dms_sd_sampling_progress_v1() -> i32 { 1 }\n",
+            "lacks extended model component support",
+        ),
+        (
+            "missing-sampling-schedule",
+            "#[no_mangle]\npub extern \"C\" fn dms_sd_sampling_progress_v1() -> i32 { 1 }\n",
+            "lacks custom sampling schedules",
+        ),
+        (
+            "unsupported-sampling-schedule",
+            "#[no_mangle]\npub extern \"C\" fn dms_sd_sampling_progress_v1() -> i32 { 1 }\n#[no_mangle]\npub extern \"C\" fn dms_sd_sampling_schedule_v1() -> i32 { 0 }\n",
+            "unsupported custom sampling schedule capability",
+        ),
+        (
+            "unsupported-extended-components",
+            "#[no_mangle]\npub extern \"C\" fn dms_sd_sampling_progress_v1() -> i32 { 1 }\n#[no_mangle]\npub extern \"C\" fn dms_sd_extended_components_v1() -> i32 { 0 }\n",
+            "unsupported extended model component capability",
         ),
     ];
     for (name, marker, expected) in cases {
@@ -530,14 +553,26 @@ fn reports_an_older_bridge_as_a_runtime_error_with_rebuild_guidance() {
             .generate(
                 &GenerationRequest {
                     job_id: "legacy-bridge".to_owned(),
-                    model_path: model.to_string_lossy().into_owned(),
+                    model_path: if name.ends_with("extended-components") {
+                        String::new()
+                    } else {
+                        model.to_string_lossy().into_owned()
+                    },
                     output_path: artifacts.join("output.ppm").to_string_lossy().into_owned(),
                     prompt: "test".to_owned(),
                     width: 64,
                     height: 64,
                     steps: 1,
                     seed: 1,
-                    sampling: SamplingOptions::default(),
+                    sampling: if name.contains("sampling-schedule") {
+                        SamplingOptions {
+                            flow_shift: Some(5.0),
+                            sigmas: Some(vec![1.0, 0.0]),
+                            ..SamplingOptions::default()
+                        }
+                    } else {
+                        SamplingOptions::default()
+                    },
                     preview_path: None,
                     hardware_key: None,
                     fit_query: dmstudio_resolver::FitQuery {
@@ -548,7 +583,20 @@ fn reports_an_older_bridge_as_a_runtime_error_with_rebuild_guidance() {
                         workload: None,
                     },
                     offload_retry_profile: None,
-                    components: Vec::new(),
+                    components: if name.ends_with("extended-components") {
+                        vec![
+                            ModelComponent {
+                                slot: ComponentSlot::DiffusionModel,
+                                path: model.to_string_lossy().into_owned(),
+                            },
+                            ModelComponent {
+                                slot: ComponentSlot::Llm,
+                                path: model.to_string_lossy().into_owned(),
+                            },
+                        ]
+                    } else {
+                        Vec::new()
+                    },
                 },
                 &AtomicBool::new(false),
                 |_, _| {},
@@ -1151,6 +1199,7 @@ fn profiles_cold_and_warm_native_worker_generation() {
                     cfg_scale: Some(8.0),
                     sampler: Some(Sampler::Dpmpp2m),
                     scheduler: Some(Scheduler::Karras),
+                    ..SamplingOptions::default()
                 },
                 preview_path: Some(preview.to_string_lossy().into_owned()),
                 components: Vec::new(),
@@ -2225,6 +2274,7 @@ fn applies_sampling_overrides_and_streams_previews_through_the_native_worker() {
             cfg_scale: Some(7.0),
             sampler: Some(Sampler::EulerA),
             scheduler: Some(Scheduler::Discrete),
+            ..SamplingOptions::default()
         },
         false,
         None,
@@ -2240,6 +2290,7 @@ fn applies_sampling_overrides_and_streams_previews_through_the_native_worker() {
             cfg_scale: Some(4.0),
             sampler: Some(Sampler::Dpmpp2m),
             scheduler: Some(Scheduler::Karras),
+            ..SamplingOptions::default()
         },
         true,
         None,
@@ -2334,6 +2385,651 @@ fn rejects_a_bridge_without_sampling_specific_progress() {
         matches!(&result, Err(WorkerError::Protocol(message)) if message.contains("sampling") && message.contains("make native")),
         "an outdated bridge must fail with rebuild guidance: {result:?}"
     );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires a native bridge and verified MOSS Base, Qwen3.5, FLUX.2 VAE and tokenizer"]
+fn generates_moss_through_extended_component_worker() {
+    run_moss_worker(
+        "moss-base-q4.gguf",
+        8,
+        SamplingOptions {
+            cfg_scale: Some(3.0),
+            flow_shift: Some(5.0),
+            sigmas: Some(vec![
+                1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0.0,
+            ]),
+            ..SamplingOptions::default()
+        },
+        None,
+        None,
+    );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires a native bridge and verified MOSS Base, Qwen3.5, FLUX.2 VAE and tokenizer"]
+fn generates_moss_base_with_reference_sampling() {
+    use dmstudio_worker::protocol::{Sampler, Scheduler};
+    run_moss_worker(
+        "moss-base-q4.gguf",
+        20,
+        SamplingOptions {
+            cfg_scale: Some(3.0),
+            sampler: Some(Sampler::Euler),
+            scheduler: Some(Scheduler::Discrete),
+            flow_shift: Some(5.0),
+            ..SamplingOptions::default()
+        },
+        None,
+        None,
+    );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires a native bridge and verified MOSS SFT, Qwen3.5, FLUX.2 VAE and tokenizer"]
+fn generates_moss_sft_with_reference_sampling() {
+    use dmstudio_worker::protocol::{Sampler, Scheduler};
+    run_moss_worker(
+        "moss-sft-q4.gguf",
+        20,
+        SamplingOptions {
+            cfg_scale: Some(3.0),
+            sampler: Some(Sampler::Euler),
+            scheduler: Some(Scheduler::Discrete),
+            flow_shift: Some(5.0),
+            ..SamplingOptions::default()
+        },
+        None,
+        None,
+    );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires a native bridge, verified MOSS Base components and an opaque 512x512 source PNG"]
+fn investigates_moss_image_to_image_through_the_worker() {
+    use dmstudio_worker::protocol::{Sampler, Scheduler};
+    let source = PathBuf::from(std::env::var_os("DMS_085_SOURCE").expect("set DMS_085_SOURCE"));
+    run_moss_worker(
+        "moss-base-q4.gguf",
+        20,
+        SamplingOptions {
+            cfg_scale: Some(3.0),
+            sampler: Some(Sampler::Euler),
+            scheduler: Some(Scheduler::Discrete),
+            flow_shift: Some(5.0),
+            ..SamplingOptions::default()
+        },
+        Some(&source),
+        None,
+    );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires a native bridge, verified MOSS SFT components and the MOSS anime LoRA"]
+fn investigates_moss_sft_lora_through_the_worker() {
+    use dmstudio_worker::protocol::{Sampler, Scheduler};
+    let root =
+        PathBuf::from(std::env::var_os("DMS_MOSS_REFERENCE").expect("set DMS_MOSS_REFERENCE"));
+    run_moss_worker(
+        "moss-sft-q4.gguf",
+        20,
+        SamplingOptions {
+            cfg_scale: Some(3.0),
+            sampler: Some(Sampler::Euler),
+            scheduler: Some(Scheduler::Discrete),
+            flow_shift: Some(5.0),
+            ..SamplingOptions::default()
+        },
+        None,
+        Some(&root.join("moss-anime-comfy.safetensors")),
+    );
+}
+
+#[cfg(target_os = "macos")]
+fn run_moss_worker(
+    diffusion: &str,
+    steps: u32,
+    sampling: SamplingOptions,
+    source: Option<&Path>,
+    lora: Option<&Path>,
+) {
+    use dmstudio_worker::protocol::{ComponentSlot, ModelComponent, WorkerImageInput, WorkerLora};
+    use dmstudio_worker::supervisor::GenerationUpdate;
+
+    let root =
+        PathBuf::from(std::env::var_os("DMS_MOSS_REFERENCE").expect("set DMS_MOSS_REFERENCE"));
+    let bridge = PathBuf::from(std::env::var_os("DMS_SD_BRIDGE").expect("set DMS_SD_BRIDGE"));
+    let run_id = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let artifacts =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../tmp/dms085-worker-{run_id}"));
+    std::fs::create_dir(&artifacts).expect("create fresh native output directory");
+    let output = artifacts.join("output.ppm");
+    let components = [
+        (ComponentSlot::DiffusionModel, diffusion),
+        (ComponentSlot::Llm, "qwen35-9b-q4.gguf"),
+        (ComponentSlot::Vae, "flux2-vae.safetensors"),
+        (ComponentSlot::Tokenizer, "tokenizer.json"),
+    ]
+    .into_iter()
+    .map(|(slot, name)| ModelComponent {
+        slot,
+        path: root.join(name).to_string_lossy().into_owned(),
+    })
+    .collect();
+    let supervisor = WorkerSupervisor::new(WorkerConfig {
+        executable: PathBuf::from(env!("CARGO_BIN_EXE_dmstudio-inference-worker")),
+        arguments: Vec::new(),
+        environment: Vec::new(),
+        bridge_library: Some(bridge),
+        backend: Backend::for_current_platform().unwrap(),
+        startup_timeout: Duration::from_secs(10),
+        request_timeout: Duration::from_secs(30 * 60),
+        idle_ttl: Duration::from_secs(10 * 60),
+    });
+    let mut progress = Vec::new();
+    let request = GenerationRequest {
+        job_id: "moss-native-smoke".into(),
+        model_path: String::new(),
+        output_path: output.to_string_lossy().into_owned(),
+        prompt: if source.is_some() {
+            "A blue paper kite flying over a blue lake, detailed photograph"
+        } else if lora.is_some() {
+            "An anime illustration of an astronaut standing on a hill beneath a starry sky."
+        } else {
+            "A small red paper kite flying over a blue lake, detailed photograph"
+        }
+        .into(),
+        width: 512,
+        height: 512,
+        steps,
+        seed: 42,
+        sampling,
+        preview_path: None,
+        hardware_key: None,
+        fit_query: dmstudio_resolver::FitQuery {
+            recipe_id: "moss-image-base".into(),
+            quantization: None,
+            width: 512,
+            height: 512,
+            workload: None,
+        },
+        offload_retry_profile: None,
+        components,
+    };
+    if let Some(source) = source {
+        let sha256 = dmstudio_worker::supervisor::file_sha256(source).unwrap();
+        let retained = artifacts.join(format!("{sha256}.png"));
+        std::fs::copy(source, &retained).unwrap();
+        let input = WorkerImageInput {
+            path: retained.to_string_lossy().into_owned(),
+            sha256,
+            strength: 0.75,
+        };
+        supervisor
+            .generate_with_image(&request, &input, &AtomicBool::new(false), |update| {
+                if let GenerationUpdate::Progress { step, total_steps } = update {
+                    progress.push((step, total_steps));
+                }
+            })
+            .expect("native MOSS image-to-image generation through worker succeeds");
+    } else if let Some(lora) = lora {
+        let baseline = artifacts.join("baseline.ppm");
+        let mut baseline_request = request.clone();
+        baseline_request.job_id = "moss-native-baseline".into();
+        baseline_request.output_path = baseline.to_string_lossy().into_owned();
+        supervisor
+            .generate(&baseline_request, &AtomicBool::new(false), |_, _| {})
+            .expect("native MOSS baseline generation succeeds");
+        let selection = WorkerLora {
+            path: lora.to_string_lossy().into_owned(),
+            sha256: dmstudio_worker::supervisor::file_sha256(lora).unwrap(),
+            weight: 1.0,
+        };
+        supervisor
+            .generate_with_loras_and_updates(
+                &request,
+                &[selection],
+                &AtomicBool::new(false),
+                |update| {
+                    if let GenerationUpdate::Progress { step, total_steps } = update {
+                        progress.push((step, total_steps));
+                    }
+                },
+            )
+            .expect("native MOSS generation with LoRA through worker succeeds");
+        assert_ne!(
+            std::fs::read(baseline).unwrap(),
+            std::fs::read(&output).unwrap(),
+            "the selected LoRA must change the generated output"
+        );
+    } else {
+        supervisor
+            .generate(&request, &AtomicBool::new(false), |step, total| {
+                progress.push((step, total))
+            })
+            .expect("native MOSS generation through worker succeeds");
+    }
+    assert!(valid_reference_image(&std::fs::read(&output).unwrap()));
+    assert!(!progress.is_empty());
+    assert!(progress
+        .iter()
+        .all(|(step, total)| *step <= *total && *total <= steps));
+    let resident = supervisor.resident_models();
+    assert_eq!(resident.models.len(), 1);
+    assert!(resident.models[0]
+        .components
+        .iter()
+        .any(|component| component.slot == ComponentSlot::Tokenizer));
+    println!("MOSS worker artifacts: {}", artifacts.display());
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires Qwen 2.1 Turbo, its vision encoder, a native bridge and a source PNG"]
+fn qwen_21_turbo_edits_a_reference_through_the_worker() {
+    use dmstudio_worker::protocol::{
+        ComponentSlot, ModelComponent, Sampler, Scheduler, WorkerReferenceImage,
+    };
+    use dmstudio_worker::supervisor::GenerationUpdate;
+    let root =
+        PathBuf::from(std::env::var_os("DMS_QWEN21_REFERENCE").expect("set DMS_QWEN21_REFERENCE"));
+    let bridge = PathBuf::from(std::env::var_os("DMS_SD_BRIDGE").expect("set DMS_SD_BRIDGE"));
+    let source = PathBuf::from(std::env::var_os("DMS_085_SOURCE").expect("set DMS_085_SOURCE"));
+    let run_id = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let artifacts = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../tmp/dms085-qwen21-edit-worker-{run_id}"));
+    std::fs::create_dir(&artifacts).unwrap();
+    let hash = dmstudio_worker::supervisor::file_sha256(&source).unwrap();
+    let retained = artifacts.join(format!("{hash}.png"));
+    std::fs::copy(source, &retained).unwrap();
+    let output = artifacts.join("output.pam");
+    let components = [
+        (ComponentSlot::DiffusionModel, "qwen21-turbo-q4.gguf"),
+        (ComponentSlot::Llm, "qwen3vl-8b-q4.gguf"),
+        (ComponentSlot::LlmVision, "qwen3vl-8b-mmproj-f16.gguf"),
+        (ComponentSlot::Vae, "qwen21-vae.safetensors"),
+    ]
+    .into_iter()
+    .map(|(slot, name)| ModelComponent {
+        slot,
+        path: root.join(name).to_string_lossy().into_owned(),
+    })
+    .collect();
+    let supervisor = WorkerSupervisor::new(WorkerConfig {
+        executable: PathBuf::from(env!("CARGO_BIN_EXE_dmstudio-inference-worker")),
+        arguments: Vec::new(),
+        environment: Vec::new(),
+        bridge_library: Some(bridge),
+        backend: Backend::for_current_platform().unwrap(),
+        startup_timeout: Duration::from_secs(10),
+        request_timeout: Duration::from_secs(30 * 60),
+        idle_ttl: Duration::from_secs(10 * 60),
+    });
+    let mut progress = Vec::new();
+    supervisor
+        .generate_with_reference(
+            &GenerationRequest {
+                job_id: "qwen21-reference".into(),
+                model_path: String::new(),
+                output_path: output.to_string_lossy().into_owned(),
+                prompt:
+                    "Change the red kite to a blue kite, preserving the landscape and composition."
+                        .into(),
+                width: 512,
+                height: 512,
+                steps: 8,
+                seed: 42,
+                sampling: SamplingOptions {
+                    cfg_scale: Some(1.0),
+                    sampler: Some(Sampler::Euler),
+                    scheduler: Some(Scheduler::Flux),
+                    sigmas: Some(vec![
+                        1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568,
+                        0.0,
+                    ]),
+                    ..SamplingOptions::default()
+                },
+                preview_path: None,
+                hardware_key: None,
+                fit_query: dmstudio_resolver::FitQuery {
+                    recipe_id: "qwen-image-2-1-turbo".into(),
+                    quantization: None,
+                    width: 512,
+                    height: 512,
+                    workload: None,
+                },
+                offload_retry_profile: None,
+                components,
+            },
+            &WorkerReferenceImage {
+                path: retained.to_string_lossy().into_owned(),
+                sha256: hash,
+            },
+            &AtomicBool::new(false),
+            |update| {
+                if let GenerationUpdate::Progress { step, total_steps } = update {
+                    progress.push((step, total_steps));
+                }
+            },
+        )
+        .expect("reference edit succeeds through the native worker");
+    let encoded = std::fs::read(output).unwrap();
+    assert!(encoded.starts_with(b"P7\nWIDTH 512\nHEIGHT 512\nDEPTH 4\n"));
+    assert!(!progress.is_empty());
+    println!("Qwen reference worker artifacts: {}", artifacts.display());
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires a native bridge and verified Qwen-Image 2.1 components"]
+fn generates_qwen_image_21_through_extended_component_worker() {
+    use dmstudio_worker::protocol::{ComponentSlot, ModelComponent, Sampler, Scheduler};
+
+    let root =
+        PathBuf::from(std::env::var_os("DMS_QWEN21_REFERENCE").expect("set DMS_QWEN21_REFERENCE"));
+    let bridge = PathBuf::from(std::env::var_os("DMS_SD_BRIDGE").expect("set DMS_SD_BRIDGE"));
+    let run_id = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let artifacts = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../tmp/dms085-qwen21-worker-{run_id}"));
+    std::fs::create_dir(&artifacts).expect("create fresh native output directory");
+    let output = artifacts.join("output.pam");
+    let components = [
+        (ComponentSlot::DiffusionModel, "qwen21-q4.gguf"),
+        (ComponentSlot::Llm, "qwen3vl-8b-q4.gguf"),
+        (ComponentSlot::Vae, "qwen21-vae.safetensors"),
+    ]
+    .into_iter()
+    .map(|(slot, name)| ModelComponent {
+        slot,
+        path: root.join(name).to_string_lossy().into_owned(),
+    })
+    .collect();
+    let supervisor = WorkerSupervisor::new(WorkerConfig {
+        executable: PathBuf::from(env!("CARGO_BIN_EXE_dmstudio-inference-worker")),
+        arguments: Vec::new(),
+        environment: Vec::new(),
+        bridge_library: Some(bridge),
+        backend: Backend::for_current_platform().unwrap(),
+        startup_timeout: Duration::from_secs(10),
+        request_timeout: Duration::from_secs(30 * 60),
+        idle_ttl: Duration::from_secs(10 * 60),
+    });
+    let mut progress = Vec::new();
+    supervisor
+        .generate(
+            &GenerationRequest {
+                job_id: "qwen-image-21-native-smoke".into(),
+                model_path: String::new(),
+                output_path: output.to_string_lossy().into_owned(),
+                prompt: "This is an RGBA image with transparency. A red paper kite flying over a blue lake. The image has an alpha channel and the background is transparent.".into(),
+                width: 512,
+                height: 512,
+                steps: 20,
+                seed: 42,
+                sampling: SamplingOptions {
+                    cfg_scale: Some(6.0),
+                    sampler: Some(Sampler::Euler),
+                    scheduler: Some(Scheduler::Flux),
+                    ..SamplingOptions::default()
+                },
+                preview_path: None,
+                hardware_key: None,
+                fit_query: dmstudio_resolver::FitQuery {
+                    recipe_id: "qwen-image-2-1".into(),
+                    quantization: None,
+                    width: 512,
+                    height: 512,
+                    workload: None,
+                },
+                offload_retry_profile: None,
+                components,
+            },
+            &AtomicBool::new(false),
+            |step, total| progress.push((step, total)),
+        )
+        .expect("native Qwen-Image 2.1 generation through worker succeeds");
+    let encoded = std::fs::read(output).unwrap();
+    let rgba = encoded
+        .strip_prefix(
+            b"P7\nWIDTH 512\nHEIGHT 512\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n",
+        )
+        .expect("decode worker RGBA PAM header");
+    assert_eq!(rgba.len(), 512 * 512 * 4);
+    assert!(!progress.is_empty());
+    assert!(progress
+        .iter()
+        .all(|(step, total)| *step <= 20 && *total == 20));
+    let resident = supervisor.resident_models();
+    assert_eq!(resident.models.len(), 1);
+    assert!(resident.models[0]
+        .components
+        .iter()
+        .any(|component| component.slot == ComponentSlot::Llm));
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires a native bridge and verified original Qwen-Image components"]
+fn generates_original_qwen_image_through_extended_component_worker() {
+    use dmstudio_worker::protocol::{ComponentSlot, ModelComponent, Sampler};
+
+    let root =
+        PathBuf::from(std::env::var_os("DMS_QWEN_REFERENCE").expect("set DMS_QWEN_REFERENCE"));
+    let bridge = PathBuf::from(std::env::var_os("DMS_SD_BRIDGE").expect("set DMS_SD_BRIDGE"));
+    let run_id = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let artifacts = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../tmp/dms085-qwen-worker-{run_id}"));
+    std::fs::create_dir(&artifacts).expect("create fresh native output directory");
+    let output = artifacts.join("output.ppm");
+    let components = [
+        (ComponentSlot::DiffusionModel, "qwen-image-q4.gguf"),
+        (ComponentSlot::Llm, "qwen25vl-7b-q4.gguf"),
+        (ComponentSlot::Vae, "qwen-image-vae.safetensors"),
+    ]
+    .into_iter()
+    .map(|(slot, name)| ModelComponent {
+        slot,
+        path: root.join(name).to_string_lossy().into_owned(),
+    })
+    .collect();
+    let supervisor = WorkerSupervisor::new(WorkerConfig {
+        executable: PathBuf::from(env!("CARGO_BIN_EXE_dmstudio-inference-worker")),
+        arguments: Vec::new(),
+        environment: Vec::new(),
+        bridge_library: Some(bridge),
+        backend: Backend::for_current_platform().unwrap(),
+        startup_timeout: Duration::from_secs(10),
+        request_timeout: Duration::from_secs(30 * 60),
+        idle_ttl: Duration::from_secs(10 * 60),
+    });
+    let mut progress = Vec::new();
+    supervisor
+        .generate(
+            &GenerationRequest {
+                job_id: "qwen-image-native-smoke".into(),
+                model_path: String::new(),
+                output_path: output.to_string_lossy().into_owned(),
+                prompt: "A red paper kite flying over a blue lake, detailed photograph".into(),
+                width: 512,
+                height: 512,
+                steps: 20,
+                seed: 42,
+                sampling: SamplingOptions {
+                    cfg_scale: Some(2.5),
+                    sampler: Some(Sampler::Euler),
+                    flow_shift: Some(3.0),
+                    ..SamplingOptions::default()
+                },
+                preview_path: None,
+                hardware_key: None,
+                fit_query: dmstudio_resolver::FitQuery {
+                    recipe_id: "qwen-image".into(),
+                    quantization: None,
+                    width: 512,
+                    height: 512,
+                    workload: None,
+                },
+                offload_retry_profile: None,
+                components,
+            },
+            &AtomicBool::new(false),
+            |step, total| progress.push((step, total)),
+        )
+        .expect("native original Qwen-Image generation through worker succeeds");
+    assert!(valid_reference_image(&std::fs::read(output).unwrap()));
+    assert!(!progress.is_empty());
+    assert!(progress
+        .iter()
+        .all(|(step, total)| *step <= 20 && *total == 20));
+    let resident = supervisor.resident_models();
+    assert_eq!(resident.models.len(), 1);
+    assert!(resident.models[0]
+        .components
+        .iter()
+        .any(|component| component.slot == ComponentSlot::Llm));
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires a native bridge and verified Krea 2 Turbo components"]
+fn generates_krea_2_turbo_through_extended_component_worker() {
+    krea_2_smoke("krea-turbo-q4.gguf", 20, SamplingOptions::default());
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires a native bridge and verified Krea 2 Turbo components"]
+fn generates_krea_2_turbo_at_eight_steps_without_cfg() {
+    use dmstudio_worker::protocol::{Sampler, Scheduler};
+    krea_2_smoke(
+        "krea-turbo-q4.gguf",
+        8,
+        SamplingOptions {
+            cfg_scale: Some(1.0),
+            sampler: Some(Sampler::Euler),
+            scheduler: Some(Scheduler::Discrete),
+            flow_shift: Some(1.15),
+            ..SamplingOptions::default()
+        },
+    );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires a native bridge and verified Krea 2 Raw components"]
+fn generates_krea_2_raw_at_reference_step_and_guidance_settings() {
+    use dmstudio_worker::protocol::{Sampler, Scheduler};
+    krea_2_smoke(
+        "krea-raw-q4.gguf",
+        52,
+        SamplingOptions {
+            cfg_scale: Some(3.5),
+            sampler: Some(Sampler::Euler),
+            scheduler: Some(Scheduler::Discrete),
+            flow_shift: Some(1.15),
+            ..SamplingOptions::default()
+        },
+    );
+}
+
+#[cfg(target_os = "macos")]
+fn krea_2_smoke(diffusion_file: &str, steps: u32, sampling: SamplingOptions) {
+    use dmstudio_worker::protocol::{ComponentSlot, ModelComponent};
+
+    let recipe_id = if diffusion_file == "krea-raw-q4.gguf" {
+        "krea-2-raw"
+    } else {
+        "krea-2-turbo"
+    };
+    let root =
+        PathBuf::from(std::env::var_os("DMS_KREA_REFERENCE").expect("set DMS_KREA_REFERENCE"));
+    let bridge = PathBuf::from(std::env::var_os("DMS_SD_BRIDGE").expect("set DMS_SD_BRIDGE"));
+    let run_id = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let artifacts = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../tmp/dms085-krea-worker-{run_id}"));
+    std::fs::create_dir(&artifacts).expect("create fresh native output directory");
+    let output = artifacts.join("output.ppm");
+    let components = [
+        (ComponentSlot::DiffusionModel, diffusion_file),
+        (ComponentSlot::Llm, "qwen3vl-4b-q4.gguf"),
+        (ComponentSlot::Vae, "wan21-vae.safetensors"),
+    ]
+    .into_iter()
+    .map(|(slot, name)| ModelComponent {
+        slot,
+        path: root.join(name).to_string_lossy().into_owned(),
+    })
+    .collect();
+    let supervisor = WorkerSupervisor::new(WorkerConfig {
+        executable: PathBuf::from(env!("CARGO_BIN_EXE_dmstudio-inference-worker")),
+        arguments: Vec::new(),
+        environment: Vec::new(),
+        bridge_library: Some(bridge),
+        backend: Backend::for_current_platform().unwrap(),
+        startup_timeout: Duration::from_secs(10),
+        request_timeout: Duration::from_secs(30 * 60),
+        idle_ttl: Duration::from_secs(10 * 60),
+    });
+    let mut progress = Vec::new();
+    supervisor
+        .generate(
+            &GenerationRequest {
+                job_id: format!("{recipe_id}-native-smoke"),
+                model_path: String::new(),
+                output_path: output.to_string_lossy().into_owned(),
+                prompt: "A lovely cat holding a sign that says Krea 2".into(),
+                width: 512,
+                height: 512,
+                steps,
+                seed: 42,
+                sampling,
+                preview_path: None,
+                hardware_key: None,
+                fit_query: dmstudio_resolver::FitQuery {
+                    recipe_id: recipe_id.into(),
+                    quantization: None,
+                    width: 512,
+                    height: 512,
+                    workload: None,
+                },
+                offload_retry_profile: None,
+                components,
+            },
+            &AtomicBool::new(false),
+            |step, total| progress.push((step, total)),
+        )
+        .expect("native Krea 2 generation through worker succeeds");
+    assert!(valid_reference_image(&std::fs::read(output).unwrap()));
+    assert!(!progress.is_empty());
+    assert!(progress
+        .iter()
+        .all(|(step, total)| *step <= steps && *total == steps));
+    let resident = supervisor.resident_models();
+    assert_eq!(resident.models.len(), 1);
+    assert!(resident.models[0]
+        .components
+        .iter()
+        .any(|component| component.slot == ComponentSlot::Llm));
 }
 
 #[test]

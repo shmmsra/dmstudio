@@ -41,12 +41,28 @@ unchanged:
 - `negative_prompt`: string.
 - `cfg_scale`: finite guidance scale, 0–100.
 - `sampler`: one of `euler`, `euler_a`, `heun`, `dpmpp2m`.
-- `scheduler`: one of `discrete`, `karras`, `exponential`, `sgm_uniform`.
+- `scheduler`: one of `discrete`, `karras`, `exponential`, `sgm_uniform`,
+  `flux`.
+- `flow_shift`: optional finite, positive flow-scheduler shift.
+- `sigmas`: optional finite, strictly descending sigma values in `[0, 1]`;
+  there must be exactly one more value than `steps`.
 - `preview_path`: a worker-writable file, distinct from `output_path`, where
   the worker atomically replaces a latent-projection PPM preview and then sends
   a `preview` event.
 
+The bridge writes RGB output as binary PPM (P6), or RGBA output as binary PAM
+(P7 with `DEPTH 4`, `MAXVAL 255`, and `TUPLTYPE RGB_ALPHA`). The desktop
+checks the header and exact pixel length and preserves alpha when publishing
+the output PNG. The filename extension does not determine the format. Mask
+compositing rejects RGBA output rather than discarding its alpha. This output
+support alone does not enable any additional model family.
+
 Unknown sampler or scheduler names are rejected when the request is parsed.
+Requests with either custom schedule field require worker capability
+`sampling_schedule_v1` and bridge marker `dms_sd_sampling_schedule_v1`;
+older workers and bridges fail with rebuild guidance rather than ignoring
+custom values. Qwen-Image 2.1 Turbo's eight-step preset uses the exact nine
+sigma values in its pinned runtime guide.
 
 DMS-040 added `components` for models split across several files, again
 without changing the protocol version
@@ -58,6 +74,15 @@ without changing the protocol version
 - A request names exactly one of `model_path` (a full checkpoint) or
   `components`. Components need unique slots, non-empty paths, and a
   `diffusion_model`. `model_path` is omitted when `components` is used.
+
+DMS-085 groundwork adds `llm`, `llm_vision`, and `tokenizer` component
+slots. The supervisor sends these only to workers advertising
+`extended_components_v1`; the worker also requires the bridge's
+`dms_sd_extended_components_v1` marker before loading such a stack. The
+tokenizer must be one file path, not the runtime's multi-file assignment
+syntax. These slots are part of the resident-context identity. They do not
+enable new model families or replace the resolver's required asset trust and
+checksum validation.
 - The worker reports a missing component file by role (`model_load_failed`)
   and keeps a model resident only while the whole file set is unchanged.
 
@@ -156,6 +181,13 @@ requires the native bridge's `dms_sd_generate_with_image_and_loras` export;
 missing capability or ABI support fails explicitly. If a re-run explicitly
 removes every adapter, it uses `generate_with_image`, not the combined command,
 while preserving the empty recorded selection in its metadata.
+
+DMS-085 adds a separate `generate_with_reference` command, negotiated via
+`reference_image_v1`. Its `image` contains a content-addressed PNG `path` and
+`sha256`, but no strength; the worker applies the same bounded opaque-source
+validation before passing the reference separately to
+`dms_sd_generate_with_reference_v1`. It does not combine with masks or LoRAs.
+This is worker groundwork, not a desktop editing workflow.
 
 DMS-064 adds `generate_with_mask` and the distinct
 `generate_with_mask_and_loras` command. The latter contains a nested

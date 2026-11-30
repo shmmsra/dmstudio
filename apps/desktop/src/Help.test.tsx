@@ -23,7 +23,8 @@ it("explains explicit setup saves, exact-stack compatibility and immutable histo
     name: "Concept explanation",
   });
   expect(explanation).toHaveTextContent("Manage setups");
-  expect(explanation).toHaveTextContent("In Models, My models");
+  expect(explanation).toHaveTextContent("In Models, open the Setups tab");
+  expect(explanation).toHaveTextContent("Sort by orders files");
   expect(explanation).toHaveTextContent("Optional subtitle and description");
   expect(explanation).toHaveTextContent("does not host the setup editor");
   expect(explanation).toHaveTextContent("matching family names");
@@ -79,6 +80,41 @@ it("explains source-page grouping and expandable local controls offline", () => 
   expect(explanation).toHaveTextContent("local details expanded");
 });
 
+it("explains the limits on local tokenizer JSON imports", () => {
+  render(<Help initialTopic="Tokenizer files" />);
+  const explanation = screen.getByRole("region", {
+    name: "Concept explanation",
+  });
+  expect(explanation).toHaveTextContent("exact checksum");
+  expect(explanation).toHaveTextContent("not a standalone model");
+  expect(explanation).toHaveTextContent("same pinned tokenizer");
+});
+
+it("distinguishes new family recognition from runnable setups", () => {
+  render(<Help initialTopic="MOSS-Image, Krea 2 and Qwen-Image" />);
+  const explanation = screen.getByRole("region", {
+    name: "Concept explanation",
+  });
+  expect(explanation).toHaveTextContent("Experimental MOSS-Image Base and SFT");
+  expect(explanation).toHaveTextContent("Krea 2 Community License");
+  expect(explanation).toHaveTextContent("authorized Hugging Face token");
+  expect(explanation).toHaveTextContent(
+    "Accept Krea 2 Community License and request access",
+  );
+  expect(explanation).toHaveTextContent("on Hugging Face, not in DM Studio");
+  expect(explanation).toHaveTextContent("only while access is blocked");
+  expect(explanation).toHaveTextContent("License restrictions remain visible");
+  expect(explanation).toHaveTextContent(
+    "experimental original Qwen-Image setup",
+  );
+  expect(explanation).toHaveTextContent("fixed eight-step schedule");
+  expect(explanation).toHaveTextContent("fit is unknown");
+  expect(explanation).toHaveTextContent(
+    "only non-commercial research and evaluation",
+  );
+  expect(explanation).toHaveTextContent("does not establish");
+});
+
 it("explains compact source actions and inpainting-only downloads offline", () => {
   render(<Help initialTopic="Inpainting" />);
   const explanation = screen.getByRole("region", {
@@ -114,7 +150,15 @@ it("explains download cancellation cleanup and retry behavior offline", () => {
   expect(explanation).toHaveTextContent(/one transfer at a time/i);
   expect(explanation).toHaveTextContent(/cancelled jobs disappear/i);
   expect(explanation).toHaveTextContent(/cleanup finishes/i);
-  expect(explanation).toHaveTextContent(/failed or interrupted.*Retry/i);
+  expect(explanation).toHaveTextContent(
+    /failed or interrupted jobs offer Retry and Cancel/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /preserves completed files and retained partials/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /dependency plan changed.*confirm a new download plan/i,
+  );
   expect(explanation).toHaveTextContent(/model page.*queue/i);
   expect(explanation).toHaveTextContent(/source and.*connection/i);
 });

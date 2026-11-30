@@ -57,6 +57,537 @@ temporarily renames an isolated VAE copy, not the original model file.
 <symptoms that mean the feature is broken or another feature has regressed>
 ```
 
+## DMS-090 cancel failed and interrupted downloads (native macOS)
+
+**Test command(s)**: Close the old app, then run `npm run tauri dev`.
+
+**Setup**: Use the existing failed Krea setup job with the stale-plan error.
+Keep completed components and any retained partials.
+
+**What to observe**:
+
+1. In Models, My models, the failed Downloads row has both Retry and Cancel.
+   Click Cancel; the row and its error disappear without starting a transfer.
+2. Completed components remain under Files, and any previously retained partials
+   remain available for separate deletion. An interrupted job should offer the
+   same actions when one is available; no extra interruption is required just
+   to create a fixture.
+3. Open the Krea setup, click Check again, review the corrected missing-file
+   plan and confirm a new job. Already completed components remain reusable.
+
+**Pass criteria**: The old job can be dismissed without Retry, file deletion,
+or weakening the changed-plan guard. A corrected setup can be queued separately.
+
+**Fail indicators**: Missing Cancel, a cancellation error, loss of completed
+files or partials, or the obsolete failed row returning after restart.
+
+Native owner verification and commit approval remain pending.
+
+## DMS-088 sequential setup downloads (native macOS)
+
+**Test command(s)**:
+
+```bash
+npm run tauri dev
+```
+
+**Setup**: Close the previously running app first so this command builds and
+runs the fixed Rust backend. Use the normal app-data registry, sufficient free
+disk space and a reviewed, licensed multi-file setup with at least two missing
+components. Keep existing completed files and retained partials; do not delete
+them or download extra multi-GiB copies solely for this check. Credentials and
+source access requirements still apply.
+
+**What to observe**:
+
+1. In Models, Retry the affected failed setup job, or review and confirm a
+   multi-file setup's dependency download. Let it continue across at least two
+   files without selecting Retry between them.
+2. Completed files remain available. Valid complete retained transfers are
+   verified and saved; the next missing component continues normally. After
+   all required files finish, the setup no longer requests those downloads.
+3. For a separately reviewed download with a later component still transferring
+   or verifying, choose Cancel. Cancelling remains visible until cleanup;
+   completed components stay available and only the current partial is removed.
+   Cancellation during Saving remains rejected until publication finishes.
+
+**Pass criteria**: The multi-file job completes without false cancellation at
+file boundaries. Cancelling a later file works before saving without removing
+previously completed components or silently continuing the cancelled job.
+
+**Fail indicators**: `Download cancelled before saving.` without cancellation,
+needing Retry after each file, cancellation remaining blocked during a later
+file's transfer/verification, deleted completed files, or a cancelled job
+continuing to download its remaining components.
+
+**Verification status**: Small local HTTP regression fixtures reproduced the
+failure before the fix and pass afterward, including cache and complete-partial
+reuse. The owner confirmed the native multi-file Retry walkthrough passed on
+2026-11-30; later-file cancellation was not separately confirmed.
+
+## DMS-085 exact pinned local component reuse (groundwork)
+
+**Test command(s)**: `npm run tauri dev`
+
+**Setup**: Obtain the exact FLUX.1 schnell T5-XXL file listed by its setup,
+and keep a disposable copy under `tmp/`. The matching file is approximately
+9.8 GB. Do not remove or alter an existing managed copy.
+
+**What to observe**: Import the disposable file in place, then inspect the
+FLUX.1 schnell setup's dependency plan. Rename the disposable copy and inspect
+the plan again; restore it afterwards.
+
+**Pass criteria**: The exact file is cached even if its architecture is
+unrecognized, but it does not become a standalone checkpoint. With no other
+matching copy, the plan offers the missing component after the rename.
+
+**Fail indicators**: An unrelated same-sized file is marked cached, the
+unrecognized file is offered as a standalone model, or a missing file is still
+shown as cached. Generation must also reject content changed after import.
+
+**Verification status**: Pending owner walkthrough. MOSS Base and SFT now
+include a pinned tokenizer requirement.
+
+## DMS-085 MOSS Base and SFT app path
+
+**Test command(s)**:
+
+```bash
+DMS_MOSS_REFERENCE="$PWD/tmp/dms085-reference" \
+DMS_SD_BRIDGE="$PWD/target/native/bin/libdmstudio-sdcpp-bridge.dylib" \
+cargo test -p dmstudio --lib moss_setups_import_generate_and_rerun_through_the_app -- --ignored --nocapture
+
+DMS_MOSS_REFERENCE="$PWD/tmp/dms085-reference" \
+cargo test -p dmstudio --lib moss_setup_downloads_only_the_missing_pinned_tokenizer -- --ignored --nocapture
+```
+
+**Setup**: Run `make native`; place the pinned Base and SFT Q4_K diffusion
+files, Qwen3.5 9B Q4_K_M encoder, FLUX.2 VAE and tokenizer under
+`tmp/dms085-reference/` with the names used by the test. The test imports in
+place rather than copying the multi-gigabyte weights.
+
+**What to observe**: Each setup reuses its exact pinned files, generates a
+512x512 image at 20 steps and CFG 3, saves it in Gallery, and reconstructs its
+settings and component identities for re-run.
+The second check imports only the Base diffusion file, LLM and VAE, verifies
+approval and downloads the tokenizer from its pinned source.
+
+**Pass criteria**: Both images show the requested red kite over a lake;
+metadata includes the four component checksums, flow shift 5 and seed 42;
+the re-run is ready without replacement or warnings. The download check
+registers exactly the pinned tokenizer and reports the Base setup ready.
+
+**Fail indicators**: A pinned component is treated as missing, generation
+fails, output is unrelated, or Gallery loses a component or setting.
+
+**Verification status**: The app path passed on the native macOS baseline; it
+bypasses the Tauri IPC and React UI. The tokenizer download helper passed
+against the live source; it does not exercise the download-job queue or UI.
+A separate isolated native-app MCP call confirmed the same single-tokenizer
+plan, completed its download job and made the setup ready. Full downloads and
+owner walkthroughs, parity and measured fit guidance remain pending.
+
+## DMS-085 MOSS image-to-image investigation
+
+**Test command(s)** (native macOS, repository root):
+
+```bash
+DMS_MOSS_REFERENCE="$PWD/tmp/dms085-reference" \
+DMS_085_SOURCE="$PWD/tmp/dms085-moss-app-1795974502767783000/data/outputs/gen-1a2286c3306-1.png" \
+DMS_SD_BRIDGE="$PWD/target/native/bin/libdmstudio-sdcpp-bridge.dylib" \
+cargo test -p dmstudio-inference-worker --test native_smoke \
+  investigates_moss_image_to_image_through_the_worker -- --ignored --nocapture
+```
+
+**Setup**: Build the native bridge and obtain the pinned MOSS Base stack. Use
+an opaque 512x512 PNG showing a red kite over a lake as the source.
+
+**What to observe**: The worker produces an image from the retained source
+at strength 0.75 with a prompt requesting a blue kite.
+
+**Pass criteria**: The worker completes, preserves its model components, and
+produces a valid image with progress. Inspect the image separately for whether
+the requested change occurred; technical completion is not semantic success.
+
+**Fail indicators**: The worker rejects the input, fails to generate, loses
+the component stack, or produces invalid output.
+
+**Verification status**: Worker runs at strengths 0.6 and 0.75 completed on
+native macOS, but their kites remained predominantly red. A separate CLI run
+at 0.75 produced a predominantly blue kite; the different worker result does
+not establish image-to-image support, and the desktop path remains blocked.
+The CLI default uses a different RNG; repeating it with `--rng cpu` produced
+pixel-identical RGB to the worker. This is not the independent parity gate.
+
+## DMS-085 MOSS SFT LoRA investigation
+
+**Test command(s)** (native macOS, repository root):
+
+```bash
+DMS_MOSS_REFERENCE="$PWD/tmp/dms085-reference" \
+DMS_SD_BRIDGE="$PWD/target/native/bin/libdmstudio-sdcpp-bridge.dylib" \
+cargo test -p dmstudio-inference-worker --test native_smoke \
+  investigates_moss_sft_lora_through_the_worker -- --ignored --nocapture
+```
+
+**Setup**: Build the native bridge and obtain the pinned MOSS SFT stack. Place
+the Apache-2.0 `MOSS-Image-Anime-LoRA-ComfyUI.safetensors` from
+`axiomofmind/Moss-image-anime-lora` revision
+`38fa56fa567b70412828ac67c050a4c2c1a5c40a` at
+`tmp/dms085-reference/moss-anime-comfy.safetensors`. Its SHA-256 must be
+`6661f88183757c7be9044578d3907335d6abe83a736995bd502b78db2c5b83cf`.
+
+**What to observe**: The worker produces baseline and LoRA outputs using the
+same astronaut prompt and seed. Compare the images.
+
+**Pass criteria**: The test completes with progress, and the LoRA output
+differs from the baseline. The result should depict an anime-style astronaut.
+
+**Fail indicators**: The adapter fails to load, is rejected by the bridge,
+generation fails, or the two outputs are identical.
+
+**Verification status**: The worker produced a recognizable LoRA output that
+differed from its same-seed baseline. The pinned CLI reported applying all
+504 tensors. This is not a desktop-path test or general compatibility
+validation; new-family LoRA remains gated.
+
+## DMS-085 Qwen 2.1 Turbo reference-image investigation
+
+**Test command(s)** (native macOS, repository root):
+
+```bash
+mkdir -p tmp/dms085-qwen21-reference-edit
+tmp/dms039/sdcli-build/bin/sd-cli \
+  --diffusion-model "$PWD/tmp/dms085-reference/qwen21-turbo-q4.gguf" \
+  --vae "$PWD/tmp/dms085-reference/qwen21-vae.safetensors" \
+  --llm "$PWD/tmp/dms085-reference/qwen3vl-8b-q4.gguf" \
+  --llm_vision "$PWD/tmp/dms085-reference/qwen3vl-8b-mmproj-f16.gguf" \
+  -r "$PWD/tmp/dms085-moss-app-1795974502767783000/data/outputs/gen-1a2286c3306-1.png" \
+  -p 'Change the red kite to a blue kite, preserving the landscape and composition.' \
+  --cfg-scale 1 --sampling-method euler --scheduler flux \
+  --sigmas qwen-image-2.1-turbo --steps 8 --seed 42 --offload-to-cpu \
+  -H 512 -W 512 -v -o "$PWD/tmp/dms085-qwen21-reference-edit/output.png"
+```
+
+**Setup**: Use a native CLI built from the pinned runtime and the documented
+Qwen 2.1 Turbo files, including its Qwen3-VL vision encoder. The input is an
+opaque 512x512 image of a red kite over a lake; replace the example path if
+using another source.
+
+**What to observe**: The CLI produces an image with a blue kite and a lake
+scene. Compare the result with the input; neither pixel identity nor exact
+composition preservation is implied.
+
+**Pass criteria**: The CLI completes and produces a valid image showing the
+requested blue kite while retaining a lake scene.
+
+**Fail indicators**: The runtime cannot load the vision encoder or reference
+image, fails to generate, or produces an image without the requested change.
+
+**Verification status**: The retained native CLI result passed this bounded
+check. The same edit subsequently passed through the separately negotiated
+native worker/bridge path and visibly changed the kite to blue. This
+reference-image API is distinct from DM Studio's initial-image editing path
+and is not yet available in the app.
+
+## DMS-085 transparent Gallery thumbnails (groundwork)
+
+**Test command(s)** (native macOS, repository root):
+
+```bash
+npm run tauri dev
+```
+
+**Setup**: In Settings, find the output folder. Copy a disposable PNG with
+transparent and partially transparent regions into that folder under a new
+filename. Keep the original outside the output folder.
+
+**What to observe**: Open Gallery and select **Sync folder**. Find the copied
+image, compare its thumbnail with its full-size view, and restart the app.
+Both views should retain the transparent and partially transparent areas after
+the restart. Check an existing opaque output as well. Delete only the
+disposable copy when finished.
+
+**Pass criteria**: Transparency is visible in both views; opaque images still
+display normally. The original source file is untouched.
+
+**Fail indicators**: A solid opaque background replaces transparent pixels,
+the thumbnail is broken, or existing opaque images no longer display.
+
+**Verification status**: Pending owner walkthrough. This does not establish
+native generation support for any new family.
+
+## DMS-085 Qwen setup desktop-core paths
+
+**Test command(s)** (native macOS, repository root):
+
+```bash
+DMS_QWEN_REFERENCE="$PWD/tmp/dms085-reference" \
+DMS_SD_BRIDGE="$PWD/target/native/bin/libdmstudio-sdcpp-bridge.dylib" \
+cargo test -p dmstudio --lib original_qwen_setup_imports_generates_and_reruns_through_the_app -- --ignored --nocapture
+
+DMS_QWEN21_REFERENCE="$PWD/tmp/dms085-reference" \
+DMS_SD_BRIDGE="$PWD/target/native/bin/libdmstudio-sdcpp-bridge.dylib" \
+cargo test -p dmstudio --lib qwen_21_setup_imports_generates_and_reruns_through_the_app -- --ignored --nocapture
+
+DMS_QWEN21_REFERENCE="$PWD/tmp/dms085-reference" \
+DMS_SD_BRIDGE="$PWD/target/native/bin/libdmstudio-sdcpp-bridge.dylib" \
+cargo test -p dmstudio --lib qwen_21_turbo_setup_imports_generates_and_reruns_through_the_app -- --ignored --nocapture
+```
+
+**Setup**: Run `make native`. Place the exact pinned diffusion, encoder and VAE
+files named in `model_families_app_path.rs` under `tmp/dms085-reference/`.
+Review all licenses; Qwen 2.1 is limited to non-commercial research and
+evaluation. Files are imported in place rather than copied.
+
+**What to observe**: Each setup becomes ready, queues a 512x512 generation
+and records its exact component identities and settings in a Gallery PNG.
+The 2.1 outputs preserve alpha; Turbo records and reconstructs its fixed
+eight-step sigma schedule.
+
+**Pass criteria**: Each command runs one test and passes; Gallery re-run is
+ready with the recorded settings and seed. Inspect outputs for the requested
+kite. Turbo's recorded sample showed a kite without the requested lake.
+
+**Fail indicators**: Missing pinned files, generation failure, lost alpha or
+component identity, altered Turbo schedule, or an incompatible re-run.
+
+**Verification status**: Passed on native macOS desktop-core. A separate
+isolated native-app MCP re-run of Turbo preserved the recorded settings and
+non-opaque alpha. React, broader download and MCP coverage, fit, parity and
+the owner walkthrough remain pending.
+
+## DMS-085 Qwen-Image 2.1 worker and alpha smoke
+
+**Test command(s)** (native macOS, repository root):
+
+```bash
+DMS_QWEN21_REFERENCE="$PWD/tmp/dms085-reference" \
+DMS_SD_BRIDGE="$PWD/target/native/bin/libdmstudio-sdcpp-bridge.dylib" \
+cargo test -p dmstudio-inference-worker --test native_smoke \
+  generates_qwen_image_21_through_extended_component_worker -- --ignored --nocapture
+```
+
+**Setup**: Build the native bridge with `make native`. Keep the verified
+Qwen-Image 2.1 diffusion model, Qwen3-VL 8B text encoder, and Qwen-Image 2.1
+VAE under `tmp/dms085-reference/`.
+
+**What to observe**: The test runs one 512x512 Qwen-Image 2.1 request through
+the worker and native bridge, using the `flux` scheduler, then inspects the
+worker's raw RGBA PAM output and progress.
+
+**Pass criteria**: The test succeeds; the worker output contains a 512x512
+four-channel RGBA image, the worker reports sampling progress, and the resident
+model lists the LLM text encoder component.
+
+**Fail indicators**: The worker rejects the component set or scheduler, the
+generation fails, progress is missing, or the worker output is not four-channel
+RGBA. The desktop app converts this raw output to a stored PNG; this test does
+not verify that app conversion. This is worker and native-bridge evidence, not
+the complete DM Studio app path, parity, or a hardware-fit guarantee.
+
+## DMS-085 original Qwen-Image worker smoke
+
+**Test command(s)** (native macOS, repository root):
+
+```bash
+DMS_QWEN_REFERENCE="$PWD/tmp/dms085-reference" \
+DMS_SD_BRIDGE="$PWD/target/native/bin/libdmstudio-sdcpp-bridge.dylib" \
+cargo test -p dmstudio-inference-worker --test native_smoke \
+  generates_original_qwen_image_through_extended_component_worker -- --ignored --nocapture
+```
+
+**Setup**: Build the native bridge with `make native`. Keep the verified
+original Qwen-Image Q4_K_M diffusion model, Qwen2.5-VL 7B Q4_K_M encoder, and
+Qwen-Image VAE under `tmp/dms085-reference/`.
+
+**What to observe**: The test runs one 512x512 request through the supervisor,
+worker, and native bridge with Euler sampling, CFG 2.5, flow shift 3, 20 steps,
+and seed 42. It checks the worker's RGB PPM output, sampling progress, and
+resident LLM component.
+
+**Pass criteria**: The test succeeds and emits a valid nonuniform 512x512 RGB
+image with sampling progress and a resident LLM component.
+
+**Fail indicators**: The worker rejects the component set or sampling options,
+generation fails, progress is missing, or the output is invalid. This is worker
+and native-bridge evidence only; it does not verify desktop app conversion,
+output parity, or hardware fit.
+
+**Verification status**: Passed on native macOS; this does not establish stable
+family support or verify the desktop app path, parity, or hardware fit.
+
+## DMS-085 Krea setup desktop-core paths and access
+
+**Test command(s)** (native macOS, repository root):
+
+```bash
+DMS_085_REFERENCE="$PWD/tmp/dms085-reference" \
+DMS_KREA_REFERENCE="$PWD/tmp/dms085-reference" \
+DMS_SD_BRIDGE="$PWD/target/native/bin/libdmstudio-sdcpp-bridge.dylib" \
+cargo test -p dmstudio --lib krea_ -- --ignored --nocapture --test-threads=1
+
+npm run tauri dev
+```
+
+**Setup**: Run `make native`. Place the exact pinned Krea Raw and Turbo GGUFs,
+Qwen3-VL 4B encoder, and Wan 2.1 VAE named in `model_families_app_path.rs`
+under `tmp/dms085-reference/`. Review the Krea 2 Community License and
+deployment requirements and accept the corresponding official model's
+Hugging Face access terms before use.
+
+**What to observe**: The native checks import files in place, generate Raw
+and Turbo images and inspect Gallery metadata and re-run settings. In the app,
+inspect each setup's missing-file plan without an authorized token. Click
+**Accept Krea 2 Community License and request access** beside the explanation
+above the License table; it opens the matching official Krea model page in
+the browser. Click **Manage access in Settings**, save an authorized token,
+return and click **Check again**. Review the license and confirm before
+queueing a download; do not download another large copy merely for this test.
+
+**Pass criteria**: Both native tests pass and preserve three component
+identities and the variant-specific settings. Without gated access, the plan
+explains the affected official model without repeating token/acceptance
+instructions and cannot be confirmed. The single license
+button opens the selected variant's official page (Raw: `krea/Krea-2-Raw`,
+Turbo: `krea/Krea-2-Turbo`), and Settings opens from the setup. Ungated setups
+show no license-page button. The License table has no Accept CTA. Access and
+Settings buttons share a row when space permits and wrap on narrow screens.
+With access, Check again removes both access buttons and the blocked message.
+The confirmation panel has space above it, shows concise Krea use/deployment
+and companion-license restrictions without acceptance/token instructions,
+and requires explicit download confirmation.
+
+**Fail indicators**: An unauthorized setup can be queued, a failed access
+check is hidden, the wrong variant is checked, or output/re-run loses a
+component or setting.
+
+**Verification status**: Both desktop-core checks passed on native macOS;
+the authorized live access/UI walkthrough remains pending. The access guard
+has focused mocked tests. The desktop-core tests bypass Tauri IPC and React.
+
+**Encoder HTTP 404 correction (2026-11-30)**: Close the old development app,
+run `npm run tauri dev`, open Krea 2 Turbo and click **Check again**.
+The encoder source must name `Qwen3VL-4B-Instruct-Q4_K_M.gguf` (not
+`Qwen3-VL-4B-Instruct-Q4_K_M.gguf`). Review the updated missing-file plan,
+check the download confirmation and queue it as a new job, rather than
+retrying the failed job's stale approved plan. Already completed components
+must show as cached and must not be downloaded again. Pass when the encoder
+downloads without HTTP 404 and the setup becomes ready; failure includes a
+wrong filename, repeated completed-component downloads or a checksum error.
+Owner verification of this correction remains pending.
+
+### DMS-091 Setups tab, sorting and page-only bookmarks
+
+**Test command(s)**: Close the development app, then run `npm run tauri dev`
+from the repository root.
+
+**Setup**: Keep existing app data with several downloaded or imported files,
+at least one custom setup and, if available, a setup bookmark from earlier.
+
+**What to observe**: Models shows My models, Setups, Find a model and
+Bookmarks. My models lists Downloads and Files only; Import files… and Import
+folder… sit left, Sort by and Refresh right. Change Sort by through each option
+and confirm the order. Setups lists all setups with New setup left and Sort by
+and Refresh right; try each sort. Open a setup: no bookmark star appears on its
+row or details. Switch tabs and back: sort choices are kept. In Bookmarks, an
+earlier setup bookmark can still be removed. The setup link beneath Create's
+model selector opens the setup in Setups. In a setup's Required files, click a
+file on this device: the My models tab becomes selected with that file's page
+open, its row highlighted and scrolled into view even in a long list, and
+closing the page focuses the My models tab.
+
+Scroll long lists in each Models subtab. The subtabs, toolbar/search controls
+and introductory text must stay in place while only the rows scroll. Files,
+Downloads and All setups headings stay pinned above their respective rows.
+Scroll the right-hand details separately, resize the window, and verify that
+search filters still open and that a setup file link reveals its selected row
+without moving the header.
+
+**Pass criteria**: Each list follows the chosen sort, toolbars show only their
+tab's actions, setups have no stars, required-file links switch to My models and reveal the highlighted row,
+headers remain visible while lists scroll, and imports, refresh and new-setup
+flows still work.
+
+**Fail indicators**: Setups appearing in My models, a sort leaving the list
+unchanged or misordered, missing toolbar actions, a setup star, a file page
+opened while Setups stays selected, scrolling headers, clipped search filters,
+unreachable rows, or an earlier setup bookmark that cannot be removed.
+
+### DMS-085 stored recipe revision recovery
+
+**Test command(s)**: Close the development app, then run `npm run tauri dev`
+from the repository root.
+
+**Setup**: Keep the existing app-data database and downloads from the failed
+Krea attempt. Save an authorized Hugging Face token as before. Do not reset
+app data or delete downloaded components.
+
+**What to observe**: In My models → Downloads, cancel the failed Krea 2 Turbo
+job. Open Krea 2 Turbo in Setups, click **Check again**, review the updated plan, tick
+the download confirmation and queue a fresh job. Completed components must
+appear as cached/on this device, and only missing files should download.
+
+**Pass criteria**: The cancelled job disappears, a new job starts without
+`Recipe revisions are immutable; the stored content differs.`, and the encoder
+uses `Qwen3VL-4B-Instruct-Q4_K_M.gguf` without HTTP 404. Completed files remain
+available; on successful download the setup becomes ready.
+
+**Fail indicators**: Another stored-revision conflict, re-downloading a
+completed verified component, losing existing files/setups, or a wrong encoder
+filename. Retry of an old approved plan must still reject the changed plan.
+
+**Verification status**: Native owner recovery verification is pending. Agent
+pre-check on 2026-11-30: a temporary copy of the owner's registry, which
+already held revision 1 of Krea 2 Turbo and MOSS-Image Base, registered
+revision 2 of all seven updated recipes without conflict. Plans resolved with
+existing MOSS components cached. The failed Krea jobs had received 0 bytes, so
+no Krea files existed to preserve. The copy was deleted afterwards.
+
+## DMS-085 Krea 2 worker smokes
+
+**Test command(s)** (native macOS, repository root):
+
+```bash
+DMS_KREA_REFERENCE="$PWD/tmp/dms085-reference" \
+DMS_SD_BRIDGE="$PWD/target/native/bin/libdmstudio-sdcpp-bridge.dylib" \
+cargo test -p dmstudio-inference-worker --test native_smoke \
+  generates_krea_2_turbo_through_extended_component_worker -- --ignored --nocapture
+DMS_KREA_REFERENCE="$PWD/tmp/dms085-reference" \
+DMS_SD_BRIDGE="$PWD/target/native/bin/libdmstudio-sdcpp-bridge.dylib" \
+cargo test -p dmstudio-inference-worker --test native_smoke \
+  generates_krea_2_turbo_at_eight_steps_without_cfg -- --ignored --nocapture
+DMS_KREA_REFERENCE="$PWD/tmp/dms085-reference" \
+DMS_SD_BRIDGE="$PWD/target/native/bin/libdmstudio-sdcpp-bridge.dylib" \
+cargo test -p dmstudio-inference-worker --test native_smoke \
+  generates_krea_2_raw_at_reference_step_and_guidance_settings -- --ignored --nocapture
+```
+
+**Setup**: Build the native bridge with `make native`. Use the verified Krea 2
+Turbo and Raw Q4_K_M diffusion models, Qwen3-VL 4B Q4_K_M encoder, and Wan 2.1 VAE
+under `tmp/dms085-reference/`; confirm applicable Krea license/access
+requirements before obtaining model files.
+
+**What to observe**: The test runs a 512x512, 20-step request through the
+supervisor, worker, and native bridge with seed 42 and runtime-default sampling.
+The second runs eight Turbo Euler/discrete steps, CFG 1, and flow shift 1.15; the
+pinned runtime uses CFG 1 for the prompt-conditioned, no-guidance path rather
+than the official example's CFG 0. The third uses Raw with 52 Euler/discrete
+steps, CFG 3.5 and flow shift 1.15. All check RGB PPM output, sampling progress,
+and resident LLM.
+
+**Pass criteria**: The test succeeds and emits a valid nonuniform 512x512 RGB
+image with sampling progress and a resident LLM component. Inspect the
+eight-step and Raw outputs for the requested cat and "Krea 2" sign.
+
+**Fail indicators**: The worker rejects the component set, generation fails,
+progress is missing, or the output is invalid. This is worker and native-bridge
+evidence only; it does not verify desktop app conversion, output parity, or
+hardware fit.
+
+**Verification status**: Passed on native macOS; this does not establish stable
+family support or verify the desktop app path, parity, or hardware fit.
+
 ## DMS-086 reusable setups and model search categories (native macOS)
 
 **Test command(s)** (repository root):

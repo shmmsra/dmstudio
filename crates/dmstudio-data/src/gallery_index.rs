@@ -534,6 +534,8 @@ mod tests {
             cfg_scale: 1.0,
             sampler: "euler".to_owned(),
             scheduler: "discrete".to_owned(),
+            flow_shift: None,
+            sigmas: None,
             seed: 1,
             runtime: gallery::RuntimeInfo {
                 name: "stable-diffusion.cpp".to_owned(),
@@ -646,6 +648,8 @@ mod tests {
             cfg_scale: 7.0,
             sampler: "euler".to_owned(),
             scheduler: "discrete".to_owned(),
+            flow_shift: None,
+            sigmas: None,
             seed: i64::MAX,
             runtime: gallery::RuntimeInfo {
                 name: "stable-diffusion.cpp".to_owned(),

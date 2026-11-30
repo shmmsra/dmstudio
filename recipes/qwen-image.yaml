@@ -1,0 +1,122 @@
+schema_version: 2
+id: qwen-image
+revision: 2
+display_name: Qwen-Image
+status: experimental
+architecture: qwen-image
+resolver_compatibility:
+  min: 0.1.0
+  max: 0.1.0
+runtime_compatibility:
+  runtime: stable-diffusion-cpp
+  versions:
+    - e41fbcf455e0fbb45e08bd535b00d6cba865e921
+sources:
+  - &diffusion
+    kind: hugging_face
+    repo_id: QuantStack/Qwen-Image-GGUF
+    file: Qwen_Image-Q4_K_M.gguf
+    revision: 257f261fa92593bed760aa6fa3f7921a49fea00f
+    sha256: 645473886d7dbb0103f84c563c798f7b0867293d919752d4d6be6a432b0bc988
+  - &llm
+    kind: hugging_face
+    repo_id: mradermacher/Qwen2.5-VL-7B-Instruct-GGUF
+    file: Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf
+    revision: cfa2baa09946b211c107e6e104948987a64dd2c1
+    sha256: 0f00a930ba3108b6861ddadf74d8ebbd82e257c63eba728e62c3e8970f5eed94
+  - &vae
+    kind: hugging_face
+    repo_id: Comfy-Org/Qwen-Image
+    file: split_files/vae/qwen_image_vae.safetensors
+    revision: 1f12b17be14c89b026c51a91d67c32f84bb047bc
+    sha256: a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f
+dependencies:
+  - id: qwen-image-diffusion
+    role: diffusion-model
+    source: *diffusion
+    size_bytes: 13065746976
+  - id: qwen-image-llm
+    role: text-encoder-llm
+    source: *llm
+    size_bytes: 4683072512
+  - id: qwen-image-vae
+    role: vae
+    source: *vae
+    size_bytes: 253806246
+provenance:
+  basis: >-
+    DMS-085 experimental original Qwen-Image Q4_K_M setup with immutable
+    Hugging Face revisions and SHA-256 identities. The pinned runtime's guide
+    uses Euler, CFG 2.5 and flow shift 3. Native validation and output parity
+    remain bounded to the documented runs.
+  references:
+    - https://huggingface.co/QuantStack/Qwen-Image-GGUF/tree/257f261fa92593bed760aa6fa3f7921a49fea00f
+    - https://huggingface.co/mradermacher/Qwen2.5-VL-7B-Instruct-GGUF/tree/cfa2baa09946b211c107e6e104948987a64dd2c1
+    - https://huggingface.co/Comfy-Org/Qwen-Image/tree/1f12b17be14c89b026c51a91d67c32f84bb047bc
+license_hint: >-
+  Qwen-Image and the original Qwen2.5-VL encoder declare Apache-2.0. The GGUF
+  encoder conversion does not declare a license; review each source and its
+  applicable terms before downloading or use.
+deprecation: null
+detection:
+  minimum_matches: 2
+  rules:
+    - id: qwen-setup-modulation-v1
+      all:
+        - kind: tensor_name_suffix
+          value: transformer_blocks.0.img_mod.1.weight
+        - kind: shape_dimension_equals
+          axis: 0
+          value: 18432
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 3072
+    - id: qwen-setup-mlp-v1
+      all:
+        - kind: tensor_name_suffix
+          value: transformer_blocks.0.img_mlp.net.0.proj.weight
+        - kind: shape_dimension_equals
+          axis: 0
+          value: 12288
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 3072
+parameters:
+  numeric:
+    steps:
+      minimum: 1
+      maximum: 50
+    cfg_scale:
+      minimum: 1
+      maximum: 6
+    flow_shift:
+      minimum: 1
+      maximum: 10
+    width:
+      minimum: 512
+      maximum: 1024
+    height:
+      minimum: 512
+      maximum: 1024
+  categorical:
+    sampler: [euler]
+    scheduler: [normal]
+generation:
+  status: verified
+  defaults:
+    sampler: euler
+    scheduler: normal
+    steps: 20
+    cfg_scale: 2.5
+    width: 512
+    height: 512
+    flow_shift: 3
+runtime_flags: []
+validation: null
+sample_prompts:
+  - prompt: "A vintage bookstore storefront with a painted wooden sign that reads \"Moonlight Books\""
+    negative_prompt: "blurry, low quality, distorted, watermark"
+  - prompt: "A coffee shop chalkboard menu that says \"Latte 4.50\" and \"Espresso 3.00\", warm interior"
+    negative_prompt: "blurry, low quality, distorted, watermark"
+  - prompt: "A watercolor illustration of a hot air balloon over green rolling hills"
+    negative_prompt: "blurry, low quality, distorted, watermark"

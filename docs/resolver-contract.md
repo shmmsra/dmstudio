@@ -24,7 +24,7 @@ returned as provenance, but must never increase architecture confidence.
 
 | Field | Values |
 |---|---|
-| `architecture` | `stable-diffusion-1.5`, `stable-diffusion-xl`, `flux.1`; an unrecognized architecture has no architecture value and returns `unsupported` |
+| `architecture` | `stable-diffusion-1.5`, `stable-diffusion-xl`, `flux.1`, `moss-image`, `krea-2`, `qwen-image`, or `qwen-image-2-1`; an unrecognized architecture has no architecture value and returns `unsupported`. MOSS and Krea have detection-only cards; Qwen rules and runnable setups for all three remain pending. |
 | `component_role` | `checkpoint` (a complete single file with diffusion-model, text-encoder, and VAE tensors; DMS-043), `diffusion-model`, `text-encoder`, `vae`, `lora`, `unknown` (mixed or partial roles) |
 | `format` | `safetensors`, `gguf`; implementations may report other formats as unsupported |
 | `precision` | A known storage dtype such as `float16`, `bfloat16`, `float32`, or `mixed`; `null` when it cannot be derived |
@@ -137,7 +137,10 @@ compatible architecture/quantization constraints, plus already detected
 components. Output lists matched, missing-required, and missing-optional
 components. The resolver does not invent a recipe, select a download source, or
 fetch a file. Matching must preserve unknowns rather than silently treating an
-unknown quantization as compatible.
+unknown quantization as compatible. A trusted requirement pinned by SHA-256 may
+reuse a local file with that exact digest even when its imported role metadata
+is unknown; the file identity is the compatibility evidence. Without an exact
+digest, unknown local roles do not match a requirement.
 
 ### `check_compatibility`
 

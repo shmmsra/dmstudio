@@ -10,6 +10,47 @@ use dmstudio_worker::protocol::{
 };
 use std::io::Cursor;
 
+#[test]
+fn reference_image_is_a_distinct_strengthless_content_addressed_request() {
+    use dmstudio_worker::protocol::{validate_reference_image, WorkerReferenceImage};
+    let hash = "c".repeat(64);
+    let image = WorkerReferenceImage {
+        path: format!("/app-data/generation-sources/{hash}.png"),
+        sha256: hash,
+    };
+    assert!(validate_reference_image(&image).is_ok());
+    assert!(validate_reference_image(&WorkerReferenceImage {
+        path: "/tmp/other.png".into(),
+        ..image.clone()
+    })
+    .is_err());
+    let generation = WorkerCommand::Generate {
+        job_id: "job-reference".into(),
+        model_path: "/m".into(),
+        output_path: "/o".into(),
+        prompt: "change the kite to blue".into(),
+        width: 512,
+        height: 512,
+        steps: 8,
+        seed: 42,
+        offload_to_cpu: false,
+        sampling: SamplingOptions::default(),
+        preview_path: None,
+        components: Vec::new(),
+    };
+    let command = WorkerCommand::GenerateWithReference {
+        generation: Box::new(generation),
+        image,
+    };
+    let value = serde_json::to_value(&command).unwrap();
+    assert_eq!(value["type"], "generate_with_reference");
+    assert!(value["image"].get("strength").is_none());
+    assert_eq!(
+        serde_json::from_value::<WorkerCommand>(value).unwrap(),
+        command
+    );
+}
+
 fn adapter() -> WorkerLora {
     WorkerLora {
         path: "/models/adapter.safetensors".to_owned(),
@@ -422,6 +463,8 @@ fn round_trips_sampling_overrides_and_preview_requests_as_flat_fields() {
                 cfg_scale: Some(6.5),
                 sampler: Some(Sampler::Dpmpp2m),
                 scheduler: Some(Scheduler::Karras),
+                flow_shift: Some(3.0),
+                sigmas: Some(vec![1.0, 0.875, 0.5, 0.0]),
             },
             preview_path: Some("/output/image.preview.ppm".to_owned()),
             components: Vec::new(),
@@ -433,6 +476,8 @@ fn round_trips_sampling_overrides_and_preview_requests_as_flat_fields() {
     assert_eq!(command["cfg_scale"], 6.5);
     assert_eq!(command["sampler"], "dpmpp2m");
     assert_eq!(command["scheduler"], "karras");
+    assert_eq!(command["flow_shift"], 3.0);
+    assert_eq!(command["sigmas"], serde_json::json!([1.0, 0.875, 0.5, 0.0]));
     assert_eq!(command["preview_path"], "/output/image.preview.ppm");
 
     let mut bytes = Vec::new();
@@ -463,6 +508,8 @@ fn omits_default_sampling_fields_so_reference_requests_stay_unchanged() {
         "cfg_scale",
         "sampler",
         "scheduler",
+        "flow_shift",
+        "sigmas",
         "preview_path",
         "components",
     ] {
@@ -488,6 +535,7 @@ fn maps_samplers_and_schedulers_to_pinned_runtime_names() {
     assert_eq!(Scheduler::Karras.runtime_name(), "karras");
     assert_eq!(Scheduler::Exponential.runtime_name(), "exponential");
     assert_eq!(Scheduler::SgmUniform.runtime_name(), "sgm_uniform");
+    assert_eq!(Scheduler::Flux.runtime_name(), "flux");
 }
 
 #[test]
@@ -572,6 +620,9 @@ fn component_slot_wire_names_match_the_native_bridge_slot_names() {
         ComponentSlot::ClipL,
         ComponentSlot::T5xxl,
         ComponentSlot::Vae,
+        ComponentSlot::Llm,
+        ComponentSlot::LlmVision,
+        ComponentSlot::Tokenizer,
     ] {
         assert_eq!(serde_json::to_value(slot).unwrap(), slot.runtime_name());
     }
@@ -603,4 +654,11 @@ fn model_files_are_either_one_checkpoint_or_a_complete_component_set() {
 
     let without_diffusion_model = flux_components()[1..].to_vec();
     assert!(validate_model_files("", &without_diffusion_model).is_err());
+
+    let mut tokenizer_assignment = flux_components();
+    tokenizer_assignment.push(ModelComponent {
+        slot: ComponentSlot::Tokenizer,
+        path: "main=/models/tokenizer.json,clip-l=/models/other.json".into(),
+    });
+    assert!(validate_model_files("", &tokenizer_assignment).is_err());
 }

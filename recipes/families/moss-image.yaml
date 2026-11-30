@@ -1,0 +1,49 @@
+schema_version: 1
+id: moss-image
+revision: 1
+display_name: MOSS-Image
+architecture: moss-image
+runtime_compatibility:
+  runtime: stable-diffusion-cpp
+  versions: []
+provenance:
+  basis: >-
+    DMS-085 detection-only card. The two tensor names and shapes were
+    observed in the pinned MOSS-Image Base and SFT Q4_K GGUF files and
+    corroborated by the pinned runtime's model loader. The model requires
+    an LLM, VAE and tokenizer, and no standalone generation defaults are
+    claimed. Setup and native desktop validation remain pending.
+  references:
+    - https://huggingface.co/leejet/MOSS-Image-Base-GGUF/tree/1180b9fbb288fa0fed80d43521f48e93ffdfd99a
+    - https://huggingface.co/leejet/MOSS-Image-SFT-GGUF/tree/2df0cb525ccf55467c6f8a9ee52fa8310db23b34
+detection:
+  minimum_matches: 2
+  rules:
+    - id: moss-video-embedder-v1
+      all:
+        - kind: tensor_name_suffix
+          value: video_embedder.weight
+        - kind: shape_dimension_equals
+          axis: 0
+          value: 3072
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 128
+    - id: moss-shared-modulation-v1
+      all:
+        - kind: tensor_name_suffix
+          value: shared_block_modulation.weight
+        - kind: shape_dimension_equals
+          axis: 0
+          value: 18432
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 3072
+required_components: [diffusion-model, llm, vae, tokenizer]
+parameters:
+  numeric: {}
+  categorical: {}
+generation:
+  status: unknown
+  defaults: null
+presets: []

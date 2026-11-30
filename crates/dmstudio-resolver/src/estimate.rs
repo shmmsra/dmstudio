@@ -121,6 +121,17 @@ pub fn estimate_memory(query: &EstimateQuery, hardware: &HardwareSnapshot) -> Fi
         notes,
     };
 
+    if matches!(
+        architecture,
+        Some("moss-image" | "krea-2" | "qwen-image" | "qwen-image-2-1")
+    ) {
+        estimate.notes.clear();
+        estimate.notes.push(
+            "Memory estimates are not calibrated for this model family; fit is unknown.".to_owned(),
+        );
+        return estimate;
+    }
+
     let Some(weight_bytes) = query.weight_bytes else {
         estimate
             .notes

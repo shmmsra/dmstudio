@@ -55,6 +55,8 @@ fn spec(prompt: &str) -> GenerationSpec {
         cfg_scale: 7.0,
         sampler: Sampler::EulerA,
         scheduler: Scheduler::Discrete,
+        flow_shift: None,
+        sigmas: None,
         seed: 42,
     }
 }
@@ -251,6 +253,7 @@ impl GenerationExecutor for SupervisorExecutor {
                 cfg_scale: Some(job.spec.cfg_scale),
                 sampler: Some(job.spec.sampler),
                 scheduler: Some(job.spec.scheduler),
+                ..SamplingOptions::default()
             },
             preview_path: Some(artifact("preview.ppm").to_string_lossy().into_owned()),
             hardware_key: None,

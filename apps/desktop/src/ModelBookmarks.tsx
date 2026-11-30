@@ -153,87 +153,92 @@ export function ModelBookmarks({
         Saved model pages on this device. Downloading a file also bookmarks its
         model page. A bookmark does not confirm compatibility.
       </p>
-      {hidden > 0 && (
-        <p className="muted-copy">
-          {hidden} {hidden === 1 ? "bookmark is" : "bookmarks are"} hidden by
-          your mature-content setting.{" "}
-          <button
-            className="button-link"
-            onClick={onOpenSettings}
-            type="button"
-          >
-            Change in Settings
-          </button>
-        </p>
-      )}
-      {!snapshot && (
-        <p role={unavailable ? undefined : "status"}>
-          {unavailable ? "Bookmarks are unavailable." : "Loading bookmarks…"}
-        </p>
-      )}
-      {visible?.length === 0 && (
-        <p className="catalog-empty">
-          No visible bookmarks yet. Star a model or setup, or download a model
-          file.
-        </p>
-      )}
-      {visible && visible.length > 0 && (
-        <ul className="library-list">
-          {visible.map((bookmark) => {
-            const downloaded = snapshot?.downloadedModels?.some(
-              (model) =>
-                model.kind === bookmark.kind &&
-                model.modelId === bookmark.modelId,
-            );
-            const badge =
-              bookmark.kind === "huggingface"
-                ? "Hugging Face"
-                : bookmark.kind === "civitai"
-                  ? "CivitAI"
-                  : bookmark.kind === "recipe"
-                    ? "Setup"
-                    : "Local file";
-            return (
-              <li
-                className="bookmark-row"
-                key={`${bookmark.kind}:${bookmark.modelId}`}
-              >
-                <button
-                  aria-label={`Open ${bookmark.displayName}`}
-                  aria-pressed={isSelected(bookmark)}
-                  className="library-row library-row-button"
-                  onClick={(event) => onSelect(bookmark, event.currentTarget)}
-                  type="button"
+      <div className="model-list-scroll">
+        {hidden > 0 && (
+          <p className="muted-copy">
+            {hidden} {hidden === 1 ? "bookmark is" : "bookmarks are"} hidden by
+            your mature-content setting.{" "}
+            <button
+              className="button-link"
+              onClick={onOpenSettings}
+              type="button"
+            >
+              Change in Settings
+            </button>
+          </p>
+        )}
+        {!snapshot && (
+          <p role={unavailable ? undefined : "status"}>
+            {unavailable ? "Bookmarks are unavailable." : "Loading bookmarks…"}
+          </p>
+        )}
+        {visible?.length === 0 && (
+          <p className="catalog-empty">
+            No visible bookmarks yet. Star a model page, or download a model
+            file.
+          </p>
+        )}
+        {visible && visible.length > 0 && (
+          <ul className="library-list">
+            {visible.map((bookmark) => {
+              const downloaded = snapshot?.downloadedModels?.some(
+                (model) =>
+                  model.kind === bookmark.kind &&
+                  model.modelId === bookmark.modelId,
+              );
+              const badge =
+                bookmark.kind === "huggingface"
+                  ? "Hugging Face"
+                  : bookmark.kind === "civitai"
+                    ? "CivitAI"
+                    : bookmark.kind === "recipe"
+                      ? "Setup"
+                      : "Local file";
+              return (
+                <li
+                  className="bookmark-row"
+                  key={`${bookmark.kind}:${bookmark.modelId}`}
                 >
-                  <span className="library-main">
-                    <span className="library-name" title={bookmark.displayName}>
-                      {bookmark.displayName}
-                    </span>
-                    <span className="library-meta">
-                      <span className="type-badge">{badge}</span>
-                      {downloaded && (
-                        <span className="type-badge">Downloaded</span>
-                      )}
-                      {bookmark.creator && (
-                        <span className="library-status">
-                          by {bookmark.creator}
-                        </span>
-                      )}
-                    </span>
-                  </span>
-                  <span
-                    aria-hidden="true"
-                    className="library-actions library-chevron"
+                  <button
+                    aria-label={`Open ${bookmark.displayName}`}
+                    aria-pressed={isSelected(bookmark)}
+                    className="library-row library-row-button"
+                    onClick={(event) => onSelect(bookmark, event.currentTarget)}
+                    type="button"
                   >
-                    ›
-                  </span>
-                </button>
-                <BookmarkButton bookmark={bookmark} controls={controls} />
-              </li>
-            );
-          })}
-        </ul>
-      )}
+                    <span className="library-main">
+                      <span
+                        className="library-name"
+                        title={bookmark.displayName}
+                      >
+                        {bookmark.displayName}
+                      </span>
+                      <span className="library-meta">
+                        <span className="type-badge">{badge}</span>
+                        {downloaded && (
+                          <span className="type-badge">Downloaded</span>
+                        )}
+                        {bookmark.creator && (
+                          <span className="library-status">
+                            by {bookmark.creator}
+                          </span>
+                        )}
+                      </span>
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="library-actions library-chevron"
+                    >
+                      ›
+                    </span>
+                  </button>
+                  <BookmarkButton bookmark={bookmark} controls={controls} />
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
     </section>
   );
 }

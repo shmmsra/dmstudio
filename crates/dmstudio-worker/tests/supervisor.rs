@@ -6,7 +6,7 @@ use dmstudio_worker::backend::Backend;
 use dmstudio_worker::inpaint::InpaintRegion;
 use dmstudio_worker::protocol::{
     ComponentSlot, FeatherPlacement, GenerationStage, MaskedContent, ModelComponent, Sampler,
-    SamplingOptions, WorkerImageInput, WorkerLora, WorkerMaskInput,
+    SamplingOptions, WorkerImageInput, WorkerLora, WorkerMaskInput, WorkerReferenceImage,
 };
 use dmstudio_worker::queue::GenerationFailure;
 use dmstudio_worker::supervisor::{
@@ -20,6 +20,40 @@ use std::thread;
 use std::time::Duration;
 
 static NEXT_MARKER: AtomicU64 = AtomicU64::new(0);
+
+#[test]
+fn reference_image_requires_worker_capability_and_is_sent_without_strength() {
+    let hash = "c".repeat(64);
+    let image = WorkerReferenceImage {
+        path: format!("/sources/{hash}.png"),
+        sha256: hash,
+    };
+    let log = test_marker();
+    let mut legacy = config("legacy-no-lora", None);
+    legacy.environment.push((
+        OsString::from("DMS_FAKE_WORKER_REQUEST_LOG"),
+        log.clone().into_os_string(),
+    ));
+    let error = WorkerSupervisor::new(legacy)
+        .generate_with_reference(&request(), &image, &AtomicBool::new(false), |_| {})
+        .unwrap_err();
+    assert!(matches!(error, WorkerError::Protocol(message) if message.contains("reference-image")));
+    assert!(!log.exists());
+
+    let mut modern = config("normal", None);
+    modern.environment.push((
+        OsString::from("DMS_FAKE_WORKER_REQUEST_LOG"),
+        log.clone().into_os_string(),
+    ));
+    WorkerSupervisor::new(modern)
+        .generate_with_reference(&request(), &image, &AtomicBool::new(false), |_| {})
+        .unwrap();
+    let command: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(log).unwrap()).unwrap();
+    assert_eq!(command["type"], "generate_with_reference");
+    assert_eq!(command["image"]["sha256"], image.sha256);
+    assert!(command["image"].get("strength").is_none());
+}
 
 fn test_marker() -> PathBuf {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp/dms024-worker-tests");
@@ -871,6 +905,76 @@ fn forwards_role_specific_components_to_the_worker_without_a_model_path() {
 }
 
 #[test]
+fn extended_components_require_worker_capability_and_are_forwarded() {
+    let mut generation = component_request();
+    generation.components.extend([
+        ModelComponent {
+            slot: ComponentSlot::Llm,
+            path: "/models/encoder.gguf".into(),
+        },
+        ModelComponent {
+            slot: ComponentSlot::LlmVision,
+            path: "/models/vision.gguf".into(),
+        },
+        ModelComponent {
+            slot: ComponentSlot::Tokenizer,
+            path: "/models/tokenizer.json".into(),
+        },
+    ]);
+
+    let log = test_marker();
+    let mut configuration = config("normal", None);
+    configuration.environment.push((
+        OsString::from("DMS_FAKE_WORKER_REQUEST_LOG"),
+        log.clone().into_os_string(),
+    ));
+    WorkerSupervisor::new(configuration)
+        .generate(&generation, &AtomicBool::new(false), |_, _| {})
+        .unwrap();
+    let sent: serde_json::Value =
+        serde_json::from_str(std::fs::read_to_string(&log).unwrap().trim()).unwrap();
+    let slots = sent["components"].as_array().unwrap();
+    assert_eq!(slots[4]["slot"], "llm");
+    assert_eq!(slots[5]["slot"], "llm_vision");
+    assert_eq!(slots[6]["slot"], "tokenizer");
+
+    let error = WorkerSupervisor::new(config("legacy-no-lora", None))
+        .generate(&generation, &AtomicBool::new(false), |_, _| {})
+        .unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("does not support extended model components"));
+}
+
+#[test]
+fn custom_sampling_schedule_requires_worker_capability_and_is_forwarded() {
+    let mut generation = request();
+    generation.steps = 3;
+    generation.sampling.flow_shift = Some(3.0);
+    generation.sampling.sigmas = Some(vec![1.0, 0.875, 0.5, 0.0]);
+
+    let log = test_marker();
+    let mut configuration = config("normal", None);
+    configuration.environment.push((
+        OsString::from("DMS_FAKE_WORKER_REQUEST_LOG"),
+        log.clone().into_os_string(),
+    ));
+    WorkerSupervisor::new(configuration)
+        .generate(&generation, &AtomicBool::new(false), |_, _| {})
+        .unwrap();
+    let sent: serde_json::Value =
+        serde_json::from_str(std::fs::read_to_string(&log).unwrap().trim()).unwrap();
+    assert_eq!(sent["flow_shift"], 3.0);
+    assert_eq!(sent["sigmas"], serde_json::json!([1.0, 0.875, 0.5, 0.0]));
+
+    assert!(matches!(
+        WorkerSupervisor::new(config("legacy-no-lora", None))
+            .generate(&generation, &AtomicBool::new(false), |_, _| {}),
+        Err(WorkerError::Protocol(message)) if message.contains("sampling schedules")
+    ));
+}
+
+#[test]
 fn rejects_requests_without_exactly_one_model_form_before_starting_a_worker() {
     let starts = test_marker();
     let supervisor = WorkerSupervisor::new(config("normal", Some(starts.clone())));
@@ -1378,6 +1482,7 @@ fn forwards_preview_updates_only_for_requests_that_ask_for_previews() {
         cfg_scale: Some(6.0),
         sampler: Some(Sampler::Euler),
         scheduler: None,
+        ..SamplingOptions::default()
     };
     let mut updates = Vec::new();
     supervisor
@@ -1455,6 +1560,28 @@ fn rejects_invalid_guidance_scales_and_preview_paths_before_starting_a_worker() 
     for cfg in [f32::NAN, f32::INFINITY, -1.0, 100.5] {
         let mut invalid = request();
         invalid.sampling.cfg_scale = Some(cfg);
+        assert!(matches!(
+            supervisor.generate(&invalid, &AtomicBool::new(false), |_, _| {}),
+            Err(WorkerError::Configuration(_))
+        ));
+    }
+    for flow_shift in [f32::NAN, f32::INFINITY, 0.0, -1.0] {
+        let mut invalid = request();
+        invalid.sampling.flow_shift = Some(flow_shift);
+        assert!(matches!(
+            supervisor.generate(&invalid, &AtomicBool::new(false), |_, _| {}),
+            Err(WorkerError::Configuration(_))
+        ));
+    }
+    for (steps, sigmas) in [
+        (3, vec![1.0, 0.9, 0.5]),
+        (3, vec![1.0, 0.5, 0.5, 0.0]),
+        (3, vec![1.0, f32::NAN, 0.5, 0.0]),
+        (3, vec![1.0, 1.1, 0.5, 0.0]),
+    ] {
+        let mut invalid = request();
+        invalid.steps = steps;
+        invalid.sampling.sigmas = Some(sigmas);
         assert!(matches!(
             supervisor.generate(&invalid, &AtomicBool::new(false), |_, _| {}),
             Err(WorkerError::Configuration(_))

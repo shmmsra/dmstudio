@@ -74,6 +74,7 @@ fn scheduler_category(name: &str) -> Option<AllowedCategory> {
         "karras" => Some(AllowedCategory::Karras),
         "exponential" => Some(AllowedCategory::Exponential),
         "sgm_uniform" => Some(AllowedCategory::SgmUniform),
+        "flux" => Some(AllowedCategory::Flux),
         _ => None,
     }
 }
@@ -309,6 +310,11 @@ pub(super) fn rerun_check(
             cfg_scale: f64::from(metadata.cfg_scale),
             sampler,
             scheduler,
+            flow_shift: metadata.flow_shift.map(f64::from),
+            sigmas: metadata
+                .sigmas
+                .as_ref()
+                .map(|values| values.iter().map(|value| f64::from(*value)).collect()),
         }),
         _ => None,
     };
@@ -668,6 +674,10 @@ fn gallery_thumbnail(input: impl std::io::BufRead + std::io::Seek) -> Result<Vec
         .next_frame(&mut pixels)
         .map_err(|error| error.to_string())?;
     pixels.truncate(info.buffer_size());
+    let has_alpha = matches!(
+        info.color_type,
+        png::ColorType::Rgba | png::ColorType::GrayscaleAlpha
+    );
     let image = match info.color_type {
         png::ColorType::Rgb => image::RgbImage::from_raw(info.width, info.height, pixels)
             .map(image::DynamicImage::ImageRgb8),
@@ -682,13 +692,17 @@ fn gallery_thumbnail(input: impl std::io::BufRead + std::io::Seek) -> Result<Vec
         png::ColorType::Indexed => None,
     }
     .ok_or("The saved image could not be decoded.")?;
-    let thumbnail = image
-        .thumbnail(info.width.min(256), info.height.min(256))
-        .to_rgb8();
+    let thumbnail = image.thumbnail(info.width.min(256), info.height.min(256));
     let mut bytes = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 85)
-        .encode_image(&thumbnail)
-        .map_err(|error| error.to_string())?;
+    if has_alpha {
+        let rgba = thumbnail.to_rgba8();
+        gallery::write_png_rgba(&mut bytes, rgba.width(), rgba.height(), rgba.as_raw(), None)
+            .map_err(|error| error.to_string())?;
+    } else {
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 85)
+            .encode_image(&thumbnail.to_rgb8())
+            .map_err(|error| error.to_string())?;
+    }
     Ok(bytes)
 }
 
@@ -860,6 +874,32 @@ mod tests {
     }
 
     #[test]
+    fn thumbnails_preserve_transparency() {
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, 2, 1);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(&[255, 0, 0, 0, 0, 0, 255, 128])
+                .unwrap();
+        }
+        let thumbnail = gallery_thumbnail(std::io::Cursor::new(bytes)).unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(thumbnail))
+            .read_info()
+            .unwrap();
+        let mut decoded = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut decoded).unwrap();
+        assert_eq!(info.color_type, png::ColorType::Rgba);
+        assert_eq!(
+            &decoded[..info.buffer_size()],
+            &[255, 0, 0, 0, 0, 0, 255, 128]
+        );
+    }
+
+    #[test]
     fn thumbnails_normalize_png_color_formats() {
         for color in [
             png::ColorType::Rgb,
@@ -889,9 +929,17 @@ mod tests {
                     ])
                     .unwrap();
             }
-            let jpeg = gallery_thumbnail(std::io::Cursor::new(bytes)).unwrap();
-            let decoded = image::load_from_memory(&jpeg).unwrap();
-            assert_eq!((decoded.width(), decoded.height()), (2, 1));
+            let thumbnail = gallery_thumbnail(std::io::Cursor::new(bytes)).unwrap();
+            let dimensions = if thumbnail.starts_with(b"\x89PNG\r\n\x1a\n") {
+                let reader = png::Decoder::new(std::io::Cursor::new(thumbnail))
+                    .read_info()
+                    .unwrap();
+                (reader.info().width, reader.info().height)
+            } else {
+                let decoded = image::load_from_memory(&thumbnail).unwrap();
+                (decoded.width(), decoded.height())
+            };
+            assert_eq!(dimensions, (2, 1));
         }
     }
 
@@ -936,6 +984,8 @@ mod tests {
             cfg_scale: 6.5,
             sampler: "dpmpp2m".to_owned(),
             scheduler: "karras".to_owned(),
+            flow_shift: None,
+            sigmas: None,
             seed: 1234,
             runtime: runtime(),
             loras: None,
@@ -976,6 +1026,8 @@ mod tests {
                 cfg_scale: 6.5,
                 sampler: AllowedCategory::Dpmpp2m,
                 scheduler: AllowedCategory::Karras,
+                flow_shift: None,
+                sigmas: None,
             }
         );
         let json = serde_json::to_value(&request).unwrap();
@@ -1354,6 +1406,8 @@ mod tests {
             cfg_scale: 1.0,
             sampler: AllowedCategory::Euler,
             scheduler: AllowedCategory::Normal,
+            flow_shift: None,
+            sigmas: None,
         };
         options.steps.maximum = 8.0;
         options.cfg_scale.minimum = 1.0;

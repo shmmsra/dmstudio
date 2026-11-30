@@ -13,6 +13,7 @@ pub const MAX_RECIPE_LORAS: usize = 8;
 pub const LORA_WEIGHT_RANGE: (f32, f32) = (-2.0, 2.0);
 const MAX_SAMPLE_PROMPTS: usize = 4;
 const MAX_SAMPLE_PROMPT_CHARS: usize = 2_000;
+const MAX_LICENSE_NAME_CHARS: usize = 200;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -38,8 +39,22 @@ pub struct Recipe {
     /// Example prompts that show what the setup is for; optional.
     #[serde(default)]
     pub sample_prompts: Vec<SamplePrompt>,
+    /// The official gated model whose license must be accepted before
+    /// downloading this setup; optional.
+    #[serde(default)]
+    pub gated_access: Option<GatedAccess>,
 }
 
+/// A license-gated official Hugging Face file. Access to it is checked before
+/// a setup download; the setup's own files may come from another source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GatedAccess {
+    pub license_name: String,
+    pub repo_id: String,
+    pub revision: String,
+    pub file: String,
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SamplePrompt {
@@ -112,6 +127,11 @@ pub enum DependencyRole {
     DiffusionModel,
     TextEncoder,
     Vae,
+    TextEncoderLlm,
+    VisionEncoderLlm,
+    Tokenizer,
+    /// Local inventory entries without a classified role; never valid in a recipe.
+    Unknown,
     /// A SafeTensors LoRA adapter applied to the setup's model at generation.
     Lora,
 }
@@ -123,6 +143,10 @@ impl DependencyRole {
             Self::DiffusionModel => "diffusion-model",
             Self::TextEncoder => "text-encoder",
             Self::Vae => "vae",
+            Self::TextEncoderLlm => "text-encoder-llm",
+            Self::VisionEncoderLlm => "vision-encoder-llm",
+            Self::Tokenizer => "tokenizer",
+            Self::Unknown => "unknown",
             Self::Lora => "lora",
         }
     }
@@ -139,6 +163,9 @@ impl ComponentRequirement {
             (DependencyRole::Vae, None) => Some(ModelSlot::Vae),
             (DependencyRole::TextEncoder, Some(TextEncoderKind::ClipL)) => Some(ModelSlot::ClipL),
             (DependencyRole::TextEncoder, Some(TextEncoderKind::T5Xxl)) => Some(ModelSlot::T5Xxl),
+            (DependencyRole::TextEncoderLlm, None) => Some(ModelSlot::Llm),
+            (DependencyRole::VisionEncoderLlm, None) => Some(ModelSlot::LlmVision),
+            (DependencyRole::Tokenizer, None) => Some(ModelSlot::Tokenizer),
             _ => None,
         }
     }
@@ -155,6 +182,9 @@ pub enum ModelSlot {
     ClipL,
     T5Xxl,
     Vae,
+    Llm,
+    LlmVision,
+    Tokenizer,
 }
 
 impl ModelSlot {
@@ -165,6 +195,9 @@ impl ModelSlot {
             Self::ClipL => "clip-l",
             Self::T5Xxl => "t5-xxl",
             Self::Vae => "vae",
+            Self::Llm => "llm",
+            Self::LlmVision => "llm-vision",
+            Self::Tokenizer => "tokenizer",
         }
     }
 }
@@ -264,6 +297,7 @@ pub enum AllowedCategory {
     Karras,
     Exponential,
     SgmUniform,
+    Flux,
 }
 
 impl AllowedCategory {
@@ -276,7 +310,7 @@ impl AllowedCategory {
             CategoricalParameter::Scheduler => {
                 matches!(
                     self,
-                    Self::Normal | Self::Karras | Self::Exponential | Self::SgmUniform
+                    Self::Normal | Self::Karras | Self::Exponential | Self::SgmUniform | Self::Flux
                 )
             }
         }
@@ -307,6 +341,8 @@ pub struct GenerationDefaults {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub flow_shift: Option<f64>,
+    #[serde(default)]
+    pub sigmas: Option<Vec<f64>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -378,6 +414,9 @@ fn validate(recipe: &Recipe) -> Result<(), RecipeError> {
     validate_dependencies(&recipe.dependencies)?;
     validate_composition(&recipe.dependencies)?;
     validate_sample_prompts(&recipe.sample_prompts)?;
+    if let Some(access) = &recipe.gated_access {
+        validate_gated_access(access)?;
+    }
     validate_provenance(&recipe.provenance)?;
     if recipe
         .license_hint
@@ -540,6 +579,9 @@ fn validate_dependencies(dependencies: &[ComponentRequirement]) -> Result<(), Re
         if !is_slug(&dependency.id) {
             return invalid("component requirement id is invalid");
         }
+        if dependency.role == DependencyRole::Unknown {
+            return invalid("unknown is a local inventory role, not a recipe dependency");
+        }
         if dependency.size_bytes == Some(0) {
             return invalid("component requirement size must be positive when known");
         }
@@ -582,6 +624,20 @@ fn validate_lora_dependency(dependency: &ComponentRequirement) -> Result<(), Rec
         return invalid("LoRA dependencies must pin a SafeTensors file by revision and SHA-256");
     }
     Ok(())
+}
+
+fn validate_gated_access(access: &GatedAccess) -> Result<(), RecipeError> {
+    let name = access.license_name.trim();
+    if name.is_empty() || access.license_name.chars().count() > MAX_LICENSE_NAME_CHARS {
+        return invalid("gated access license name must be non-empty and at most 200 characters");
+    }
+    validate_sources(&[SourceReference::HuggingFace {
+        repo_id: access.repo_id.clone(),
+        file: access.file.clone(),
+        revision: Some(access.revision.clone()),
+        sha256: None,
+    }])
+    .map_err(|_| RecipeError("gated access must name a pinned Hugging Face file".into()))
 }
 
 fn validate_sample_prompts(prompts: &[SamplePrompt]) -> Result<(), RecipeError> {
@@ -729,6 +785,7 @@ pub(crate) fn validate_generation(
         && defaults.width.is_none()
         && defaults.height.is_none()
         && defaults.flow_shift.is_none()
+        && defaults.sigmas.is_none()
     {
         return invalid("verified generation profiles require at least one usable default");
     }
@@ -762,6 +819,22 @@ pub(crate) fn validate_generation(
             if !value.matches_parameter(parameter) || !allowed.contains(&value) {
                 return invalid("generation default is not in the categorical allowlist");
             }
+        }
+    }
+    if let Some(sigmas) = &defaults.sigmas {
+        let expected_len = defaults
+            .steps
+            .and_then(|steps| usize::try_from(steps).ok())
+            .and_then(|steps| steps.checked_add(1));
+        if sigmas.len() < 2
+            || sigmas.len() > 10_001
+            || expected_len != Some(sigmas.len())
+            || sigmas
+                .iter()
+                .any(|sigma| !sigma.is_finite() || !(0.0..=1.0).contains(sigma))
+            || sigmas.windows(2).any(|pair| pair[0] <= pair[1])
+        {
+            return invalid("generation sigma schedule is invalid");
         }
     }
     Ok(())

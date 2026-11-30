@@ -198,6 +198,7 @@ fn generated_images_match_the_fixed_seed_references() {
                         cfg_scale: Some(case.cfg_scale as f32),
                         sampler: Some(sampler(case.sampler)),
                         scheduler: Some(scheduler(case.scheduler)),
+                        ..SamplingOptions::default()
                     },
                     preview_path: None,
                     hardware_key: None,

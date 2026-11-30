@@ -6,12 +6,16 @@ pub const PROTOCOL_VERSION: &str = "1.0";
 pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
 pub const LORA_CAPABILITY: &str = "lora_v1";
 pub const IMAGE_TO_IMAGE_CAPABILITY: &str = "image_to_image_v1";
+pub const REFERENCE_IMAGE_CAPABILITY: &str = "reference_image_v1";
 pub const IMAGE_TO_IMAGE_LORA_CAPABILITY: &str = "image_to_image_lora_v1";
 pub const IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY: &str = "image_to_image_large_source_v1";
 pub const INPAINTING_CAPABILITY: &str = "inpainting_v1";
 pub const INPAINTING_LORA_CAPABILITY: &str = "inpainting_lora_v1";
 pub const INPAINTING_REGION_CAPABILITY: &str = "inpainting_region_v1";
 pub const INPAINTING_FILL_CAPABILITY: &str = "inpainting_fill_v1";
+pub const EXTENDED_COMPONENTS_CAPABILITY: &str = "extended_components_v1";
+pub const SAMPLING_SCHEDULE_CAPABILITY: &str = "sampling_schedule_v1";
+pub const MAX_CUSTOM_SIGMAS: usize = 10_001;
 /// The worker reports resident models and accepts `unload_model` and
 /// `set_resident_limit`.
 pub const RESIDENCY_CAPABILITY: &str = "residency_v1";
@@ -54,6 +58,7 @@ pub enum Scheduler {
     Karras,
     Exponential,
     SgmUniform,
+    Flux,
 }
 
 impl Scheduler {
@@ -63,6 +68,7 @@ impl Scheduler {
             Self::Karras => "karras",
             Self::Exponential => "exponential",
             Self::SgmUniform => "sgm_uniform",
+            Self::Flux => "flux",
         }
     }
 }
@@ -79,11 +85,19 @@ pub struct SamplingOptions {
     pub sampler: Option<Sampler>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scheduler: Option<Scheduler>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow_shift: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sigmas: Option<Vec<f32>>,
 }
 
 impl SamplingOptions {
     pub fn is_default(&self) -> bool {
         self == &Self::default()
+    }
+
+    pub fn has_custom_schedule(&self) -> bool {
+        self.flow_shift.is_some() || self.sigmas.is_some()
     }
 }
 
@@ -96,6 +110,9 @@ pub enum ComponentSlot {
     ClipL,
     T5xxl,
     Vae,
+    Llm,
+    LlmVision,
+    Tokenizer,
 }
 
 impl ComponentSlot {
@@ -106,6 +123,9 @@ impl ComponentSlot {
             Self::ClipL => "clip_l",
             Self::T5xxl => "t5xxl",
             Self::Vae => "vae",
+            Self::Llm => "llm",
+            Self::LlmVision => "llm_vision",
+            Self::Tokenizer => "tokenizer",
         }
     }
 
@@ -115,7 +135,14 @@ impl ComponentSlot {
             Self::ClipL => "CLIP-L text encoder",
             Self::T5xxl => "T5-XXL text encoder",
             Self::Vae => "VAE",
+            Self::Llm => "LLM text encoder",
+            Self::LlmVision => "LLM vision encoder",
+            Self::Tokenizer => "tokenizer",
         }
+    }
+
+    pub fn is_extended(self) -> bool {
+        matches!(self, Self::Llm | Self::LlmVision | Self::Tokenizer)
     }
 }
 
@@ -140,6 +167,13 @@ pub struct WorkerImageInput {
     pub path: String,
     pub sha256: String,
     pub strength: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerReferenceImage {
+    pub path: String,
+    pub sha256: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -207,21 +241,30 @@ pub fn validate_mask(mask: &WorkerMaskInput) -> Result<(), &'static str> {
     Ok(())
 }
 
-pub fn validate_image_to_image(image: &WorkerImageInput) -> Result<(), &'static str> {
-    if image.sha256.len() != 64 || !image.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+fn validate_source_identity(path: &str, sha256: &str) -> Result<(), &'static str> {
+    if sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err("the source image requires a valid SHA-256 checksum");
     }
-    if image.path.is_empty() || image.path.contains('\0') {
+    if path.is_empty() || path.contains('\0') {
         return Err("the source image path is invalid");
     }
-    let expected_name = format!("{}.png", image.sha256);
-    if !std::path::Path::new(&image.path)
+    let expected_name = format!("{sha256}.png");
+    if !std::path::Path::new(path)
         .file_name()
         .and_then(|name| name.to_str())
         .is_some_and(|name| name.eq_ignore_ascii_case(&expected_name))
     {
         return Err("the source image must use its content-addressed PNG name");
     }
+    Ok(())
+}
+
+pub fn validate_reference_image(image: &WorkerReferenceImage) -> Result<(), &'static str> {
+    validate_source_identity(&image.path, &image.sha256)
+}
+
+pub fn validate_image_to_image(image: &WorkerImageInput) -> Result<(), &'static str> {
+    validate_source_identity(&image.path, &image.sha256)?;
     if !image.strength.is_finite() || !(0.05..=1.0).contains(&image.strength) {
         return Err("source image strength must be from 0.05 to 1.0");
     }
@@ -279,6 +322,12 @@ pub fn validate_model_files(
     if components.iter().any(|component| component.path.is_empty()) {
         return Err("model component paths must not be empty");
     }
+    if components
+        .iter()
+        .any(|component| component.slot == ComponentSlot::Tokenizer && component.path.contains('='))
+    {
+        return Err("tokenizer must be a single file path, not a tokenizer assignment");
+    }
     let mut slots = components
         .iter()
         .map(|component| component.slot)
@@ -334,6 +383,10 @@ pub enum WorkerCommand {
     GenerateWithImage {
         generation: Box<WorkerCommand>,
         image: WorkerImageInput,
+    },
+    GenerateWithReference {
+        generation: Box<WorkerCommand>,
+        image: WorkerReferenceImage,
     },
     /// Both inputs need their own command and capability to prevent old
     /// workers from silently dropping one of them.

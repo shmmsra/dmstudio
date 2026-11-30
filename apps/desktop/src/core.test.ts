@@ -8,6 +8,7 @@ import {
   getGalleryImageUrl,
   CivitaiVisibilityError,
   getHuggingFaceModel,
+  getDependencyPlan,
   getSetupEditor,
   listModelBookmarks,
   listDownloadJobs,
@@ -70,6 +71,20 @@ it("accepts older setups without descriptions and rejects malformed preview meta
   expect((await getSetupEditor()).setups[0].configuration.description).toBe(
     "Saved notes",
   );
+  invokeMock.mockResolvedValueOnce(
+    response({
+      files: [
+        { slot: "llm", sha256: "b".repeat(64) },
+        { slot: "llm-vision", sha256: "c".repeat(64) },
+        { slot: "tokenizer", sha256: "d".repeat(64) },
+      ],
+    }),
+  );
+  expect(
+    (await getSetupEditor()).setups[0].configuration.files.map(
+      (file) => file.slot,
+    ),
+  ).toEqual(["llm", "llm-vision", "tokenizer"]);
   for (const metadata of [
     { subtitle: 123 },
     { description: { html: "invalid" } },
@@ -77,6 +92,36 @@ it("accepts older setups without descriptions and rejects malformed preview meta
     invokeMock.mockResolvedValueOnce(response(metadata));
     await expect(getSetupEditor()).rejects.toThrow();
   }
+});
+
+it("accepts setup plans with LLM, vision, and tokenizer components", async () => {
+  invokeMock.mockResolvedValueOnce({
+    apiVersion: "1.0",
+    plan: {
+      recipeId: "moss-image-base",
+      recipeRevision: 1,
+      architecture: "moss-image",
+      status: "ready_to_download",
+      components: ["text-encoder-llm", "vision-encoder-llm", "tokenizer"].map(
+        (role, index) => ({
+          requirementId: `component-${index}`,
+          role,
+          status: "downloadable",
+          source: null,
+          sizeBytes: null,
+          localSha256: null,
+          explanation: "Pinned file required.",
+        }),
+      ),
+      unresolved: [],
+    },
+  });
+  const plan = await getDependencyPlan("moss-image-base");
+  expect(plan.plan.components.map((component) => component.role)).toEqual([
+    "text-encoder-llm",
+    "vision-encoder-llm",
+    "tokenizer",
+  ]);
 });
 
 describe("download source identity", () => {
@@ -138,6 +183,16 @@ describe("Gallery folder synchronization", () => {
     });
     expect(URL.createObjectURL).toHaveBeenLastCalledWith(
       expect.objectContaining({ type: "image/png", size: 4 }),
+    );
+  });
+
+  it("uses PNG blob URLs for transparent thumbnails", async () => {
+    invokeMock.mockResolvedValue(
+      new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]).buffer,
+    );
+    await getGalleryImageUrl("transparent.png", true);
+    expect(URL.createObjectURL).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: "image/png", size: 8 }),
     );
   });
 

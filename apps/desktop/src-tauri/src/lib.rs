@@ -11,9 +11,9 @@ use dmstudio_resolver::{
     estimate_fit, file_usability, parse_measured_profiles, parse_model_family, parse_recipe,
     plan_catalog_dependencies, plan_dependencies, Architecture, ComponentRole, Confidence,
     DependencyPlan, DependencyPlanStatus, DependencyRole, DependencyStatus, DetectionOutcome,
-    DetectionProfile, FileUsability, FitProfile, FitQuery, FitResult, LocalCompatibility,
-    LocalComponent, LoraDetection, LoraDetectionOutcome, ModelFamily, Recipe, RecipeStatus,
-    SourceReference,
+    DetectionProfile, FileUsability, FitProfile, FitQuery, FitResult, GatedAccess,
+    LocalCompatibility, LocalComponent, LoraDetection, LoraDetectionOutcome, ModelFamily, Recipe,
+    RecipeStatus, SourceReference,
 };
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::supervisor::{file_sha256, WorkerConfig, WorkerSupervisor};
@@ -43,6 +43,8 @@ mod logging;
 #[cfg(all(test, target_os = "macos"))]
 mod lora_app_path;
 mod mcp;
+#[cfg(all(test, target_os = "macos"))]
+mod model_families_app_path;
 #[cfg(test)]
 mod sdxl_app_path;
 
@@ -62,6 +64,13 @@ const BUNDLED_RECIPES: &[&str] = &[
     include_str!("../../../../recipes/stable-diffusion-1-5-stickers.yaml"),
     include_str!("../../../../recipes/stable-diffusion-xl-pixel-art.yaml"),
     include_str!("../../../../recipes/stable-diffusion-xl-inpainting.yaml"),
+    include_str!("../../../../recipes/moss-image-base.yaml"),
+    include_str!("../../../../recipes/moss-image-sft.yaml"),
+    include_str!("../../../../recipes/krea-2-raw.yaml"),
+    include_str!("../../../../recipes/krea-2-turbo.yaml"),
+    include_str!("../../../../recipes/qwen-image.yaml"),
+    include_str!("../../../../recipes/qwen-image-2-1.yaml"),
+    include_str!("../../../../recipes/qwen-image-2-1-turbo.yaml"),
 ];
 
 /// Per-family generation settings cards compiled into the app (DMS-043),
@@ -70,6 +79,10 @@ const BUNDLED_FAMILIES: &[&str] = &[
     include_str!("../../../../recipes/families/stable-diffusion-1-5.yaml"),
     include_str!("../../../../recipes/families/stable-diffusion-xl.yaml"),
     include_str!("../../../../recipes/families/flux-1.yaml"),
+    include_str!("../../../../recipes/families/moss-image.yaml"),
+    include_str!("../../../../recipes/families/krea-2.yaml"),
+    include_str!("../../../../recipes/families/qwen-image.yaml"),
+    include_str!("../../../../recipes/families/qwen-image-2-1.yaml"),
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -182,6 +195,7 @@ struct DataRecoveryStatus {
 struct DependencyPlanResponse {
     api_version: &'static str,
     plan: DependencyPlan,
+    license_hint: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -277,6 +291,16 @@ struct CatalogRecipe {
     license_hint: Option<String>,
     loras: Vec<RecipeLora>,
     sample_prompts: Vec<RecipeSamplePrompt>,
+    gated_access: Option<CatalogGatedAccess>,
+}
+
+/// The license page a gated setup links to; the pinned verification file stays
+/// in the backend.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct CatalogGatedAccess {
+    license_name: String,
+    repo_id: String,
 }
 
 /// A LoRA a setup ships and applies by default (DMS-020).
@@ -817,18 +841,22 @@ fn execute_download_job(
             },
         ) => {
             let bundled = bundled_recipe(&recipe_id)?;
-            let records = registry
-                .list_components()
-                .map_err(|error| error.to_string())?;
             let current_plan = plan_for(
                 &bundled.recipe,
                 detection.as_ref(),
-                &local_components(records)?,
+                &present_local_components(registry, component_store)?,
             );
             validate_dependency_retry(&current_plan, &approved_plan)?;
             let token = credentials
                 .get_optional(CatalogProvider::HuggingFace)
                 .map_err(|error| error.to_string())?;
+            if current_plan
+                .components
+                .iter()
+                .any(|component| component.status == DependencyStatus::Downloadable)
+            {
+                check_gated_access(bundled.recipe.gated_access.as_ref(), token.as_deref())?;
+            }
             let session = DownloadSession {
                 gate,
                 store: component_store,
@@ -1148,6 +1176,65 @@ fn plan_for(
     }
 }
 
+fn require_gated_access(
+    access: Option<&GatedAccess>,
+    token: Option<&str>,
+    check: impl FnOnce(&str, &str, &str, &str) -> Result<Vec<u8>, String>,
+) -> Result<(), String> {
+    let Some(access) = access else {
+        return Ok(());
+    };
+    let repo = access.repo_id.as_str();
+    let guidance = format!(
+        "Review and accept the {} and request access at https://huggingface.co/{repo}; save an authorized Hugging Face token in Settings.",
+        access.license_name
+    );
+    let token = token
+        .filter(|token| !token.is_empty())
+        .ok_or_else(|| guidance.clone())?;
+    let bytes = check(repo, &access.revision, &access.file, token)
+        .map_err(|error| format!("Cannot verify access to {repo}: {error}"))?;
+    if bytes.is_empty() {
+        return Err(format!("Cannot verify access to {repo}: empty response."));
+    }
+    Ok(())
+}
+
+fn check_gated_access(access: Option<&GatedAccess>, token: Option<&str>) -> Result<(), String> {
+    require_gated_access(access, token, |repo, revision, file, token| {
+        HuggingFaceClient::new()
+            .and_then(|client| client.read_file_range(repo, revision, file, 0, 1, Some(token)))
+            .map_err(|error| error.to_string())
+    })
+}
+
+fn gated_access_is_needed(recipe: &Recipe, plan: &DependencyPlan) -> bool {
+    recipe.gated_access.is_some()
+        && plan
+            .components
+            .iter()
+            .any(|component| component.status == DependencyStatus::Downloadable)
+}
+
+fn apply_gated_access_result(plan: &mut DependencyPlan, result: Result<(), String>) {
+    if let Err(error) = result {
+        plan.status = DependencyPlanStatus::NeedsResolution;
+        plan.unresolved.push(error);
+    }
+}
+
+fn dependency_plan_response(
+    recipe: &Recipe,
+    detection: Option<&DetectionOutcome>,
+    local_inventory: &[LocalComponent],
+) -> DependencyPlanResponse {
+    DependencyPlanResponse {
+        api_version: API_VERSION,
+        plan: plan_for(recipe, detection, local_inventory),
+        license_hint: recipe.license_hint.clone(),
+    }
+}
+
 #[tauri::command]
 fn get_user_settings(storage: State<'_, StorageState>) -> Result<UserSettings, String> {
     storage
@@ -1383,6 +1470,12 @@ fn list_catalog_recipes() -> Result<CatalogRecipesResponse, String> {
             .map(|bundled| CatalogRecipe {
                 loras: recipe_loras(&bundled.recipe),
                 sample_prompts: recipe_sample_prompts(&bundled.recipe),
+                gated_access: bundled.recipe.gated_access.as_ref().map(|access| {
+                    CatalogGatedAccess {
+                        license_name: access.license_name.clone(),
+                        repo_id: access.repo_id.clone(),
+                    }
+                }),
                 id: bundled.recipe.id,
                 revision: bundled.recipe.revision,
                 display_name: bundled.recipe.display_name,
@@ -2341,9 +2434,42 @@ fn detection_may_be_stale(
     }
 }
 
-/// Re-checks a file's header when its stored result predates the current
-/// rules. Only the header is read; a kept-in-place file that newly becomes a
-/// recognized component is hashed once so it can be registered and used.
+fn pinned_component_matches(
+    catalog: &DetectionCatalog,
+    size_bytes: u64,
+    sha256: Option<&str>,
+) -> bool {
+    catalog.recipes.iter().any(|recipe| {
+        recipe.dependencies.iter().any(|dependency| {
+            let Some(SourceReference::HuggingFace {
+                sha256: Some(expected),
+                ..
+            }) = &dependency.source
+            else {
+                return false;
+            };
+            dependency.size_bytes.is_none_or(|size| size == size_bytes)
+                && sha256.is_none_or(|actual| expected.eq_ignore_ascii_case(actual))
+        })
+    })
+}
+
+fn detection_can_have_identity(detection: &ImportDetection) -> bool {
+    match detection {
+        ImportDetection::Lora(_) => true,
+        ImportDetection::Model(DetectionOutcome::Detected(_) | DetectionOutcome::Ambiguous(_)) => {
+            true
+        }
+        ImportDetection::Model(DetectionOutcome::Unsupported(reason)) => {
+            matches!(
+                reason.code.as_str(),
+                "unknown_architecture" | "header_too_large"
+            )
+        }
+    }
+}
+
+/// Re-checks stale headers and hashes possible pinned components once.
 fn refresh_stale_detection(
     file: &mut LocalImportFile,
     registry: &Registry,
@@ -2356,17 +2482,22 @@ fn refresh_stale_detection(
     else {
         return Ok(());
     };
-    if !detection_may_be_stale(&file.imported, &previous, catalog) {
+    let may_hash = file.imported.sha256.is_none()
+        && pinned_component_matches(catalog, file.imported.size_bytes, None);
+    if !may_hash && !detection_may_be_stale(&file.imported, &previous, catalog) {
         return Ok(());
     }
     let path = PathBuf::from(&file.file_path);
     let outcome = detect_import_file(&path, &file.imported.display_name, catalog)?;
-    if matches!(&outcome, ImportDetection::Model(current) if *current == previous) {
+    let needs_hash = file.imported.sha256.is_none()
+        && (outcome.fields().0 == "detected"
+            || (may_hash && detection_can_have_identity(&outcome)));
+    if !needs_hash && matches!(&outcome, ImportDetection::Model(current) if *current == previous) {
         return Ok(());
     }
     let (status, architecture, role, confident, format) = outcome.fields();
     let imported = &mut file.imported;
-    if status == "detected" && imported.sha256.is_none() {
+    if needs_hash {
         imported.sha256 = Some(
             file_sha256(&path)
                 .map_err(|error| format!("Cannot hash {}: {error}", path.display()))?,
@@ -2475,7 +2606,7 @@ fn cancel_download_job(
     } else {
         storage
             .registry
-            .cancel_queued_download_job(&id)
+            .cancel_inactive_download_job(&id)
             .map_err(|error| error.to_string())?;
         storage
             .registry
@@ -2641,86 +2772,233 @@ async fn import_local_models(
         let _inventory_lock = component_store
             .inventory_lock()
             .map_err(|error| error.to_string())?;
-        let files = collect_local_model_files(&paths)?;
+        let files = collect_local_model_files(&paths, &catalog)?;
         if files.is_empty() {
             return Err("No supported model files were found in the selected folders.".to_owned());
         }
         for path in files {
-            let canonical = path.canonicalize().map_err(|error| {
-                format!("Cannot resolve selected file {}: {error}", path.display())
-            })?;
-            let metadata = fs::metadata(&canonical).map_err(|error| {
-                format!(
-                    "Cannot inspect selected file {}: {error}",
-                    canonical.display()
-                )
-            })?;
-            let file_name = canonical
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or_default();
-            let detection = detect_import_file(&canonical, file_name, &catalog)?;
-            let (status, architecture, role, confident, format) = detection.fields();
-            let is_detected = status == "detected";
-            let sha256 = if is_detected {
-                Some(
-                    file_sha256(&canonical)
-                        .map_err(|error| format!("Cannot hash {}: {error}", canonical.display()))?,
-                )
-            } else {
-                None
-            };
-            let relative_path = if copy_into_store && is_detected {
-                let component = component_store
-                    .import_local_copy(&canonical)
-                    .map_err(|error| error.to_string())?;
-                if sha256.as_deref() != Some(component.sha256.as_str()) {
-                    return Err(format!(
-                        "The selected file changed while it was being copied: {}. Import it again.",
-                        canonical.display()
-                    ));
-                }
-                Some(
-                    component_store
-                        .relative_path(&component)
-                        .map_err(|error| error.to_string())?,
-                )
-            } else {
-                None
-            };
-            let record = LocalImportRecord {
-                display_name: canonical
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or("Local model file")
-                    .to_owned(),
-                architecture,
-                status: status.to_owned(),
-                source_path: canonical
-                    .to_str()
-                    .ok_or_else(|| {
-                        format!(
-                            "Selected path cannot be stored as Unicode: {}",
-                            canonical.display()
-                        )
-                    })?
-                    .to_owned(),
-                sha256,
-                format,
-                size_bytes: metadata.len(),
-                detection_json: detection.json()?,
-                relative_path,
-                role,
-                confident,
-            };
-            registry
-                .register_local_import(&record)
-                .map_err(|error| error.to_string())?;
+            import_local_model_file(
+                &path,
+                copy_into_store,
+                &registry,
+                &component_store,
+                &catalog,
+            )?;
         }
         local_import_files(&registry, &component_store)
     })
     .await
     .map_err(|error| format!("Local model import task failed: {error}"))?
+}
+
+fn import_local_model_file(
+    path: &Path,
+    copy_into_store: bool,
+    registry: &Registry,
+    component_store: &ComponentStore,
+    catalog: &DetectionCatalog,
+) -> Result<(), String> {
+    let canonical = path
+        .canonicalize()
+        .map_err(|error| format!("Cannot resolve selected file {}: {error}", path.display()))?;
+    let metadata = fs::metadata(&canonical).map_err(|error| {
+        format!(
+            "Cannot inspect selected file {}: {error}",
+            canonical.display()
+        )
+    })?;
+    let file_name = canonical
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    if Path::new(file_name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+    {
+        return import_local_tokenizer(
+            &canonical,
+            metadata.len(),
+            copy_into_store,
+            registry,
+            component_store,
+            catalog,
+        );
+    }
+    let detection = detect_import_file(&canonical, file_name, catalog)?;
+    let (status, architecture, role, confident, format) = detection.fields();
+    let is_detected = status == "detected";
+    let should_hash = is_detected
+        || (detection_can_have_identity(&detection)
+            && pinned_component_matches(catalog, metadata.len(), None));
+    let sha256 = if should_hash {
+        Some(
+            file_sha256(&canonical)
+                .map_err(|error| format!("Cannot hash {}: {error}", canonical.display()))?,
+        )
+    } else {
+        None
+    };
+    let is_pinned = sha256
+        .as_deref()
+        .is_some_and(|digest| pinned_component_matches(catalog, metadata.len(), Some(digest)));
+    let relative_path = if copy_into_store && (is_detected || is_pinned) {
+        let component = component_store
+            .import_local_copy(&canonical)
+            .map_err(|error| error.to_string())?;
+        if sha256.as_deref() != Some(component.sha256.as_str()) {
+            return Err(format!(
+                "The selected file changed while it was being copied: {}. Import it again.",
+                canonical.display()
+            ));
+        }
+        Some(
+            component_store
+                .relative_path(&component)
+                .map_err(|error| error.to_string())?,
+        )
+    } else {
+        None
+    };
+    let record = LocalImportRecord {
+        display_name: file_name.to_owned(),
+        architecture,
+        status: status.to_owned(),
+        source_path: canonical
+            .to_str()
+            .ok_or_else(|| {
+                format!(
+                    "Selected path cannot be stored as Unicode: {}",
+                    canonical.display()
+                )
+            })?
+            .to_owned(),
+        sha256,
+        format,
+        size_bytes: metadata.len(),
+        detection_json: detection.json()?,
+        relative_path,
+        role,
+        confident,
+    };
+    registry
+        .register_local_import(&record)
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+const MAX_TOKENIZER_BYTES: u64 = 64 * 1024 * 1024;
+
+fn tokenizer_pin_matches(catalog: &DetectionCatalog, size: u64, sha256: Option<&str>) -> bool {
+    size <= MAX_TOKENIZER_BYTES
+        && catalog.recipes.iter().any(|recipe| {
+            recipe.dependencies.iter().any(|requirement| {
+                let Some(SourceReference::HuggingFace {
+                    file,
+                    revision: Some(_),
+                    sha256: Some(expected),
+                    ..
+                }) = &requirement.source
+                else {
+                    return false;
+                };
+                requirement.role == DependencyRole::Tokenizer
+                    && Path::new(file)
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+                    && requirement.size_bytes == Some(size)
+                    && sha256.is_none_or(|actual| expected.eq_ignore_ascii_case(actual))
+            })
+        })
+}
+
+fn import_local_tokenizer(
+    path: &Path,
+    size: u64,
+    copy_into_store: bool,
+    registry: &Registry,
+    store: &ComponentStore,
+    catalog: &DetectionCatalog,
+) -> Result<(), String> {
+    if !tokenizer_pin_matches(catalog, size, None) {
+        return Err("The selected JSON file is not a trusted tokenizer asset.".to_owned());
+    }
+    let sha256 =
+        file_sha256(path).map_err(|error| format!("Cannot hash {}: {error}", path.display()))?;
+    if !tokenizer_pin_matches(catalog, size, Some(&sha256)) {
+        return Err(
+            "The selected JSON file does not match a trusted tokenizer checksum.".to_owned(),
+        );
+    }
+    validate_tokenizer_file(path, size, &sha256)?;
+    let relative_path = if copy_into_store {
+        let component = store
+            .import_local_copy(path)
+            .map_err(|error| error.to_string())?;
+        if component.sha256 != sha256 {
+            return Err("The tokenizer changed while it was being copied.".to_owned());
+        }
+        Some(
+            store
+                .relative_path(&component)
+                .map_err(|error| error.to_string())?,
+        )
+    } else {
+        None
+    };
+    let detection = DetectionOutcome::Unsupported(dmstudio_resolver::UnsupportedReason {
+        code: "tokenizer_asset".to_owned(),
+        reason: "This tokenizer is a setup component, not a standalone model.".to_owned(),
+    });
+    let record = LocalImportRecord {
+        display_name: path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| "Tokenizer filename cannot be represented as Unicode.".to_owned())?
+            .to_owned(),
+        architecture: None,
+        status: "unsupported".to_owned(),
+        source_path: path
+            .to_str()
+            .ok_or_else(|| "Tokenizer path cannot be represented as Unicode.".to_owned())?
+            .to_owned(),
+        sha256: Some(sha256),
+        format: Some("json".to_owned()),
+        size_bytes: size,
+        detection_json: serde_json::to_string(&detection).map_err(|error| error.to_string())?,
+        relative_path,
+        role: None,
+        confident: false,
+    };
+    registry
+        .register_local_import(&record)
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+fn validate_tokenizer_file(path: &Path, size: u64, sha256: &str) -> Result<(), String> {
+    if size > MAX_TOKENIZER_BYTES {
+        return Err("The tokenizer exceeds the supported size limit.".to_owned());
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| file.take(MAX_TOKENIZER_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|error| format!("Cannot read tokenizer {}: {error}", path.display()))?;
+    if bytes.len() as u64 != size {
+        return Err("The tokenizer changed while it was being imported.".to_owned());
+    }
+    let json: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("The tokenizer JSON is invalid: {error}"))?;
+    if !json.get("model").is_some_and(serde_json::Value::is_object) {
+        return Err("The tokenizer JSON does not contain a model object.".to_owned());
+    }
+    if file_sha256(path).map_err(|error| format!("Cannot hash {}: {error}", path.display()))?
+        != sha256
+    {
+        return Err("The tokenizer changed while it was being imported.".to_owned());
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -2736,7 +3014,10 @@ async fn pick_local_model_paths(app: AppHandle, folder: bool) -> Result<Vec<Stri
         } else {
             dialog
                 .set_title("Import model files")
-                .add_filter("Model files", &["safetensors", "gguf", "ckpt", "pt", "bin"])
+                .add_filter(
+                    "Model files and trusted tokenizer",
+                    &["safetensors", "gguf", "ckpt", "pt", "bin", "json"],
+                )
                 .blocking_pick_files()
         };
         picked
@@ -2763,7 +3044,10 @@ const MAX_IMPORT_DEPTH: usize = 8;
 const MAX_IMPORT_FILES: usize = 128;
 const MAX_MODEL_HEADER_BYTES: u64 = 16 * 1024 * 1024 + 8;
 
-fn collect_local_model_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+fn collect_local_model_files(
+    paths: &[PathBuf],
+    catalog: &DetectionCatalog,
+) -> Result<Vec<PathBuf>, String> {
     let mut files = Vec::new();
     for path in paths {
         let metadata = fs::symlink_metadata(path)
@@ -2775,7 +3059,7 @@ fn collect_local_model_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> 
             ));
         }
         if metadata.is_dir() {
-            collect_directory_files(path, 0, &mut files)?;
+            collect_directory_files(path, 0, &mut files, catalog)?;
         } else if metadata.is_file() {
             files.push(path.clone());
         } else {
@@ -2799,6 +3083,7 @@ fn collect_directory_files(
     directory: &Path,
     depth: usize,
     files: &mut Vec<PathBuf>,
+    catalog: &DetectionCatalog,
 ) -> Result<(), String> {
     if depth > MAX_IMPORT_DEPTH {
         return Err(format!(
@@ -2822,8 +3107,14 @@ fn collect_directory_files(
             ));
         }
         if metadata.is_dir() {
-            collect_directory_files(&path, depth + 1, files)?;
-        } else if metadata.is_file() && is_model_candidate(&path) {
+            collect_directory_files(&path, depth + 1, files, catalog)?;
+        } else if metadata.is_file()
+            && (is_model_candidate(&path)
+                || (path
+                    .file_name()
+                    .is_some_and(|name| name == "tokenizer.json")
+                    && tokenizer_pin_matches(catalog, metadata.len(), None)))
+        {
             files.push(path);
             if files.len() > MAX_IMPORT_FILES {
                 return Err(format!(
@@ -3255,21 +3546,29 @@ fn local_detection_fields(
 }
 
 #[tauri::command]
-fn get_dependency_plan(
+async fn get_dependency_plan(
     recipe_id: String,
     detection: Option<DetectionOutcome>,
     storage: State<'_, StorageState>,
 ) -> Result<DependencyPlanResponse, String> {
     let bundled = bundled_recipe(&recipe_id)?;
-    let records = storage
-        .registry
-        .list_components()
-        .map_err(|error| error.to_string())?;
-    let local_inventory = local_components(records)?;
-    Ok(DependencyPlanResponse {
-        api_version: API_VERSION,
-        plan: plan_for(&bundled.recipe, detection.as_ref(), &local_inventory),
-    })
+    let local_inventory = present_local_components(&storage.registry, &storage.component_store)?;
+    let mut response =
+        dependency_plan_response(&bundled.recipe, detection.as_ref(), &local_inventory);
+    if gated_access_is_needed(&bundled.recipe, &response.plan) {
+        let token = storage
+            .credentials
+            .get_optional(CatalogProvider::HuggingFace)
+            .map_err(|error| error.to_string())?;
+        let access = bundled.recipe.gated_access.clone();
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            check_gated_access(access.as_ref(), token.as_deref())
+        })
+        .await
+        .map_err(|error| format!("Model access verification task failed: {error}"))?;
+        apply_gated_access_result(&mut response.plan, result);
+    }
+    Ok(response)
 }
 
 #[tauri::command]
@@ -3286,16 +3585,25 @@ async fn confirm_dependency_download(
     }
 
     let bundled = bundled_recipe(&recipe_id)?;
-    let records = storage
-        .registry
-        .list_components()
-        .map_err(|error| error.to_string())?;
     let current_plan = plan_for(
         &bundled.recipe,
         detection.as_ref(),
-        &local_components(records)?,
+        &present_local_components(&storage.registry, &storage.component_store)?,
     );
     validate_dependency_approval(&current_plan, &approved_plan, confirmed)?;
+
+    if gated_access_is_needed(&bundled.recipe, &current_plan) {
+        let token = storage
+            .credentials
+            .get_optional(CatalogProvider::HuggingFace)
+            .map_err(|error| error.to_string())?;
+        let access = bundled.recipe.gated_access.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            check_gated_access(access.as_ref(), token.as_deref())
+        })
+        .await
+        .map_err(|error| format!("Model access verification task failed: {error}"))??;
+    }
 
     let payload = serde_json::to_string(&DownloadJobPayload::Recipe {
         recipe_id: recipe_id.clone(),
@@ -3386,16 +3694,17 @@ fn local_components(records: Vec<RegisteredComponent>) -> Result<Vec<LocalCompon
         if record.status != "available" {
             continue;
         }
-        let Some(role) = record.role.as_deref() else {
-            continue;
-        };
-        let role = match role {
-            "checkpoint" => dmstudio_resolver::DependencyRole::Checkpoint,
-            "diffusion-model" => dmstudio_resolver::DependencyRole::DiffusionModel,
-            "text-encoder" => dmstudio_resolver::DependencyRole::TextEncoder,
-            "vae" => dmstudio_resolver::DependencyRole::Vae,
-            "lora" => dmstudio_resolver::DependencyRole::Lora,
-            _ => return Err(format!("Unsupported local component role: {role}")),
+        let role = match record.role.as_deref() {
+            None | Some("unknown") => dmstudio_resolver::DependencyRole::Unknown,
+            Some("checkpoint") => dmstudio_resolver::DependencyRole::Checkpoint,
+            Some("diffusion-model") => dmstudio_resolver::DependencyRole::DiffusionModel,
+            Some("text-encoder") => dmstudio_resolver::DependencyRole::TextEncoder,
+            Some("text-encoder-llm") => dmstudio_resolver::DependencyRole::TextEncoderLlm,
+            Some("vision-encoder-llm") => dmstudio_resolver::DependencyRole::VisionEncoderLlm,
+            Some("tokenizer") => dmstudio_resolver::DependencyRole::Tokenizer,
+            Some("vae") => dmstudio_resolver::DependencyRole::Vae,
+            Some("lora") => dmstudio_resolver::DependencyRole::Lora,
+            Some(role) => return Err(format!("Unsupported local component role: {role}")),
         };
         let compatibility = match record.compatibility_status.as_deref() {
             Some("verified") => LocalCompatibility::Verified,
@@ -3415,6 +3724,75 @@ fn local_components(records: Vec<RegisteredComponent>) -> Result<Vec<LocalCompon
         });
     }
     Ok(components)
+}
+
+fn present_local_components(
+    registry: &Registry,
+    store: &ComponentStore,
+) -> Result<Vec<LocalComponent>, String> {
+    let catalog = DetectionCatalog::bundled()?;
+    let _inventory_lock = store.inventory_lock().map_err(|error| error.to_string())?;
+    let present = |path: &Path, size: Option<u64>| -> Result<bool, String> {
+        match fs::metadata(path) {
+            Ok(metadata) => {
+                Ok(metadata.is_file() && size.is_none_or(|size| size == metadata.len()))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(format!(
+                "Cannot inspect local file {}: {error}",
+                path.display()
+            )),
+        }
+    };
+    let mut available = std::collections::HashSet::new();
+    for imported in registry
+        .list_local_imports()
+        .map_err(|error| error.to_string())?
+    {
+        let mut file = inspect_import_file(imported, store, &catalog)?;
+        if file.imported.sha256.is_none()
+            && pinned_component_matches(&catalog, file.imported.size_bytes, None)
+        {
+            refresh_stale_detection(&mut file, registry, &catalog)?;
+        }
+        let imported = file.imported;
+        if let Some(sha256) = &imported.sha256 {
+            let path = store
+                .local_import_path(&imported)
+                .map_err(|error| error.to_string())?;
+            if present(&path, Some(imported.size_bytes))? {
+                if tokenizer_pin_matches(&catalog, imported.size_bytes, Some(sha256)) {
+                    validate_tokenizer_file(&path, imported.size_bytes, sha256)?;
+                }
+                available.insert(sha256.clone());
+            }
+        }
+    }
+    let records = registry
+        .list_components()
+        .map_err(|error| error.to_string())?;
+    for record in &records {
+        if record.status == "available" && record.relative_path.is_some() {
+            let path = store
+                .stored_component_path(&record.sha256)
+                .map_err(|error| error.to_string())?;
+            if present(&path, record.size_bytes)? {
+                if let Some(size) = record
+                    .size_bytes
+                    .filter(|size| tokenizer_pin_matches(&catalog, *size, Some(&record.sha256)))
+                {
+                    validate_tokenizer_file(&path, size, &record.sha256)?;
+                }
+                available.insert(record.sha256.clone());
+            }
+        }
+    }
+    local_components(
+        records
+            .into_iter()
+            .filter(|record| available.contains(&record.sha256))
+            .collect(),
+    )
 }
 
 fn source_from_registered_component(record: &RegisteredComponent) -> Option<SourceReference> {
@@ -3479,6 +3857,19 @@ fn download_planned_components(
                 requirement.id
             ));
         };
+        if requirement.role == DependencyRole::Tokenizer
+            && (!file.to_ascii_lowercase().ends_with(".json")
+                || revision.is_none()
+                || sha256.is_none()
+                || requirement
+                    .size_bytes
+                    .is_none_or(|size| size > MAX_TOKENIZER_BYTES))
+        {
+            return Err(format!(
+                "Tokenizer {} requires a size-bounded JSON file pinned by revision and SHA-256.",
+                requirement.id
+            ));
+        }
         let source_revision = revision.as_deref().unwrap_or("main");
         let spec = DownloadSpec {
             source_uri: hugging_face_resolve_url(repo_id, source_revision, file),
@@ -3509,6 +3900,10 @@ fn download_planned_components(
         let stored = session
             .download(&spec, cancellation.clone(), &mut report_progress)
             .map_err(|error| format!("{}: {error}", requirement.id))?;
+        if requirement.role == DependencyRole::Tokenizer {
+            validate_tokenizer_file(&stored.path, stored.size_bytes, &stored.sha256)
+                .map_err(|error| format!("{}: {error}", requirement.id))?;
+        }
         if requirement.role == DependencyRole::Lora {
             // Recipe associations cover model slots only; an adapter is
             // registered like any downloaded LoRA so Create can apply it.
@@ -3960,23 +4355,42 @@ mod tests {
 
     #[test]
     fn setup_dependency_inventory_includes_adapters_but_rejects_unknown_roles() {
-        let record = |role: &str| dmstudio_data::RegisteredComponent {
+        let record = |role: Option<&str>| dmstudio_data::RegisteredComponent {
             sha256: "a".repeat(64),
             format: Some("safetensors".to_owned()),
             size_bytes: Some(12),
             relative_path: None,
             status: "available".to_owned(),
-            role: Some(role.to_owned()),
+            role: role.map(str::to_owned),
             compatibility_status: Some("uncertain".to_owned()),
             source_uri: None,
             source_revision: None,
             source_license: None,
         };
-        let components =
-            super::local_components(vec![record("checkpoint"), record("lora")]).unwrap();
+        let components = super::local_components(vec![
+            record(Some("checkpoint")),
+            record(Some("lora")),
+            record(Some("text-encoder-llm")),
+            record(Some("vision-encoder-llm")),
+            record(Some("tokenizer")),
+            record(Some("unknown")),
+            record(None),
+        ])
+        .unwrap();
         let roles: Vec<_> = components.iter().map(|component| component.role).collect();
-        assert_eq!(roles, [DependencyRole::Checkpoint, DependencyRole::Lora]);
-        assert!(super::local_components(vec![record("unknown")]).is_err());
+        assert_eq!(
+            roles,
+            [
+                DependencyRole::Checkpoint,
+                DependencyRole::Lora,
+                DependencyRole::TextEncoderLlm,
+                DependencyRole::VisionEncoderLlm,
+                DependencyRole::Tokenizer,
+                DependencyRole::Unknown,
+                DependencyRole::Unknown
+            ]
+        );
+        assert!(super::local_components(vec![record(Some("not-a-role"))]).is_err());
     }
 
     #[test]
@@ -4478,6 +4892,167 @@ mod tests {
     }
 
     #[test]
+    fn dependency_plan_exposes_restricted_model_terms_before_confirmation() {
+        let bundled = bundled_recipe("qwen-image-2-1").unwrap();
+        let response = super::dependency_plan_response(&bundled.recipe, None, &[]);
+        let json = serde_json::to_value(response).unwrap();
+        assert!(json["licenseHint"]
+            .as_str()
+            .unwrap()
+            .contains("non-commercial research"));
+        assert_eq!(json["plan"]["recipeId"], "qwen-image-2-1");
+    }
+
+    #[test]
+    fn updated_family_recipes_register_without_replacing_existing_revision_history() {
+        let directory = temp_dir();
+        let registry = Registry::open(directory.join("registry.sqlite3")).unwrap();
+        for id in [
+            "moss-image-base",
+            "moss-image-sft",
+            "krea-2-raw",
+            "krea-2-turbo",
+            "qwen-image",
+            "qwen-image-2-1",
+            "qwen-image-2-1-turbo",
+        ] {
+            let bundled = bundled_recipe(id).unwrap();
+            let legacy_yaml = format!(
+                "# Earlier development recipe contents.\n{}",
+                bundled.yaml.replacen(
+                    &format!("revision: {}", bundled.recipe.revision),
+                    "revision: 1",
+                    1,
+                )
+            );
+            let legacy_id = registry
+                .register_recipe_revision(id, 1, &legacy_yaml, "bundled")
+                .unwrap();
+            let updated_id = registry
+                .register_recipe_revision(id, bundled.recipe.revision, bundled.yaml, "bundled")
+                .unwrap_or_else(|error| panic!("{id}: {error}"));
+            assert_ne!(legacy_id, updated_id);
+            assert_eq!(
+                registry
+                    .register_recipe_revision(id, 1, &legacy_yaml, "bundled")
+                    .unwrap(),
+                legacy_id
+            );
+            assert!(registry
+                .register_recipe_revision(id, 1, bundled.yaml, "bundled")
+                .is_err());
+        }
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn krea_setups_pin_the_encoder_filename_present_in_the_upstream_revision() {
+        for id in ["krea-2-raw", "krea-2-turbo"] {
+            let bundled = bundled_recipe(id).unwrap();
+            let encoder = bundled
+                .recipe
+                .dependencies
+                .iter()
+                .find(|component| component.id == "krea-qwen3vl-llm")
+                .unwrap();
+            assert_eq!(
+                encoder.source,
+                Some(dmstudio_resolver::SourceReference::HuggingFace {
+                    repo_id: "Qwen/Qwen3-VL-4B-Instruct-GGUF".to_owned(),
+                    file: "Qwen3VL-4B-Instruct-Q4_K_M.gguf".to_owned(),
+                    revision: Some("1cd86afb9a95c410a6038ab3b40d8b578c892266".to_owned()),
+                    sha256: Some(
+                        "66358cb18bb6b3b1b6675aa412c7a88ef01d228f481184d13668e5201c730a0a"
+                            .to_owned(),
+                    ),
+                })
+            );
+            assert_eq!(encoder.size_bytes, Some(2_497_281_664));
+        }
+    }
+
+    #[test]
+    fn gated_setups_require_access_to_the_official_model_declared_by_the_recipe() {
+        for (recipe, expected_repo, expected_file) in [
+            ("krea-2-raw", "krea/Krea-2-Raw", "raw.safetensors"),
+            ("krea-2-turbo", "krea/Krea-2-Turbo", "turbo.safetensors"),
+        ] {
+            let bundled = bundled_recipe(recipe).unwrap();
+            let access = bundled.recipe.gated_access.as_ref();
+            assert_eq!(access.unwrap().license_name, "Krea 2 Community License");
+            let missing = super::require_gated_access(access, None, |_, _, _, _| {
+                panic!("must not check without a token")
+            })
+            .unwrap_err();
+            assert!(missing.contains("Krea 2 Community License"));
+            assert!(missing.contains(expected_repo));
+            assert!(missing.contains("authorized Hugging Face token"));
+            let failure =
+                "HTTP 403: This file is gated. Save an authorized Hugging Face token in Settings to inspect it.";
+            let denied = super::require_gated_access(access, Some("test-token"), |_, _, _, _| {
+                Err(failure.to_owned())
+            })
+            .unwrap_err();
+            assert_eq!(
+                denied,
+                format!("Cannot verify access to {expected_repo}: {failure}")
+            );
+            assert!(
+                super::require_gated_access(access, Some("test-token"), |_, _, _, _| {
+                    Ok(Vec::new())
+                })
+                .is_err()
+            );
+            super::require_gated_access(
+                access,
+                Some("test-token"),
+                |repo, revision, file, token| {
+                    assert_eq!(
+                        (repo, file, token),
+                        (expected_repo, expected_file, "test-token")
+                    );
+                    assert_eq!(revision.len(), 40);
+                    Ok(vec![1])
+                },
+            )
+            .unwrap();
+            let mut plan = super::plan_for(&bundled.recipe, None, &[]);
+            assert!(super::gated_access_is_needed(&bundled.recipe, &plan));
+            super::apply_gated_access_result(&mut plan, Err(missing.clone()));
+            assert_eq!(plan.status, DependencyPlanStatus::NeedsResolution);
+            assert!(plan.unresolved.contains(&missing));
+        }
+        let qwen = bundled_recipe("qwen-image").unwrap();
+        assert!(qwen.recipe.gated_access.is_none());
+        assert!(!super::gated_access_is_needed(
+            &qwen.recipe,
+            &super::plan_for(&qwen.recipe, None, &[])
+        ));
+        super::require_gated_access(None, None, |_, _, _, _| {
+            panic!("ungated recipes must not require access")
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn catalog_recipes_expose_only_the_license_page_of_gated_setups() {
+        let catalog = serde_json::to_value(super::list_catalog_recipes().unwrap()).unwrap();
+        let recipes = catalog["recipes"].as_array().unwrap();
+        let access = |id: &str| {
+            recipes.iter().find(|recipe| recipe["id"] == id).unwrap()["gatedAccess"].clone()
+        };
+        assert_eq!(
+            access("krea-2-turbo"),
+            serde_json::json!({
+                "licenseName": "Krea 2 Community License",
+                "repoId": "krea/Krea-2-Turbo"
+            })
+        );
+        assert_eq!(access("krea-2-raw")["repoId"], "krea/Krea-2-Raw");
+        assert!(access("moss-image-base").is_null());
+    }
+
+    #[test]
     fn bundled_catalog_recipes_parse_and_plan_without_a_detected_model() {
         let recipes = bundled_recipes().unwrap();
         assert!(recipes
@@ -4758,7 +5333,11 @@ mod tests {
         fs::write(models.join("nested/component.gguf"), b"header").unwrap();
         fs::write(models.join("preview.png"), b"not a model").unwrap();
 
-        let files = collect_local_model_files(std::slice::from_ref(&models)).unwrap();
+        let files = collect_local_model_files(
+            std::slice::from_ref(&models),
+            &DetectionCatalog::bundled().unwrap(),
+        )
+        .unwrap();
 
         assert_eq!(
             files,
@@ -5238,6 +5817,484 @@ mod tests {
             .detection_json
             .contains("sd15-text-to-image-unet-input-v1"));
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn existing_unclassified_import_matches_pinned_setup_without_becoming_a_checkpoint() {
+        let directory = temp_dir();
+        let paths = AppDataPaths::create(directory.join("data"), directory.join("cache")).unwrap();
+        let registry = Registry::open(paths.registry_path()).unwrap();
+        let store = ComponentStore::open(&paths, registry.clone()).unwrap();
+        let path = model_file(
+            &directory,
+            "encoder.safetensors",
+            br#"{"unfamiliar.weight":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}"#,
+        );
+        let sha256 = super::file_sha256(&path).unwrap();
+        let mut recipe = bundled_recipe("flux-1-schnell").unwrap().recipe;
+        let dependency = recipe
+            .dependencies
+            .iter_mut()
+            .find(|dependency| dependency.id == "flux-t5-xxl")
+            .unwrap();
+        dependency.size_bytes = Some(fs::metadata(&path).unwrap().len());
+        let Some(SourceReference::HuggingFace {
+            sha256: expected, ..
+        }) = &mut dependency.source
+        else {
+            panic!("expected pinned source");
+        };
+        *expected = Some(sha256.clone());
+        let catalog = DetectionCatalog {
+            recipes: vec![recipe.clone()],
+            families: Vec::new(),
+        };
+        import_in_place(&registry, &catalog, &path);
+        assert!(registry.list_local_imports().unwrap()[0].sha256.is_none());
+        let mut file = super::inspect_import_file(
+            registry.list_local_imports().unwrap().remove(0),
+            &store,
+            &catalog,
+        )
+        .unwrap();
+
+        super::refresh_stale_detection(&mut file, &registry, &catalog).unwrap();
+
+        assert_eq!(file.imported.sha256.as_deref(), Some(sha256.as_str()));
+        assert_eq!(file.imported.status, "unsupported");
+        assert!(file.imported.role.is_none());
+        let inventory = super::local_components(registry.list_components().unwrap()).unwrap();
+        let plan = dmstudio_resolver::plan_catalog_dependencies(&recipe, &inventory);
+        let component = plan
+            .components
+            .iter()
+            .find(|component| component.requirement_id == "flux-t5-xxl")
+            .unwrap();
+        assert_eq!(
+            component.status,
+            dmstudio_resolver::DependencyStatus::Cached
+        );
+        assert_eq!(component.local_sha256.as_deref(), Some(sha256.as_str()));
+        let previous = registry.list_local_imports().unwrap();
+        super::refresh_stale_detection(&mut file, &registry, &catalog).unwrap();
+        assert_eq!(registry.list_local_imports().unwrap(), previous);
+
+        fs::remove_file(&path).unwrap();
+        let inventory = super::present_local_components(&registry, &store).unwrap();
+        let plan = dmstudio_resolver::plan_catalog_dependencies(&recipe, &inventory);
+        assert_eq!(
+            plan.components
+                .iter()
+                .find(|component| component.requirement_id == "flux-t5-xxl")
+                .unwrap()
+                .status,
+            dmstudio_resolver::DependencyStatus::Downloadable
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn oversized_gguf_header_reuses_only_an_exact_trusted_pin() {
+        let directory = temp_dir();
+        let paths = AppDataPaths::create(directory.join("data"), directory.join("cache")).unwrap();
+        let registry = Registry::open(paths.registry_path()).unwrap();
+        let store = ComponentStore::open(&paths, registry.clone()).unwrap();
+        let path = directory.join("encoder.gguf");
+        let mut bytes = b"GGUF".to_vec();
+        bytes.extend(3_u32.to_le_bytes());
+        bytes.extend(1_u64.to_le_bytes());
+        bytes.extend(100_001_u64.to_le_bytes());
+        fs::write(&path, &bytes).unwrap();
+        let sha256 = super::file_sha256(&path).unwrap();
+        let mut recipe = bundled_recipe("moss-image-base").unwrap().recipe;
+        let dependency = recipe
+            .dependencies
+            .iter_mut()
+            .find(|dependency| dependency.role == DependencyRole::TextEncoderLlm)
+            .unwrap();
+        dependency.size_bytes = Some(bytes.len() as u64);
+        let Some(SourceReference::HuggingFace {
+            sha256: expected, ..
+        }) = &mut dependency.source
+        else {
+            panic!("expected pinned source");
+        };
+        *expected = Some(sha256.clone());
+        let catalog = DetectionCatalog {
+            recipes: vec![recipe.clone()],
+            families: Vec::new(),
+        };
+
+        super::import_local_model_file(&path, false, &registry, &store, &catalog).unwrap();
+        let imported = registry.list_local_imports().unwrap().remove(0);
+        assert_eq!(imported.status, "unsupported");
+        assert!(imported.detection_json.contains("header_too_large"));
+        assert_eq!(imported.sha256.as_deref(), Some(sha256.as_str()));
+        assert!(imported.role.is_none());
+        let inventory = super::local_components(registry.list_components().unwrap()).unwrap();
+        let plan = dmstudio_resolver::plan_catalog_dependencies(&recipe, &inventory);
+        let planned = plan
+            .components
+            .iter()
+            .find(|item| item.role == DependencyRole::TextEncoderLlm)
+            .unwrap();
+        assert_eq!(planned.status, DependencyStatus::Cached);
+
+        let mut different = bytes;
+        different[16..24].copy_from_slice(&100_002_u64.to_le_bytes());
+        let wrong = directory.join("wrong.gguf");
+        fs::write(&wrong, &different).unwrap();
+        super::import_local_model_file(&wrong, true, &registry, &store, &catalog).unwrap();
+        let wrong = registry
+            .list_local_imports()
+            .unwrap()
+            .into_iter()
+            .find(|item| item.display_name == "wrong.gguf")
+            .unwrap();
+        assert!(wrong.relative_path.is_none());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn new_unclassified_imports_copy_only_exact_pinned_bytes() {
+        let directory = temp_dir();
+        let paths = AppDataPaths::create(directory.join("data"), directory.join("cache")).unwrap();
+        let registry = Registry::open(paths.registry_path()).unwrap();
+        let store = ComponentStore::open(&paths, registry.clone()).unwrap();
+        let header = br#"{"unfamiliar.weight":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}"#;
+        let pinned = model_file(&directory, "pinned.safetensors", header);
+        let sha256 = super::file_sha256(&pinned).unwrap();
+        let mut recipe = bundled_recipe("flux-1-schnell").unwrap().recipe;
+        let dependency = recipe
+            .dependencies
+            .iter_mut()
+            .find(|dependency| dependency.id == "flux-t5-xxl")
+            .unwrap();
+        dependency.size_bytes = Some(fs::metadata(&pinned).unwrap().len());
+        let Some(SourceReference::HuggingFace {
+            sha256: expected, ..
+        }) = &mut dependency.source
+        else {
+            panic!("expected pinned source");
+        };
+        *expected = Some(sha256.clone());
+        let catalog = DetectionCatalog {
+            recipes: vec![recipe],
+            families: Vec::new(),
+        };
+
+        super::import_local_model_file(&pinned, true, &registry, &store, &catalog).unwrap();
+        let imported = registry.list_local_imports().unwrap().remove(0);
+        assert_eq!(imported.status, "unsupported");
+        assert!(imported.role.is_none());
+        assert_eq!(imported.sha256.as_deref(), Some(sha256.as_str()));
+        assert!(imported.relative_path.is_some());
+        assert_eq!(
+            super::file_sha256(&store.local_import_path(&imported).unwrap()).unwrap(),
+            sha256
+        );
+
+        let different = model_file(&directory, "different.safetensors", header);
+        let mut bytes = fs::read(&different).unwrap();
+        *bytes.last_mut().unwrap() = 1;
+        fs::write(&different, bytes).unwrap();
+        super::import_local_model_file(&different, true, &registry, &store, &catalog).unwrap();
+        let imported = registry
+            .list_local_imports()
+            .unwrap()
+            .into_iter()
+            .find(|record| record.display_name == "different.safetensors")
+            .unwrap();
+        assert_eq!(imported.status, "unsupported");
+        assert!(imported.role.is_none());
+        assert_ne!(imported.sha256.as_deref(), Some(sha256.as_str()));
+        assert!(imported.relative_path.is_none());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn tokenizer_import_requires_exact_trusted_identity_and_valid_json() {
+        let directory = temp_dir();
+        let paths = AppDataPaths::create(directory.join("data"), directory.join("cache")).unwrap();
+        let registry = Registry::open(paths.registry_path()).unwrap();
+        let store = ComponentStore::open(&paths, registry.clone()).unwrap();
+        let tokenizer = directory.join("tokenizer.json");
+        fs::write(&tokenizer, br#"{"version":"1.0","model":{"type":"BPE"}}"#).unwrap();
+        let sha256 = super::file_sha256(&tokenizer).unwrap();
+        let mut recipe = bundled_recipe("flux-1-schnell").unwrap().recipe;
+        let dependency = recipe
+            .dependencies
+            .iter_mut()
+            .find(|dependency| dependency.id == "flux-t5-xxl")
+            .unwrap();
+        dependency.role = DependencyRole::Tokenizer;
+        dependency.text_encoder = None;
+        dependency.size_bytes = Some(fs::metadata(&tokenizer).unwrap().len());
+        let Some(SourceReference::HuggingFace {
+            file,
+            sha256: expected,
+            ..
+        }) = &mut dependency.source
+        else {
+            panic!("expected pinned source");
+        };
+        *file = "tokenizer.json".to_owned();
+        *expected = Some(sha256.clone());
+        let catalog = DetectionCatalog {
+            recipes: vec![recipe],
+            families: Vec::new(),
+        };
+        let unrelated = directory.join("unrelated.json");
+        fs::write(&unrelated, fs::read(&tokenizer).unwrap()).unwrap();
+        let files =
+            super::collect_local_model_files(std::slice::from_ref(&directory), &catalog).unwrap();
+        assert!(files.contains(&tokenizer));
+        assert!(!files.contains(&unrelated));
+        super::import_local_model_file(&tokenizer, true, &registry, &store, &catalog).unwrap();
+        let imported = registry.list_local_imports().unwrap().remove(0);
+        assert_eq!(imported.status, "unsupported");
+        assert!(imported.role.is_none());
+        assert_eq!(imported.sha256.as_deref(), Some(sha256.as_str()));
+        assert_eq!(imported.format.as_deref(), Some("json"));
+        assert!(imported.relative_path.is_some());
+
+        let wrong = directory.join("other.json");
+        fs::write(&wrong, br#"{"version":"1.0","model":{"type":"BAD"}}"#).unwrap();
+        assert!(super::import_local_model_file(&wrong, true, &registry, &store, &catalog).is_err());
+        assert_eq!(registry.list_local_imports().unwrap().len(), 1);
+
+        let invalid = directory.join("invalid.json");
+        fs::write(&invalid, b"{").unwrap();
+        let mut invalid_catalog = catalog;
+        let requirement = invalid_catalog.recipes[0]
+            .dependencies
+            .iter_mut()
+            .find(|dependency| dependency.role == DependencyRole::Tokenizer)
+            .unwrap();
+        requirement.size_bytes = Some(1);
+        let Some(SourceReference::HuggingFace { sha256, .. }) = &mut requirement.source else {
+            panic!("expected pinned source");
+        };
+        *sha256 = Some(super::file_sha256(&invalid).unwrap());
+        assert!(super::import_local_model_file(
+            &invalid,
+            false,
+            &registry,
+            &store,
+            &invalid_catalog
+        )
+        .is_err());
+        assert_eq!(registry.list_local_imports().unwrap().len(), 1);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn bundled_moss_and_krea_signatures_require_independent_diffusion_tensors() {
+        let catalog = DetectionCatalog::bundled().unwrap();
+        type Signatures<'a> = &'a [(&'a str, &'a [u64])];
+        let cases: &[(&str, Signatures<'_>)] = &[
+            (
+                "moss-image",
+                &[
+                    ("video_embedder.weight", &[3072, 128]),
+                    ("shared_block_modulation.weight", &[18432, 3072]),
+                ],
+            ),
+            (
+                "krea-2",
+                &[
+                    ("txtfusion.projector.weight", &[12]),
+                    ("txtfusion.layerwise_blocks.0.attn.wq.weight", &[2560, 2560]),
+                ],
+            ),
+        ];
+        for (architecture, signatures) in cases {
+            let tensors = signatures
+                .iter()
+                .map(|(name, shape)| dmstudio_resolver::TensorSignature {
+                    name: (*name).to_owned(),
+                    dtype: "F32".to_owned(),
+                    shape: shape.to_vec(),
+                })
+                .collect::<Vec<_>>();
+            let outcome = dmstudio_resolver::detect_tensor_signatures_with(
+                "renamed.gguf",
+                dmstudio_resolver::FileFormat::Gguf,
+                &tensors,
+                &catalog.profiles(),
+            );
+            let DetectionOutcome::Detected(detection) = outcome else {
+                panic!("{architecture}: expected recognition: {outcome:?}");
+            };
+            assert_eq!(detection.architecture.as_str(), *architecture);
+            assert_eq!(
+                detection.component_role,
+                dmstudio_resolver::ComponentRole::DiffusionModel
+            );
+            assert!(matches!(
+                catalog.usability(&DetectionOutcome::Detected(detection)),
+                FileUsability::Incomplete { .. }
+            ));
+            assert!(matches!(
+                dmstudio_resolver::detect_tensor_signatures_with(
+                    "renamed.gguf",
+                    dmstudio_resolver::FileFormat::Gguf,
+                    &tensors[..1],
+                    &catalog.profiles(),
+                ),
+                DetectionOutcome::Ambiguous(_)
+            ));
+            let prefixed = tensors
+                .iter()
+                .map(|tensor| dmstudio_resolver::TensorSignature {
+                    name: format!("model.diffusion_model.{}", tensor.name),
+                    ..tensor.clone()
+                })
+                .collect::<Vec<_>>();
+            assert!(matches!(
+                dmstudio_resolver::detect_tensor_signatures_with(
+                    "renamed.gguf",
+                    dmstudio_resolver::FileFormat::Gguf,
+                    &prefixed,
+                    &catalog.profiles(),
+                ),
+                DetectionOutcome::Detected(detection)
+                    if detection.architecture.as_str() == *architecture
+                        && detection.component_role == dmstudio_resolver::ComponentRole::DiffusionModel
+            ));
+            let mut mixed = tensors;
+            mixed.push(dmstudio_resolver::TensorSignature {
+                name: "text_encoder.example.weight".to_owned(),
+                dtype: "F32".to_owned(),
+                shape: vec![1],
+            });
+            assert!(matches!(
+                dmstudio_resolver::detect_tensor_signatures_with(
+                    "renamed.gguf",
+                    dmstudio_resolver::FileFormat::Gguf,
+                    &mixed,
+                    &catalog.profiles(),
+                ),
+                DetectionOutcome::Detected(detection)
+                    if detection.component_role == dmstudio_resolver::ComponentRole::Unknown
+            ));
+        }
+        let conflicting = cases
+            .iter()
+            .flat_map(|(_, signatures)| *signatures)
+            .map(|(name, shape)| dmstudio_resolver::TensorSignature {
+                name: (*name).to_owned(),
+                dtype: "F32".to_owned(),
+                shape: shape.to_vec(),
+            })
+            .collect::<Vec<_>>();
+        assert!(matches!(
+            dmstudio_resolver::detect_tensor_signatures_with(
+                "conflicting.gguf",
+                dmstudio_resolver::FileFormat::Gguf,
+                &conflicting,
+                &catalog.profiles(),
+            ),
+            DetectionOutcome::Ambiguous(_)
+        ));
+    }
+
+    #[test]
+    fn bundled_qwen_signatures_disambiguate_flux_and_reject_other_variants() {
+        let catalog = DetectionCatalog::bundled().unwrap();
+        let tensor = |name: &str, shape: &[u64]| dmstudio_resolver::TensorSignature {
+            name: name.to_owned(),
+            dtype: "F32".to_owned(),
+            shape: shape.to_vec(),
+        };
+        let original = vec![
+            tensor("img_in.weight", &[3072, 64]),
+            tensor("transformer_blocks.0.img_mod.1.weight", &[18432, 3072]),
+            tensor(
+                "transformer_blocks.0.img_mlp.net.0.proj.weight",
+                &[12288, 3072],
+            ),
+        ];
+        let qwen21 = vec![
+            tensor("img_in.weight", &[4096, 64]),
+            tensor("txt_in.text_norm.weight", &[4096]),
+            tensor("txt_in.in_layer.weight", &[4096, 4096]),
+        ];
+        let detect = |tensors: &[dmstudio_resolver::TensorSignature]| {
+            dmstudio_resolver::detect_tensor_signatures_with(
+                "renamed.gguf",
+                dmstudio_resolver::FileFormat::Gguf,
+                tensors,
+                &catalog.profiles(),
+            )
+        };
+        for (tensors, architecture) in [(&original, "qwen-image"), (&qwen21, "qwen-image-2-1")] {
+            assert!(matches!(
+                detect(tensors),
+                DetectionOutcome::Detected(detection)
+                    if detection.architecture.as_str() == architecture
+                        && detection.component_role == dmstudio_resolver::ComponentRole::DiffusionModel
+            ));
+            let prefixed = tensors
+                .iter()
+                .map(|tensor| dmstudio_resolver::TensorSignature {
+                    name: format!("model.diffusion_model.{}", tensor.name),
+                    ..tensor.clone()
+                })
+                .collect::<Vec<_>>();
+            assert!(matches!(
+                detect(&prefixed),
+                DetectionOutcome::Detected(detection)
+                    if detection.architecture.as_str() == architecture
+            ));
+            assert!(!matches!(
+                detect(&tensors[..2]),
+                DetectionOutcome::Detected(_)
+            ));
+            assert!(!matches!(
+                detect(&tensors[1..]),
+                DetectionOutcome::Detected(_)
+            ));
+            let mut conflicting = tensors.clone();
+            conflicting.push(tensor("double_blocks.0.img_attn.qkv.weight", &[9216, 3072]));
+            assert!(matches!(
+                detect(&conflicting),
+                DetectionOutcome::Ambiguous(_)
+            ));
+        }
+        let mut layered = original.clone();
+        layered.push(tensor("time_text_embed.addition_t_embedding.weight", &[1]));
+        assert!(!matches!(detect(&layered), DetectionOutcome::Detected(_)));
+        let mut mage = original;
+        mage[0].shape = vec![3072, 128];
+        assert!(!matches!(detect(&mage), DetectionOutcome::Detected(_)));
+        let mut mixed = mage;
+        mixed.extend(qwen21);
+        assert!(!matches!(detect(&mixed), DetectionOutcome::Detected(_)));
+    }
+
+    #[test]
+    #[ignore = "requires the licensed DMS-085 local reference model files"]
+    fn bundled_moss_and_krea_detect_the_actual_reference_gguf_headers() {
+        let directory =
+            PathBuf::from(std::env::var_os("DMS_085_REFERENCE").expect("set DMS_085_REFERENCE"));
+        let catalog = DetectionCatalog::bundled().unwrap();
+        for (name, architecture) in [
+            ("moss-base-q4.gguf", "moss-image"),
+            ("moss-sft-q4.gguf", "moss-image"),
+            ("krea-raw-q4.gguf", "krea-2"),
+            ("krea-turbo-q4.gguf", "krea-2"),
+            ("qwen-image-q4.gguf", "qwen-image"),
+            ("qwen21-q4.gguf", "qwen-image-2-1"),
+        ] {
+            let outcome = detect_local_model_file(&directory.join(name), &catalog).unwrap();
+            assert!(
+                matches!(outcome, DetectionOutcome::Detected(ref detection)
+                    if detection.architecture.as_str() == architecture
+                        && detection.component_role == dmstudio_resolver::ComponentRole::DiffusionModel),
+                "{name}: {outcome:?}"
+            );
+        }
     }
 
     #[test]

@@ -242,6 +242,8 @@ fn stable_setups_match_their_parity_references_through_the_app() {
                         cfg_scale: case.cfg_scale,
                         sampler: case.sampler,
                         scheduler: case.scheduler,
+                        flow_shift: None,
+                        sigmas: None,
                     },
                     seed: Some(u64::from(case.seed)),
                     loras: None,

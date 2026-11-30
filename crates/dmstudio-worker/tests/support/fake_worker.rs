@@ -1,9 +1,10 @@
 use dmstudio_worker::protocol::{
     read_frame, write_frame, GenerationStage, ResidentModel, WorkerCommand, WorkerEvent,
-    WorkerEventKind, WorkerRequest, IMAGE_TO_IMAGE_CAPABILITY,
+    WorkerEventKind, WorkerRequest, EXTENDED_COMPONENTS_CAPABILITY, IMAGE_TO_IMAGE_CAPABILITY,
     IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY, IMAGE_TO_IMAGE_LORA_CAPABILITY, INPAINTING_CAPABILITY,
     INPAINTING_FILL_CAPABILITY, INPAINTING_LORA_CAPABILITY, INPAINTING_REGION_CAPABILITY,
-    LORA_CAPABILITY, PROTOCOL_VERSION, RESIDENCY_CAPABILITY,
+    LORA_CAPABILITY, PROTOCOL_VERSION, REFERENCE_IMAGE_CAPABILITY, RESIDENCY_CAPABILITY,
+    SAMPLING_SCHEDULE_CAPABILITY,
 };
 use std::io::{self, Write};
 use std::thread;
@@ -126,8 +127,11 @@ fn main() {
                 ]
             } else {
                 vec![
+                    EXTENDED_COMPONENTS_CAPABILITY.to_owned(),
+                    SAMPLING_SCHEDULE_CAPABILITY.to_owned(),
                     LORA_CAPABILITY.to_owned(),
                     IMAGE_TO_IMAGE_CAPABILITY.to_owned(),
+                    REFERENCE_IMAGE_CAPABILITY.to_owned(),
                     IMAGE_TO_IMAGE_LORA_CAPABILITY.to_owned(),
                     IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY.to_owned(),
                     INPAINTING_CAPABILITY.to_owned(),
@@ -189,6 +193,7 @@ fn main() {
             match command {
                 WorkerCommand::GenerateWithLoras { generation, .. }
                 | WorkerCommand::GenerateWithImage { generation, .. }
+                | WorkerCommand::GenerateWithReference { generation, .. }
                 | WorkerCommand::GenerateWithImageAndLoras { generation, .. }
                 | WorkerCommand::GenerateWithMask { generation, .. }
                 | WorkerCommand::GenerateWithMaskAndLoras { generation, .. } => {
@@ -365,6 +370,7 @@ fn main() {
             WorkerCommand::GenerateWithImageAndLoras { .. } => std::process::exit(91),
             WorkerCommand::GenerateWithMask { .. } => std::process::exit(92),
             WorkerCommand::GenerateWithMaskAndLoras { .. } => std::process::exit(93),
+            WorkerCommand::GenerateWithReference { .. } => std::process::exit(93),
         }
     }
 }

@@ -27,12 +27,19 @@ const architectureLabels: Record<string, string> = {
   "stable-diffusion-xl": "Stable Diffusion XL",
   flux: "FLUX",
   "flux.1": "FLUX.1",
+  "moss-image": "MOSS-Image",
+  "krea-2": "Krea 2",
+  "qwen-image": "Qwen-Image",
+  "qwen-image-2-1": "Qwen-Image 2.1",
 };
 
 const roleLabels: Record<string, string> = {
   checkpoint: "checkpoint",
   "diffusion-model": "diffusion model",
   "text-encoder": "text encoder",
+  "text-encoder-llm": "LLM text encoder",
+  "vision-encoder-llm": "LLM vision encoder",
+  tokenizer: "tokenizer",
   vae: "VAE",
 };
 

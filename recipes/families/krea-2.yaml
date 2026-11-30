@@ -1,0 +1,44 @@
+schema_version: 1
+id: krea-2
+revision: 1
+display_name: Krea 2
+architecture: krea-2
+runtime_compatibility:
+  runtime: stable-diffusion-cpp
+  versions: []
+provenance:
+  basis: >-
+    DMS-085 detection-only card. The tensor names were observed in the pinned
+    Krea 2 Raw and Turbo Q4_K_M GGUF files and corroborated by the pinned
+    runtime's model loader. The model requires an LLM and VAE; standalone
+    generation defaults, desktop setup support and LoRA compatibility are
+    not claimed.
+  references:
+    - https://huggingface.co/realrebelai/KREA-2_GGUFs/tree/9721c3ec932c43dff6dbb5793a816d9ad105277f
+detection:
+  minimum_matches: 2
+  rules:
+    - id: krea-projector-v1
+      all:
+        - kind: tensor_name_suffix
+          value: txtfusion.projector.weight
+    - id: krea-text-fusion-projector-v1
+      all:
+        - kind: tensor_name_suffix
+          value: text_fusion.projector.weight
+    - id: krea-layerwise-attention-v1
+      all:
+        - kind: tensor_name_suffix
+          value: txtfusion.layerwise_blocks.0.attn.wq.weight
+    - id: krea-text-fusion-layerwise-attention-v1
+      all:
+        - kind: tensor_name_suffix
+          value: text_fusion.layerwise_blocks.0.attn.wq.weight
+required_components: [diffusion-model, llm, vae]
+parameters:
+  numeric: {}
+  categorical: {}
+generation:
+  status: unknown
+  defaults: null
+presets: []

@@ -163,6 +163,20 @@ fn plan_component(
     requirement: &ComponentRequirement,
     local_components: &[LocalComponent],
 ) -> PlannedComponent {
+    if requirement_pins_sha256(requirement) {
+        if let Some(component) = local_components
+            .iter()
+            .find(|component| matches_requirement(requirement, component))
+        {
+            return planned(
+                requirement,
+                DependencyStatus::Cached,
+                Some(component.sha256.clone()),
+                "A local file has the exact digest pinned by this requirement.",
+            );
+        }
+    }
+
     let mut candidates = local_components
         .iter()
         .filter(|component| component.role == requirement.role)
@@ -207,16 +221,6 @@ fn plan_component(
         );
     }
     if let Some(component) = uncertain.first() {
-        // An adapter's family fit is never verified, but a pinned digest proves
-        // it is the exact file the recipe ships (DMS-020).
-        if requirement.role == DependencyRole::Lora && requirement_pins_sha256(requirement) {
-            return planned(
-                requirement,
-                DependencyStatus::Cached,
-                Some(component.sha256.clone()),
-                "A locally stored adapter has the declared digest.",
-            );
-        }
         return planned(
             requirement,
             DependencyStatus::Uncertain,

@@ -301,7 +301,18 @@ async function openSearch() {
   fireEvent.click(await screen.findByRole("button", { name: "Find a model" }));
 }
 
+async function showSetups() {
+  fireEvent.click(await screen.findByRole("button", { name: "Setups" }));
+}
+
+async function findPageBookmark() {
+  await openSearch();
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  return screen.findByRole("button", { name: "Bookmark owner/sdxl-model" });
+}
+
 async function openSetup() {
+  await showSetups();
   fireEvent.click(await screen.findByRole("button", { name: setupRowName }));
 }
 
@@ -684,9 +695,20 @@ describe("application shell", () => {
     });
   });
 
-  it("keeps a setup bookmark synchronized across the list, details, and a reopened app", async () => {
+  it("does not offer setup bookmarks but keeps earlier ones removable", async () => {
     const defaultInvoke = invokeMock.getMockImplementation()!;
-    let bookmarks: Record<string, unknown>[] = [];
+    let bookmarks: Record<string, unknown>[] = [
+      {
+        kind: "recipe",
+        modelId: "stable-diffusion-1-5",
+        displayName: "Stable Diffusion 1.5",
+        creator: null,
+        architecture: "sd15",
+        sourcePath: null,
+        mature: null,
+        fileHashes: [],
+      },
+    ];
     const snapshot = () => ({
       apiVersion: "1.0",
       bookmarks,
@@ -708,43 +730,29 @@ describe("application shell", () => {
     });
 
     render(<App />);
-    const star = await screen.findByRole("button", {
-      name: "Bookmark Stable Diffusion 1.5",
-    });
-    expect(star).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(star);
-    await screen.findByRole("button", {
-      name: "Remove bookmark for Stable Diffusion 1.5",
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: setupRowName }));
+    await openSetup();
     const detail = screen.getByRole("region", { name: "Model details" });
+    await within(detail).findByRole("heading", {
+      name: "Stable Diffusion 1.5",
+      level: 2,
+    });
     expect(
-      within(detail).getByRole("button", {
-        name: "Remove bookmark for Stable Diffusion 1.5",
+      screen.queryByRole("button", {
+        name: /bookmark.*Stable Diffusion 1\.5/i,
       }),
-    ).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(screen.getByRole("button", { name: "Bookmarks" }));
-    expect(
-      within(screen.getByRole("region", { name: "Bookmarks" })).getByText(
-        "Stable Diffusion 1.5",
-      ),
-    ).toBeVisible();
+    ).not.toBeInTheDocument();
 
-    cleanup();
-    render(<App />);
-    expect(
-      await screen.findByRole("button", {
-        name: "Remove bookmark for Stable Diffusion 1.5",
-      }),
-    ).toHaveAttribute("aria-pressed", "true");
-    expect(invokeMock).not.toHaveBeenCalledWith(
-      "confirm_dependency_download",
-      expect.anything(),
+    fireEvent.click(screen.getByRole("button", { name: "Bookmarks" }));
+    fireEvent.click(
+      within(screen.getByRole("region", { name: "Bookmarks" })).getByRole(
+        "button",
+        { name: "Remove bookmark for Stable Diffusion 1.5" },
+      ),
     );
-    expect(invokeMock).not.toHaveBeenCalledWith(
-      "remove_local_file",
-      expect.anything(),
+    expect(await screen.findByText(/No visible bookmarks yet/)).toBeVisible();
+    expect(invokeMock).toHaveBeenCalledWith(
+      "set_model_bookmark",
+      expect.objectContaining({ bookmarked: false }),
     );
   });
 
@@ -1218,9 +1226,7 @@ describe("application shell", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Registry cannot be read",
     );
-    const star = await screen.findByRole("button", {
-      name: "Bookmark Stable Diffusion 1.5",
-    });
+    const star = await findPageBookmark();
     expect(star).toBeDisabled();
     loadFails = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry bookmarks" }));
@@ -1247,7 +1253,7 @@ describe("application shell", () => {
     );
     expect(
       await screen.findByRole("button", {
-        name: "Remove bookmark for Stable Diffusion 1.5",
+        name: "Remove bookmark for owner/sdxl-model",
       }),
     ).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByRole("alert")).toBeNull();
@@ -1344,6 +1350,7 @@ describe("application shell", () => {
       resolveStale = resolve;
     });
     let loads = 0;
+    let staleLoad = Number.POSITIVE_INFINITY;
     let saved: ModelBookmark[] = [];
     const snapshot = () => ({
       apiVersion: "1.0",
@@ -1355,7 +1362,7 @@ describe("application shell", () => {
     invokeMock.mockImplementation(async (command, args) => {
       if (command === "list_model_bookmarks") {
         loads += 1;
-        return loads === 2 ? stale : snapshot();
+        return loads === staleLoad ? stale : snapshot();
       }
       if (command === "set_model_bookmark") {
         saved = [(args as { bookmark: ModelBookmark }).bookmark];
@@ -1364,15 +1371,14 @@ describe("application shell", () => {
       return defaultInvoke(command, args);
     });
     render(<App />);
-    const star = await screen.findByRole("button", {
-      name: "Bookmark Stable Diffusion 1.5",
-    });
+    const star = await findPageBookmark();
     await waitFor(() => expect(star).toBeEnabled());
+    staleLoad = loads + 1;
     fireEvent(window, new Event("focus"));
-    await waitFor(() => expect(loads).toBe(2));
+    await waitFor(() => expect(loads).toBe(staleLoad));
     fireEvent.click(star);
     await screen.findByRole("button", {
-      name: "Remove bookmark for Stable Diffusion 1.5",
+      name: "Remove bookmark for owner/sdxl-model",
     });
     await act(async () => {
       resolveStale({ ...snapshot(), bookmarks: [] });
@@ -1380,7 +1386,7 @@ describe("application shell", () => {
     });
     expect(
       screen.getByRole("button", {
-        name: "Remove bookmark for Stable Diffusion 1.5",
+        name: "Remove bookmark for owner/sdxl-model",
       }),
     ).toHaveAttribute("aria-pressed", "true");
   });
@@ -1414,22 +1420,21 @@ describe("application shell", () => {
       return defaultInvoke(command, args);
     });
     render(<App />);
-    const star = await screen.findByRole("button", {
-      name: "Bookmark Stable Diffusion 1.5",
-    });
+    const star = await findPageBookmark();
     await waitFor(() => expect(star).toBeEnabled());
+    const loadsBeforeSave = loads;
     fireEvent.click(star);
     expect(star).toBeDisabled();
     fireEvent(window, new Event("focus"));
-    expect(loads).toBe(1);
+    expect(loads).toBe(loadsBeforeSave);
     await act(async () => {
       resolveSave(snapshot());
       await saving;
     });
-    await waitFor(() => expect(loads).toBe(2));
+    await waitFor(() => expect(loads).toBe(loadsBeforeSave + 1));
     expect(
       await screen.findByRole("button", {
-        name: "Remove bookmark for Stable Diffusion 1.5",
+        name: "Remove bookmark for owner/sdxl-model",
       }),
     ).toHaveAttribute("aria-pressed", "true");
   });
@@ -2059,9 +2064,7 @@ describe("application shell", () => {
     fireEvent.click(
       within(card).getByRole("button", { name: "FLUX.1 schnell" }),
     );
-    expect(
-      await screen.findByRole("region", { name: "My models" }),
-    ).toBeVisible();
+    expect(await screen.findByRole("region", { name: "Setups" })).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     const reopened = await screen.findByRole("region", {
@@ -2583,6 +2586,59 @@ describe("application shell", () => {
     await screen.findByRole("button", { name: "My models" });
   });
 
+  it("keeps Models controls outside each tab's scrolling results", async () => {
+    render(<App />);
+    const sources = await screen.findByRole("group", { name: "Model sources" });
+    expect(sources.closest(".model-list-scroll")).toBeNull();
+
+    const library = await screen.findByRole("region", { name: "My models" });
+    expect(
+      within(library)
+        .getByRole("button", { name: "Import files…" })
+        .closest(".model-list-scroll"),
+    ).toBeNull();
+    expect(
+      within(library)
+        .getByRole("heading", { name: "Files" })
+        .closest(".model-list-scroll"),
+    ).not.toBeNull();
+
+    await showSetups();
+    const setups = screen.getByRole("region", { name: "Setups" });
+    expect(
+      within(setups)
+        .getByRole("button", { name: "New setup" })
+        .closest(".model-list-scroll"),
+    ).toBeNull();
+    expect(
+      within(setups)
+        .getByRole("heading", { name: "All setups" })
+        .closest(".model-list-scroll"),
+    ).not.toBeNull();
+
+    await openSearch();
+    const search = screen.getByRole("region", { name: "Find a model" });
+    expect(
+      within(search)
+        .getByRole("textbox", { name: "Search models" })
+        .closest(".model-list-scroll"),
+    ).toBeNull();
+    fireEvent.click(within(search).getByRole("button", { name: "Search" }));
+    const result = await within(search).findByRole("button", {
+      name: /^owner\/sdxl-model/,
+    });
+    expect(result.closest(".model-list-scroll")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Bookmarks" }));
+    const bookmarks = screen.getByRole("region", { name: "Bookmarks" });
+    expect(
+      within(bookmarks)
+        .getByText(/Saved model pages on this device/)
+        .closest(".model-list-scroll"),
+    ).toBeNull();
+    expect(bookmarks.querySelector(".model-list-scroll")).not.toBeNull();
+  });
+
   it("shows persisted queue jobs in My models without blocking catalog search", async () => {
     const defaultInvoke = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (command, args) => {
@@ -2691,6 +2747,56 @@ describe("application shell", () => {
       within(failedRow).queryByRole("button", { name: "Retry" }),
     ).not.toBeInTheDocument();
   });
+
+  it.each(["failed", "interrupted"] as const)(
+    "offers Cancel alongside Retry for a %s download without deleting files",
+    async (status) => {
+      const defaultInvoke = invokeMock.getMockImplementation()!;
+      let job = downloadJob("1", {
+        status,
+        kind: "recipe",
+        displayName: "Krea 2 Turbo",
+        error:
+          "The dependency plan changed; review the current plan before retrying downloads.",
+      });
+      invokeMock.mockImplementation(async (command, args) => {
+        if (command === "list_download_jobs")
+          return { apiVersion: "1.0", jobs: [job] };
+        if (command === "cancel_download_job") {
+          job = { ...job, status: "cancelled", error: null };
+          return { apiVersion: "1.0", job };
+        }
+        return defaultInvoke(command, args);
+      });
+      render(<App />);
+      const downloads = await screen.findByRole("region", {
+        name: "Downloads",
+      });
+      expect(
+        within(downloads).getByRole("button", { name: "Retry" }),
+      ).toBeEnabled();
+      fireEvent.click(
+        within(downloads).getByRole("button", { name: "Cancel" }),
+      );
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("region", { name: "Downloads" }),
+        ).not.toBeInTheDocument(),
+      );
+      expect(invokeMock).toHaveBeenCalledWith("cancel_download_job", {
+        id: job.id,
+      });
+      expect(
+        invokeMock.mock.calls.some(([command]) =>
+          [
+            "remove_partial_download",
+            "remove_local_model",
+            "retry_download_job",
+          ].includes(command),
+        ),
+      ).toBe(false);
+    },
+  );
 
   it("keeps download rows in place across progress events and queue refreshes", async () => {
     const defaultInvoke = invokeMock.getMockImplementation()!;
@@ -4017,10 +4123,11 @@ describe("application shell", () => {
     });
   });
 
-  it("lists My models files newest-added first", async () => {
+  it("lists My models files newest-added first and sorts them on request", async () => {
     const defaultInvoke = invokeMock.getMockImplementation()!;
-    const file = (name: string, addedAt: string) => ({
+    const file = (name: string, addedAt: string, sizeBytes = 100) => ({
       ...localImports.imports[0],
+      sizeBytes,
       displayName: name,
       sourcePath: `/models/${name}`,
       filePath: `/models/${name}`,
@@ -4031,24 +4138,50 @@ describe("application shell", () => {
         return {
           apiVersion: "1.0",
           imports: [
-            file("a-old.safetensors", "2026-01-01T00:00:00.000Z"),
-            file("m-newest.safetensors", "2026-03-01T00:00:00.000Z"),
-            file("z-middle.safetensors", "2026-02-01T00:00:00.000Z"),
+            file("a-old.safetensors", "2026-01-01T00:00:00.000Z", 300),
+            file("m-newest.safetensors", "2026-03-01T00:00:00.000Z", 100),
+            file("z-middle.safetensors", "2026-02-01T00:00:00.000Z", 200),
           ],
         };
       return defaultInvoke(command, args);
     });
     render(<App />);
     await screen.findByRole("button", { name: /^a-old\.safetensors,/ });
-    const names = screen
-      .getAllByRole("button", { name: /^[amz]-\w+\.safetensors,/ })
-      .map((button) => button.getAttribute("aria-label") ?? button.textContent)
-      .map((label) => label!.split(",")[0].trim());
-    expect(names).toEqual([
+    const names = () =>
+      screen
+        .getAllByRole("button", { name: /^[amz]-\w+\.safetensors,/ })
+        .map(
+          (button) => button.getAttribute("aria-label") ?? button.textContent,
+        )
+        .map((label) => label!.split(",")[0].trim());
+    expect(names()).toEqual([
       "m-newest.safetensors",
       "z-middle.safetensors",
       "a-old.safetensors",
     ]);
+    expect(screen.getByRole("button", { name: "Import files…" })).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "New setup" }),
+    ).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole("combobox", { name: "Sort files" }), {
+      target: { value: "largest" },
+    });
+    expect(names()).toEqual([
+      "a-old.safetensors",
+      "z-middle.safetensors",
+      "m-newest.safetensors",
+    ]);
+
+    await showSetups();
+    expect(screen.getByRole("button", { name: "New setup" })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Sort setups" })).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Import files…" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "My models" }));
+    expect(screen.getByRole("combobox", { name: "Sort files" })).toHaveValue(
+      "largest",
+    );
   });
 
   it("shows downloaded file details with their location and prevents selecting downloaded bytes", async () => {
@@ -4163,9 +4296,13 @@ describe("application shell", () => {
       return defaultInvoke(command, args);
     });
 
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
     render(<App />);
+    await showSetups();
     const setup = await screen.findByRole("button", { name: setupRowName });
     fireEvent.click(setup);
+    expect(scrollIntoView).not.toHaveBeenCalled();
     const required = await screen.findByRole("region", {
       name: "Required files",
     });
@@ -4179,6 +4316,23 @@ describe("application shell", () => {
       }),
     ).not.toBeInTheDocument();
     fireEvent.click(clip);
+    expect(screen.getByRole("button", { name: "My models" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    const revealedRows = () =>
+      (scrollIntoView.mock.contexts as HTMLElement[]).filter((element) =>
+        element.classList.contains("library-row-button"),
+      );
+    await waitFor(() => expect(revealedRows()).toHaveLength(1));
+    const revealed = revealedRows()[0];
+    expect(revealed).toHaveAttribute("aria-pressed", "true");
+    expect(
+      within(screen.getByRole("region", { name: "Model list" })).getByRole(
+        "button",
+        { name: revealed.getAttribute("aria-label")! },
+      ),
+    ).toBe(revealed);
     const details = screen.getByRole("region", { name: "Model details" });
     await within(details).findByRole("heading", {
       name: component.source.repo_id,
@@ -4202,9 +4356,10 @@ describe("application shell", () => {
     fireEvent.click(
       within(details).getByRole("button", { name: "Close details" }),
     );
-    expect(setup).toHaveFocus();
+    expect(screen.getByRole("button", { name: "My models" })).toHaveFocus();
 
-    fireEvent.click(setup);
+    fireEvent.click(screen.getByRole("button", { name: "Setups" }));
+    fireEvent.click(await screen.findByRole("button", { name: setupRowName }));
     fireEvent.click(
       await within(
         screen.getByRole("region", { name: "Required files" }),
@@ -4215,6 +4370,9 @@ describe("application shell", () => {
     expect(
       await within(details).findByText("/models/t5-xxl.safetensors"),
     ).toBeVisible();
+    await waitFor(() => expect(revealedRows()).toHaveLength(2));
+    expect(revealedRows()[1]).toHaveAccessibleName(/^t5-xxl\.safetensors,/);
+    expect(revealedRows()[1]).toHaveAttribute("aria-pressed", "true");
     await waitFor(() =>
       expect(
         within(details).getByLabelText(
@@ -4222,6 +4380,7 @@ describe("application shell", () => {
         ),
       ).toHaveFocus(),
     );
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
   });
 
   it("does not link required files with no available matching library entry", async () => {
@@ -4749,6 +4908,7 @@ describe("application shell", () => {
 
   it("opens setups in the shared detail pane and closes back to the list", async () => {
     render(<App />);
+    await showSetups();
 
     const setup = await screen.findByRole("button", {
       name: /^Stable Diffusion 1\.5, Setup, Ready to generate/,
@@ -4777,6 +4937,7 @@ describe("application shell", () => {
         : defaultInvoke(command, args),
     );
     render(<App />);
+    await showSetups();
     expect(
       await screen.findByRole("button", {
         name: /^Stable Diffusion 1\.5, Setup, Needs 3\.97 GiB download/,
@@ -4794,6 +4955,129 @@ describe("application shell", () => {
         ([command]) => command === "get_dependency_plan",
       ),
     ).toHaveLength(before + 1);
+  });
+
+  it("links a gated setup to its license page and Settings", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const guidance =
+      "Review and accept the Example License and request access at https://huggingface.co/example/Official-Model; save an authorized Hugging Face token in Settings.";
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_catalog_recipes") {
+        return {
+          ...catalog,
+          recipes: [
+            {
+              ...catalog.recipes[0],
+              gatedAccess: {
+                licenseName: "Example License",
+                repoId: "example/Official-Model",
+              },
+            },
+          ],
+        };
+      }
+      if (command === "get_dependency_plan") {
+        return {
+          apiVersion: "1.0",
+          plan: {
+            ...checkpointPlan("downloadable"),
+            status: "needs_resolution",
+            unresolved: [guidance],
+          },
+        };
+      }
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    await openSetup();
+    expect(await screen.findByText(guidance)).toBeInTheDocument();
+    const preview = screen.getByRole("region", { name: "Model details" });
+    const accept = within(preview).getAllByRole("button", {
+      name: "Accept Example License and request access",
+    });
+    expect(accept).toHaveLength(1);
+    fireEvent.click(accept[0]);
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("open_hugging_face_model_page", {
+        repoId: "example/Official-Model",
+      }),
+    );
+    fireEvent.click(
+      within(preview).getByRole("button", {
+        name: "Manage access in Settings",
+      }),
+    );
+    expect(await screen.findByText("No token saved")).toBeInTheDocument();
+  });
+
+  it("removes gated access actions after Check again succeeds while keeping license review", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    let accessGranted = false;
+    const guidance = "Accept the Example License and save an authorized token.";
+    const license = "Example License: deployment restrictions apply.";
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_catalog_recipes") {
+        return {
+          ...catalog,
+          recipes: [
+            {
+              ...catalog.recipes[0],
+              licenseHint: license,
+              gatedAccess: {
+                licenseName: "Example License",
+                repoId: "example/Official-Model",
+              },
+            },
+          ],
+        };
+      }
+      if (command === "get_dependency_plan") {
+        return {
+          apiVersion: "1.0",
+          plan: {
+            ...checkpointPlan("downloadable"),
+            status: accessGranted ? "ready_to_download" : "needs_resolution",
+            unresolved: accessGranted ? [] : [guidance],
+          },
+        };
+      }
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    await openSetup();
+    expect(await screen.findByText(guidance)).toBeInTheDocument();
+    accessGranted = true;
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect(
+      await screen.findByRole("button", { name: "Add to download queue" }),
+    ).toBeDisabled();
+    expect(screen.queryByText(guidance)).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /request access$/ }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Manage access in Settings" }),
+    ).toBeNull();
+    expect(screen.getByText(`License: ${license}`)).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: /I reviewed these files and the license/,
+      }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Add to download queue" }),
+    ).toBeEnabled();
+  });
+
+  it("does not offer a license page for ungated setups", async () => {
+    render(<App />);
+    await openSetup();
+    expect(
+      await screen.findByText("creativeml-openrail-m"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /request access$/ }),
+    ).toBeNull();
   });
 
   it("requests versioned core health and explains the runtime in Settings diagnostics", async () => {
@@ -5232,6 +5516,7 @@ describe("application shell", () => {
       return defaultInvoke(command, args);
     });
     render(<App />);
+    await showSetups();
     fireEvent.click(
       await screen.findByRole("button", {
         name: /^SDXL Inpainting 0\.1, Setup/,
@@ -5402,6 +5687,7 @@ describe("application shell", () => {
       return defaultInvoke(command, args);
     });
     render(<App />);
+    await showSetups();
     fireEvent.click(
       await screen.findByRole("button", { name: /^Portrait setup, Custom/ }),
     );
@@ -5684,6 +5970,7 @@ describe("application shell", () => {
         : defaultInvoke(command, args),
     );
     render(<App />);
+    await showSetups();
     expect(await screen.findByText("Loading bundled models…")).toBeVisible();
     finishCatalog({ apiVersion: "1.0", recipes: [] });
     expect(
@@ -5699,6 +5986,7 @@ describe("application shell", () => {
         : defaultInvoke(command, args),
     );
     render(<App />);
+    await showSetups();
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Catalog is unavailable.",
     );
@@ -5731,6 +6019,7 @@ describe("application shell", () => {
   it("shows an advisory estimate in setup detail and measured evidence only when it applies", async () => {
     render(<App />);
 
+    await showSetups();
     fireEvent.click(await screen.findByRole("button", { name: setupRowName }));
     const estimate = await screen.findByRole("region", {
       name: "Memory estimate",
@@ -5779,6 +6068,7 @@ describe("application shell", () => {
       );
       cleanup();
       render(<App />);
+      await showSetups();
       fireEvent.click(
         await screen.findByRole("button", { name: setupRowName }),
       );
@@ -5869,6 +6159,7 @@ describe("application shell", () => {
         : defaultImplementation(command, args),
     );
     render(<App />);
+    await showSetups();
     fireEvent.click(await screen.findByRole("button", { name: setupRowName }));
     const estimate = await screen.findByRole("region", {
       name: "Memory estimate",
@@ -5918,6 +6209,7 @@ describe("application shell", () => {
 
     render(<App />);
 
+    await showSetups();
     fireEvent.click(await screen.findByRole("button", { name: setupRowName }));
     await screen.findByText("Measured reference details");
     fireEvent.click(screen.getByText("Measured reference details"));
@@ -6444,6 +6736,7 @@ describe("application shell", () => {
             : capabilities,
     );
     render(<App />);
+    await showSetups();
     fireEvent.click(await screen.findByRole("button", { name: setupRowName }));
     await screen.findByText("Measured reference details");
     fireEvent.click(screen.getByText("Measured reference details"));
@@ -6675,12 +6968,18 @@ describe("application shell", () => {
     });
 
     render(<App />);
+    await showSetups();
     fireEvent.click(await screen.findByRole("button", { name: setupRowName }));
     expect(await screen.findByText("Needs download")).toBeInTheDocument();
     const downloadButton = screen.getByRole("button", {
       name: "Add to download queue",
     });
     expect(downloadButton).toBeDisabled();
+    expect(
+      within(screen.getByRole("region", { name: "Required files" })).getByText(
+        "License: creativeml-openrail-m",
+      ),
+    ).toBeVisible();
     expect(
       invokeMock.mock.calls.some(
         ([command]) => command === "confirm_dependency_download",
@@ -6694,6 +6993,7 @@ describe("application shell", () => {
         "Added Stable Diffusion 1.5 to the download queue. Track it in My models.",
       ),
     ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "My models" }));
     const downloads = await screen.findByRole("region", { name: "Downloads" });
     expect(within(downloads).getByText("Queued")).toBeVisible();
     expect(screen.getByRole("button", { name: "Find a model" })).toBeEnabled();
@@ -6710,6 +7010,7 @@ describe("application shell", () => {
       new Error("Cannot subscribe to download queue updates."),
     );
     render(<App />);
+    await showSetups();
     fireEvent.click(await screen.findByRole("button", { name: setupRowName }));
     fireEvent.click(await screen.findByRole("checkbox"));
     fireEvent.click(
@@ -6761,6 +7062,7 @@ describe("application shell", () => {
       }
     });
     render(<App />);
+    await showSetups();
     fireEvent.click(await screen.findByRole("button", { name: setupRowName }));
     fireEvent.click(await screen.findByRole("checkbox"));
     fireEvent.click(

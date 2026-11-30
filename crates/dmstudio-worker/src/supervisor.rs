@@ -1,12 +1,14 @@
 use crate::backend::Backend;
 use crate::protocol::{
     read_frame, validate_image_to_image, validate_loras, validate_mask, validate_model_files,
-    write_frame, GenerationStage, ModelComponent, ResidentModel, SamplingOptions, WorkerCommand,
-    WorkerEvent, WorkerEventKind, WorkerImageInput, WorkerLora, WorkerMaskInput, WorkerRequest,
+    validate_reference_image, write_frame, GenerationStage, ModelComponent, ResidentModel,
+    SamplingOptions, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerImageInput, WorkerLora,
+    WorkerMaskInput, WorkerReferenceImage, WorkerRequest, EXTENDED_COMPONENTS_CAPABILITY,
     IMAGE_TO_IMAGE_CAPABILITY, IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY,
     IMAGE_TO_IMAGE_LORA_CAPABILITY, INPAINTING_CAPABILITY, INPAINTING_FILL_CAPABILITY,
     INPAINTING_LORA_CAPABILITY, INPAINTING_REGION_CAPABILITY, LEGACY_MAX_SOURCE_IMAGE_BYTES,
-    LORA_CAPABILITY, MAX_RESIDENT_LIMIT, PROTOCOL_VERSION, RESIDENCY_CAPABILITY,
+    LORA_CAPABILITY, MAX_CUSTOM_SIGMAS, MAX_RESIDENT_LIMIT, PROTOCOL_VERSION,
+    REFERENCE_IMAGE_CAPABILITY, RESIDENCY_CAPABILITY, SAMPLING_SCHEDULE_CAPABILITY,
 };
 use dmstudio_resolver::{FitQuery, ValidatedOffloadProfile};
 use sha2::{Digest, Sha256};
@@ -315,10 +317,11 @@ pub struct WorkerSupervisor {
     inner: Arc<Inner>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct WorkerImageInputs<'a> {
     source: Option<&'a WorkerImageInput>,
     mask: Option<&'a WorkerMaskInput>,
+    reference: Option<&'a WorkerReferenceImage>,
 }
 
 impl WorkerSupervisor {
@@ -511,7 +514,13 @@ impl WorkerSupervisor {
         cancelled: &AtomicBool,
         mut on_update: impl FnMut(GenerationUpdate),
     ) -> Result<String, WorkerError> {
-        self.generate_internal(request, &[], None, None, cancelled, &mut on_update)
+        self.generate_internal(
+            request,
+            &[],
+            WorkerImageInputs::default(),
+            cancelled,
+            &mut on_update,
+        )
     }
 
     pub fn generate_with_image(
@@ -523,7 +532,37 @@ impl WorkerSupervisor {
     ) -> Result<String, WorkerError> {
         validate_image_to_image(image)
             .map_err(|error| WorkerError::Configuration(error.to_owned()))?;
-        self.generate_internal(request, &[], Some(image), None, cancelled, &mut on_update)
+        self.generate_internal(
+            request,
+            &[],
+            WorkerImageInputs {
+                source: Some(image),
+                ..WorkerImageInputs::default()
+            },
+            cancelled,
+            &mut on_update,
+        )
+    }
+
+    pub fn generate_with_reference(
+        &self,
+        request: &GenerationRequest,
+        image: &WorkerReferenceImage,
+        cancelled: &AtomicBool,
+        mut on_update: impl FnMut(GenerationUpdate),
+    ) -> Result<String, WorkerError> {
+        validate_reference_image(image)
+            .map_err(|error| WorkerError::Configuration(error.to_owned()))?;
+        self.generate_internal(
+            request,
+            &[],
+            WorkerImageInputs {
+                reference: Some(image),
+                ..WorkerImageInputs::default()
+            },
+            cancelled,
+            &mut on_update,
+        )
     }
 
     pub fn generate_with_mask(
@@ -540,8 +579,11 @@ impl WorkerSupervisor {
         self.generate_internal(
             request,
             &[],
-            Some(image),
-            Some(mask),
+            WorkerImageInputs {
+                source: Some(image),
+                mask: Some(mask),
+                reference: None,
+            },
             cancelled,
             &mut on_update,
         )
@@ -563,8 +605,11 @@ impl WorkerSupervisor {
         self.generate_internal(
             request,
             loras,
-            Some(image),
-            Some(mask),
+            WorkerImageInputs {
+                source: Some(image),
+                mask: Some(mask),
+                reference: None,
+            },
             cancelled,
             &mut on_update,
         )
@@ -578,7 +623,13 @@ impl WorkerSupervisor {
         mut on_update: impl FnMut(GenerationUpdate),
     ) -> Result<String, WorkerError> {
         validate_loras(loras).map_err(|error| WorkerError::Configuration(error.to_owned()))?;
-        self.generate_internal(request, loras, None, None, cancelled, &mut on_update)
+        self.generate_internal(
+            request,
+            loras,
+            WorkerImageInputs::default(),
+            cancelled,
+            &mut on_update,
+        )
     }
 
     pub fn generate_with_image_and_loras(
@@ -592,22 +643,30 @@ impl WorkerSupervisor {
         validate_image_to_image(image)
             .map_err(|error| WorkerError::Configuration(error.to_owned()))?;
         validate_loras(loras).map_err(|error| WorkerError::Configuration(error.to_owned()))?;
-        self.generate_internal(request, loras, Some(image), None, cancelled, &mut on_update)
+        self.generate_internal(
+            request,
+            loras,
+            WorkerImageInputs {
+                source: Some(image),
+                ..WorkerImageInputs::default()
+            },
+            cancelled,
+            &mut on_update,
+        )
     }
 
     fn generate_internal(
         &self,
         request: &GenerationRequest,
         loras: &[WorkerLora],
-        image: Option<&WorkerImageInput>,
-        mask: Option<&WorkerMaskInput>,
+        images: WorkerImageInputs<'_>,
         cancelled: &AtomicBool,
         on_update: &mut impl FnMut(GenerationUpdate),
     ) -> Result<String, WorkerError> {
         if cancelled.load(Ordering::Relaxed) {
             return Err(WorkerError::Cancelled);
         }
-        if mask.is_some() && image.is_none() {
+        if images.mask.is_some() && images.source.is_none() {
             return Err(WorkerError::Configuration(
                 "inpainting requires a source image".to_owned(),
             ));
@@ -619,7 +678,7 @@ impl WorkerSupervisor {
                 "LoRA jobs cannot use measured base-model or validated offload profiles".to_owned(),
             ));
         }
-        if image.is_some()
+        if (images.source.is_some() || images.reference.is_some())
             && (request.fit_query.workload.is_some() || request.offload_retry_profile.is_some())
         {
             return Err(WorkerError::Configuration(
@@ -685,10 +744,6 @@ impl WorkerSupervisor {
             .offload_retry_profile
             .as_ref()
             .is_some_and(ValidatedOffloadProfile::start_with_offload);
-        let images = WorkerImageInputs {
-            source: image,
-            mask,
-        };
         let result = self.generate_attempt(
             request,
             loras,
@@ -730,6 +785,7 @@ impl WorkerSupervisor {
         let WorkerImageInputs {
             source: image,
             mask,
+            reference,
         } = images;
         if cancelled.load(Ordering::Relaxed) {
             return Err(WorkerError::Cancelled);
@@ -770,6 +826,31 @@ impl WorkerSupervisor {
             return Err(error);
         }
         let process = state.process.as_mut().expect("process was started");
+        if request
+            .components
+            .iter()
+            .any(|component| component.slot.is_extended())
+            && !process.has_capability(EXTENDED_COMPONENTS_CAPABILITY)
+        {
+            return Err(WorkerError::Protocol(
+                "worker does not support extended model components; rebuild or reinstall the generation runtime"
+                    .to_owned(),
+            ));
+        }
+        if request.sampling.has_custom_schedule()
+            && !process.has_capability(SAMPLING_SCHEDULE_CAPABILITY)
+        {
+            return Err(WorkerError::Protocol(
+                "worker does not support custom sampling schedules; rebuild or reinstall the generation runtime"
+                    .to_owned(),
+            ));
+        }
+        if reference.is_some() && !process.has_capability(REFERENCE_IMAGE_CAPABILITY) {
+            return Err(WorkerError::Protocol(
+                "worker does not support reference-image jobs; rebuild or reinstall the generation runtime"
+                    .to_owned(),
+            ));
+        }
         if mask.is_some()
             && !process
                 .capabilities
@@ -891,33 +972,40 @@ impl WorkerSupervisor {
             preview_path: request.preview_path.clone(),
             components: request.components.clone(),
         };
-        let command = match (image, mask, loras.is_empty()) {
-            (Some(image), Some(mask), true) => WorkerCommand::GenerateWithMask {
+        let command = if let Some(reference) = reference {
+            WorkerCommand::GenerateWithReference {
                 generation: Box::new(generation),
-                image: image.clone(),
-                mask: mask.clone(),
-            },
-            (Some(image), Some(mask), false) => WorkerCommand::GenerateWithMaskAndLoras {
-                generation: Box::new(generation),
-                image: image.clone(),
-                mask: mask.clone(),
-                loras: loras.to_vec(),
-            },
-            (Some(image), None, true) => WorkerCommand::GenerateWithImage {
-                generation: Box::new(generation),
-                image: image.clone(),
-            },
-            (None, None, false) => WorkerCommand::GenerateWithLoras {
-                generation: Box::new(generation),
-                loras: loras.to_vec(),
-            },
-            (None, None, true) => generation,
-            (Some(image), None, false) => WorkerCommand::GenerateWithImageAndLoras {
-                generation: Box::new(generation),
-                image: image.clone(),
-                loras: loras.to_vec(),
-            },
-            _ => unreachable!("mask requests were validated before worker startup"),
+                image: reference.clone(),
+            }
+        } else {
+            match (image, mask, loras.is_empty()) {
+                (Some(image), Some(mask), true) => WorkerCommand::GenerateWithMask {
+                    generation: Box::new(generation),
+                    image: image.clone(),
+                    mask: mask.clone(),
+                },
+                (Some(image), Some(mask), false) => WorkerCommand::GenerateWithMaskAndLoras {
+                    generation: Box::new(generation),
+                    image: image.clone(),
+                    mask: mask.clone(),
+                    loras: loras.to_vec(),
+                },
+                (Some(image), None, true) => WorkerCommand::GenerateWithImage {
+                    generation: Box::new(generation),
+                    image: image.clone(),
+                },
+                (None, None, false) => WorkerCommand::GenerateWithLoras {
+                    generation: Box::new(generation),
+                    loras: loras.to_vec(),
+                },
+                (None, None, true) => generation,
+                (Some(image), None, false) => WorkerCommand::GenerateWithImageAndLoras {
+                    generation: Box::new(generation),
+                    image: image.clone(),
+                    loras: loras.to_vec(),
+                },
+                _ => unreachable!("mask requests were validated before worker startup"),
+            }
         };
         let protocol_request = WorkerRequest {
             protocol_version: PROTOCOL_VERSION.to_owned(),
@@ -1065,6 +1153,30 @@ fn validate_generation(request: &GenerationRequest) -> Result<(), WorkerError> {
         return Err(WorkerError::Configuration(
             "guidance scale must be a finite value from 0 to 100".to_owned(),
         ));
+    }
+    if request
+        .sampling
+        .flow_shift
+        .is_some_and(|shift| !shift.is_finite() || shift <= 0.0)
+    {
+        return Err(WorkerError::Configuration(
+            "flow shift must be a finite value greater than zero".to_owned(),
+        ));
+    }
+    if let Some(sigmas) = &request.sampling.sigmas {
+        let valid = sigmas.len() >= 2
+            && sigmas.len() <= MAX_CUSTOM_SIGMAS
+            && sigmas
+                .iter()
+                .all(|sigma| sigma.is_finite() && (0.0..=1.0).contains(sigma))
+            && sigmas.windows(2).all(|pair| pair[0] > pair[1])
+            && sigmas.len() == request.steps as usize + 1;
+        if !valid {
+            return Err(WorkerError::Configuration(
+                "custom sigmas must be finite values in [0, 1], strictly descending, and contain exactly one more value than the sampling steps"
+                    .to_owned(),
+            ));
+        }
     }
     if request
         .preview_path

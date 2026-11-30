@@ -1,0 +1,42 @@
+schema_version: 1
+id: qwen-image-2-1
+revision: 1
+display_name: Qwen-Image 2.1
+architecture: qwen-image-2-1
+runtime_compatibility:
+  runtime: stable-diffusion-cpp
+  versions: []
+provenance:
+  basis: >-
+    DMS-085 detection-only card based on the verified Qwen-Image 2.1 GGUF
+    and pinned runtime. Standalone generation and editing are not claimed.
+  references:
+    - https://huggingface.co/leejet/Qwen-Image-2.1-GGUF/tree/0bca76da6edd8a18211e9717454615c1bbaaf6ed
+detection:
+  minimum_matches: 2
+  rules:
+    - id: qwen-image-21-text-norm-v1
+      all:
+        - kind: tensor_name_suffix
+          value: txt_in.text_norm.weight
+        - kind: shape_dimension_equals
+          axis: 0
+          value: 4096
+    - id: qwen-image-21-text-input-v1
+      all:
+        - kind: tensor_name_suffix
+          value: txt_in.in_layer.weight
+        - kind: shape_dimension_equals
+          axis: 0
+          value: 4096
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 4096
+required_components: [diffusion-model, llm, vae]
+parameters:
+  numeric: {}
+  categorical: {}
+generation:
+  status: unknown
+  defaults: null
+presets: []

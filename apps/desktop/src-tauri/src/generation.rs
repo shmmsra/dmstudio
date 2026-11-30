@@ -2,9 +2,9 @@
 //! output/preview images. Queue semantics live in `dmstudio_worker::queue`.
 
 use super::{
-    bundled_recipes, inspect_import_file, local_components, recipe_loras, recipe_sample_prompts,
-    stored_lora_detection, DetectionCatalog, RecipeLora, RecipeSamplePrompt, StorageState,
-    API_VERSION,
+    bundled_recipes, inspect_import_file, present_local_components, recipe_loras,
+    recipe_sample_prompts, stored_lora_detection, DetectionCatalog, RecipeLora, RecipeSamplePrompt,
+    StorageState, API_VERSION,
 };
 use dmstudio_data::gallery::{
     self, AppInfo, ComponentInfo, GenerationMetadata, ImageToImageInfo, InpaintingInfo, LoraInfo,
@@ -15,8 +15,8 @@ use dmstudio_resolver::{
     family_generation_options, generation_options, missing_required_components,
     plan_catalog_dependencies, setup_stack_problems, validate_generation_settings, AllowedCategory,
     ComponentRequirement, CustomSetup, DependencyPlanStatus, DependencyRole, FileUsability,
-    GenerationOptions, GenerationSettings, ModelSlot, Recipe, SetupFile, SetupLora, SetupProfile,
-    SetupProfileKind, SetupPrompt, SourceReference,
+    GenerationOptions, GenerationSettings, LocalComponent, ModelSlot, Recipe, SetupFile, SetupLora,
+    SetupProfile, SetupProfileKind, SetupPrompt, SourceReference,
 };
 use dmstudio_worker::backend::Backend;
 use dmstudio_worker::inpaint::{
@@ -418,6 +418,7 @@ pub(crate) fn job_scheduler_name(scheduler: Scheduler) -> &'static str {
         Scheduler::Karras => "karras",
         Scheduler::Exponential => "exponential",
         Scheduler::SgmUniform => "sgm_uniform",
+        Scheduler::Flux => "flux",
     }
 }
 
@@ -475,6 +476,8 @@ fn output_metadata(
         cfg_scale: spec.cfg_scale,
         sampler: job_sampler_name(spec.sampler).to_owned(),
         scheduler: job_scheduler_name(spec.scheduler).to_owned(),
+        flow_shift: spec.flow_shift,
+        sigmas: spec.sigmas.clone(),
         seed: spec.seed,
         runtime,
         image_to_image: spec.image_to_image.as_ref().map(|image| ImageToImageInfo {
@@ -539,6 +542,9 @@ pub(crate) fn metadata_components(
                 ComponentSlot::ClipL => "text-encoder-clip-l",
                 ComponentSlot::T5xxl => "text-encoder-t5-xxl",
                 ComponentSlot::Vae => "vae",
+                ComponentSlot::Llm => "text-encoder-llm",
+                ComponentSlot::LlmVision => "vision-encoder-llm",
+                ComponentSlot::Tokenizer => "tokenizer",
             }
             .to_owned(),
             sha256: component.sha256.clone(),
@@ -859,6 +865,8 @@ fn generation_request(
             cfg_scale: Some(spec.cfg_scale),
             sampler: Some(spec.sampler),
             scheduler: Some(spec.scheduler),
+            flow_shift: spec.flow_shift,
+            sigmas: spec.sigmas.clone(),
         },
         preview_path: Some(preview.to_string_lossy().into_owned()),
         hardware_key: None,
@@ -2108,6 +2116,17 @@ fn setup_readiness(
     registry: &Registry,
     store: &ComponentStore,
 ) -> Result<(GenerationModel, Option<ReadyModel>), String> {
+    let inventory = present_local_components(registry, store)?;
+    setup_readiness_with_inventory(recipe, catalog, registry, store, &inventory)
+}
+
+fn setup_readiness_with_inventory(
+    recipe: &Recipe,
+    catalog: &DetectionCatalog,
+    registry: &Registry,
+    store: &ComponentStore,
+    inventory: &[LocalComponent],
+) -> Result<(GenerationModel, Option<ReadyModel>), String> {
     let settings = SettingsSource {
         kind: SettingsKind::Setup,
         id: recipe.id.clone(),
@@ -2153,10 +2172,7 @@ fn setup_readiness(
         }
     };
     model.options = Some(options.clone());
-    let records = registry
-        .list_components()
-        .map_err(|error| error.to_string())?;
-    let plan = plan_catalog_dependencies(recipe, &local_components(records)?);
+    let plan = plan_catalog_dependencies(recipe, inventory);
     model.weight_bytes = plan_weight_bytes(&plan);
     // A setup's LoRAs apply to its model rather than load into a slot; each
     // must be the exact pinned file, stored and present (DMS-020).
@@ -2328,6 +2344,9 @@ fn component_slot(requirement: &ComponentRequirement) -> Option<ComponentSlot> {
         ModelSlot::ClipL => Some(ComponentSlot::ClipL),
         ModelSlot::T5Xxl => Some(ComponentSlot::T5xxl),
         ModelSlot::Vae => Some(ComponentSlot::Vae),
+        ModelSlot::Llm => Some(ComponentSlot::Llm),
+        ModelSlot::LlmVision => Some(ComponentSlot::LlmVision),
+        ModelSlot::Tokenizer => Some(ComponentSlot::Tokenizer),
     }
 }
 
@@ -2445,9 +2464,16 @@ fn base_generation_models(
     store: &ComponentStore,
 ) -> Result<Vec<(GenerationModel, Option<ReadyModel>)>, String> {
     let catalog = DetectionCatalog::bundled()?;
+    let inventory = present_local_components(registry, store)?;
     let mut models = Vec::new();
     for bundled in bundled_recipes()? {
-        models.push(setup_readiness(&bundled.recipe, &catalog, registry, store)?);
+        models.push(setup_readiness_with_inventory(
+            &bundled.recipe,
+            &catalog,
+            registry,
+            store,
+            &inventory,
+        )?);
     }
     let used_by_setups = models
         .iter()
@@ -2734,6 +2760,9 @@ fn custom_setup_readiness(
                 ModelSlot::ClipL => ComponentSlot::ClipL,
                 ModelSlot::T5Xxl => ComponentSlot::T5xxl,
                 ModelSlot::Vae => ComponentSlot::Vae,
+                ModelSlot::Llm => ComponentSlot::Llm,
+                ModelSlot::LlmVision => ComponentSlot::LlmVision,
+                ModelSlot::Tokenizer => ComponentSlot::Tokenizer,
                 ModelSlot::Checkpoint => {
                     return Err("A checkpoint cannot be a companion component.")
                 }
@@ -3110,6 +3139,7 @@ fn scheduler(category: AllowedCategory) -> Result<Scheduler, String> {
         AllowedCategory::Karras => Ok(Scheduler::Karras),
         AllowedCategory::Exponential => Ok(Scheduler::Exponential),
         AllowedCategory::SgmUniform => Ok(Scheduler::SgmUniform),
+        AllowedCategory::Flux => Ok(Scheduler::Flux),
         _ => Err("This scheduler isn't available for this model.".to_owned()),
     }
 }
@@ -3203,6 +3233,10 @@ pub(crate) fn generation_spec(
         cfg_scale: settings.cfg_scale as f32,
         sampler: sampler(settings.sampler)?,
         scheduler: scheduler(settings.scheduler)?,
+        flow_shift: settings.flow_shift.map(|value| value as f32),
+        sigmas: settings
+            .sigmas
+            .map(|values| values.into_iter().map(|value| value as f32).collect()),
         seed: seed as i64,
     })
 }
@@ -3215,6 +3249,14 @@ fn resolve_lora_selections(
     let Some(selections) = &input.loras else {
         return Ok(None);
     };
+    if !selections.is_empty()
+        && matches!(
+            ready.architecture.as_str(),
+            "moss-image" | "krea-2" | "qwen-image" | "qwen-image-2-1"
+        )
+    {
+        return Err("LoRA adapters are not yet supported for this model family.".to_owned());
+    }
     if selections.len() > MAX_LORAS {
         return Err("Select at most eight LoRA adapters.".to_owned());
     }
@@ -3476,17 +3518,20 @@ fn enqueue_job_with_recorded_loras(
                 .components
                 .iter()
                 .map(|component| {
-                    (
+                    Ok((
                         match component.slot {
                             ComponentSlot::DiffusionModel => ModelSlot::DiffusionModel,
                             ComponentSlot::ClipL => ModelSlot::ClipL,
                             ComponentSlot::T5xxl => ModelSlot::T5Xxl,
                             ComponentSlot::Vae => ModelSlot::Vae,
+                            ComponentSlot::Llm => ModelSlot::Llm,
+                            ComponentSlot::LlmVision => ModelSlot::LlmVision,
+                            ComponentSlot::Tokenizer => ModelSlot::Tokenizer,
                         },
                         component.sha256.clone(),
-                    )
+                    ))
                 })
-                .collect()
+                .collect::<Result<Vec<_>, String>>()?
         };
         let trusted = trusted_setup_loras(&stack)?;
         let selections = input.loras.get_or_insert_with(|| {
@@ -3576,8 +3621,12 @@ pub fn get_generation_image(
                 .map_err(|_| "No preview is available for this job.".to_owned())?;
             let image = parse_ppm(&ppm)?;
             let mut bytes = Vec::new();
-            gallery::write_png(&mut bytes, image.width, image.height, &image.pixels, None)
-                .map_err(|error| error.to_string())?;
+            if image.has_alpha {
+                gallery::write_png_rgba(&mut bytes, image.width, image.height, &image.pixels, None)
+            } else {
+                gallery::write_png(&mut bytes, image.width, image.height, &image.pixels, None)
+            }
+            .map_err(|error| error.to_string())?;
             bytes
         }
     };
@@ -3589,11 +3638,56 @@ struct RgbImage {
     width: u32,
     height: u32,
     pixels: Vec<u8>,
+    has_alpha: bool,
 }
 
-/// Parses the worker's binary PPM (P6, maxval 255) output.
+/// Parses the worker's RGB PPM or RGBA PAM output.
 fn parse_ppm(bytes: &[u8]) -> Result<RgbImage, String> {
     let invalid = || "The image engine wrote an invalid image.".to_owned();
+    if bytes.starts_with(b"P7\n") {
+        let terminator = b"\nENDHDR\n";
+        let end = bytes
+            .windows(terminator.len())
+            .take(512)
+            .position(|window| window == terminator)
+            .ok_or_else(invalid)?;
+        let header = std::str::from_utf8(&bytes[..end]).map_err(|_| invalid())?;
+        let mut lines = header.lines();
+        if lines.next() != Some("P7") {
+            return Err(invalid());
+        }
+        let width: u32 = lines
+            .next()
+            .and_then(|line| line.strip_prefix("WIDTH "))
+            .and_then(|value| value.parse().ok())
+            .ok_or_else(invalid)?;
+        let height: u32 = lines
+            .next()
+            .and_then(|line| line.strip_prefix("HEIGHT "))
+            .and_then(|value| value.parse().ok())
+            .ok_or_else(invalid)?;
+        if lines.next() != Some("DEPTH 4")
+            || lines.next() != Some("MAXVAL 255")
+            || lines.next() != Some("TUPLTYPE RGB_ALPHA")
+            || lines.next().is_some()
+        {
+            return Err(invalid());
+        }
+        let expected = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|pixels| pixels.checked_mul(4))
+            .ok_or_else(invalid)?;
+        let pixels = &bytes[end + terminator.len()..];
+        if width == 0 || height == 0 || pixels.len() != expected {
+            return Err(invalid());
+        }
+        return Ok(RgbImage {
+            width,
+            height,
+            pixels: pixels.to_vec(),
+            has_alpha: true,
+        });
+    }
     let mut fields = Vec::new();
     let mut position = 0;
     while fields.len() < 4 {
@@ -3632,23 +3726,34 @@ fn parse_ppm(bytes: &[u8]) -> Result<RgbImage, String> {
         width,
         height,
         pixels: pixels.to_vec(),
+        has_alpha: false,
     })
 }
 
-/// Converts a worker PPM to a PNG with embedded metadata, publishing it atomically.
+/// Converts a worker image to a PNG with embedded metadata, publishing it atomically.
 fn ppm_file_to_png(
     source: &Path,
     destination: &Path,
     metadata: Option<&GenerationMetadata>,
 ) -> Result<(), String> {
     let image = parse_ppm(&fs::read(source).map_err(|error| error.to_string())?)?;
-    gallery::save_png(
-        destination,
-        image.width,
-        image.height,
-        &image.pixels,
-        metadata,
-    )
+    if image.has_alpha {
+        gallery::save_png_rgba(
+            destination,
+            image.width,
+            image.height,
+            &image.pixels,
+            metadata,
+        )
+    } else {
+        gallery::save_png(
+            destination,
+            image.width,
+            image.height,
+            &image.pixels,
+            metadata,
+        )
+    }
 }
 
 /// Ready models built from bundled data, for tests in sibling modules.
@@ -3883,6 +3988,97 @@ mod tests {
             b"P6\n99999999999 1\n255\n".to_vec(),
         ] {
             assert!(parse_ppm(&invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn records_extended_component_roles_and_identities() {
+        let components = [
+            (ComponentSlot::Llm, "encoder"),
+            (ComponentSlot::LlmVision, "vision"),
+            (ComponentSlot::Tokenizer, "tokenizer"),
+        ]
+        .map(|(slot, sha256)| SpecComponent {
+            slot,
+            sha256: sha256.to_owned(),
+        });
+        let metadata = metadata_components("", &components);
+        assert_eq!(
+            metadata
+                .iter()
+                .map(|component| (component.role.as_str(), component.sha256.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("text-encoder-llm", "encoder"),
+                ("vision-encoder-llm", "vision"),
+                ("tokenizer", "tokenizer"),
+            ]
+        );
+    }
+
+    #[test]
+    fn setup_requirements_map_extended_roles_to_worker_slots() {
+        for (role, expected) in [
+            (
+                dmstudio_resolver::DependencyRole::TextEncoderLlm,
+                ComponentSlot::Llm,
+            ),
+            (
+                dmstudio_resolver::DependencyRole::VisionEncoderLlm,
+                ComponentSlot::LlmVision,
+            ),
+            (
+                dmstudio_resolver::DependencyRole::Tokenizer,
+                ComponentSlot::Tokenizer,
+            ),
+        ] {
+            let requirement = dmstudio_resolver::ComponentRequirement {
+                id: "component".to_owned(),
+                role,
+                text_encoder: None,
+                source: None,
+                size_bytes: None,
+                default_weight: None,
+            };
+            assert_eq!(component_slot(&requirement), Some(expected));
+        }
+    }
+
+    #[test]
+    fn saves_worker_alpha_output_without_dropping_transparency() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tmp/dms085-alpha-tests")
+            .join(format!("png-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("job.ppm");
+        let destination = root.join("job.png");
+        let pixels = [255, 0, 0, 0, 0, 0, 255, 128];
+        let mut bytes =
+            b"P7\nWIDTH 2\nHEIGHT 1\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n".to_vec();
+        bytes.extend_from_slice(&pixels);
+        fs::write(&source, &bytes).unwrap();
+        ppm_file_to_png(&source, &destination, None).unwrap();
+
+        let mut reader = png::Decoder::new(std::io::BufReader::new(
+            fs::File::open(&destination).unwrap(),
+        ))
+        .read_info()
+        .unwrap();
+        let mut decoded = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut decoded).unwrap();
+        assert_eq!(info.color_type, png::ColorType::Rgba);
+        assert_eq!(&decoded[..info.buffer_size()], &pixels);
+
+        bytes.pop();
+        fs::write(&source, &bytes).unwrap();
+        assert!(ppm_file_to_png(&source, &root.join("invalid.png"), None).is_err());
+        for invalid in [
+            b"P7\nWIDTH 0\nHEIGHT 1\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n".as_slice(),
+            b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 3\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n\x00\x00\x00",
+            b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB\nENDHDR\n\x00\x00\x00\x00",
+            b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n\x00\x00\x00\x00\x00",
+        ] {
+            assert!(parse_ppm(invalid).is_err());
         }
     }
 
@@ -4704,6 +4900,31 @@ mod tests {
         prune_orphaned_source_images(&paths, &HashSet::new()).unwrap();
         assert!(!source.exists(), "unreferenced source can be pruned");
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unverified_new_family_loras_cannot_be_enabled_by_confirmation() {
+        let selection = LoraSelection {
+            sha256: "b".repeat(64),
+            weight: 1.0,
+        };
+        let mut request = input("kite");
+        request.loras = Some(vec![selection]);
+        for architecture in ["moss-image", "krea-2", "qwen-image", "qwen-image-2-1"] {
+            let mut ready = ready_sd15();
+            ready.architecture = architecture.to_owned();
+            let error = resolve_lora_selections(&request, &ready, &[]).unwrap_err();
+            assert!(
+                error.contains("LoRA") && error.contains("not yet supported"),
+                "{error}"
+            );
+            request.loras = Some(Vec::new());
+            assert!(resolve_lora_selections(&request, &ready, &[]).is_ok());
+            request.loras = Some(vec![LoraSelection {
+                sha256: "b".repeat(64),
+                weight: 1.0,
+            }]);
+        }
     }
 
     #[test]
@@ -5994,10 +6215,45 @@ mod tests {
                     GenerationReadiness::NeedsFiles,
                     false
                 ),
+                (
+                    "setup:moss-image-base".to_owned(),
+                    GenerationReadiness::NeedsFiles,
+                    false
+                ),
+                (
+                    "setup:moss-image-sft".to_owned(),
+                    GenerationReadiness::NeedsFiles,
+                    false
+                ),
+                (
+                    "setup:krea-2-raw".to_owned(),
+                    GenerationReadiness::NeedsFiles,
+                    false
+                ),
+                (
+                    "setup:krea-2-turbo".to_owned(),
+                    GenerationReadiness::NeedsFiles,
+                    false
+                ),
+                (
+                    "setup:qwen-image".to_owned(),
+                    GenerationReadiness::NeedsFiles,
+                    false
+                ),
+                (
+                    "setup:qwen-image-2-1".to_owned(),
+                    GenerationReadiness::NeedsFiles,
+                    false
+                ),
+                (
+                    "setup:qwen-image-2-1-turbo".to_owned(),
+                    GenerationReadiness::NeedsFiles,
+                    false
+                ),
                 (file_id(&fine_tune), GenerationReadiness::Ready, true),
             ]
         );
-        let json = serde_json::to_value(&models[6].0).unwrap();
+        let json = serde_json::to_value(&models.last().unwrap().0).unwrap();
         assert_eq!(json["kind"], "file");
         assert_eq!(json["modelSha256"], fine_tune);
         assert_eq!(json["settings"]["kind"], "family");
@@ -6102,9 +6358,9 @@ mod tests {
                 let path = model_file(&store, &registry, &hash).unwrap();
                 fs::write(path, b"broken checkpoint header").unwrap();
                 let (model, ready) = setup_readiness(&recipe, &catalog, &registry, &store).unwrap();
-                assert_eq!(model.readiness, GenerationReadiness::Unavailable);
+                assert_eq!(model.readiness, GenerationReadiness::NeedsFiles);
                 assert!(ready.is_none());
-                assert!(model.message.unwrap().contains("checkpoint is unavailable"));
+                assert!(model.message.unwrap().contains("Download this setup"));
             }
             fs::remove_dir_all(root).unwrap();
         }
@@ -6378,7 +6634,175 @@ mod tests {
     }
 
     #[test]
-    fn the_flux_setup_is_ready_only_when_every_component_is_present() {
+    fn original_qwen_setup_declares_its_verified_component_stack() {
+        let (root, registry, store) = storage("qwen-setup");
+        let catalog = DetectionCatalog::bundled().unwrap();
+        let bundled = bundled_recipes()
+            .unwrap()
+            .into_iter()
+            .find(|bundled| bundled.recipe.id == "qwen-image")
+            .expect("original Qwen setup is bundled");
+        let (model, ready) = setup_readiness(&bundled.recipe, &catalog, &registry, &store).unwrap();
+        assert_eq!(model.readiness, GenerationReadiness::NeedsFiles);
+        assert!(ready.is_none());
+        assert_eq!(
+            bundled
+                .recipe
+                .dependencies
+                .iter()
+                .map(|requirement| requirement.slot().unwrap())
+                .collect::<Vec<_>>(),
+            [ModelSlot::DiffusionModel, ModelSlot::Llm, ModelSlot::Vae]
+        );
+        assert!(bundled
+            .recipe
+            .dependencies
+            .iter()
+            .all(|requirement| matches!(
+                &requirement.source,
+                Some(SourceReference::HuggingFace {
+                    revision: Some(_),
+                    sha256: Some(_),
+                    ..
+                })
+            )));
+        let defaults = model.options.unwrap().defaults;
+        assert_eq!((defaults.steps, defaults.cfg_scale), (20, 2.5));
+        assert_eq!(defaults.flow_shift, Some(3.0));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn qwen_21_setup_declares_its_verified_component_stack_and_flux_schedule() {
+        let (root, registry, store) = storage("qwen-21-setup");
+        let catalog = DetectionCatalog::bundled().unwrap();
+        let bundled = bundled_recipes()
+            .unwrap()
+            .into_iter()
+            .find(|bundled| bundled.recipe.id == "qwen-image-2-1")
+            .expect("Qwen 2.1 setup is bundled");
+        let (model, ready) = setup_readiness(&bundled.recipe, &catalog, &registry, &store).unwrap();
+        assert_eq!(model.readiness, GenerationReadiness::NeedsFiles);
+        assert!(ready.is_none());
+        assert_eq!(
+            bundled
+                .recipe
+                .dependencies
+                .iter()
+                .map(|requirement| requirement.slot().unwrap())
+                .collect::<Vec<_>>(),
+            [ModelSlot::DiffusionModel, ModelSlot::Llm, ModelSlot::Vae]
+        );
+        assert!(bundled
+            .recipe
+            .license_hint
+            .as_deref()
+            .unwrap()
+            .contains("non-commercial research"));
+        let defaults = model.options.unwrap().defaults;
+        assert_eq!((defaults.steps, defaults.cfg_scale), (20, 6.0));
+        assert_eq!(defaults.scheduler, dmstudio_resolver::AllowedCategory::Flux);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn qwen_21_turbo_setup_uses_its_fixed_eight_step_schedule() {
+        let (root, registry, store) = storage("qwen-21-turbo-setup");
+        let catalog = DetectionCatalog::bundled().unwrap();
+        let bundled = bundled_recipes()
+            .unwrap()
+            .into_iter()
+            .find(|bundled| bundled.recipe.id == "qwen-image-2-1-turbo")
+            .expect("Qwen 2.1 Turbo setup is bundled");
+        let (model, ready) = setup_readiness(&bundled.recipe, &catalog, &registry, &store).unwrap();
+        assert_eq!(model.readiness, GenerationReadiness::NeedsFiles);
+        assert!(ready.is_none());
+        let defaults = model.options.unwrap().defaults;
+        assert_eq!((defaults.steps, defaults.cfg_scale), (8, 1.0));
+        assert_eq!(
+            defaults.sigmas.unwrap(),
+            [1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0.0]
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn krea_setups_declare_their_pinned_stacks_and_variant_defaults() {
+        let (root, registry, store) = storage("krea-setups");
+        let catalog = DetectionCatalog::bundled().unwrap();
+        let bundled = bundled_recipes().unwrap();
+        for (id, steps, cfg) in [("krea-2-raw", 52, 3.5), ("krea-2-turbo", 8, 1.0)] {
+            let recipe = &bundled
+                .iter()
+                .find(|bundled| bundled.recipe.id == id)
+                .unwrap()
+                .recipe;
+            let (model, ready) = setup_readiness(recipe, &catalog, &registry, &store).unwrap();
+            assert_eq!(model.readiness, GenerationReadiness::NeedsFiles);
+            assert!(ready.is_none());
+            assert_eq!(
+                recipe
+                    .dependencies
+                    .iter()
+                    .map(|requirement| requirement.slot().unwrap())
+                    .collect::<Vec<_>>(),
+                [ModelSlot::DiffusionModel, ModelSlot::Llm, ModelSlot::Vae]
+            );
+            let license = recipe.license_hint.as_deref().unwrap();
+            assert!(license.contains("use and deployment restrictions"));
+            assert!(!license.contains("save an authorized token"));
+            assert!(recipe.gated_access.is_some());
+            let defaults = model.options.unwrap().defaults;
+            assert_eq!((defaults.steps, defaults.cfg_scale), (steps, cfg));
+            assert_eq!(defaults.flow_shift, Some(1.15));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn moss_setups_declare_the_verified_component_stack() {
+        let (root, registry, store) = storage("moss-setups");
+        let catalog = DetectionCatalog::bundled().unwrap();
+        let bundled = bundled_recipes().unwrap();
+        for id in ["moss-image-base", "moss-image-sft"] {
+            let recipe = &bundled
+                .iter()
+                .find(|bundled| bundled.recipe.id == id)
+                .expect("MOSS setup is bundled")
+                .recipe;
+            let (model, ready) = setup_readiness(recipe, &catalog, &registry, &store).unwrap();
+            assert_eq!(model.readiness, GenerationReadiness::NeedsFiles);
+            assert!(ready.is_none());
+            assert_eq!(
+                recipe
+                    .dependencies
+                    .iter()
+                    .map(|requirement| requirement.slot().unwrap())
+                    .collect::<Vec<_>>(),
+                [
+                    ModelSlot::DiffusionModel,
+                    ModelSlot::Llm,
+                    ModelSlot::Vae,
+                    ModelSlot::Tokenizer
+                ]
+            );
+            assert!(recipe.dependencies.iter().all(|requirement| matches!(
+                &requirement.source,
+                Some(SourceReference::HuggingFace {
+                    revision: Some(_),
+                    sha256: Some(_),
+                    ..
+                })
+            )));
+            let defaults = model.options.unwrap().defaults;
+            assert_eq!((defaults.steps, defaults.cfg_scale), (20, 3.0));
+            assert_eq!(defaults.flow_shift, Some(5.0));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_flux_setup_reuses_exact_pinned_imports_without_setup_associations() {
         let (root, registry, store) = storage("flux-setup");
         let catalog = DetectionCatalog::bundled().unwrap();
         let bundled = bundled_recipes()
@@ -6433,15 +6857,6 @@ mod tests {
                 record_flux_component(&registry, &store, &recipe, id, component);
             }
         }
-        let (model, ready) = setup_readiness(&recipe, &catalog, &registry, &store).unwrap();
-        assert_eq!(model.readiness, GenerationReadiness::NeedsFiles);
-        assert!(ready.is_none());
-        let message = model.message.unwrap();
-        assert!(message.contains("T5-XXL text encoder"), "{message}");
-        assert!(!message.contains("CLIP-L"), "{message}");
-
-        let (_, t5) = stored.iter().find(|(id, _)| id == "flux-t5-xxl").unwrap();
-        record_flux_component(&registry, &store, &recipe, "flux-t5-xxl", t5);
         let (model, ready) = setup_readiness(&recipe, &catalog, &registry, &store).unwrap();
         assert_eq!(
             model.readiness,
@@ -6611,15 +7026,25 @@ mod tests {
 
     #[test]
     fn generation_requests_use_job_settings_and_omit_empty_negative_prompts() {
-        let ready = ready_sd15();
-        let spec = generation_spec(input("kite"), &ready, 9).unwrap();
+        let mut ready = ready_sd15();
+        ready.options.flow_shift = Some(dmstudio_resolver::NumericBounds {
+            minimum: 1.0,
+            maximum: 10.0,
+        });
+        ready.options.defaults.flow_shift = Some(3.0);
+        ready.options.defaults.sigmas = Some(vec![1.0, 0.875, 0.5, 0.0]);
+        let mut request_input = input("kite");
+        request_input.settings.steps = 3;
+        request_input.settings.flow_shift = Some(3.0);
+        request_input.settings.sigmas = Some(vec![1.0, 0.875, 0.5, 0.0]);
+        let spec = generation_spec(request_input, &ready, 9).unwrap();
         let job = GenerationJob {
             id: "gen-test-1".to_owned(),
             spec,
             update_sequence: 0,
             status: dmstudio_worker::queue::GenerationJobStatus::Running,
             step: 0,
-            total_steps: 20,
+            total_steps: 3,
             stage: None,
             preview_step: None,
             cancel_requested: false,
@@ -6636,10 +7061,19 @@ mod tests {
         assert_eq!(request.seed, 9);
         assert_eq!(request.sampling.negative_prompt.as_deref(), Some("blurry"));
         assert_eq!(request.sampling.cfg_scale, Some(7.0));
+        assert_eq!(request.sampling.flow_shift, Some(3.0));
+        assert_eq!(request.sampling.sigmas, Some(vec![1.0, 0.875, 0.5, 0.0]));
         assert_eq!(request.preview_path.as_deref(), Some("/w/p.ppm"));
         assert!(request.fit_query.workload.is_none());
         assert_eq!(request.model_path, "/m.safetensors");
         assert!(request.components.is_empty());
+        let metadata = output_metadata(
+            &job,
+            RuntimeIdentity::new(Backend::Metal, None).info(),
+            UNIX_EPOCH,
+        );
+        assert_eq!(metadata.flow_shift, Some(3.0));
+        assert_eq!(metadata.sigmas, Some(vec![1.0, 0.875, 0.5, 0.0]));
 
         let mut no_negative = job.clone();
         no_negative.spec.negative_prompt.clear();

@@ -124,11 +124,12 @@ bool write_ppm(
     const sd_image_t& image,
     const char* output_path,
     const CompositeContext* composite = nullptr) {
-    if (image.data == nullptr || image.width <= 0 || image.height <= 0 || image.channel < 3) {
+    if (image.data == nullptr || image.width <= 0 || image.height <= 0 ||
+        (image.channel != 3 && image.channel != 4)) {
         return false;
     }
     if (composite != nullptr &&
-        (composite->source == nullptr || composite->alpha == nullptr ||
+        (image.channel != 3 || composite->source == nullptr || composite->alpha == nullptr ||
          composite->width <= 0 || composite->height <= 0)) {
         return false;
     }
@@ -139,7 +140,12 @@ bool write_ppm(
     }
     const uint32_t width = composite == nullptr ? image.width : composite->width;
     const uint32_t height = composite == nullptr ? image.height : composite->height;
-    output << "P6\n" << width << " " << height << "\n255\n";
+    if (image.channel == 4) {
+        output << "P7\nWIDTH " << width << "\nHEIGHT " << height
+               << "\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n";
+    } else {
+        output << "P6\n" << width << " " << height << "\n255\n";
+    }
     for (size_t pixel = 0; pixel < size_t(width) * height; ++pixel) {
         const uint32_t x = pixel % width;
         const uint32_t y = pixel / width;
@@ -147,7 +153,7 @@ bool write_ppm(
         const size_t sy = ((uint64_t(y) * 2 + 1) * image.height) / (uint64_t(height) * 2);
         const uint8_t* source = image.data + (sy * image.width + sx) * image.channel;
         if (composite == nullptr) {
-            output.write(reinterpret_cast<const char*>(source), 3);
+            output.write(reinterpret_cast<const char*>(source), image.channel);
         } else {
             const unsigned alpha = composite->alpha[pixel];
             uint8_t blended[3];
@@ -198,6 +204,9 @@ constexpr ModelSlot kModelSlots[] = {
     {"clip_l", &sd_ctx_params_t::clip_l_path},
     {"t5xxl", &sd_ctx_params_t::t5xxl_path},
     {"vae", &sd_ctx_params_t::vae_path},
+    {"llm", &sd_ctx_params_t::llm_path},
+    {"llm_vision", &sd_ctx_params_t::llm_vision_path},
+    {"tokenizer", &sd_ctx_params_t::tokenizer},
 };
 constexpr size_t kModelSlotCount = sizeof(kModelSlots) / sizeof(kModelSlots[0]);
 
@@ -224,6 +233,9 @@ const char* assign_model_files(
         }
         if (assigned[slot]) {
             return "each model file slot may appear only once";
+        }
+        if (std::strcmp(file.slot, "tokenizer") == 0 && std::strchr(file.path, '=') != nullptr) {
+            return "tokenizer must be a single file path, not a tokenizer assignment";
         }
         assigned[slot] = true;
         params->*(kModelSlots[slot].field) = file.path;
@@ -254,6 +266,14 @@ bool parse_scheduler(const char* name, scheduler_t* scheduler) {
 }  // namespace
 
 extern "C" int dms_sd_sampling_progress_v1(void) {
+    return 1;
+}
+
+extern "C" int dms_sd_extended_components_v1(void) {
+    return 1;
+}
+
+extern "C" int dms_sd_sampling_schedule_v1(void) {
     return 1;
 }
 
@@ -421,7 +441,7 @@ extern "C" int dms_sd_generate(
         const bool saved = result->count > 0 && write_ppm(result->items[0].image, output_path);
         free_sd_image_generation_result(result);
         if (!saved) {
-            set_error(error, error_capacity, "generation returned no image or the PPM could not be written");
+            set_error(error, error_capacity, "generation returned no image or the output image could not be written");
             return 1;
         }
         return 0;
@@ -444,6 +464,7 @@ static int generate_with_adapters(
     const dms_sd_lora* loras,
     size_t lora_count,
     const dms_sd_mask_params* mask,
+    const dms_sd_reference_image* reference,
     dms_sd_progress_callback progress,
     dms_sd_preview_callback preview,
     void* user_data,
@@ -464,6 +485,33 @@ static int generate_with_adapters(
         set_error(error, error_capacity, "unsupported scheduler");
         return 1;
     }
+    if (request->flow_shift != -1.0f &&
+        (!std::isfinite(request->flow_shift) || request->flow_shift <= 0.0f)) {
+        set_error(error, error_capacity, "flow shift must be a finite value greater than zero");
+        return 1;
+    }
+    if (request->sigmas_count < 0 || request->sigmas_count > 10001 ||
+        (request->sigmas_count > 0 && request->sigmas == nullptr) ||
+        request->sigmas_count == 1) {
+        set_error(error, error_capacity, "custom sigmas have an invalid length");
+        return 1;
+    }
+    std::vector<float> custom_sigmas;
+    if (request->sigmas_count > 0) {
+        custom_sigmas.assign(request->sigmas, request->sigmas + request->sigmas_count);
+        for (size_t index = 0; index < custom_sigmas.size(); ++index) {
+            if (!std::isfinite(custom_sigmas[index]) ||
+                custom_sigmas[index] < 0.0f || custom_sigmas[index] > 1.0f ||
+                (index > 0 && custom_sigmas[index - 1] <= custom_sigmas[index])) {
+                set_error(error, error_capacity, "custom sigmas must be finite values in [0, 1] and strictly descending");
+                return 1;
+            }
+        }
+        if (custom_sigmas.size() != static_cast<size_t>(request->steps) + 1) {
+            set_error(error, error_capacity, "custom sigma count must be one more than the sampling steps");
+            return 1;
+        }
+    }
     if (lora_count > 8 || (lora_count > 0 && loras == nullptr)) {
         set_error(error, error_capacity, "one to eight LoRA adapters are required");
         return 1;
@@ -476,6 +524,12 @@ static int generate_with_adapters(
          request->init_image_width != request->width ||
          request->init_image_height != request->height)) {
         set_error(error, error_capacity, "inpainting requires aligned source and mask images");
+        return 1;
+    }
+    if (reference != nullptr &&
+        (reference->data == nullptr || reference->width <= 0 || reference->height <= 0 ||
+         request->init_image_data != nullptr || mask != nullptr || lora_count != 0)) {
+        set_error(error, error_capacity, "reference image is invalid or combined with unsupported inputs");
         return 1;
     }
     try {
@@ -516,6 +570,14 @@ static int generate_with_adapters(
         params.seed = request->seed;
         params.batch_count = 1;
         params.sample_params.sample_steps = request->steps;
+        if (!custom_sigmas.empty()) {
+            params.sample_params.custom_sigmas = custom_sigmas.data();
+            params.sample_params.custom_sigmas_count =
+                static_cast<int>(custom_sigmas.size());
+        }
+        if (request->flow_shift > 0.0f) {
+            params.sample_params.flow_shift = request->flow_shift;
+        }
         if (request->init_image_data != nullptr) {
             if (request->init_image_width <= 0 || request->init_image_height <= 0 ||
                 !std::isfinite(request->strength) || request->strength < 0.05f ||
@@ -539,6 +601,16 @@ static int generate_with_adapters(
                 static_cast<uint32_t>(mask->height),
                 1,
                 const_cast<uint8_t*>(mask->mask_data)};
+        }
+        sd_image_t ref_image{};
+        if (reference != nullptr) {
+            ref_image = {
+                static_cast<uint32_t>(reference->width),
+                static_cast<uint32_t>(reference->height),
+                3,
+                const_cast<uint8_t*>(reference->data)};
+            params.ref_images = &ref_image;
+            params.ref_images_count = 1;
         }
         params.sample_params.sample_method = sample_method;
         params.sample_params.scheduler = scheduler;
@@ -567,7 +639,7 @@ static int generate_with_adapters(
             write_ppm(result->items[0].image, request->output_path, compositing);
         free_sd_image_generation_result(result);
         if (!saved) {
-            set_error(error, error_capacity, "generation returned no image or the PPM could not be written");
+            set_error(error, error_capacity, "generation returned no image or the output image could not be written");
             return 1;
         }
         return 0;
@@ -593,7 +665,24 @@ extern "C" int dms_sd_generate_ex(
     char* error,
     size_t error_capacity) {
     return generate_with_adapters(
-        context, request, nullptr, 0, nullptr, progress, preview, user_data, error, error_capacity);
+        context, request, nullptr, 0, nullptr, nullptr, progress, preview, user_data, error, error_capacity);
+}
+
+extern "C" int dms_sd_generate_with_reference_v1(
+    dms_sd_context* context,
+    const dms_sd_generation_params* request,
+    const dms_sd_reference_image* reference,
+    dms_sd_progress_callback progress,
+    dms_sd_preview_callback preview,
+    void* user_data,
+    char* error,
+    size_t error_capacity) {
+    if (reference == nullptr) {
+        set_error(error, error_capacity, "a reference image is required");
+        return 1;
+    }
+    return generate_with_adapters(
+        context, request, nullptr, 0, nullptr, reference, progress, preview, user_data, error, error_capacity);
 }
 
 extern "C" int dms_sd_generate_with_loras(
@@ -611,7 +700,7 @@ extern "C" int dms_sd_generate_with_loras(
         return 1;
     }
     return generate_with_adapters(
-        context, request, loras, lora_count, nullptr, progress, preview, user_data, error, error_capacity);
+        context, request, loras, lora_count, nullptr, nullptr, progress, preview, user_data, error, error_capacity);
 }
 
 extern "C" int dms_sd_generate_with_image_and_loras(
@@ -630,7 +719,7 @@ extern "C" int dms_sd_generate_with_image_and_loras(
         return 1;
     }
     return generate_with_adapters(
-        context, request, loras, lora_count, nullptr, progress, preview, user_data, error, error_capacity);
+        context, request, loras, lora_count, nullptr, nullptr, progress, preview, user_data, error, error_capacity);
 }
 
 extern "C" int dms_sd_generate_with_mask_v1(
@@ -647,7 +736,7 @@ extern "C" int dms_sd_generate_with_mask_v1(
         return 1;
     }
     return generate_with_adapters(
-        context, request, nullptr, 0, mask, progress, preview, user_data, error, error_capacity);
+        context, request, nullptr, 0, mask, nullptr, progress, preview, user_data, error, error_capacity);
 }
 
 extern "C" int dms_sd_generate_with_mask_and_loras_v1(
@@ -667,7 +756,7 @@ extern "C" int dms_sd_generate_with_mask_and_loras_v1(
         return 1;
     }
     return generate_with_adapters(
-        context, request, loras, lora_count, mask, progress, preview, user_data, error, error_capacity);
+        context, request, loras, lora_count, mask, nullptr, progress, preview, user_data, error, error_capacity);
 }
 
 extern "C" void dms_sd_cancel(dms_sd_context* context) {

@@ -128,6 +128,10 @@ pub struct GenerationSpec {
     pub cfg_scale: f32,
     pub sampler: Sampler,
     pub scheduler: Scheduler,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flow_shift: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sigmas: Option<Vec<f32>>,
     pub seed: i64,
 }
 

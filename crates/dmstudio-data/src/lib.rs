@@ -33,7 +33,7 @@ pub use download::{
 };
 pub use hugging_face::{HuggingFaceClient, HuggingFaceFile, HuggingFaceModel};
 
-pub const SCHEMA_VERSION: i64 = 18;
+pub const SCHEMA_VERSION: i64 = 19;
 const SETTINGS_KEY: &str = "user_preferences";
 
 #[derive(Debug)]
@@ -613,17 +613,17 @@ impl Registry {
         Ok(())
     }
 
-    pub fn cancel_queued_download_job(&self, id: &str) -> Result<(), DataError> {
+    pub fn cancel_inactive_download_job(&self, id: &str) -> Result<(), DataError> {
         let connection = self.connection()?;
         let changed = connection.execute(
-            "UPDATE download_jobs SET status = 'cancelled', \
+            "UPDATE download_jobs SET status = 'cancelled', error = NULL, \
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
-             WHERE id = ?1 AND status = 'queued'",
+             WHERE id = ?1 AND status IN ('queued', 'failed', 'interrupted')",
             [id],
         )?;
         if changed != 1 {
             return Err(DataError::new(
-                "The download job is no longer waiting in the queue.",
+                "The download job is no longer queued, failed, or interrupted.",
             ));
         }
         Ok(())
@@ -941,7 +941,13 @@ impl Registry {
     ) -> Result<(), DataError> {
         if !matches!(
             role,
-            "checkpoint" | "diffusion-model" | "text-encoder" | "vae"
+            "checkpoint"
+                | "diffusion-model"
+                | "text-encoder"
+                | "text-encoder-llm"
+                | "vision-encoder-llm"
+                | "tokenizer"
+                | "vae"
         ) || !matches!(compatibility_status, "verified" | "uncertain")
         {
             return Err(DataError::new(
@@ -1477,6 +1483,24 @@ fn open_and_migrate(path: &Path) -> Result<(), DataError> {
                  configuration TEXT NOT NULL
              );
              PRAGMA user_version = 18;",
+        )?;
+        transaction.commit()?;
+    }
+    if version < 19 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute_batch(
+            "CREATE TABLE recipe_components_v19 (
+                 recipe_revision_id TEXT NOT NULL REFERENCES recipe_revisions(id) ON DELETE CASCADE,
+                 component_id TEXT NOT NULL REFERENCES components(id) ON DELETE CASCADE,
+                 role TEXT NOT NULL CHECK (role IN ('checkpoint', 'diffusion-model', 'text-encoder', 'text-encoder-llm', 'vision-encoder-llm', 'tokenizer', 'vae')),
+                 compatibility_status TEXT NOT NULL CHECK (compatibility_status IN ('verified', 'uncertain')),
+                 PRIMARY KEY (recipe_revision_id, component_id, role)
+             );
+             INSERT INTO recipe_components_v19 SELECT * FROM recipe_components;
+             DROP TABLE recipe_components;
+             ALTER TABLE recipe_components_v19 RENAME TO recipe_components;
+             CREATE INDEX recipe_components_component_id ON recipe_components(component_id);
+             PRAGMA user_version = 19;",
         )?;
         transaction.commit()?;
     }
@@ -2131,6 +2155,61 @@ mod tests {
     }
 
     #[test]
+    fn cancels_inactive_download_jobs_without_discarding_transfer_state() {
+        let directory = temp_dir();
+        let registry = Registry::open(directory.join("registry.sqlite3")).unwrap();
+        for status in [
+            DownloadJobStatus::Queued,
+            DownloadJobStatus::Failed,
+            DownloadJobStatus::Interrupted,
+        ] {
+            let job = registry
+                .enqueue_download_job(
+                    "model.gguf",
+                    DownloadJobKind::Recipe,
+                    r#"{"recipeId":"krea-2-turbo"}"#,
+                )
+                .unwrap();
+            registry
+                .set_download_job_progress(&job.id, status, 12, Some(50), Some("Stale plan"))
+                .unwrap();
+            registry.cancel_inactive_download_job(&job.id).unwrap();
+            let cancelled = registry.download_job(&job.id).unwrap();
+            assert_eq!(cancelled.status, DownloadJobStatus::Cancelled);
+            assert_eq!(cancelled.error, None);
+            assert_eq!(cancelled.received_bytes, 12);
+            assert_eq!(cancelled.total_bytes, Some(50));
+            assert_eq!(cancelled.payload_json, job.payload_json);
+        }
+        assert!(registry.next_queued_download_job().unwrap().is_none());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn inactive_cancellation_rejects_running_and_completed_downloads() {
+        let directory = temp_dir();
+        let registry = Registry::open(directory.join("registry.sqlite3")).unwrap();
+        for status in [
+            DownloadJobStatus::Downloading,
+            DownloadJobStatus::Verifying,
+            DownloadJobStatus::Saving,
+            DownloadJobStatus::Cancelling,
+            DownloadJobStatus::Completed,
+            DownloadJobStatus::Cancelled,
+        ] {
+            let job = registry
+                .enqueue_download_job("model.gguf", DownloadJobKind::Recipe, "{}")
+                .unwrap();
+            registry
+                .set_download_job_progress(&job.id, status, 12, Some(50), None)
+                .unwrap();
+            assert!(registry.cancel_inactive_download_job(&job.id).is_err());
+            assert_eq!(registry.download_job(&job.id).unwrap().status, status);
+        }
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn marks_interrupted_download_jobs_for_explicit_retry() {
         let directory = temp_dir();
         let registry = Registry::open(directory.join("registry.sqlite3")).unwrap();
@@ -2219,6 +2298,58 @@ mod tests {
         assert!(registry
             .register_recipe_revision("sd15", 1, "changed content", "builtin")
             .is_err());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn migrates_v18_recipe_components_and_accepts_extended_model_roles() {
+        let directory = temp_dir();
+        let database_path = directory.join("registry.sqlite3");
+        let registry = Registry::open(&database_path).unwrap();
+        drop(registry);
+        let connection = Connection::open(&database_path).unwrap();
+        connection
+            .execute_batch(
+                "DROP TABLE recipe_components;
+                 CREATE TABLE recipe_components (
+                    recipe_revision_id TEXT NOT NULL REFERENCES recipe_revisions(id) ON DELETE CASCADE,
+                    component_id TEXT NOT NULL REFERENCES components(id) ON DELETE CASCADE,
+                    role TEXT NOT NULL CHECK (role IN ('checkpoint', 'diffusion-model', 'text-encoder', 'vae')),
+                    compatibility_status TEXT NOT NULL CHECK (compatibility_status IN ('verified', 'uncertain')),
+                    PRIMARY KEY (recipe_revision_id, component_id, role)
+                 );
+                 CREATE INDEX recipe_components_component_id ON recipe_components(component_id);
+                 INSERT INTO recipe_revisions (id, recipe_id, revision, content_sha256, source)
+                     VALUES ('rev', 'model', '1', 'digest', 'builtin');
+                 INSERT INTO components (id, sha256, status) VALUES ('component', 'sha', 'available');
+                 INSERT INTO recipe_components VALUES ('rev', 'component', 'vae', 'verified');
+                 PRAGMA user_version = 18;",
+            )
+            .unwrap();
+        drop(connection);
+
+        let registry = Registry::open(&database_path).unwrap();
+        assert_eq!(registry.schema_version().unwrap(), SCHEMA_VERSION);
+        for role in ["text-encoder-llm", "vision-encoder-llm", "tokenizer"] {
+            registry
+                .associate_recipe_component("rev", "sha", role, "verified")
+                .unwrap();
+        }
+        assert!(registry
+            .associate_recipe_component("rev", "sha", "unknown", "verified")
+            .is_err());
+        let mut roles = registry
+            .list_components()
+            .unwrap()
+            .into_iter()
+            .map(|component| component.role.unwrap())
+            .collect::<Vec<_>>();
+        roles.sort();
+        assert_eq!(
+            roles,
+            ["text-encoder-llm", "tokenizer", "vae", "vision-encoder-llm"]
+        );
+        drop(registry);
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -2313,6 +2444,7 @@ mod tests {
         connection
             .execute_batch(
                 "CREATE TABLE components (id TEXT PRIMARY KEY NOT NULL, sha256 TEXT NOT NULL UNIQUE);
+                CREATE TABLE recipe_revisions (id TEXT PRIMARY KEY NOT NULL);
                 CREATE TABLE sources (
                     id TEXT PRIMARY KEY NOT NULL,
                     model_id TEXT,

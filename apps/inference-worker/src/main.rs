@@ -4,13 +4,15 @@ use dmstudio_worker::fill::fill_from_surroundings;
 use dmstudio_worker::inpaint::{InpaintRegion, PaintedBounds};
 use dmstudio_worker::protocol::{
     read_frame, validate_image_to_image, validate_loras, validate_mask, validate_model_files,
-    write_frame, ComponentSlot, FeatherPlacement, GenerationStage, MaskedContent, ModelComponent,
-    ResidentModel, SamplingOptions, WorkerCommand, WorkerEvent, WorkerEventKind, WorkerImageInput,
-    WorkerLora, WorkerMaskInput, WorkerRequest, DEFAULT_RESIDENT_LIMIT, IMAGE_TO_IMAGE_CAPABILITY,
-    IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY, IMAGE_TO_IMAGE_LORA_CAPABILITY, INPAINTING_CAPABILITY,
-    INPAINTING_FILL_CAPABILITY, INPAINTING_LORA_CAPABILITY, INPAINTING_REGION_CAPABILITY,
-    LORA_CAPABILITY, MAX_INPAINT_FEATHER, MAX_RESIDENT_LIMIT, MAX_SOURCE_IMAGE_BYTES,
-    MAX_SOURCE_IMAGE_PIXELS, PROTOCOL_VERSION, RESIDENCY_CAPABILITY,
+    validate_reference_image, write_frame, ComponentSlot, FeatherPlacement, GenerationStage,
+    MaskedContent, ModelComponent, ResidentModel, SamplingOptions, WorkerCommand, WorkerEvent,
+    WorkerEventKind, WorkerImageInput, WorkerLora, WorkerMaskInput, WorkerReferenceImage,
+    WorkerRequest, DEFAULT_RESIDENT_LIMIT, EXTENDED_COMPONENTS_CAPABILITY,
+    IMAGE_TO_IMAGE_CAPABILITY, IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY,
+    IMAGE_TO_IMAGE_LORA_CAPABILITY, INPAINTING_CAPABILITY, INPAINTING_FILL_CAPABILITY,
+    INPAINTING_LORA_CAPABILITY, INPAINTING_REGION_CAPABILITY, LORA_CAPABILITY, MAX_INPAINT_FEATHER,
+    MAX_RESIDENT_LIMIT, MAX_SOURCE_IMAGE_BYTES, MAX_SOURCE_IMAGE_PIXELS, PROTOCOL_VERSION,
+    REFERENCE_IMAGE_CAPABILITY, RESIDENCY_CAPABILITY, SAMPLING_SCHEDULE_CAPABILITY,
 };
 use dmstudio_worker::supervisor::{
     bytes_sha256, file_sha256, FlashAttentionMode, FLASH_ATTENTION_ENV,
@@ -62,12 +64,21 @@ struct NativeGenerationParams {
     init_image_width: i32,
     init_image_height: i32,
     strength: f32,
+    sigmas: *const f32,
+    sigmas_count: i32,
+    flow_shift: f32,
 }
 /// Mirrors `dms_sd_mask_params` in `native/src/sd_cpp_bridge.h`.
 #[repr(C)]
 struct NativeMaskParams {
     mask_data: *const u8,
     blend_alpha: *const u8,
+    width: i32,
+    height: i32,
+}
+#[repr(C)]
+struct NativeReferenceImage {
+    data: *const u8,
     width: i32,
     height: i32,
 }
@@ -85,6 +96,16 @@ type GenerateWithLoras = unsafe extern "C" fn(
     *const NativeGenerationParams,
     *const NativeLora,
     usize,
+    Option<ProgressCallback>,
+    Option<ProgressCallback>,
+    *mut c_void,
+    *mut c_char,
+    usize,
+) -> i32;
+type GenerateWithReference = unsafe extern "C" fn(
+    *mut c_void,
+    *const NativeGenerationParams,
+    *const NativeReferenceImage,
     Option<ProgressCallback>,
     Option<ProgressCallback>,
     *mut c_void,
@@ -367,6 +388,7 @@ struct GenerationInput {
     loras: Vec<WorkerLora>,
     image: Option<WorkerImageInput>,
     mask: Option<WorkerMaskInput>,
+    reference: Option<WorkerReferenceImage>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1049,6 +1071,19 @@ fn require_sampling_progress(library: &Library) -> Result<(), String> {
     Ok(())
 }
 
+fn require_sampling_schedule(library: &Library) -> Result<(), String> {
+    let capability = unsafe {
+        library.get::<unsafe extern "C" fn() -> i32>(b"dms_sd_sampling_schedule_v1\0")
+    }
+    .map_err(|error| {
+        format!("bridge_incompatible:native inference bridge lacks custom sampling schedules; rebuild it with `make native`: {error}")
+    })?;
+    if unsafe { capability() } != 1 {
+        return Err("bridge_incompatible:native inference bridge has an unsupported custom sampling schedule capability; rebuild it with `make native`".to_owned());
+    }
+    Ok(())
+}
+
 fn image_lora_generator(library: &Library) -> Result<GenerateWithLoras, String> {
     unsafe { library.get::<GenerateWithLoras>(b"dms_sd_generate_with_image_and_loras\0") }
         .map(|symbol| *symbol)
@@ -1076,11 +1111,31 @@ fn mask_lora_generator(library: &Library) -> Result<GenerateWithMaskAndLoras, St
 fn load_model(
     identity: ContextIdentity,
     flash_attention: FlashAttentionMode,
+    require_custom_schedule: bool,
 ) -> Result<LoadedModel, String> {
     let bridge_path =
         std::env::var_os("DMS_SD_BRIDGE").ok_or("native inference bridge is not configured")?;
     let library = unsafe { Library::new(bridge_path) }.map_err(|error| error.to_string())?;
     require_sampling_progress(&library)?;
+    if require_custom_schedule {
+        require_sampling_schedule(&library)?;
+    }
+    if identity
+        .files
+        .components
+        .iter()
+        .any(|(slot, _)| slot.is_extended())
+    {
+        let capability = unsafe {
+            library.get::<unsafe extern "C" fn() -> i32>(b"dms_sd_extended_components_v1\0")
+        }
+        .map_err(|error| {
+            format!("bridge_incompatible:native inference bridge lacks extended model component support; rebuild it with `make native`: {error}")
+        })?;
+        if unsafe { capability() } != 1 {
+            return Err("bridge_incompatible:native inference bridge has an unsupported extended model component capability; rebuild it with `make native`".to_owned());
+        }
+    }
     let create: Create = *unsafe { library.get(b"dms_sd_create_with_loras\0") }
         .map_err(|error| {
             format!("bridge_incompatible:native inference bridge is outdated or missing required flash-attention or LoRA support; rebuild it with `make native`: {error}")
@@ -1176,6 +1231,17 @@ fn handle_generate(
         .as_ref()
         .map(decode_source_image)
         .transpose()?;
+    let reference_image = generation
+        .reference
+        .as_ref()
+        .map(|reference| {
+            decode_source_image(&WorkerImageInput {
+                path: reference.path.clone(),
+                sha256: reference.sha256.clone(),
+                strength: 1.0,
+            })
+        })
+        .transpose()?;
     let mut prepared_mask = None;
     let mut region_composite = None;
     if let Some(mask) = &generation.mask {
@@ -1246,7 +1312,11 @@ fn handle_generate(
             if !resident.entries.is_empty() && !system_memory_allows_extra_contexts() {
                 resident.clear();
             }
-            let mut result = load_model(requested.clone(), flash_attention);
+            let mut result = load_model(
+                requested.clone(),
+                flash_attention,
+                generation.sampling.has_custom_schedule(),
+            );
             if result
                 .as_ref()
                 .is_err_and(|error| error.starts_with("out_of_memory:"))
@@ -1256,7 +1326,11 @@ fn handle_generate(
                     "DMS080_RESIDENCY evicting resident contexts after a load ran out of memory"
                 );
                 resident.clear();
-                result = load_model(requested, flash_attention);
+                result = load_model(
+                    requested,
+                    flash_attention,
+                    generation.sampling.has_custom_schedule(),
+                );
             }
             result.map_err(|error| {
                 if error.starts_with("out_of_memory:") || error.starts_with("bridge_incompatible:")
@@ -1285,6 +1359,9 @@ fn handle_generate(
         },
     )?;
     let model = &mut resident.entries[0];
+    if generation.sampling.has_custom_schedule() {
+        require_sampling_schedule(&model.library)?;
+    }
     let prompt = CString::new(generation.prompt).map_err(|error| error.to_string())?;
     let output_path_c =
         CString::new(generation.output_path.as_str()).map_err(|error| error.to_string())?;
@@ -1302,6 +1379,7 @@ fn handle_generate(
             .scheduler
             .map(|scheduler| scheduler.runtime_name()),
     )?;
+    let sigmas = generation.sampling.sigmas.as_deref().unwrap_or_default();
     let params = NativeGenerationParams {
         prompt: prompt.as_ptr(),
         negative_prompt: c_string_pointer(&negative_prompt),
@@ -1323,6 +1401,13 @@ fn handle_generate(
             .image
             .as_ref()
             .map_or(-1.0, |image| image.strength),
+        sigmas: if sigmas.is_empty() {
+            std::ptr::null()
+        } else {
+            sigmas.as_ptr()
+        },
+        sigmas_count: i32::try_from(sigmas.len()).map_err(|error| error.to_string())?,
+        flow_shift: generation.sampling.flow_shift.unwrap_or(-1.0),
     };
     let mut error = vec![0 as c_char; 2048];
     let progress_sink = ProgressSink {
@@ -1372,8 +1457,34 @@ fn handle_generate(
     } else {
         None
     };
+    let reference_generator = if reference_image.is_some() {
+        Some(
+            *unsafe { model.library.get::<GenerateWithReference>(b"dms_sd_generate_with_reference_v1\0") }
+                .map_err(|error| format!("bridge_incompatible:native inference bridge lacks reference-image support; rebuild it with `make native`: {error}"))?,
+        )
+    } else {
+        None
+    };
     let status = unsafe {
-        if let (Some(generate_with_mask_and_loras), Some(mask)) =
+        if let (Some(generate_with_reference), Some(reference)) =
+            (reference_generator, reference_image.as_ref())
+        {
+            let reference = NativeReferenceImage {
+                data: reference.pixels.as_ptr(),
+                width: reference.width as i32,
+                height: reference.height as i32,
+            };
+            generate_with_reference(
+                model.context,
+                &params,
+                &reference,
+                Some(write_progress),
+                preview_callback,
+                (&progress_sink as *const ProgressSink).cast_mut().cast(),
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        } else if let (Some(generate_with_mask_and_loras), Some(mask)) =
             (mask_lora_generator, native_mask.as_ref())
         {
             generate_with_mask_and_loras(
@@ -1516,8 +1627,11 @@ fn run() -> Result<(), String> {
         WorkerEventKind::Ready {
             backend: backend.as_str().to_owned(),
             capabilities: vec![
+                EXTENDED_COMPONENTS_CAPABILITY.to_owned(),
+                SAMPLING_SCHEDULE_CAPABILITY.to_owned(),
                 LORA_CAPABILITY.to_owned(),
                 IMAGE_TO_IMAGE_CAPABILITY.to_owned(),
+                REFERENCE_IMAGE_CAPABILITY.to_owned(),
                 IMAGE_TO_IMAGE_LORA_CAPABILITY.to_owned(),
                 IMAGE_TO_IMAGE_LARGE_SOURCE_CAPABILITY.to_owned(),
                 INPAINTING_CAPABILITY.to_owned(),
@@ -1540,7 +1654,7 @@ fn run() -> Result<(), String> {
                 request.protocol_version
             ));
         }
-        let (command, loras, image, mask) = match request.command {
+        let (command, loras, image, mask, reference) = match request.command {
             WorkerCommand::GenerateWithLoras { generation, loras } => {
                 if !matches!(generation.as_ref(), WorkerCommand::Generate { .. }) {
                     return Err("LoRA command must contain one generation request".to_owned());
@@ -1560,7 +1674,25 @@ fn run() -> Result<(), String> {
                     )?;
                     continue;
                 }
-                (*generation, loras, None, None)
+                (*generation, loras, None, None, None)
+            }
+            WorkerCommand::GenerateWithReference { generation, image } => {
+                let WorkerCommand::Generate { job_id, .. } = generation.as_ref() else {
+                    return Err("reference command must contain one generation request".to_owned());
+                };
+                if let Err(message) = validate_reference_image(&image) {
+                    emit(
+                        &output,
+                        request.request_id,
+                        WorkerEventKind::Failed {
+                            job_id: job_id.clone(),
+                            code: "invalid_request".to_owned(),
+                            message: message.to_owned(),
+                        },
+                    )?;
+                    continue;
+                }
+                (*generation, Vec::new(), None, None, Some(image))
             }
             WorkerCommand::GenerateWithImage { generation, image } => {
                 let WorkerCommand::Generate { job_id, .. } = generation.as_ref() else {
@@ -1578,7 +1710,7 @@ fn run() -> Result<(), String> {
                     )?;
                     continue;
                 }
-                (*generation, Vec::new(), Some(image), None)
+                (*generation, Vec::new(), Some(image), None, None)
             }
             WorkerCommand::GenerateWithImageAndLoras {
                 generation,
@@ -1604,7 +1736,7 @@ fn run() -> Result<(), String> {
                     )?;
                     continue;
                 }
-                (*generation, loras, Some(image), None)
+                (*generation, loras, Some(image), None, None)
             }
             WorkerCommand::GenerateWithMask {
                 generation,
@@ -1628,7 +1760,7 @@ fn run() -> Result<(), String> {
                     )?;
                     continue;
                 }
-                (*generation, Vec::new(), Some(image), Some(mask))
+                (*generation, Vec::new(), Some(image), Some(mask), None)
             }
             WorkerCommand::GenerateWithMaskAndLoras {
                 generation,
@@ -1656,9 +1788,9 @@ fn run() -> Result<(), String> {
                     )?;
                     continue;
                 }
-                (*generation, loras, Some(image), Some(mask))
+                (*generation, loras, Some(image), Some(mask), None)
             }
-            command => (command, Vec::new(), None, None),
+            command => (command, Vec::new(), None, None, None),
         };
         match command {
             WorkerCommand::Generate {
@@ -1724,6 +1856,7 @@ fn run() -> Result<(), String> {
                     loras,
                     image,
                     mask,
+                    reference,
                 };
                 if let Err(message) = handle_generate(
                     generation,
@@ -1782,6 +1915,9 @@ fn run() -> Result<(), String> {
             }
             WorkerCommand::GenerateWithImage { .. } => {
                 return Err("nested image-to-image commands are unsupported".to_owned());
+            }
+            WorkerCommand::GenerateWithReference { .. } => {
+                return Err("nested reference-image commands are unsupported".to_owned());
             }
             WorkerCommand::GenerateWithImageAndLoras { .. } => {
                 return Err("nested image and LoRA commands are unsupported".to_owned());
@@ -2594,6 +2730,26 @@ mod tests {
             native_pairs(&checkpoint),
             [("model".to_owned(), "/m/sd15.safetensors".to_owned())]
         );
+        let extended = ModelFiles::new(
+            "",
+            &[
+                component(ComponentSlot::DiffusionModel, "/m/moss.gguf"),
+                component(ComponentSlot::Llm, "/m/encoder.gguf"),
+                component(ComponentSlot::LlmVision, "/m/vision.gguf"),
+                component(ComponentSlot::Tokenizer, "/m/tokenizer.json"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            native_pairs(&extended),
+            [
+                ("diffusion_model", "/m/moss.gguf"),
+                ("llm", "/m/encoder.gguf"),
+                ("llm_vision", "/m/vision.gguf"),
+                ("tokenizer", "/m/tokenizer.json"),
+            ]
+            .map(|(slot, path)| (slot.to_owned(), path.to_owned()))
+        );
     }
 
     #[test]
@@ -2624,6 +2780,20 @@ mod tests {
         .unwrap();
         assert_eq!(forward, reversed);
         assert_ne!(forward, other_vae);
+        let with_tokenizer = |tokenizer| {
+            ModelFiles::new(
+                "",
+                &[
+                    component(ComponentSlot::DiffusionModel, "/m/flux.gguf"),
+                    component(ComponentSlot::Tokenizer, tokenizer),
+                ],
+            )
+            .unwrap()
+        };
+        assert_ne!(
+            with_tokenizer("/m/tokenizer-a.json"),
+            with_tokenizer("/m/tokenizer-b.json")
+        );
         assert!(
             ModelFiles::new("/m/a.safetensors", &[component(ComponentSlot::Vae, "/v")]).is_err()
         );

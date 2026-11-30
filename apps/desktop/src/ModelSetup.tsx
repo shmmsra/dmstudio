@@ -64,9 +64,15 @@ import {
   ModelBookmarks,
   civitaiBookmark,
   huggingFaceBookmark,
-  recipeBookmark,
   type BookmarkControls,
 } from "./ModelBookmarks";
+import {
+  fileSortOptions,
+  setupSortOptions,
+  sortEntries,
+  type FileSort,
+  type SetupSort,
+} from "./librarySort";
 import {
   activeJobStatuses,
   downloadStatusLabel,
@@ -84,7 +90,7 @@ import SetupEditor, { matchingTemplate } from "./SetupEditor";
 import InfoPopover from "./InfoPopover";
 import { useToast } from "./Toasts";
 
-type Mode = "library" | "search" | "bookmarks";
+type Mode = "library" | "setups" | "search" | "bookmarks";
 type FocusedFile = { sourcePath: string; remotePath?: string };
 type Selection =
   | { kind: "recipe"; id: string }
@@ -148,7 +154,7 @@ function sameDownloadJob(left: DownloadJob, right: DownloadJob): boolean {
   );
 }
 
-/** My models lists files newest-added first; files without a time sort last. */
+/** Newest-added first; files without a time sort last. */
 function newestFirst(imports: LocalImport[]): LocalImport[] {
   return [...imports].sort((left, right) =>
     (right.addedAt ?? "").localeCompare(left.addedAt ?? ""),
@@ -234,8 +240,15 @@ export default function ModelSetup({
   onGenerated: (job: GenerationJob) => void;
 }) {
   const [mode, setMode] = useState<Mode>("library");
+  const [fileSort, setFileSort] = useState<FileSort>("newest");
+  const [setupSort, setSetupSort] = useState<SetupSort>("default");
   const [selection, setSelection] = useState<Selection | null>(null);
   const lastTrigger = useRef<HTMLButtonElement | null>(null);
+  const libraryTab = useRef<HTMLButtonElement | null>(null);
+  const modelList = useRef<HTMLElement | null>(null);
+  // Deep links bump this so the selected row is scrolled into view once rendered.
+  const [revealRequest, setRevealRequest] = useState(0);
+  const revealedRequest = useRef(0);
   const [appliedNavigation, setAppliedNavigation] =
     useState<typeof modelNavigation>(null);
 
@@ -480,7 +493,7 @@ export default function ModelSetup({
 
   const setupSaved = async (saved: SavedSetup) => {
     await refreshSetups();
-    setMode("library");
+    setMode("setups");
     pendingEditorSelection.current = { kind: "custom", id: saved.id };
     setLibraryWarning(null);
   };
@@ -852,6 +865,24 @@ export default function ModelSetup({
     if (selection === null) lastTrigger.current?.focus();
   }, [selection]);
 
+  useEffect(() => {
+    if (revealRequest === revealedRequest.current) return;
+    const row = modelList.current?.querySelector<HTMLElement>(
+      '.library-row-button[aria-pressed="true"]',
+    );
+    if (!row) return;
+    revealedRequest.current = revealRequest;
+    row.scrollIntoView?.({ block: "nearest" });
+  });
+
+  // The setup row is hidden after switching tabs, so closing returns focus to My models.
+  const openFileFromSetup = (next: Selection) => {
+    setMode("library");
+    lastTrigger.current = libraryTab.current;
+    setSelection(next);
+    setRevealRequest((request) => request + 1);
+  };
+
   const select = (next: Selection, trigger: HTMLButtonElement | null) => {
     lastTrigger.current = trigger;
     setSelection(next);
@@ -1159,7 +1190,8 @@ export default function ModelSetup({
         : (imports || libraryError) && (bookmarks || bookmarksLoadError))
   ) {
     setAppliedNavigation(modelNavigation);
-    setMode("library");
+    setMode(navigationCustomId || navigationSetupId ? "setups" : "library");
+    setRevealRequest((request) => request + 1);
     setLibraryWarning(null);
     if (
       navigationCustomId &&
@@ -1190,6 +1222,11 @@ export default function ModelSetup({
       );
     }
   }
+  // A file opened on its source page keeps its own My models row highlighted.
+  const focusedSourcePath =
+    selection?.kind === "hf" || selection?.kind === "civitai"
+      ? selection.focusedFile?.sourcePath
+      : undefined;
   const fileControls = {
     focusedFile:
       selection?.kind === "hf" || selection?.kind === "civitai"
@@ -1203,7 +1240,10 @@ export default function ModelSetup({
     onCreate: (item: LocalImport) => {
       if (item.sha256) onCreate(`file:${item.sha256}`);
     },
-    onOpenRecipe: (id: string) => setSelection({ kind: "recipe", id }),
+    onOpenRecipe: (id: string) => {
+      setMode("setups");
+      setSelection({ kind: "recipe", id });
+    },
     onRemoved: (message: string) => {
       notify(message);
       void refreshImports();
@@ -1211,16 +1251,42 @@ export default function ModelSetup({
     },
   };
 
+  const refreshButton = (
+    <button
+      className="button-secondary"
+      onClick={() => {
+        void refreshImports();
+        void refreshQueue();
+        onFilesChanged();
+      }}
+      type="button"
+    >
+      Refresh
+    </button>
+  );
+
   return (
     <div className="model-browser" data-detail-open={selection !== null}>
-      <section aria-label="Model list" className="model-browser-results">
+      <section
+        aria-label="Model list"
+        className="model-browser-results"
+        ref={modelList}
+      >
         <div aria-label="Model sources" className="mode-switch" role="group">
           <button
             aria-pressed={mode === "library"}
             onClick={() => setMode("library")}
+            ref={libraryTab}
             type="button"
           >
             My models
+          </button>
+          <button
+            aria-pressed={mode === "setups"}
+            onClick={() => setMode("setups")}
+            type="button"
+          >
+            Setups
           </button>
           <button
             aria-pressed={mode === "search"}
@@ -1307,33 +1373,33 @@ export default function ModelSetup({
         {mode === "library" && (
           <section aria-label="My models" className="library">
             <div className="library-toolbar">
-              <button
-                className="button-secondary"
-                disabled={importing}
-                onClick={() => void pickImport(false)}
-                type="button"
-              >
-                Import files…
-              </button>
-              <button
-                className="button-secondary"
-                disabled={importing}
-                onClick={() => void pickImport(true)}
-                type="button"
-              >
-                Import folder…
-              </button>
-              <button
-                className="button-secondary"
-                onClick={() => {
-                  void refreshImports();
-                  void refreshQueue();
-                  onFilesChanged();
-                }}
-                type="button"
-              >
-                Refresh
-              </button>
+              <div className="library-toolbar-group">
+                <button
+                  className="button-secondary"
+                  disabled={importing}
+                  onClick={() => void pickImport(false)}
+                  type="button"
+                >
+                  Import files…
+                </button>
+                <button
+                  className="button-secondary"
+                  disabled={importing}
+                  onClick={() => void pickImport(true)}
+                  type="button"
+                >
+                  Import folder…
+                </button>
+              </div>
+              <div className="library-toolbar-group">
+                <SortSelect
+                  label="Sort files"
+                  onChange={setFileSort}
+                  options={fileSortOptions}
+                  value={fileSort}
+                />
+                {refreshButton}
+              </div>
             </div>
             <p className="muted-copy library-intro">
               Downloads are grouped by their source model page. Open a page to
@@ -1342,418 +1408,512 @@ export default function ModelSetup({
               drop model files onto this window.
             </p>
 
-            {pendingImport && (
-              <section
-                aria-label="Import local models"
-                className="import-prompt"
-              >
-                <h3>
-                  Import {pendingImport.length}{" "}
-                  {pendingImport.length === 1 ? "item" : "items"}
-                </h3>
-                <ul className="import-paths">
-                  {pendingImport.slice(0, 5).map((path) => (
-                    <li key={path} title={path}>
-                      {baseName(path)}
-                    </li>
-                  ))}
-                  {pendingImport.length > 5 && (
-                    <li>and {pendingImport.length - 5} more</li>
-                  )}
-                </ul>
-                <fieldset disabled={importing}>
-                  <legend>Where should recognized models live?</legend>
-                  <label>
-                    <input
-                      checked={!copyIntoStore}
-                      name="import-storage"
-                      onChange={() => setCopyIntoStore(false)}
-                      type="radio"
-                    />{" "}
-                    Keep files where they are
-                    <span className="option-hint">
-                      No extra disk space. Moving or deleting the original makes
-                      it unavailable.
-                    </span>
-                  </label>
-                  <label>
-                    <input
-                      checked={copyIntoStore}
-                      name="import-storage"
-                      onChange={() => setCopyIntoStore(true)}
-                      type="radio"
-                    />{" "}
-                    Copy into DM Studio storage
-                    <span className="option-hint">
-                      Uses extra disk space. Originals are never moved or
-                      changed.
-                    </span>
-                  </label>
-                </fieldset>
-                <div className="detail-actions">
-                  <button
-                    className="button-primary"
-                    disabled={importing}
-                    onClick={() => void runImport()}
-                    type="button"
-                  >
-                    {importing ? "Importing…" : "Import"}
-                  </button>
-                  <button
-                    className="button-secondary"
-                    disabled={importing}
-                    onClick={() => setPendingImport(null)}
-                    type="button"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </section>
-            )}
+            <div className="model-list-scroll">
+              {pendingImport && (
+                <section
+                  aria-label="Import local models"
+                  className="import-prompt"
+                >
+                  <h3>
+                    Import {pendingImport.length}{" "}
+                    {pendingImport.length === 1 ? "item" : "items"}
+                  </h3>
+                  <ul className="import-paths">
+                    {pendingImport.slice(0, 5).map((path) => (
+                      <li key={path} title={path}>
+                        {baseName(path)}
+                      </li>
+                    ))}
+                    {pendingImport.length > 5 && (
+                      <li>and {pendingImport.length - 5} more</li>
+                    )}
+                  </ul>
+                  <fieldset disabled={importing}>
+                    <legend>Where should recognized models live?</legend>
+                    <label>
+                      <input
+                        checked={!copyIntoStore}
+                        name="import-storage"
+                        onChange={() => setCopyIntoStore(false)}
+                        type="radio"
+                      />{" "}
+                      Keep files where they are
+                      <span className="option-hint">
+                        No extra disk space. Moving or deleting the original
+                        makes it unavailable.
+                      </span>
+                    </label>
+                    <label>
+                      <input
+                        checked={copyIntoStore}
+                        name="import-storage"
+                        onChange={() => setCopyIntoStore(true)}
+                        type="radio"
+                      />{" "}
+                      Copy into DM Studio storage
+                      <span className="option-hint">
+                        Uses extra disk space. Originals are never moved or
+                        changed.
+                      </span>
+                    </label>
+                  </fieldset>
+                  <div className="detail-actions">
+                    <button
+                      className="button-primary"
+                      disabled={importing}
+                      onClick={() => void runImport()}
+                      type="button"
+                    >
+                      {importing ? "Importing…" : "Import"}
+                    </button>
+                    <button
+                      className="button-secondary"
+                      disabled={importing}
+                      onClick={() => setPendingImport(null)}
+                      type="button"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </section>
+              )}
 
-            {[
-              ...new Set(
-                [
-                  importError,
-                  libraryError,
-                  queueError,
-                  queueListenerError,
-                  partialError,
-                ].filter((message): message is string => Boolean(message)),
-              ),
-            ].map((message) => (
-              <p className="dependency-error" key={message} role="alert">
-                {message}
-              </p>
-            ))}
-            {libraryWarning && (
-              <p className="dependency-notice" role="status">
-                {libraryWarning}
-              </p>
-            )}
+              {[
+                ...new Set(
+                  [
+                    importError,
+                    libraryError,
+                    queueError,
+                    queueListenerError,
+                    partialError,
+                  ].filter((message): message is string => Boolean(message)),
+                ),
+              ].map((message) => (
+                <p className="dependency-error" key={message} role="alert">
+                  {message}
+                </p>
+              ))}
+              {libraryWarning && (
+                <p className="dependency-notice" role="status">
+                  {libraryWarning}
+                </p>
+              )}
 
-            {(visibleJobs.length > 0 || retainedPartials.length > 0) && (
-              <LibraryGroup title="Downloads">
-                {visibleJobs.map((job) => {
-                  const active = activeJobStatuses.includes(job.status);
-                  const retryable = retryableJobStatuses.includes(job.status);
-                  return (
-                    <li className="library-row" key={job.id}>
+              {(visibleJobs.length > 0 || retainedPartials.length > 0) && (
+                <LibraryGroup title="Downloads">
+                  {visibleJobs.map((job) => {
+                    const active = activeJobStatuses.includes(job.status);
+                    const retryable = retryableJobStatuses.includes(job.status);
+                    return (
+                      <li className="library-row" key={job.id}>
+                        <span className="library-main">
+                          <span
+                            className="library-name"
+                            title={job.displayName}
+                          >
+                            {job.displayName}
+                          </span>
+                          <span className="library-meta">
+                            <span className="type-badge">Download</span>
+                            <span
+                              className="library-status"
+                              data-tone={job.status}
+                            >
+                              {downloadStatusLabel(job)}
+                            </span>
+                          </span>
+                          {active && job.status !== "queued" && (
+                            <progress
+                              aria-label={`${job.displayName} progress`}
+                              max={job.totalBytes ?? 1}
+                              value={
+                                job.totalBytes === null
+                                  ? undefined
+                                  : Math.min(job.receivedBytes, job.totalBytes)
+                              }
+                            />
+                          )}
+                          {job.error && (
+                            <span className="library-error">{job.error}</span>
+                          )}
+                        </span>
+                        <span className="library-size">
+                          {job.status === "queued" || job.totalBytes === null
+                            ? formatBytes(job.totalBytes)
+                            : formatProgress(job.receivedBytes, job.totalBytes)}
+                        </span>
+                        <span className="library-actions">
+                          {(active || retryable) &&
+                            job.status !== "cancelling" && (
+                              <button
+                                aria-label={
+                                  job.status === "queued"
+                                    ? "Remove from queue"
+                                    : "Cancel"
+                                }
+                                className="button-secondary button-small"
+                                disabled={jobActionId === job.id}
+                                onClick={() => runJobAction(job, "cancel")}
+                                type="button"
+                              >
+                                {job.status === "queued" ? "Remove" : "Cancel"}
+                              </button>
+                            )}
+                          {retryable && (
+                            <button
+                              className="button-secondary button-small"
+                              disabled={jobActionId === job.id}
+                              onClick={() => runJobAction(job, "retry")}
+                              type="button"
+                            >
+                              Retry
+                            </button>
+                          )}
+                        </span>
+                      </li>
+                    );
+                  })}
+                  {retainedPartials.map((item) => (
+                    <li className="library-row" key={item.id}>
                       <span className="library-main">
-                        <span className="library-name" title={job.displayName}>
-                          {job.displayName}
+                        <span className="library-name" title={item.filePath}>
+                          {item.displayName}
                         </span>
                         <span className="library-meta">
-                          <span className="type-badge">Download</span>
+                          <span className="type-badge">Partial</span>
                           <span
                             className="library-status"
-                            data-tone={job.status}
+                            data-tone="interrupted"
                           >
-                            {downloadStatusLabel(job)}
+                            Incomplete data kept
                           </span>
                         </span>
-                        {active && job.status !== "queued" && (
-                          <progress
-                            aria-label={`${job.displayName} progress`}
-                            max={job.totalBytes ?? 1}
-                            value={
-                              job.totalBytes === null
-                                ? undefined
-                                : Math.min(job.receivedBytes, job.totalBytes)
-                            }
-                          />
-                        )}
-                        {job.error && (
-                          <span className="library-error">{job.error}</span>
+                        {item.warning && (
+                          <span className="library-error">{item.warning}</span>
                         )}
                       </span>
                       <span className="library-size">
-                        {job.status === "queued" || job.totalBytes === null
-                          ? formatBytes(job.totalBytes)
-                          : formatProgress(job.receivedBytes, job.totalBytes)}
+                        {formatBytes(item.receivedBytes)}
                       </span>
                       <span className="library-actions">
-                        {active && job.status !== "cancelling" && (
+                        {confirmPartialId === item.id ? (
+                          <>
+                            <button
+                              className="button-secondary button-small button-destructive"
+                              disabled={transferActive}
+                              onClick={() => deletePartial(item)}
+                              type="button"
+                            >
+                              Confirm delete
+                            </button>
+                            <button
+                              className="button-secondary button-small"
+                              onClick={() => setConfirmPartialId(null)}
+                              type="button"
+                            >
+                              Keep
+                            </button>
+                          </>
+                        ) : (
                           <button
-                            aria-label={
-                              job.status === "queued"
-                                ? "Remove from queue"
-                                : "Cancel"
-                            }
+                            aria-label="Delete partial download"
                             className="button-secondary button-small"
-                            disabled={jobActionId === job.id}
-                            onClick={() => runJobAction(job, "cancel")}
+                            disabled={transferActive}
+                            onClick={() => setConfirmPartialId(item.id)}
                             type="button"
                           >
-                            {job.status === "queued" ? "Remove" : "Cancel"}
-                          </button>
-                        )}
-                        {retryable && (
-                          <button
-                            className="button-secondary button-small"
-                            disabled={jobActionId === job.id}
-                            onClick={() => runJobAction(job, "retry")}
-                            type="button"
-                          >
-                            Retry
+                            Delete
                           </button>
                         )}
                       </span>
                     </li>
-                  );
-                })}
-                {retainedPartials.map((item) => (
-                  <li className="library-row" key={item.id}>
-                    <span className="library-main">
-                      <span className="library-name" title={item.filePath}>
-                        {item.displayName}
-                      </span>
-                      <span className="library-meta">
-                        <span className="type-badge">Partial</span>
-                        <span
-                          className="library-status"
-                          data-tone="interrupted"
-                        >
-                          Incomplete data kept
-                        </span>
-                      </span>
-                      {item.warning && (
-                        <span className="library-error">{item.warning}</span>
-                      )}
-                    </span>
-                    <span className="library-size">
-                      {formatBytes(item.receivedBytes)}
-                    </span>
-                    <span className="library-actions">
-                      {confirmPartialId === item.id ? (
-                        <>
-                          <button
-                            className="button-secondary button-small button-destructive"
-                            disabled={transferActive}
-                            onClick={() => deletePartial(item)}
-                            type="button"
-                          >
-                            Confirm delete
-                          </button>
-                          <button
-                            className="button-secondary button-small"
-                            onClick={() => setConfirmPartialId(null)}
-                            type="button"
-                          >
-                            Keep
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          aria-label="Delete partial download"
-                          className="button-secondary button-small"
-                          disabled={transferActive}
-                          onClick={() => setConfirmPartialId(item.id)}
-                          type="button"
-                        >
-                          Delete
-                        </button>
-                      )}
-                    </span>
-                  </li>
-                ))}
-              </LibraryGroup>
-            )}
+                  ))}
+                </LibraryGroup>
+              )}
 
-            <LibraryGroup
-              title="Setups"
-              actions={
+              <LibraryGroup title="Files">
+                {imports === null && !libraryError && (
+                  <li className="library-message">
+                    <p role="status">Loading local files…</p>
+                  </li>
+                )}
+                {imports?.length === 0 && (
+                  <li className="library-message">
+                    No files yet. Import files from this computer or find a
+                    model to download.
+                  </li>
+                )}
+                {sortEntries(
+                  [
+                    ...libraryEntries.map(({ page, files, addedAt }) => ({
+                      name: page.displayName,
+                      sizeBytes: files.reduce(
+                        (sum, item) => sum + item.sizeBytes,
+                        0,
+                      ),
+                      addedAt,
+                      rank: page.kind === "huggingface" ? 0 : 1,
+                      render: () => {
+                        const next = bookmarkSelection(page, imports);
+                        return (
+                          <SelectableRow
+                            badge={
+                              page.kind === "huggingface"
+                                ? "Hugging Face"
+                                : "CivitAI"
+                            }
+                            bookmark={page}
+                            bookmarkControls={bookmarkControls}
+                            key={`${page.kind}:${page.modelId}`}
+                            name={page.displayName}
+                            onSelect={(trigger) => select(next, trigger)}
+                            selected={sameSelection(selection, next)}
+                            size={formatBytes(
+                              files.reduce(
+                                (sum, item) => sum + item.sizeBytes,
+                                0,
+                              ),
+                            )}
+                            status={`${files.length} local ${files.length === 1 ? "file" : "files"}`}
+                            tone="muted"
+                          />
+                        );
+                      },
+                    })),
+                    ...(imports ?? [])
+                      .filter((item) => !groupedPaths.has(item.sourcePath))
+                      .map((item) => ({
+                        name: item.displayName,
+                        sizeBytes: item.sizeBytes,
+                        addedAt: item.addedAt,
+                        rank: isDownloadedFile(item) ? 2 : 3,
+                        render: () => {
+                          const usedBy = recipesUsingFile(item, recipes, plans);
+                          const next: Selection = {
+                            kind: "file",
+                            sourcePath: item.sourcePath,
+                          };
+                          return (
+                            <SelectableRow
+                              badge={
+                                isDownloadedFile(item)
+                                  ? "Downloaded"
+                                  : "Imported"
+                              }
+                              bookmarkControls={bookmarkControls}
+                              key={item.sourcePath}
+                              name={item.displayName}
+                              onSelect={(trigger) => select(next, trigger)}
+                              selected={
+                                sameSelection(selection, next) ||
+                                focusedSourcePath === item.sourcePath
+                              }
+                              size={formatBytes(item.sizeBytes)}
+                              status={fileStatusLabel(item, usedBy)}
+                              tone={fileState(item, usedBy)}
+                            />
+                          );
+                        },
+                      })),
+                  ].map((entry, order) => ({ ...entry, order })),
+                  fileSort,
+                ).map((entry) => entry.render())}
+              </LibraryGroup>
+            </div>
+          </section>
+        )}
+
+        {mode === "setups" && (
+          <section aria-label="Setups" className="library">
+            <div className="library-toolbar">
+              <div className="library-toolbar-group">
                 <button
-                  className="button-secondary button-small"
+                  className="button-secondary"
                   type="button"
                   ref={newSetupButton}
                   onClick={() => setSetupEditorTarget({ modelId: null })}
                 >
                   New setup
                 </button>
-              }
-            >
-              {setupsError && (
-                <li className="library-message">
-                  <p className="dependency-error" role="alert">
-                    {setupsError}
-                  </p>
-                  <button
-                    className="button-secondary"
-                    type="button"
-                    onClick={() => onFilesChanged()}
-                  >
-                    Retry saved setups
-                  </button>
-                </li>
-              )}
-              {!setupSnapshot && !setupsError && (
-                <li className="library-message">
-                  <p role="status">Loading saved setups…</p>
-                </li>
-              )}
-              {setupSnapshot?.setups.map((saved) => {
-                const next: Selection = { kind: "custom", id: saved.id };
-                const model = customModels.find(
-                  (item) => item.id === `custom:${saved.id}:${saved.revision}`,
-                );
-                const template = matchingTemplate(
-                  saved.configuration,
-                  setupSnapshot.templates,
-                );
-                return (
-                  <SelectableRow
-                    key={`custom:${saved.id}`}
-                    badge="Custom"
-                    bookmarkControls={bookmarkControls}
-                    name={saved.configuration.name}
-                    subtitle={
-                      saved.configuration.subtitle ||
-                      `Based on ${template?.displayName ?? saved.configuration.profile.id}`
-                    }
-                    onSelect={(trigger) => select(next, trigger)}
-                    selected={sameSelection(selection, next)}
-                    size={formatBytes(model?.weightBytes ?? null)}
-                    status={
-                      model?.readiness === "ready" ? "Ready" : "Needs review"
-                    }
-                    tone={model?.readiness === "ready" ? "complete" : "muted"}
-                    actions={setupRowActions(
-                      `custom:${saved.id}`,
-                      saved.configuration.name,
-                      saved.configuration,
-                      saved,
-                    )}
-                    confirmation={setupRowConfirmation(`custom:${saved.id}`)}
-                  />
-                );
-              })}
-              {recipesError && (
-                <li className="library-message">
-                  <p className="dependency-error" role="alert">
-                    {recipesError}
-                  </p>
-                  <button
-                    className="button-secondary"
-                    onClick={() => {
-                      setRecipesError(null);
-                      setRecipes(null);
-                      setRecipeAttempt((value) => value + 1);
-                    }}
-                    type="button"
-                  >
-                    Retry model list
-                  </button>
-                </li>
-              )}
-              {!recipes && !recipesError && (
-                <li className="library-message">
-                  <p className="loading-state" role="status">
-                    Loading bundled models…
-                  </p>
-                </li>
-              )}
-              {recipes?.length === 0 && (
-                <li className="library-message">
-                  No bundled models are available. You can still import or find
-                  one.
-                </li>
-              )}
-              {recipes?.map((recipe) => {
-                const next: Selection = { kind: "recipe", id: recipe.id };
-                const template = setupSnapshot?.templates.find(
-                  (item) => item.modelId === `setup:${recipe.id}`,
-                );
-                return (
-                  <SelectableRow
-                    badge="Setup"
-                    bookmark={recipeBookmark(recipe)}
-                    bookmarkControls={bookmarkControls}
-                    key={recipe.id}
-                    name={recipe.displayName}
-                    subtitle={recipeSubtitle(recipe)}
-                    onSelect={(trigger) => select(next, trigger)}
-                    selected={sameSelection(selection, next)}
-                    size={formatBytes(planTotalBytes(plans[recipe.id]))}
-                    status={planStatusLabel(plans[recipe.id])}
-                    tone={plans[recipe.id]?.status ?? "muted"}
-                    actions={setupRowActions(
-                      `setup:${recipe.id}`,
-                      recipe.displayName,
-                      template
-                        ? {
-                            ...template.configuration,
-                            name: recipe.displayName,
-                            subtitle: recipeSubtitle(recipe),
-                            description: recipeDescription(recipe),
-                          }
-                        : undefined,
-                    )}
-                    confirmation={setupRowConfirmation(`setup:${recipe.id}`)}
-                  />
-                );
-              })}
-            </LibraryGroup>
+              </div>
+              <div className="library-toolbar-group">
+                <SortSelect
+                  label="Sort setups"
+                  onChange={setSetupSort}
+                  options={setupSortOptions}
+                  value={setupSort}
+                />
+                {refreshButton}
+              </div>
+            </div>
+            <p className="muted-copy library-intro">
+              A setup lists the files a model needs and the settings it uses.
+              Open one to check its files, download what is missing, or create
+              an image.
+            </p>
 
-            <LibraryGroup title="Files">
-              {libraryEntries.map(({ page, files }) => {
-                const next = bookmarkSelection(page, imports);
-                return (
-                  <SelectableRow
-                    badge={
-                      page.kind === "huggingface" ? "Hugging Face" : "CivitAI"
-                    }
-                    bookmark={page}
-                    bookmarkControls={bookmarkControls}
-                    key={`${page.kind}:${page.modelId}`}
-                    name={page.displayName}
-                    onSelect={(trigger) => select(next, trigger)}
-                    selected={sameSelection(selection, next)}
-                    size={formatBytes(
-                      files.reduce((sum, item) => sum + item.sizeBytes, 0),
-                    )}
-                    status={`${files.length} local ${files.length === 1 ? "file" : "files"}`}
-                    tone="muted"
-                  />
-                );
-              })}
-              {imports === null && !libraryError && (
-                <li className="library-message">
-                  <p role="status">Loading local files…</p>
-                </li>
-              )}
-              {imports?.length === 0 && (
-                <li className="library-message">
-                  No files yet. Import files from this computer or find a model
-                  to download.
-                </li>
-              )}
-              {imports &&
-                newestFirst(imports)
-                  .filter((item) => !groupedPaths.has(item.sourcePath))
-                  .map((item) => {
-                    const usedBy = recipesUsingFile(item, recipes, plans);
-                    const next: Selection = {
-                      kind: "file",
-                      sourcePath: item.sourcePath,
-                    };
-                    return (
-                      <SelectableRow
-                        badge={
-                          isDownloadedFile(item) ? "Downloaded" : "Imported"
-                        }
-                        bookmarkControls={bookmarkControls}
-                        key={item.sourcePath}
-                        name={item.displayName}
-                        onSelect={(trigger) => select(next, trigger)}
-                        selected={sameSelection(selection, next)}
-                        size={formatBytes(item.sizeBytes)}
-                        status={fileStatusLabel(item, usedBy)}
-                        tone={fileState(item, usedBy)}
-                      />
-                    );
-                  })}
-            </LibraryGroup>
+            <div className="model-list-scroll">
+              <LibraryGroup title="All setups">
+                {setupsError && (
+                  <li className="library-message">
+                    <p className="dependency-error" role="alert">
+                      {setupsError}
+                    </p>
+                    <button
+                      className="button-secondary"
+                      type="button"
+                      onClick={() => onFilesChanged()}
+                    >
+                      Retry saved setups
+                    </button>
+                  </li>
+                )}
+                {!setupSnapshot && !setupsError && (
+                  <li className="library-message">
+                    <p role="status">Loading saved setups…</p>
+                  </li>
+                )}
+                {recipesError && (
+                  <li className="library-message">
+                    <p className="dependency-error" role="alert">
+                      {recipesError}
+                    </p>
+                    <button
+                      className="button-secondary"
+                      onClick={() => {
+                        setRecipesError(null);
+                        setRecipes(null);
+                        setRecipeAttempt((value) => value + 1);
+                      }}
+                      type="button"
+                    >
+                      Retry model list
+                    </button>
+                  </li>
+                )}
+                {!recipes && !recipesError && (
+                  <li className="library-message">
+                    <p className="loading-state" role="status">
+                      Loading bundled models…
+                    </p>
+                  </li>
+                )}
+                {recipes?.length === 0 && (
+                  <li className="library-message">
+                    No bundled models are available. You can still import or
+                    find one.
+                  </li>
+                )}
+                {sortEntries(
+                  [
+                    ...(setupSnapshot?.setups ?? []).map((saved) => {
+                      const model = customModels.find(
+                        (item) =>
+                          item.id === `custom:${saved.id}:${saved.revision}`,
+                      );
+                      return {
+                        name: saved.configuration.name,
+                        sizeBytes: model?.weightBytes ?? null,
+                        rank: model?.readiness === "ready" ? 0 : 1,
+                        render: () => {
+                          const next: Selection = {
+                            kind: "custom",
+                            id: saved.id,
+                          };
+                          const template = setupSnapshot
+                            ? matchingTemplate(
+                                saved.configuration,
+                                setupSnapshot.templates,
+                              )
+                            : undefined;
+                          return (
+                            <SelectableRow
+                              key={`custom:${saved.id}`}
+                              badge="Custom"
+                              name={saved.configuration.name}
+                              subtitle={
+                                saved.configuration.subtitle ||
+                                `Based on ${template?.displayName ?? saved.configuration.profile.id}`
+                              }
+                              onSelect={(trigger) => select(next, trigger)}
+                              selected={sameSelection(selection, next)}
+                              size={formatBytes(model?.weightBytes ?? null)}
+                              status={
+                                model?.readiness === "ready"
+                                  ? "Ready"
+                                  : "Needs review"
+                              }
+                              tone={
+                                model?.readiness === "ready"
+                                  ? "complete"
+                                  : "muted"
+                              }
+                              actions={setupRowActions(
+                                `custom:${saved.id}`,
+                                saved.configuration.name,
+                                saved.configuration,
+                                saved,
+                              )}
+                              confirmation={setupRowConfirmation(
+                                `custom:${saved.id}`,
+                              )}
+                            />
+                          );
+                        },
+                      };
+                    }),
+                    ...(recipes ?? []).map((recipe) => ({
+                      name: recipe.displayName,
+                      sizeBytes: planTotalBytes(plans[recipe.id]),
+                      rank:
+                        plans[recipe.id]?.status === "complete"
+                          ? 0
+                          : plans[recipe.id]
+                            ? 1
+                            : 2,
+                      render: () => {
+                        const next: Selection = {
+                          kind: "recipe",
+                          id: recipe.id,
+                        };
+                        const template = setupSnapshot?.templates.find(
+                          (item) => item.modelId === `setup:${recipe.id}`,
+                        );
+                        return (
+                          <SelectableRow
+                            badge="Setup"
+                            key={recipe.id}
+                            name={recipe.displayName}
+                            subtitle={recipeSubtitle(recipe)}
+                            onSelect={(trigger) => select(next, trigger)}
+                            selected={sameSelection(selection, next)}
+                            size={formatBytes(planTotalBytes(plans[recipe.id]))}
+                            status={planStatusLabel(plans[recipe.id])}
+                            tone={plans[recipe.id]?.status ?? "muted"}
+                            actions={setupRowActions(
+                              `setup:${recipe.id}`,
+                              recipe.displayName,
+                              template
+                                ? {
+                                    ...template.configuration,
+                                    name: recipe.displayName,
+                                    subtitle: recipeSubtitle(recipe),
+                                    description: recipeDescription(recipe),
+                                  }
+                                : undefined,
+                            )}
+                            confirmation={setupRowConfirmation(
+                              `setup:${recipe.id}`,
+                            )}
+                          />
+                        );
+                      },
+                    })),
+                  ].map((entry, order) => ({ ...entry, order })),
+                  setupSort,
+                ).map((entry) => entry.render())}
+              </LibraryGroup>
+            </div>
           </section>
         )}
 
@@ -1902,96 +2062,100 @@ export default function ModelSetup({
                 )}
               </InfoPopover>
             </div>
-            {(matureHidden || results !== null) &&
-              !showMatureCatalogResults && (
-                <p className="model-search-hint">
-                  Models CivitAI marks as mature are hidden.{" "}
-                  <button
-                    className="button-link"
-                    onClick={onOpenSettings}
-                    type="button"
-                  >
-                    Change in Settings
-                  </button>
+            <div className="model-list-scroll">
+              {(matureHidden || results !== null) &&
+                !showMatureCatalogResults && (
+                  <p className="model-search-hint">
+                    Models CivitAI marks as mature are hidden.{" "}
+                    <button
+                      className="button-link"
+                      onClick={onOpenSettings}
+                      type="button"
+                    >
+                      Change in Settings
+                    </button>
+                  </p>
+                )}
+              {searchErrors.map((error) => (
+                <p className="dependency-error" key={error} role="alert">
+                  {error}
+                </p>
+              ))}
+              {visibleResults && (
+                <p className="model-count" role="status">
+                  {visibleResults.length} results returned
                 </p>
               )}
-            {searchErrors.map((error) => (
-              <p className="dependency-error" key={error} role="alert">
-                {error}
-              </p>
-            ))}
-            {visibleResults && (
-              <p className="model-count" role="status">
-                {visibleResults.length} results returned
-              </p>
-            )}
-            {visibleResults?.length === 0 && (
-              <p className="catalog-empty">
-                No models matched. Try a different name or creator.
-              </p>
-            )}
-            {visibleResults && visibleResults.length > 0 && (
-              <ul className="model-search-results">
-                {visibleResults.map((result) => {
-                  const next: Selection =
-                    result.source === "hf"
-                      ? { kind: "hf", modelId: result.model.id }
-                      : { kind: "civitai", modelId: result.model.id };
-                  return (
-                    <li className="bookmark-row" key={result.key}>
-                      <button
-                        aria-pressed={sameSelection(selection, next)}
-                        className="model-search-result"
-                        disabled={searching}
-                        onClick={(event) => select(next, event.currentTarget)}
-                        type="button"
-                      >
-                        {result.source === "hf" ? (
-                          <div>
-                            <strong>{result.model.id}</strong>
-                            <span className="search-result-meta">
-                              <span>by {result.model.id.split("/")[0]}</span>
-                              <span>
-                                {result.model.baseModel ??
-                                  "Family not declared"}
+              {visibleResults?.length === 0 && (
+                <p className="catalog-empty">
+                  No models matched. Try a different name or creator.
+                </p>
+              )}
+              {visibleResults && visibleResults.length > 0 && (
+                <ul className="model-search-results">
+                  {visibleResults.map((result) => {
+                    const next: Selection =
+                      result.source === "hf"
+                        ? { kind: "hf", modelId: result.model.id }
+                        : { kind: "civitai", modelId: result.model.id };
+                    return (
+                      <li className="bookmark-row" key={result.key}>
+                        <button
+                          aria-pressed={sameSelection(selection, next)}
+                          className="model-search-result"
+                          disabled={searching}
+                          onClick={(event) => select(next, event.currentTarget)}
+                          type="button"
+                        >
+                          {result.source === "hf" ? (
+                            <div>
+                              <strong>{result.model.id}</strong>
+                              <span className="search-result-meta">
+                                <span>by {result.model.id.split("/")[0]}</span>
+                                <span>
+                                  {result.model.baseModel ??
+                                    "Family not declared"}
+                                </span>
+                                <span className="model-source">
+                                  Hugging Face
+                                </span>
                               </span>
-                              <span className="model-source">Hugging Face</span>
-                            </span>
-                          </div>
-                        ) : (
-                          <div>
-                            <strong>{result.model.name}</strong>
-                            <span className="search-result-meta">
-                              <span>
-                                {result.model.creator
-                                  ? `by ${result.model.creator}`
-                                  : "Creator not listed"}
+                            </div>
+                          ) : (
+                            <div>
+                              <strong>{result.model.name}</strong>
+                              <span className="search-result-meta">
+                                <span>
+                                  {result.model.creator
+                                    ? `by ${result.model.creator}`
+                                    : "Creator not listed"}
+                                </span>
+                                <span>
+                                  {result.model.versions[0]?.baseModel ??
+                                    "Family not declared"}
+                                </span>
+                                <span className="model-source">CivitAI</span>
+                                {result.model.kind === "lora" && (
+                                  <span>LoRA</span>
+                                )}
                               </span>
-                              <span>
-                                {result.model.versions[0]?.baseModel ??
-                                  "Family not declared"}
-                              </span>
-                              <span className="model-source">CivitAI</span>
-                              {result.model.kind === "lora" && (
-                                <span>LoRA</span>
-                              )}
-                            </span>
-                          </div>
-                        )}
-                      </button>
-                      <BookmarkButton
-                        bookmark={
-                          result.source === "hf"
-                            ? huggingFaceBookmark(result.model)
-                            : civitaiBookmark(result.model)
-                        }
-                        controls={bookmarkControls}
-                      />
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
+                            </div>
+                          )}
+                        </button>
+                        <BookmarkButton
+                          bookmark={
+                            result.source === "hf"
+                              ? huggingFaceBookmark(result.model)
+                              : civitaiBookmark(result.model)
+                          }
+                          controls={bookmarkControls}
+                        />
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
           </section>
         )}
       </section>
@@ -2035,7 +2199,6 @@ export default function ModelSetup({
               )?.configuration.defaults
             }
             fileControls={fileControls}
-            bookmarkControls={bookmarkControls}
             hardwareFit={hardwareFit}
             imports={imports}
             key={selectedRecipe.id}
@@ -2043,9 +2206,10 @@ export default function ModelSetup({
             onCreate={(sample) =>
               onCreate(`setup:${selectedRecipe.id}`, sample)
             }
+            onOpenSettings={onOpenSettings}
             onOpenFile={(sourcePath, source) => {
               if (source) {
-                setSelection({
+                openFileFromSetup({
                   kind: "hf",
                   modelId: source.repo_id,
                   focusedFile: { sourcePath, remotePath: source.file },
@@ -2060,7 +2224,7 @@ export default function ModelSetup({
                   item.sha256.toLowerCase() === file?.sha256?.toLowerCase(),
               );
               if (link) {
-                setSelection(
+                openFileFromSetup(
                   link.kind === "huggingface"
                     ? {
                         kind: "hf",
@@ -2074,7 +2238,7 @@ export default function ModelSetup({
                       },
                 );
               } else {
-                setSelection({ kind: "file", sourcePath });
+                openFileFromSetup({ kind: "file", sourcePath });
               }
             }}
             onQueued={(job) => onQueued([job])}
@@ -2115,7 +2279,7 @@ export default function ModelSetup({
               )
             }
             onOpenFile={(sourcePath) =>
-              setSelection({ kind: "file", sourcePath })
+              openFileFromSetup({ kind: "file", sourcePath })
             }
           />
         )}
@@ -2229,7 +2393,8 @@ export default function ModelSetup({
           onOpenModels={(modelId) => {
             pendingEditorSelection.current = undefined;
             setSetupEditorTarget(null);
-            setMode("library");
+            setMode(modelId.startsWith("setup:") ? "setups" : "library");
+            setRevealRequest((request) => request + 1);
             if (modelId.startsWith("setup:")) {
               setSelection({ kind: "recipe", id: modelId.slice(6) });
             } else {
@@ -2248,6 +2413,35 @@ export default function ModelSetup({
         />
       )}
     </div>
+  );
+}
+
+function SortSelect<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <label className="library-sort">
+      <span>Sort by</span>
+      <select
+        aria-label={label}
+        onChange={(event) => onChange(event.target.value as T)}
+        value={value}
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
 
@@ -2289,7 +2483,7 @@ function SelectableRow({
   subtitle?: string;
   badge: string;
   bookmark?: ModelBookmark;
-  bookmarkControls: BookmarkControls;
+  bookmarkControls?: BookmarkControls;
   status: string;
   tone: string;
   size: string;
@@ -2328,7 +2522,7 @@ function SelectableRow({
           ›
         </span>
       </button>
-      {bookmark && (
+      {bookmark && bookmarkControls && (
         <BookmarkButton bookmark={bookmark} controls={bookmarkControls} />
       )}
       {actions && <div className="setup-row-actions">{actions}</div>}

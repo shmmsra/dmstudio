@@ -1,0 +1,46 @@
+schema_version: 1
+id: qwen-image
+revision: 1
+display_name: Qwen-Image
+architecture: qwen-image
+runtime_compatibility:
+  runtime: stable-diffusion-cpp
+  versions: []
+provenance:
+  basis: >-
+    DMS-085 detection-only card based on the verified original Qwen-Image
+    GGUF and pinned runtime. Layered and MAGE variants are excluded.
+    Standalone generation and editing are not claimed.
+  references:
+    - https://huggingface.co/QuantStack/Qwen-Image-GGUF/tree/257f261fa92593bed760aa6fa3f7921a49fea00f
+detection:
+  minimum_matches: 2
+  rules:
+    - id: qwen-image-modulation-v1
+      all:
+        - kind: tensor_name_suffix
+          value: transformer_blocks.0.img_mod.1.weight
+        - kind: shape_dimension_equals
+          axis: 0
+          value: 18432
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 3072
+    - id: qwen-image-mlp-v1
+      all:
+        - kind: tensor_name_suffix
+          value: transformer_blocks.0.img_mlp.net.0.proj.weight
+        - kind: shape_dimension_equals
+          axis: 0
+          value: 12288
+        - kind: shape_dimension_equals
+          axis: 1
+          value: 3072
+required_components: [diffusion-model, llm, vae]
+parameters:
+  numeric: {}
+  categorical: {}
+generation:
+  status: unknown
+  defaults: null
+presets: []

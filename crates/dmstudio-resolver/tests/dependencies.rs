@@ -123,7 +123,19 @@ fn reports_missing_components_as_downloadable_and_preserves_known_sizes() {
 
 #[test]
 fn leaves_ambiguous_detection_and_unverified_compatibility_unresolved() {
-    let recipe = recipe();
+    let mut recipe = recipe();
+    let unpinned_source = SourceReference::HuggingFace {
+        repo_id: "owner/model".to_owned(),
+        file: "model.safetensors".to_owned(),
+        revision: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
+        sha256: None,
+    };
+    recipe
+        .dependencies
+        .iter_mut()
+        .find(|dependency| dependency.id == "diffusion")
+        .unwrap()
+        .source = Some(unpinned_source.clone());
     let ambiguous = DetectionOutcome::Ambiguous(dmstudio_resolver::Ambiguity {
         reason: "conflicting architecture signatures".to_owned(),
         candidates: vec![Architecture::StableDiffusion15],
@@ -138,7 +150,7 @@ fn leaves_ambiguous_detection_and_unverified_compatibility_unresolved() {
         sha256: "a".to_owned() + &"0".repeat(63),
         role: DependencyRole::DiffusionModel,
         size_bytes: Some(100),
-        source: Some(source("model.safetensors", "a")),
+        source: Some(unpinned_source),
         compatibility: LocalCompatibility::Uncertain,
     };
     let plan = plan_dependencies(
@@ -149,6 +161,41 @@ fn leaves_ambiguous_detection_and_unverified_compatibility_unresolved() {
     assert_eq!(plan.status, DependencyPlanStatus::NeedsResolution);
     assert_eq!(plan.components[0].status, DependencyStatus::Uncertain);
     assert!(plan.unresolved[0].contains("compatibility is not verified"));
+}
+
+#[test]
+fn reuses_exact_pinned_imports_even_when_their_local_role_is_unknown() {
+    let recipe = recipe();
+    let diffusion_sha = "a".to_owned() + &"0".repeat(63);
+    let vae_sha = "b".to_owned() + &"0".repeat(63);
+    let local = [
+        LocalComponent {
+            sha256: diffusion_sha.clone(),
+            role: DependencyRole::Unknown,
+            size_bytes: Some(100),
+            source: None,
+            compatibility: LocalCompatibility::Uncertain,
+        },
+        local(
+            DependencyRole::Vae,
+            source("vae.safetensors", "b"),
+            &vae_sha,
+        ),
+    ];
+
+    let plan = plan_catalog_dependencies(&recipe, &local);
+
+    assert_eq!(plan.status, DependencyPlanStatus::Complete);
+    let diffusion = plan
+        .components
+        .iter()
+        .find(|component| component.requirement_id == "diffusion")
+        .unwrap();
+    assert_eq!(diffusion.status, DependencyStatus::Cached);
+    assert_eq!(
+        diffusion.local_sha256.as_deref(),
+        Some(diffusion_sha.as_str())
+    );
 }
 
 #[test]

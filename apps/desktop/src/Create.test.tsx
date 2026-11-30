@@ -57,7 +57,7 @@ const sd15Options = {
   height: { minimum: 256, maximum: 1024 },
   dimensionMultiple: 64,
   samplers: ["euler_a", "euler", "heun", "dpmpp2m"],
-  schedulers: ["normal", "karras", "exponential", "sgm_uniform"],
+  schedulers: ["normal", "karras", "exponential", "sgm_uniform", "flux"],
 };
 
 const setupModel = (readiness: string) => ({
@@ -2478,6 +2478,42 @@ describe("Create", () => {
     );
   });
 
+  it("disables unverified LoRAs for the MOSS family", async () => {
+    mockCore(
+      {},
+      {
+        ...optionsResponse(),
+        models: [
+          {
+            ...setupModel("ready"),
+            architecture: "moss-image",
+            components: [],
+          },
+        ],
+        loras: [
+          {
+            sha256: "b".repeat(64),
+            displayName: "Style",
+            family: null,
+            sizeBytes: 123,
+            available: true,
+          },
+        ],
+      },
+    );
+    renderCreate();
+    await screen.findByText("Advanced");
+    openAdvanced();
+    expect(
+      screen.getByText(
+        /LoRA adapters are not yet supported for this model family/,
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("combobox", { name: "LoRA adapter to add" }),
+    ).toBeDisabled();
+  });
+
   it("adds LoRAs from a picker that hides added and greys unusable adapters", async () => {
     const adapters = Array.from({ length: 11 }, (_, index) => ({
       sha256: index.toString(16).repeat(64),
@@ -4405,9 +4441,13 @@ describe("Create", () => {
   it("sends advanced overrides, a chosen size, and a fixed seed", async () => {
     mockCore();
     renderCreate();
+    expect(
+      await screen.findByRole("option", { name: "Flux" }),
+    ).toBeInTheDocument();
     fireEvent.change(await screen.findByLabelText("Prompt"), {
       target: { value: "  harbor at dusk " },
     });
+
     fireEvent.click(screen.getByRole("radio", { name: /Portrait/ }));
     fireEvent.click(screen.getByText("Advanced"));
     fireEvent.change(screen.getByLabelText("Negative prompt"), {
@@ -4453,6 +4493,50 @@ describe("Create", () => {
     expect(screen.getByLabelText("Steps")).toHaveValue(20);
     expect(screen.getByLabelText("Random seed")).toBeChecked();
     expect(screen.getByRole("radio", { name: /Square/ })).toBeChecked();
+  });
+
+  it("preserves model-provided flow shift and fixed sigma schedules", async () => {
+    const sigmas = [
+      1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568,
+      0.0,
+    ];
+    const options = {
+      ...sd15Options,
+      defaults: {
+        ...sd15Options.defaults,
+        steps: 8,
+        flowShift: 5,
+        sigmas,
+      },
+      flowShift: { minimum: 1, maximum: 10 },
+      steps: { minimum: 8, maximum: 8 },
+    };
+    const model = { ...setupModel("ready"), options };
+    mockCore({}, { ...optionsResponse(), models: [model] });
+    renderCreate();
+
+    fireEvent.click(await screen.findByText("Advanced"));
+    expect(await screen.findByLabelText("Flow shift")).toHaveValue(5);
+    expect(screen.getByLabelText("Steps")).toBeDisabled();
+    expect(screen.getByText(/fixed 8-step sigma schedule/)).toBeVisible();
+    fireEvent.change(screen.getByLabelText("Prompt"), {
+      target: { value: "a red kite" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "enqueue_generation",
+        expect.objectContaining({
+          input: expect.objectContaining({
+            settings: expect.objectContaining({
+              steps: 8,
+              flowShift: 5,
+              sigmas,
+            }),
+          }),
+        }),
+      ),
+    );
   });
 
   it("offers recognized files with their family defaults and preselects a requested file", async () => {

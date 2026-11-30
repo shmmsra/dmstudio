@@ -48,7 +48,7 @@ pub use parity::{
 };
 pub use recipe::{
     parse_recipe, AllowedCategory, CategoricalParameter, ComponentRequirement, DependencyRole,
-    Deprecation, DetectionPredicate, DetectionRule, DetectionSpec, GenerationDefaults,
+    Deprecation, DetectionPredicate, DetectionRule, DetectionSpec, GatedAccess, GenerationDefaults,
     GenerationProfile, GenerationStatus, ModelSlot, NumericParameter, NumericRange,
     ParameterConstraints, Provenance, Recipe, RecipeError, RecipeStatus, Runtime,
     RuntimeCompatibility, RuntimeFlag, SamplePrompt, SourceReference, TextEncoderKind,
@@ -69,6 +69,14 @@ pub enum Architecture {
     StableDiffusionXl,
     #[serde(rename = "flux.1")]
     Flux1,
+    #[serde(rename = "moss-image")]
+    MossImage,
+    #[serde(rename = "krea-2")]
+    Krea2,
+    #[serde(rename = "qwen-image")]
+    QwenImage,
+    #[serde(rename = "qwen-image-2-1")]
+    QwenImage21,
 }
 
 impl Architecture {
@@ -77,6 +85,10 @@ impl Architecture {
             Self::StableDiffusion15 => "stable-diffusion-1.5",
             Self::StableDiffusionXl => "stable-diffusion-xl",
             Self::Flux1 => "flux.1",
+            Self::MossImage => "moss-image",
+            Self::Krea2 => "krea-2",
+            Self::QwenImage => "qwen-image",
+            Self::QwenImage21 => "qwen-image-2-1",
         }
     }
 }
@@ -363,6 +375,62 @@ fn detect_from_profiles(
         }
     }
 
+    let complete_qwen = matches
+        .iter()
+        .filter(|candidate| {
+            matches!(
+                candidate.profile.architecture,
+                Architecture::QwenImage | Architecture::QwenImage21
+            ) && candidate.matched_rules >= candidate.profile.detection.minimum_matches
+                && candidate.matched_tensors >= 2
+        })
+        .collect::<Vec<_>>();
+    for candidate in &complete_qwen {
+        let expected_shape = match candidate.profile.architecture {
+            Architecture::QwenImage => [3072, 64],
+            Architecture::QwenImage21 => [4096, 64],
+            _ => unreachable!(),
+        };
+        let input_tensors = tensors
+            .iter()
+            .filter(|tensor| {
+                matches!(
+                    tensor.name.as_str(),
+                    "img_in.weight" | "model.diffusion_model.img_in.weight"
+                )
+            })
+            .collect::<Vec<_>>();
+        if input_tensors.len() != 1 || input_tensors[0].shape != expected_shape {
+            return unsupported(
+                "unsupported_qwen_variant",
+                "The Qwen image input shape is missing, conflicting, or belongs to an unsupported variant.",
+            );
+        }
+        if *candidate.profile.architecture == Architecture::QwenImage
+            && tensors.iter().any(|tensor| {
+                tensor
+                    .name
+                    .ends_with("time_text_embed.addition_t_embedding.weight")
+            })
+        {
+            return unsupported(
+                "unsupported_qwen_variant",
+                "Qwen-Image Layered is not supported by this family.",
+            );
+        }
+    }
+    if !complete_qwen.is_empty() {
+        matches.retain(|candidate| {
+            *candidate.profile.architecture != Architecture::Flux1
+                || !candidate.evidence.iter().all(|evidence| {
+                    matches!(
+                        evidence.tensor_name.as_str(),
+                        "img_in.weight" | "model.diffusion_model.img_in.weight"
+                    )
+                })
+        });
+    }
+
     let mut candidates = BTreeMap::<&str, Architecture>::new();
     for candidate in &matches {
         candidates
@@ -408,7 +476,27 @@ fn detect_from_profiles(
         });
     };
     let mut evidence = best_match.evidence.clone();
-    let (component_role, role_evidence) = component_role(tensors);
+    let (mut component_role, mut role_evidence) = component_role(tensors);
+    if matches!(architecture, Architecture::MossImage | Architecture::Krea2) {
+        if role_evidence.is_empty() {
+            component_role = ComponentRole::DiffusionModel;
+            if let Some(record) = best_match.evidence.first() {
+                role_evidence.push(Evidence {
+                    rule_id: "component-role-family-diffusion-v1".to_owned(),
+                    tensor_name: record.tensor_name.clone(),
+                    observed_dtype: record.observed_dtype.clone(),
+                    observed_shape: record.observed_shape.clone(),
+                    interpretation:
+                        "The matched family-specific tensors identify a diffusion model."
+                            .to_owned(),
+                });
+            }
+        } else if !tensors.iter().any(|tensor| {
+            component_role_for_name(&tensor.name) == Some(ComponentRole::DiffusionModel)
+        }) {
+            component_role = ComponentRole::Unknown;
+        }
+    }
     evidence.extend(role_evidence);
     for profile in profiles
         .iter()

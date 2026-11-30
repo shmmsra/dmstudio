@@ -654,6 +654,109 @@ committed in `2296b75`.
 
 **Related**: DMS-038 (download manager) and DMS-016 (CivitAI discovery).
 
+#### DMS-088 · P1 · IN PROGRESS (2026-11-30) · Multi-file downloads fail between files
+
+**Restore sequential setup downloads without repeated Retry**
+
+The owner reported that multi-file setup downloads fail after each completed
+file despite a working connection. The screenshot shows the next file at its
+full byte count with `Download cancelled before saving.` The setup loop reuses
+one cancellation control; committing the first file permanently left that
+control in its non-cancellable saving state. Subsequent files transferred and
+verified but could not enter saving. A fresh control on Retry explains the
+one-file-at-a-time progress. This is not specific to MOSS or DMS-085.
+
+**Owner-approved plan (2026-11-30)**: Fix the transfer lifecycle in
+`crates/dmstudio-data/src/download.rs`, add focused regressions, and update this
+tracker, status, changelog and manual runbook. Preserve existing queue ordering,
+explicit retries, authentication, checksum verification, partial recovery and
+non-cancellable publication. No dependency, schema, UI or runtime change.
+Offline Help already describes the intended download behavior and needs no
+change; existing requirements are unchanged.
+
+**Acceptance criteria**:
+
+- [x] Multiple files sharing a setup job's cancellation control can finish without intervening Retry, including a cached first file.
+- [x] A fully received retained file is verified and saved without another network transfer.
+- [x] Cancelling a later file removes its partial data, preserves completed components, and is not silently cleared by a subsequent transfer.
+- [x] Cancellation and another transfer remain rejected while publication is in progress.
+- [x] Pass `make check` with the regression tests.
+- [x] Owner verifies a multi-file setup download in the native app.
+- [ ] Owner verifies later-file cancellation in the native app before commit approval.
+
+**Implementation**: A scoped transfer guard marks a commit finished only when
+the download call exits. The next file can reopen that finished phase; a live
+commit or actual cancellation cannot be reset. Small local HTTP fixtures
+reproduced both the false cancellation and blocked cancellation of a later
+file before the fix. Focused downloader tests and `make check` pass. The owner
+reported the native multi-file Retry walkthrough passed on 2026-11-30;
+later-file cancellation was not separately confirmed. That native check and
+commit approval remain pending. DMS-085 changes are preserved.
+
+**Related**: DMS-012 (setup dependencies), DMS-038 (download manager),
+DMS-077 (cancellation behavior), and DMS-085 (reported MOSS setup).
+
+#### DMS-090 · P2 · IN PROGRESS (2026-11-30) · Cancel failed and interrupted downloads
+
+**Let users dismiss downloads that cannot be retried**
+
+After the Krea encoder filename correction, the existing job correctly rejected
+its stale approved plan, but My models offered only Retry. Cancellation was
+available only for queued or active jobs, leaving failed jobs stuck in the list.
+
+**Owner-approved plan (2026-11-30)**: Add Cancel beside Retry in
+`ModelSetup.tsx`; extend inactive cancellation in the registry and desktop
+command; add data/UI regressions and update offline Help/tests, status,
+changelog and the manual runbook. Preserve completed files, retained partials,
+active cancellation cleanup, token storage and recipe-plan validation.
+
+**Acceptance criteria**:
+
+- [x] Failed and interrupted download rows offer Cancel alongside Retry.
+- [x] Cancelling an inactive job persists cancelled status and clears its stale error without discarding its payload or transfer progress.
+- [x] Cancelled jobs disappear from Downloads; completed files and retained partials are untouched.
+- [x] Inactive cancellation rejects running and completed jobs; active transfers still use their existing cancellation control.
+- [x] Focused data/UI regressions reproduce the bug before implementation and pass afterward.
+- [x] Pass `make check`.
+- [ ] Owner verifies the native cancellation walkthrough before commit approval.
+
+**Related**: DMS-038 (download manager), DMS-085 (stale Krea source plan),
+and DMS-088 (sequential downloads).
+
+#### DMS-091 · P2 · DONE (2026-11-30) · Separate Setups tab, library sorting and page-only bookmarks
+
+**Make files and setups easier to scan**
+
+My models mixed model files with setups, offered no ordering control, and
+showed bookmark stars on setups although bookmarks are intended for model pages.
+
+**Owner-approved plan (2026-11-30)**: Tabs become My models · Setups · Find a
+model · Bookmarks. My models keeps Downloads and Files with Import files…,
+Import folder…, Sort by and Refresh in its toolbar. Setups lists bundled and
+custom setups with New setup, Sort by and Refresh. Remove setup bookmark stars
+while keeping previously saved setup bookmarks removable in Bookmarks. Update
+tests, offline Help, status, changelog and the manual runbook. No commits.
+
+**Approved layout follow-up (2026-11-30)**: Keep the Models subtabs, each tab's
+controls and introductory text fixed while the result list scrolls. Pin section
+labels over their rows; preserve independent detail scrolling and deep-link
+selection visibility. No backend changes or Help changes are needed.
+
+**Acceptance criteria**:
+
+- [x] Setups has its own tab; links from Create, Loaded models and the setup editor open it.
+- [x] Files sort newest/oldest added, name, largest/smallest and source; setups sort custom first, name, size and ready first. Choices persist until the app quits.
+- [x] Import controls appear only in My models; New setup moves to the Setups toolbar.
+- [x] Setup rows and setup details have no bookmark star; earlier setup bookmarks remain listed and removable.
+- [x] Focused sort/UI regressions and frontend checks pass.
+- [x] Setup file links select My models and reveal the highlighted file/model row.
+- [x] Models subtab headers remain fixed while lists and details scroll independently.
+- [x] Rerun `make check`; bypass the local system proxy with `NO_PROXY=127.0.0.1,localhost` for localhost test servers.
+- [x] Owner closure (2026-11-30): the owner verified the Models tabs, sorting, deep links, fixed headers and scrollbar spacing natively and approved the commit ("lgtm").
+
+**Related**: DMS-069 (bookmarks), DMS-078 (model-page library), DMS-086
+(setups).
+
 #### DMS-026 · P1 · DONE (2026-10-30) · Generation UI
 
 **Build the text-to-image screen and job queue**
@@ -1431,6 +1534,284 @@ downloads for missing files, with confirmation before downloading. This is a
 planning decision, not approval to implement or a change to the historical
 first-release boundary.
 
+**Gated license links (2026-11-30)**: Owner-approved. Recipes may declare
+an optional `gated_access` block (license name and pinned official Hugging
+Face file). It replaces the hard-coded Krea access check; Krea Raw and Turbo
+declare it. Setup details link to the official page and to Settings. Plan
+preview, confirmation and queued execution all read the recipe's block.
+Mocked resolver, backend and UI tests and `make check` pass; the native
+walkthrough is pending.
+
+**Encoder download correction (2026-11-30)**: The owner reported
+`krea-qwen3vl-llm: Download source is unavailable (HTTP 404).`
+Both Krea recipes mistakenly used `Qwen3-VL-4B-Instruct-Q4_K_M.gguf`.
+The pinned Hugging Face tree names it `Qwen3VL-4B-Instruct-Q4_K_M.gguf`
+and confirms the existing size and SHA-256. The owner-approved correction
+changes only that path and the unreleased lock hashes, with a regression for
+both variants. A failed job's approved source remains stale; queue a new
+reviewed setup plan after restart to reuse completed components. Native
+download verification is pending; access and retry policies are unchanged.
+
+**Stored recipe revision recovery (2026-11-30)**: Cancelling and queueing a
+fresh Krea job failed with `Recipe revisions are immutable; the stored content
+differs.` The previous edits reused revision 1 despite download execution having
+stored its earlier content. The owner-approved fix advances all seven changed
+DMS-085 recipes to revision 2 and refreshes lock hashes. A desktop regression
+reproduces the conflict and verifies the new definitions register without
+overwriting old revision history. Completed files and their checksum identities
+are unchanged. Restart, cancel the failed job and confirm a new plan; do not
+reset SQLite or weaken immutability/retry checks. Native owner recovery
+verification and commit approval remain pending.
+
+**Owner-approved refinement (2026-11-30)**: The owner reported successful
+access verification enabling downloads, but acceptance instructions and a
+duplicate License-table CTA remained. Remove that CTA, retain concise
+use/deployment and companion-license disclosures, add spacing before the
+download confirmation, and put the two blocked-access buttons in a wrapping
+row. Preserve provider failure details without appending duplicate guidance.
+Regression tests cover one blocked-state CTA, refresh removing access actions,
+and download review remaining required. `make check` passes. Native review of the refinement
+remains pending.
+
+**Owner direction (2026-11-30)**: Validate text-to-image for the new families
+first, then add image-to-image, inpainting and LoRA. Every feature must be
+supported for every model unless the model itself cannot support it; app
+limitations are not acceptable reasons to leave a feature gated.
+
+**Implementation update (2026-11-29)**: The owner approved this plan and
+reference testing under the Qwen Research and Krea 2 Community licenses.
+Alpha-preserving output, Gallery PNG thumbnails, extended worker-component
+negotiation, and sampling-schedule transport are implemented. Dependency
+planning reuses imported local bytes when their SHA-256 exactly matches the
+trusted recipe pin, without requiring the import's role classification; unknown
+roles remain unusable for unpinned matches. Parseable unclassified model files
+with a possible pinned size are hashed on import or when an older kept-in-place
+import is revisited. Missing and size-changed files are excluded from setup
+plans; generation verifies the bytes before loading. Tokenizer JSON import and
+setup downloads require a bounded asset pinned by revision and checksum, and
+validate its JSON model object; folder scans do not index arbitrary JSON.
+Resolver and desktop regressions cover the exact-match path. MOSS and Krea
+cards recognize the reference Base/SFT and Raw/Turbo GGUF headers. Detection-only
+Qwen cards recognize the tested original and 2.1 GGUF headers, without changing
+the existing FLUX card; Layered and MAGE inputs remain unsupported.
+Experimental MOSS Base/SFT, Krea Raw/Turbo, original Qwen, Qwen 2.1 and
+Qwen 2.1 Turbo setups pin their companions and have passed in-place imports,
+generation, Gallery metadata and re-run checks through the native desktop-core
+path. Krea setup downloads require authenticated access to the corresponding
+official gated model. Imported local files remain subject to their applicable
+license and access terms.
+For these new families, the advisory estimate reports unknown rather than
+claiming fit from a heuristic calibrated on older architectures.
+Unverified LoRAs are blocked for these new families. SQLite schema 19 preserves
+existing setup associations while adding LLM, vision-encoder and tokenizer
+roles, which are required to register downloaded new-family components.
+
+On the native M3 Max/48 GiB macOS baseline, the pinned runtime CLI generated
+512x512 smoke images for MOSS Base and SFT using 20 steps, CFG 3, seed 42 and
+CPU offload. Wall times were 68.54 s and 62.80 s; reported peak process
+footprints were 11,839,333,352 and 11,844,248,552 bytes, respectively.
+Both produced nonuniform images recognizable as the requested red kite over
+a lake. A Base 1024x1024 run with the same settings took 409.85 s and reported
+a 11,979,695,152-byte peak footprint; other checks and downloads were active,
+so this is not a controlled benchmark. These isolated CLI runs are not
+app-path, output-parity, or fit evidence. The verified files used were:
+
+| Component | Source revision | SHA-256 |
+| --- | --- | --- |
+| [Base Q4_K](https://huggingface.co/leejet/MOSS-Image-Base-GGUF) | `1180b9fbb288fa0fed80d43521f48e93ffdfd99a` | `bf696d92122756ddcc6518d8ef9ffd648fa1de0931571432e0c43837d7f1371b` |
+| [SFT Q4_K](https://huggingface.co/leejet/MOSS-Image-SFT-GGUF) | `2df0cb525ccf55467c6f8a9ee52fa8310db23b34` | `902dbb0364d8b313cd91792b3cfe7c87b987386f0c5414986f3f1027b82b2225` |
+| [Qwen3.5 9B Q4_K_M](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF) | `3885219b6810b007914f3a7950a8d1b469d598a5` | `03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8` |
+| [FLUX.2 VAE](https://huggingface.co/Comfy-Org/MOSS-Image) | `2929efe3cdd506c0a430bcfca70a9a8d805cc095` | `868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3` |
+| [Qwen3.5 tokenizer](https://huggingface.co/OpenMOSS-Team/MOSS-Image-Base) | `85975793d8b3d432f1b6e27f352abaa4c2a4c0d3` | `06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523` |
+
+The 512x512 Base stack also produced a recognizable output through the
+supervisor, worker, and extended native bridge with sampling progress and a
+resident tokenizer component. This is not the desktop app path or a parity
+comparison; the worker's RNG and memory policy differ from the CLI run.
+This smoke also exercises flow-shift and custom-sigma transport through the
+worker and native bridge; those values are ABI coverage, not MOSS defaults.
+The bundled MOSS settings (512x512, 20 Euler/discrete steps, CFG 3, flow
+shift 5, seed 42) subsequently ran both variants through in-place import,
+desktop readiness and queue, native generation, PNG metadata, Gallery listing
+and re-run reconstruction on macOS. Both outputs depict the requested red
+kite. The retained outputs are under
+`tmp/dms085-moss-app-1795974502767783000/`; the app-path test bypasses
+Tauri IPC and React, and does not establish parity or fit evidence. A separate
+live setup download check imported the three large Base
+components in place, required confirmation, downloaded and verified only the
+pinned tokenizer, and resolved the resulting setup as ready. It bypassed the
+Tauri/React and download-job queue paths and did not download the other
+components. The oversized Qwen3.5 GGUF tokenizer metadata exceeds the bounded
+header parser; an exact trusted checksum can identify it as a component
+without classifying or accepting the oversized header as a standalone model.
+The [Qwen-Image 2.1 Q4_K](https://huggingface.co/leejet/Qwen-Image-2.1-GGUF)
+diffusion file at revision `0bca76da6edd8a18211e9717454615c1bbaaf6ed`
+also matches SHA-256
+`29f9c83c249ff0292fb2943fceddfa2319b446601866c82a4f8be062abea72c2`;
+its companions now have verified hashes: the [Qwen3-VL 8B GGUF](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF)
+at revision `f982a07559d4a2f6c8744d840bf6fccab30eea96` is
+`67d1659bfe71b89d50b45a4ad1a9e5b997e5bb16ce5da66a6a6167abd569e9e2`;
+its `mmproj-Qwen3VL-8B-Instruct-F16.gguf` companion is
+`ca524100ebf825c9a870db1c580d03879e0da0ab2541697e2458e64891cf9d38`
+and 1,159,029,824 bytes;
+the [Qwen-Image 2.1 VAE](https://huggingface.co/Comfy-Org/Qwen-Image-2.1)
+at revision `aacf31a6d48e707f352ecba714cee0680da3479b` is
+`bb21f7473051e1ac368515dd3f2e15cd44d7a11748ee8823e1ddca3e4876b7c9`.
+The pinned CLI generated a 512x512 RGBA image with 20 Euler steps, CFG 6,
+seed 42, and CPU offload in 139.27 s; the output SHA-256 is
+`bab0cdc149a0dc4697a243f67aad35f404625eeb2d9460519275b19bcba7c5b8`.
+The reported peak process footprint was 13,356,165,224 bytes. This is CLI
+smoke evidence only, not desktop app-path, output-parity, or fit evidence.
+The same verified Qwen-Image 2.1 stack also passed an ignored native smoke
+through the supervisor, inference worker, and extended native bridge. The
+512x512 request used Euler, the `flux` scheduler, CFG 6, 20 steps, and seed 42;
+it completed in 140.08 s with sampling progress and a resident LLM component.
+The worker emitted four-channel RGBA PAM data. This does not verify the
+desktop app's conversion to a stored PNG, app-path parity, or hardware fit.
+The original [Qwen-Image Q4_K_M](https://huggingface.co/QuantStack/Qwen-Image-GGUF)
+diffusion file at revision `257f261fa92593bed760aa6fa3f7921a49fea00f`
+matches SHA-256
+`645473886d7dbb0103f84c563c798f7b0867293d919752d4d6be6a432b0bc988`.
+Its [Qwen2.5-VL 7B Q4_K_M text encoder](https://huggingface.co/mradermacher/Qwen2.5-VL-7B-Instruct-GGUF)
+at revision `cfa2baa09946b211c107e6e104948987a64dd2c1`, file
+`Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf`, has verified SHA-256
+`0f00a930ba3108b6861ddadf74d8ebbd82e257c63eba728e62c3e8970f5eed94`.
+Its native generation evidence is recorded below.
+The [community Krea Raw Q4_K_M](https://huggingface.co/realrebelai/KREA-2_GGUFs)
+file at revision `9721c3ec932c43dff6dbb5793a816d9ad105277f` matches
+SHA-256 `f52b99ec56380db4ea05614a2299b9420e04b1214fcfb5151059cc569bdf5b9e`;
+the pinned CLI generated a 512x512 RGB image in 183.76 s with a reported peak
+process footprint of 17,309,414,192 bytes. Its output SHA-256 is
+`f7f9b6119bb160f13778ab79cc00487c49b4087cbf6c394ebd0a27a18a296351`.
+This is CLI smoke evidence only; subsequent desktop-core evidence is recorded
+below, and parity and fit evidence remain outstanding. The Krea 2 Turbo Q4_K_M
+diffusion file at revision `9721c3ec932c43dff6dbb5793a816d9ad105277f`,
+`TURBO/Krea-2-Turbo-Q4_K_M.gguf`, is 7,216,993,376 bytes and matches SHA-256
+`273a98be1afe317bc7228403b6434647eaf866cebe6aff1980c401b950473807`.
+Hugging Face LFS tree metadata matches the local Krea companions: the
+[Qwen3-VL 4B Q4_K_M encoder](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF)
+at revision `1cd86afb9a95c410a6038ab3b40d8b578c892266`, file
+`Qwen3VL-4B-Instruct-Q4_K_M.gguf`, is 2,497,281,664 bytes with SHA-256
+`66358cb18bb6b3b1b6675aa412c7a88ef01d228f481184d13668e5201c730a0a`; the
+[Wan 2.1 VAE](https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged)
+at revision `d6258323e18f14c60d37899da97ca555f3118259`,
+`split_files/vae/wan_2.1_vae.safetensors`, is 253,815,318 bytes with SHA-256
+`2fc39d31359a4b0a64f55876d8ff7fa8d780956ae2cb13463b0223e15148976b`.
+The original [Qwen-Image VAE](https://huggingface.co/Comfy-Org/Qwen-Image/tree/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/vae)
+also matches its LFS object at revision
+`1f12b17be14c89b026c51a91d67c32f84bb047bc`, file
+`split_files/vae/qwen_image_vae.safetensors`, 253,806,246 bytes,
+SHA-256 `a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f`.
+The original Qwen stack passed a 512x512 supervisor/worker/native smoke using
+Euler, CFG 2.5, flow shift 3, 20 steps, and seed 42. It completed in 189.58 s,
+produced valid nonuniform PPM output with SHA-256
+`94c980d839cedbda2dbfeb28f0232aa42f9e73f7dbd3e57690b426e604929f42`, reported
+sampling progress, and retained its LLM component. Krea 2 Turbo also passed a 512x512
+supervisor/worker/native smoke with runtime-default sampling, 20 steps, and seed
+42. It completed in 179.82 s, produced valid nonuniform PPM output with SHA-256
+`cf6a6305464cb72689d443ff727e92b20ba1e08da78bb48bf1efcb3ef8a066fd`, reported
+sampling progress, and retained its LLM component. This likewise does not
+verify the desktop app path, parity, or fit. Reference artifacts are retained
+under `tmp/dms085-reference/`.
+
+The original Qwen, Qwen 2.1 and 2.1 Turbo experimental setups also passed
+native desktop-core imports, readiness, queued generation, PNG metadata,
+Gallery inventory and re-run reconstruction at 512x512 and seed 42. The 2.1
+outputs retained non-opaque alpha; Turbo retained the fixed eight-step sigma
+schedule through the Gallery's f32 metadata. Turbo's output showed a red kite
+against transparency rather than the requested lake, so this is not parity or
+comprehensive prompt-quality evidence. These tests bypass Tauri IPC and React.
+Outputs are retained under `tmp/dms085-qwen-app-1795975558749556000/`,
+`tmp/dms085-qwen-app-1795975837029380000/` and
+`tmp/dms085-qwen-app-1795976437718608000/`. Fit, full downloads and owner UI
+walkthroughs remain pending; MCP coverage is recorded below.
+
+The official Krea Turbo example uses eight steps and disables CFG using its
+own `0.0` convention. In the pinned stable-diffusion.cpp runtime, CFG `1.0`
+instead selects the positive-conditioned result without classifier-free
+guidance. On the native worker path, eight Euler/discrete steps, CFG 1, flow
+shift 1.15, 512x512 and seed 42 completed in 54.90 s and produced a recognizable
+cat holding the requested “Krea 2” sign; the PPM SHA-256 is
+`cea60bf982d147f62ad8e34be2916724714ba891f671b49ee707c1f5b6b53559`.
+A trial with CFG 0 instead produced an unrelated landscape, so the upstream
+`0.0` value must not be copied directly into this runtime's CFG field. These
+are bounded worker smokes, not desktop app-path or output-parity evidence.
+Krea Raw also produced the requested cat and sign at 512x512 using the
+upstream example's 52 steps and CFG 3.5 with Euler/discrete, flow shift 1.15,
+and seed 42. The worker run took 442.77 s and the output PPM SHA-256 is
+`9f7fbe5f130f601782ea83ed2f2488e366e9fd99e5ac2f876319f53dfa157bc4`.
+The Krea Raw model card describes it as primarily a base for fine-tuning, not
+its recommended inference release. Both Krea setups also passed native
+desktop-core imports, readiness, queued generation, PNG metadata, Gallery
+inventory and re-run reconstruction with the reference defaults and seed 42;
+each image visibly shows the requested cat holding the "Krea 2" sign.
+Outputs are retained under `tmp/dms085-qwen-app-1795976858397786000/` and
+`tmp/dms085-qwen-app-1795977384439698000/`. These tests bypass Tauri IPC and
+React and do not establish parity, fit or authorized live access validation.
+
+The pinned runtime does not include upstream Krea Kohya LoRA name-conversion
+fix `b43ce4badd8130e743be3096024f4fac5b05719e`, which protects the
+`text_fusion`, `layerwise_blocks`, and `refiner_blocks` tokens during
+underscore conversion. Krea LoRAs remain unverified and must not be enabled
+on the strength of text-to-image smoke tests.
+
+A MOSS Base image-to-image investigation passed through the native worker with
+a retained 512x512 RGB source, strength 0.6, Euler/discrete, 20 steps, CFG 3,
+flow shift 5 and seed 42. The output retained the lake and kite, but the
+requested blue kite remained predominantly red, so this is not semantic
+validation and image-to-image remains blocked. The source and result are under
+`tmp/dms085-worker-1795977467584081000/`. At strength 0.75, a pinned CLI run
+produced a predominantly blue kite, but the corresponding worker output still
+had a predominantly red kite. Those results are under
+`tmp/dms085-moss-img2img-075/` and `tmp/dms085-worker-1795978212690265000/`;
+the default CLI used a different RNG. Repeating the CLI run with CPU RNG, as
+used by the worker, produced pixel-identical RGB output to the worker. That
+bounded runtime/worker comparison is not the independent stable-recipe parity
+gate or evidence that the requested edit succeeded. The CPU-RNG output is under
+`tmp/dms085-moss-img2img-075-cpu-rng/`. Worker/app editing remains unverified.
+Qwen 2.1's documented editing
+path uses a reference image and separate GGUF vision weights, whereas the
+current image-to-image bridge supplies an initial image; it cannot be enabled
+by treating these two runtime inputs as interchangeable.
+Using the pinned runtime CLI, Qwen 2.1 Turbo and its Qwen3-VL vision encoder
+with the same source, an eight-step reference-image edit changed the red kite
+to blue while retaining a lake scene. This confirms the separate native
+reference-image path on the tested stack. After the owner chose separate edit
+setups, the worker and native bridge gained a separately negotiated,
+strengthless reference-image command. The Turbo reference edit also passed
+through this worker path and visibly changed the kite to blue. The CLI and
+worker artifacts are under `tmp/dms085-qwen21-reference-edit/` and
+`tmp/dms085-qwen21-edit-worker-1796016297300643000/`. Desktop setup, queue,
+Create, Gallery and MCP integration remain outstanding; editing is not yet a
+DM Studio workflow.
+
+A representative Apache-2.0 MOSS SFT anime LoRA from
+`axiomofmind/Moss-image-anime-lora` revision
+`38fa56fa567b70412828ac67c050a4c2c1a5c40a`, file
+`MOSS-Image-Anime-LoRA-ComfyUI.safetensors`, SHA-256
+`6661f88183757c7be9044578d3907335d6abe83a736995bd502b78db2c5b83cf`,
+was exercised at weight 1 on the pinned CLI and the native worker at 512x512,
+20 Euler/discrete steps, CFG 3, flow shift 5 and seed 42. The CLI reported all
+504 LoRA tensors applied; both outputs showed an anime-style astronaut. A
+subsequent worker run with and without the adapter produced different outputs
+for the same prompt and seed.
+The images were similar, but not pixel-identical. Artifacts are under
+`tmp/dms085-moss-sft-lora-cli/`, `tmp/dms085-worker-1795978641936619000/` and
+`tmp/dms085-worker-1795978807433865000/`.
+This is not desktop-path, all-adapter, or independent parity evidence; new-family
+LoRA remains gated.
+
+An isolated native Tauri app with a disposable registry and synthetic MCP token
+checked MOSS, Krea and Qwen dependency plans; without official Krea access, both
+Krea plans required resolution. Qwen 2.1 Turbo's saved Gallery request was
+re-run through MCP and the actual generation queue: the saved PNG retained
+non-opaque alpha, and Gallery details preserved the model, prompt, parameters,
+fixed sigma schedule, dimensions and seed. In a separate isolated registry,
+MCP confirmed a MOSS Base plan with three imported, cached components and only
+the 19,989,325-byte tokenizer missing. The real download job completed,
+registered the pinned tokenizer, and the setup became ready. These checks do
+not cover the Settings UI, all model downloads, or authorized Krea access.
+
 **Proposed initial variants and component sets**:
 
 | Model variants to verify | Companions indicated by the pinned runtime |
@@ -1446,10 +1827,10 @@ is pinned to `e41fbcf455e0fbb45e08bd535b00d6cba865e921`, which includes all
 three families. Its MOSS INT8 ConvRot path documents CPU fallback; a newer
 runtime may improve Metal acceleration, but a pin upgrade is not an established
 prerequisite. INT8 ConvRot requires the runtime's patched GGML build, which
-must also be verified. Native compatibility, output quality, memory use, and
-speed remain unmeasured here.
+must also be verified. The smoke results above are not comprehensive evidence
+of compatibility, output quality, memory use, or speed.
 
-**Implementation plan, subject to approval**:
+**Approved implementation plan**:
 
 1. Establish reference configurations for each proposed variant using the
    pinned runtime guides and actual artifacts. Record exact model revisions,
@@ -1517,7 +1898,7 @@ speed remain unmeasured here.
   `apps/desktop/src/{core,modelLabels}.ts`,
   `apps/desktop/src/{App,Create,Gallery,ImageDetailDialog,Help,modelLabels}.test.tsx`,
   and `apps/desktop/src/core.test.ts` for normal UI, IPC, and re-run behavior.
-- Add `docs/decisions/0040-next-generation-image-families.md` and update
+- Add `docs/decisions/0042-next-generation-image-families.md` and update
   `docs/{recipe-format,resolver-contract,manual-testing,requirements,issues,CHANGELOG}.md`,
   `docs/architecture/dms-024-worker-protocol.md`,
   `docs/agents/STATUS.md`, and `README.md` for the decision, interfaces,
@@ -1590,7 +1971,7 @@ model cards for [MOSS](https://huggingface.co/OpenMOSS-Team/MOSS-Image-Base),
 ADR-023, ADR-025, ADR-028, ADR-033, ADR-034, and ADR-037.
 
 **Dependencies**: Existing multi-file setup and worker infrastructure
-(DMS-040); implementation plan approval. DMS-049 and DMS-050 are related
+(DMS-040); implementation plan approval (obtained). DMS-049 and DMS-050 are related
 follow-ups, not automatically closed by this work.
 
 #### DMS-086 · P2 · DONE (2026-11-29; implementation 4f6adae) · Reusable, customizable generation setups
@@ -1883,6 +2264,26 @@ DMS-069/DMS-070 (new local database records). Relocation must support the schema
 available when implemented; these new features are not prerequisites.
 
 ### Phase 4 — Catalog expansion
+
+#### DMS-089 · P2 · OPEN · Find a model family filtering and search quality
+
+**Let people find models by family and improve discovery search**
+
+The owner asked how to search Find a model for a specific family, such as
+MOSS-Image, Krea 2 or Qwen-Image. The only filter today is File types
+(model/component role). Typing a family name matches names only: results can
+include other families and miss correctly built models. The owner wants this
+tracked separately and expects broader search improvements. No design is
+approved yet.
+
+**Acceptance criteria**:
+
+- [ ] Survey current discovery limits: query handling, ranking, filters and provider metadata (CivitAI base model, Hugging Face tags/configuration evidence).
+- [ ] Propose a family filter tied to the bundled family cards, including how unknown or unrecognized families are shown, and other agreed search improvements; obtain owner approval of a file-level plan.
+- [ ] Family filtering uses provider metadata or bounded inspection as evidence; names alone never prove family or compatibility, and unsupported provider filtering is explained rather than silently ignored.
+- [ ] Update offline Help, requirements and the manual runbook; pass `make check` and an owner native walkthrough.
+
+**Related**: DMS-016 (catalog discovery), DMS-085 (new families).
 
 #### DMS-016 · P2 · DONE (2026-11-02; ab1f612) · Catalog expansion
 
@@ -2765,7 +3166,7 @@ No VAE implementation or expanded support claim is approved by this ticket.
 
 ---
 
-_Add new tickets to their phase section using the next sequential ID (next: DMS-088). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
+_Add new tickets to their phase section using the next sequential ID (next: DMS-092). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
 
 ---
 

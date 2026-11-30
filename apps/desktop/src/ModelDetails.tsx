@@ -37,6 +37,7 @@ import {
   type LocalImport,
   type ModelBookmark,
   type ModelBookmarksResponse,
+  type RecipeGatedAccess,
   type RecipeSamplePrompt,
   type GenerationModel,
   type GenerationSettings,
@@ -50,7 +51,6 @@ import {
   civitaiBookmark,
   huggingFaceBookmark,
   isBookmarked,
-  recipeBookmark,
   type BookmarkControls,
 } from "./ModelBookmarks";
 import {
@@ -321,6 +321,9 @@ const roleLabels: Record<DependencyRole, string> = {
   checkpoint: "Full checkpoint",
   "diffusion-model": "Diffusion model",
   "text-encoder": "Text encoder",
+  "text-encoder-llm": "LLM text encoder",
+  "vision-encoder-llm": "LLM vision encoder",
+  tokenizer: "Tokenizer",
   vae: "VAE",
   lora: "LoRA adapter",
 };
@@ -443,6 +446,41 @@ const recipePresentation: Record<
     subtitle: "Four-step generation with a multi-file FLUX stack",
     description:
       "A distilled FLUX.1 setup that defaults to four sampling steps with guidance fixed at 1. It combines diffusion weights, CLIP-L and T5 text encoders, and a VAE. Use it for short-step text-to-image experiments; fewer steps do not guarantee faster runs or lower memory use on every device.",
+  },
+  "moss-image-base": {
+    subtitle: "Experimental MOSS-Image Base text-to-image",
+    description:
+      "A pinned Q4_K diffusion model with Qwen3.5 text encoder, FLUX.2 VAE and tokenizer. The default is 512 × 512 with 20 steps and guidance 3. LoRA, image-to-image and inpainting are not yet supported for this family.",
+  },
+  "moss-image-sft": {
+    subtitle: "Experimental MOSS-Image SFT text-to-image",
+    description:
+      "The SFT variant uses a pinned Q4_K diffusion model and shares the Qwen3.5 text encoder, FLUX.2 VAE and tokenizer with MOSS-Image Base. The default is 512 × 512 with 20 steps and guidance 3. LoRA, image-to-image and inpainting are not yet supported.",
+  },
+  "krea-2-raw": {
+    subtitle: "Experimental Krea 2 Raw text-to-image",
+    description:
+      "A pinned Q4_K_M diffusion model with Qwen3-VL text encoder and Wan 2.1 VAE. Raw is primarily a fine-tuning base. The default is 512 × 512 with 52 steps and guidance 3.5. LoRA, image-to-image and inpainting are not yet supported. Review the Krea 2 Community License and gated access requirements before use.",
+  },
+  "krea-2-turbo": {
+    subtitle: "Experimental Krea 2 Turbo text-to-image",
+    description:
+      "A pinned Q4_K_M diffusion model sharing the Qwen3-VL text encoder and Wan 2.1 VAE with Raw. The default is 512 × 512 with eight steps and guidance 1. LoRA, image-to-image and inpainting are not yet supported. Review the Krea 2 Community License and gated access requirements before use.",
+  },
+  "qwen-image": {
+    subtitle: "Experimental original Qwen-Image text-to-image",
+    description:
+      "A pinned Q4_K_M diffusion model with Qwen2.5-VL text encoder and Qwen-Image VAE. The default is 512 × 512 with 20 steps and guidance 2.5. LoRA, image-to-image and inpainting are not yet supported.",
+  },
+  "qwen-image-2-1": {
+    subtitle: "Experimental Qwen-Image 2.1 text-to-image",
+    description:
+      "A pinned Q4_K diffusion model with Qwen3-VL text encoder and the Qwen-Image 2.1 VAE. Its default is 512 × 512 with 20 steps and guidance 6. The model can produce transparency when prompted. LoRA, image-to-image and inpainting are not yet supported. Research and evaluation use only; review the license before downloading.",
+  },
+  "qwen-image-2-1-turbo": {
+    subtitle: "Experimental Qwen-Image 2.1 Turbo text-to-image",
+    description:
+      "A pinned Q4_K_M diffusion model that shares the Qwen3-VL text encoder and Qwen-Image 2.1 VAE. It uses a fixed eight-step schedule and guidance 1. The model can produce transparency when prompted. LoRA, image-to-image and inpainting are not yet supported. Research and evaluation use only; review the license before downloading.",
   },
   "stable-diffusion-1-5-stickers": {
     subtitle: "Sticker-style illustrations with the Stickers Redmond LoRA",
@@ -693,10 +731,32 @@ export function CustomSetupDetail({
   );
 }
 
+/** Opens the official model page where its gated license is accepted. */
+function LicensePageButton({
+  access,
+  onError,
+}: {
+  access: RecipeGatedAccess;
+  onError: (message: string) => void;
+}) {
+  return (
+    <button
+      className="button-secondary"
+      type="button"
+      onClick={() =>
+        void openHuggingFaceModelPage(access.repoId).catch((failure: unknown) =>
+          onError(errorMessage(failure)),
+        )
+      }
+    >
+      Accept {access.licenseName} and request access
+    </button>
+  );
+}
+
 export function RecipeSetup({
   fileControls,
   recipe,
-  bookmarkControls,
   plan,
   planError,
   hardwareFit,
@@ -707,11 +767,11 @@ export function RecipeSetup({
   onCreate,
   onOpenFile,
   onManage,
+  onOpenSettings,
   defaults,
 }: {
   fileControls: FileControls;
   recipe: CatalogRecipe;
-  bookmarkControls: BookmarkControls;
   plan: DependencyPlan | null | undefined;
   planError: string | null;
   hardwareFit: HardwareFitResponse | null;
@@ -722,6 +782,7 @@ export function RecipeSetup({
   /** Opens Create; a sample prompt is prefilled without starting a run. */
   onCreate: (sample?: RecipeSamplePrompt) => void;
   onManage: () => void;
+  onOpenSettings: () => void;
   defaults?: GenerationSettings;
   onOpenFile: (
     sourcePath: string,
@@ -773,12 +834,6 @@ export function RecipeSetup({
       className="detail-card recipe-setup-detail"
     >
       <DetailHeading
-        bookmark={
-          <BookmarkButton
-            bookmark={recipeBookmark(recipe)}
-            controls={bookmarkControls}
-          />
-        }
         id={titleId}
         onClose={onClose}
         title={recipe.displayName}
@@ -911,8 +966,24 @@ export function RecipeSetup({
                 ))}
               </ul>
             )}
+            {recipe.gatedAccess && plan.status === "needs_resolution" && (
+              <div className="catalog-access-required">
+                <LicensePageButton
+                  access={recipe.gatedAccess}
+                  onError={setError}
+                />
+                <button
+                  className="button-secondary"
+                  type="button"
+                  onClick={onOpenSettings}
+                >
+                  Manage access in Settings
+                </button>
+              </div>
+            )}
             {plan.status === "ready_to_download" && (
               <div className="dependency-confirm">
+                <p>License: {recipe.licenseHint ?? "Not declared"}</p>
                 <label>
                   <input
                     checked={confirmed}

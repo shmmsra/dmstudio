@@ -20,6 +20,10 @@ pub struct GenerationSettings {
     pub cfg_scale: f64,
     pub sampler: AllowedCategory,
     pub scheduler: AllowedCategory,
+    #[serde(default)]
+    pub flow_shift: Option<f64>,
+    #[serde(default)]
+    pub sigmas: Option<Vec<f64>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -52,6 +56,7 @@ pub struct GenerationOptions {
     pub cfg_scale: NumericBounds,
     pub width: NumericBounds,
     pub height: NumericBounds,
+    pub flow_shift: Option<NumericBounds>,
     pub dimension_multiple: u32,
     pub samplers: Vec<AllowedCategory>,
     pub schedulers: Vec<AllowedCategory>,
@@ -129,12 +134,18 @@ pub(crate) fn options_from(
             cfg_scale: defaults.cfg_scale.ok_or_else(unavailable)?,
             sampler: defaults.sampler.ok_or_else(unavailable)?,
             scheduler: defaults.scheduler.ok_or_else(unavailable)?,
+            flow_shift: defaults.flow_shift,
+            sigmas: defaults.sigmas.clone(),
         },
         presets: Vec::new(),
         steps: bounds(NumericParameter::Steps)?,
         cfg_scale: bounds(NumericParameter::CfgScale)?,
         width: bounds(NumericParameter::Width)?,
         height: bounds(NumericParameter::Height)?,
+        flow_shift: defaults
+            .flow_shift
+            .map(|_| bounds(NumericParameter::FlowShift))
+            .transpose()?,
         dimension_multiple: DIMENSION_MULTIPLE,
         samplers: allowed(CategoricalParameter::Sampler)?,
         schedulers: allowed(CategoricalParameter::Scheduler)?,
@@ -192,6 +203,47 @@ pub fn validate_generation_settings(
     }
     if !options.schedulers.contains(&settings.scheduler) {
         return invalid("This scheduler isn't available for this model.");
+    }
+    if options.defaults.flow_shift.is_some() && settings.flow_shift.is_none() {
+        return invalid("This model requires its configured flow shift.");
+    }
+    if let Some(flow_shift) = settings.flow_shift {
+        if flow_shift <= 0.0
+            || !options
+                .flow_shift
+                .is_some_and(|bounds| bounds.contains(flow_shift))
+        {
+            return invalid("Flow shift is outside this model's supported range.");
+        }
+    }
+    if let Some(expected) = &options.defaults.sigmas {
+        let matches_runtime_schedule = settings.sigmas.as_ref().is_some_and(|actual| {
+            actual.len() == expected.len()
+                && actual
+                    .iter()
+                    .zip(expected)
+                    .all(|(actual, expected)| *actual as f32 == *expected as f32)
+        });
+        if !matches_runtime_schedule {
+            return invalid("This model requires its exact configured sigma schedule.");
+        }
+    }
+    if let Some(sigmas) = &settings.sigmas {
+        let expected_len = usize::try_from(settings.steps)
+            .ok()
+            .and_then(|steps| steps.checked_add(1));
+        if sigmas.len() < 2
+            || sigmas.len() > 10_001
+            || expected_len != Some(sigmas.len())
+            || sigmas
+                .iter()
+                .any(|sigma| !sigma.is_finite() || !(0.0..=1.0).contains(sigma))
+            || sigmas.windows(2).any(|pair| pair[0] <= pair[1])
+        {
+            return invalid(
+                "Sigma values must be finite, descend strictly within [0, 1], and contain one more value than steps.",
+            );
+        }
     }
     Ok(())
 }

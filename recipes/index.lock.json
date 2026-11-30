@@ -78,6 +78,72 @@
       "id": "stable-diffusion-xl-inpainting",
       "revision": 1,
       "sha256": "9d8db066db3813fab43874848f85d0fb70f03ce8ac7aa3b338c30facfe826198"
+    },
+    {
+      "kind": "family",
+      "id": "moss-image",
+      "revision": 1,
+      "sha256": "5b50cd53cd0030aab77e57c22ea4032000053be3d3e96cfedb9c561757e455e9"
+    },
+    {
+      "kind": "family",
+      "id": "krea-2",
+      "revision": 1,
+      "sha256": "3744f1f8349917e94013be3c6d1b0e79caab7c7ba532d336837b0a82ae7b2a1b"
+    },
+    {
+      "kind": "family",
+      "id": "qwen-image",
+      "revision": 1,
+      "sha256": "77f5785d3f4a1f93f7bd2f06ae187e7614192cc86c8349e99ea2d5fa0881d030"
+    },
+    {
+      "kind": "family",
+      "id": "qwen-image-2-1",
+      "revision": 1,
+      "sha256": "8e8f209a8789748f3e0c1dfedb60fae3b04e7fb9d54c9c74a7482756dbdd1ff7"
+    },
+    {
+      "kind": "recipe",
+      "id": "moss-image-base",
+      "revision": 2,
+      "sha256": "3d014c43a963be1898392a35b95aa5c686cf47718b380e38d98202c604cc1c48"
+    },
+    {
+      "kind": "recipe",
+      "id": "moss-image-sft",
+      "revision": 2,
+      "sha256": "cbb8a632a55c8fbd1d62a9bca5b68bc49e0ab916957aede0833e5a05826c4d04"
+    },
+    {
+      "kind": "recipe",
+      "id": "krea-2-raw",
+      "revision": 2,
+      "sha256": "6d169935f7607f292276d2c562c53050cc9199e080b8d5048809fd8d0cdeb51d"
+    },
+    {
+      "kind": "recipe",
+      "id": "krea-2-turbo",
+      "revision": 2,
+      "sha256": "e4b1917426a48b3f4fe3a127b54a79d9653270d85e6177c6294b7f4aa275935b"
+    },
+    {
+      "kind": "recipe",
+      "id": "qwen-image",
+      "revision": 2,
+      "sha256": "5b80dd629b5a47ea264169c3287166f488d3d2f51aa67736ef97f2dfb1a2312a"
+    },
+    {
+      "kind": "recipe",
+      "id": "qwen-image-2-1",
+      "revision": 2,
+      "sha256": "17559f9a849ea3ea12ab51b9ae322357a2f0cc0a3822569c49e864487b220ffb"
+    },
+    {
+      "kind": "recipe",
+      "id": "qwen-image-2-1-turbo",
+      "revision": 2,
+      "sha256": "3713e8b1d0af412dcc11926e27827d149137b91ae64cb63fe155cf13dd03159c"
     }
   ]
 }

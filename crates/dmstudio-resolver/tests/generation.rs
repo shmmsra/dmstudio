@@ -1,7 +1,7 @@
 use dmstudio_resolver::{
     generation_options, parse_model_family, parse_recipe, validate_generation_settings,
-    AllowedCategory, GenerationOptions, GenerationSettings, Recipe, ResolutionPreset,
-    DIMENSION_MULTIPLE,
+    AllowedCategory, GenerationOptions, GenerationSettings, NumericParameter, NumericRange, Recipe,
+    ResolutionPreset, DIMENSION_MULTIPLE,
 };
 
 const BUNDLED_SD15: &str = include_str!("../../../recipes/stable-diffusion-1-5.yaml");
@@ -31,6 +31,8 @@ fn defaults() -> GenerationSettings {
         cfg_scale: 7.0,
         sampler: AllowedCategory::EulerA,
         scheduler: AllowedCategory::Normal,
+        flow_shift: None,
+        sigmas: None,
     }
 }
 
@@ -157,4 +159,66 @@ fn presets_outside_the_declared_bounds_are_not_offered() {
     });
     let options = generation_options(&bundled(), &extra).unwrap();
     assert_eq!(options.presets, presets());
+}
+
+#[test]
+fn flow_shift_and_custom_sigmas_are_carried_and_validated() {
+    let mut recipe = bundled();
+    recipe.parameters.numeric.insert(
+        NumericParameter::FlowShift,
+        NumericRange {
+            minimum: Some(1.0),
+            maximum: Some(10.0),
+        },
+    );
+    let defaults = recipe.generation.defaults.as_mut().unwrap();
+    defaults.flow_shift = Some(5.0);
+    defaults.sigmas = Some(
+        (0..=20)
+            .map(|index| 1.0 - f64::from(index) / 20.0)
+            .collect(),
+    );
+    let options = options(&recipe);
+    assert_eq!(options.defaults.flow_shift, Some(5.0));
+    assert_eq!(options.defaults.sigmas.as_ref().unwrap().len(), 21);
+    assert_eq!(
+        (
+            options.flow_shift.unwrap().minimum,
+            options.flow_shift.unwrap().maximum
+        ),
+        (1.0, 10.0)
+    );
+    validate_generation_settings(&options, &options.defaults).unwrap();
+
+    let mut missing_required_flow_shift = options.defaults.clone();
+    missing_required_flow_shift.flow_shift = None;
+    assert!(validate_generation_settings(&options, &missing_required_flow_shift).is_err());
+
+    let mut invalid_schedule = options.defaults.clone();
+    invalid_schedule.sigmas = Some(vec![1.0, 0.5, 0.0]);
+    assert!(validate_generation_settings(&options, &invalid_schedule).is_err());
+
+    let mut different_schedule = options.defaults.clone();
+    different_schedule.sigmas.as_mut().unwrap()[1] = 0.96;
+    assert!(validate_generation_settings(&options, &different_schedule).is_err());
+
+    let mut gallery_round_trip = options.defaults.clone();
+    gallery_round_trip.sigmas = Some(
+        gallery_round_trip
+            .sigmas
+            .unwrap()
+            .into_iter()
+            .map(|sigma| f64::from(sigma as f32))
+            .collect(),
+    );
+    validate_generation_settings(&options, &gallery_round_trip).unwrap();
+}
+
+#[test]
+fn recipe_rejects_malformed_sigma_defaults() {
+    let invalid = BUNDLED_SD15.replace(
+        "    flow_shift: null",
+        "    flow_shift: null\n    sigmas: [1.0, 0.5, 0.0]",
+    );
+    assert!(parse_recipe(&invalid).is_err());
 }

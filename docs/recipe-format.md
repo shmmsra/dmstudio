@@ -33,6 +33,8 @@ adapter-weight and effective-setting snapshots. See
 [ADR-040](decisions/0040-reusable-generation-setups.md). The existing curated
 recipes below are reused without new quality/performance claims. The owner
 closed DMS-086 with broader comparative per-family evidence not completed.
+SQLite schema 19 preserves recipe associations and adds LLM, vision-encoder,
+and tokenizer roles for downloaded components.
 
 ### Bundled profile lifecycle
 
@@ -43,6 +45,11 @@ closed DMS-086 with broader comparative per-family evidence not completed.
 - `id` is a stable lowercase slug. A published `(id, revision)` is immutable.
   Correcting a recipe creates a strictly higher positive `revision`; it does
   not replace a published revision.
+  This also applies to experimental, uncommitted recipes already used in a
+  development app: download execution records their revision and content hash
+  in SQLite. Any YAML change, including prompts or license copy, requires a
+  revision bump and refreshed lock hash once that revision has been used.
+  Preserve old records; cancelling a download does not remove recipe history.
 - `resolver_compatibility` is a semantic-version range, inclusive at both
   bounds. `max: null` means there is no declared upper bound. The resolver
   rejects recipes whose range excludes its own version.
@@ -63,9 +70,9 @@ closed DMS-086 with broader comparative per-family evidence not completed.
 
 | Field | Contract |
 |---|---|
-| `architecture` | `stable-diffusion-1.5`, `stable-diffusion-xl`, or `flux.1` |
+| `architecture` | `stable-diffusion-1.5`, `stable-diffusion-xl`, `flux.1`, `moss-image`, `krea-2`, `qwen-image`, or `qwen-image-2-1` |
 | `sources` | General provenance references, limited to Hugging Face references with a two-part `repo_id`, relative `file` path, and optional 40-hex commit revision and 64-hex SHA-256. No free-form URL or local path. |
-| `dependencies` | Required bundle components, each with a unique slug `id`, role (`checkpoint` for a single-file full checkpoint, `diffusion-model`, `text-encoder`, or `vae`), optional Hugging Face `source`, and optional positive `size_bytes`. `text-encoder` dependencies must name `text_encoder: clip-l` or `t5-xxl`; other roles must not (DMS-040). Each dependency maps to one runtime slot (`checkpoint`, `diffusion-model`, `clip-l`, `t5-xxl`, `vae`). A recipe has at most one file per slot, a `checkpoint` cannot be combined with other files, and a multi-file recipe must include a `diffusion-model`. Which slots a family needs is family-card data (`required_components`). `source: null` or an empty list is unresolved, not permission to infer a source. |
+| `dependencies` | Required bundle components, each with a unique slug `id`, role (`checkpoint` for a single-file full checkpoint, `diffusion-model`, `text-encoder`, `text-encoder-llm`, `vision-encoder-llm`, `tokenizer`, or `vae`), optional Hugging Face `source`, and optional positive `size_bytes`. `text-encoder` dependencies must name `text_encoder: clip-l` or `t5-xxl`; other roles must not (DMS-040). Each dependency maps to one runtime slot (`checkpoint`, `diffusion-model`, `clip-l`, `t5-xxl`, `llm`, `llm-vision`, `tokenizer`, `vae`). A recipe has at most one file per slot, a `checkpoint` cannot be combined with other files, and a multi-file recipe must include a `diffusion-model`. Which slots a family needs is family-card data (`required_components`). `source: null` or an empty list is unresolved, not permission to infer a source. |
 | `detection.rules` | A rule has a unique slug ID and non-empty `all` list. Predicates are exact/prefix/suffix tensor-name matches or a tensor dimension equality. Regexes, scripts, and arbitrary expressions are not part of v1. `minimum_matches` must be positive and no greater than the rule count. |
 | `parameters.numeric` | Keys are `steps`, `cfg_scale`, `width`, `height`, and `flow_shift`; each has finite ordered bounds. Schema limits are 1–150 steps, 0–100 CFG/flow shift, and 64–8192 for each dimension. |
 | `parameters.categorical` | Keys are `sampler` and `scheduler`. Samplers: `euler`, `euler_a`, `heun`, `dpmpp2m`. Schedulers: `normal`, `karras`, `exponential`, `sgm_uniform`. Lists must be non-empty and cannot mix values from the two categories. |
@@ -164,6 +171,28 @@ steps (range 1–8), guidance fixed at 1 (so no negative prompt), `euler`,
 the FLUX.1 family card's presets completed natively through the app path on
 the macOS Metal baseline. The recipe stays `experimental` without parity.
 
+### Gated access (DMS-085)
+
+An optional `gated_access` block names the official license-gated Hugging Face
+file a setup depends on, even when its files come from another source:
+
+```yaml
+gated_access:
+  license_name: Krea 2 Community License
+  repo_id: krea/Krea-2-Turbo
+  revision: "98e0fe118d17c9e3547fbb2e25acdbae2cadf7c7"
+  file: turbo.safetensors
+```
+
+All four fields are required and unknown fields are rejected. The license name
+is non-blank and at most 200 characters; `repo_id` is `owner/name`, `revision`
+is a 40-character commit and `file` is a safe relative path. Before a download,
+the app reads one byte of that pinned file with the saved Hugging Face token. A
+missing token or failed check leaves the plan unresolved and names the license
+and official repository. The catalog exposes only the license name and
+repository so setup details can link to the official page; the license is
+accepted on Hugging Face, never in DM Studio. Krea 2 Raw and Turbo declare it.
+
 ## Output parity (DMS-028)
 
 A recipe may be `stable` only with a passing parity record in
@@ -203,7 +232,7 @@ validates schema version `1` and rejects unknown fields:
 | `parameters`, `generation` | Exactly the recipe blocks, validated by the same code and verified-defaults rules |
 | `presets` | Resolution presets (`label`, `width`, `height`) with unique labels, sizes in multiples of 64, and inside the declared width/height ranges |
 | `checkpoint_requirements` | Optional rules (same predicates as detection rules, ids distinct from them) that a ready checkpoint must match; detection records evidence for each one met |
-| `required_components` | Optional list of runtime slots a multi-file setup of this family must declare exactly (DMS-040, [ADR-025](decisions/0025-multi-file-model-components.md)); unique, including `diffusion-model` and never `checkpoint`. Without it, the family has no multi-file setups. |
+| `required_components` | Optional list of runtime slots a multi-file setup of this family must declare exactly (DMS-040, [ADR-025](decisions/0025-multi-file-model-components.md)); unique, including `diffusion-model` and never `checkpoint`. Slots include `clip-l`, `t5-xxl`, `llm`, `llm-vision`, `tokenizer`, and `vae`. Without it, the family has no multi-file setups. |
 
 A recognized file is ready to generate only when it is a confident, complete
 single-file `checkpoint`, its family's `generation.status` is `verified`, and

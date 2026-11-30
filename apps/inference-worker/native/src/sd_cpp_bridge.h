@@ -37,6 +37,9 @@ typedef struct dms_sd_generation_params {
     int init_image_width;
     int init_image_height;
     float strength;
+    const float* sigmas;
+    int sigmas_count;
+    float flow_shift;
 } dms_sd_generation_params;
 
 /* One file to load into a runtime slot: "model" (a full checkpoint), or
@@ -60,8 +63,16 @@ typedef struct dms_sd_mask_params {
     int height;
 } dms_sd_mask_params;
 
+typedef struct dms_sd_reference_image {
+    const uint8_t* data;
+    int width;
+    int height;
+} dms_sd_reference_image;
+
 /* Returns 1 when progress callbacks report sampling steps only. */
 DMS_SD_EXPORT int dms_sd_sampling_progress_v1(void);
+DMS_SD_EXPORT int dms_sd_extended_components_v1(void);
+DMS_SD_EXPORT int dms_sd_sampling_schedule_v1(void);
 DMS_SD_EXPORT dms_sd_context* dms_sd_create(
     const char* model_path,
     const char* backend,
@@ -110,6 +121,15 @@ DMS_SD_EXPORT int dms_sd_generate(
 DMS_SD_EXPORT int dms_sd_generate_ex(
     dms_sd_context* context,
     const dms_sd_generation_params* params,
+    dms_sd_progress_callback progress,
+    dms_sd_preview_callback preview,
+    void* user_data,
+    char* error,
+    size_t error_capacity);
+DMS_SD_EXPORT int dms_sd_generate_with_reference_v1(
+    dms_sd_context* context,
+    const dms_sd_generation_params* params,
+    const dms_sd_reference_image* reference,
     dms_sd_progress_callback progress,
     dms_sd_preview_callback preview,
     void* user_data,

@@ -22,6 +22,39 @@ fn parses_experimental_recipes_for_the_initial_candidate_architectures() {
 }
 
 #[test]
+fn next_generation_architectures_and_extended_worker_slots_are_representable() {
+    let template = include_str!("fixtures/recipes/flux1.yaml");
+    let dependencies = "dependencies:\n  - id: diffusion\n    role: diffusion-model\n    source: null\n    size_bytes: null\n  - id: llm\n    role: text-encoder-llm\n    source: null\n    size_bytes: null\n  - id: vision\n    role: vision-encoder-llm\n    source: null\n    size_bytes: null\n  - id: tokenizer\n    role: tokenizer\n    source: null\n    size_bytes: null\n  - id: vae\n    role: vae\n    source: null\n    size_bytes: null\n";
+    for (name, architecture) in [
+        ("moss-image", Architecture::MossImage),
+        ("krea-2", Architecture::Krea2),
+        ("qwen-image", Architecture::QwenImage),
+        ("qwen-image-2-1", Architecture::QwenImage21),
+    ] {
+        let yaml = template
+            .replace("architecture: flux.1", &format!("architecture: {name}"))
+            .replace("dependencies: []\n", dependencies);
+        let recipe = parse_recipe(&yaml).expect("extended recipe contract should validate");
+        assert_eq!(recipe.architecture, architecture);
+        assert_eq!(recipe.architecture.as_str(), name);
+        assert_eq!(
+            recipe
+                .dependencies
+                .iter()
+                .map(|dependency| dependency.slot().unwrap())
+                .collect::<Vec<_>>(),
+            [
+                ModelSlot::DiffusionModel,
+                ModelSlot::Llm,
+                ModelSlot::LlmVision,
+                ModelSlot::Tokenizer,
+                ModelSlot::Vae
+            ]
+        );
+    }
+}
+
+#[test]
 fn rejects_unknown_schema_versions_and_mutable_or_invalid_revisions() {
     let template = include_str!("fixtures/recipes/sdxl.yaml");
     for invalid in [
@@ -79,6 +112,7 @@ fn validates_component_requirement_ids_and_source_pins() {
 
     for invalid in [
         requirement.replace("id: main-model", "id: invalid_id"),
+        requirement.replace("role: diffusion-model", "role: unknown"),
         requirement.replace("size_bytes: 4096", "size_bytes: 0"),
         requirement.replace(
             "revision: 0123456789abcdef0123456789abcdef01234567",
@@ -308,6 +342,78 @@ fn sample_prompts_are_optional_bounded_and_non_empty() {
         format!("sample_prompts:\n  - prompt: {}\n", "x".repeat(2_001)),
         format!("sample_prompts:\n{five}"),
         "sample_prompts:\n  - prompt: ok\n    seed: 1\n".to_owned(),
+    ] {
+        assert!(
+            parse_recipe(&format!("{template}{invalid}")).is_err(),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
+fn gated_access_is_optional_and_names_a_pinned_official_hugging_face_file() {
+    let template = include_str!("fixtures/recipes/sdxl.yaml");
+    assert!(parse_recipe(template).unwrap().gated_access.is_none());
+
+    let revision = "a".repeat(40);
+    let block = |license: &str, repo: &str, revision: &str, file: &str| {
+        format!(
+            "gated_access:\n  license_name: {license}\n  repo_id: {repo}\n  revision: {revision}\n  file: {file}\n"
+        )
+    };
+    let recipe = parse_recipe(&format!(
+        "{template}{}",
+        block(
+            "Example Community License",
+            "example/Official-Model",
+            &revision,
+            "weights.safetensors"
+        )
+    ))
+    .unwrap();
+    let access = recipe.gated_access.unwrap();
+    assert_eq!(access.license_name, "Example Community License");
+    assert_eq!(access.repo_id, "example/Official-Model");
+    assert_eq!(access.revision, revision);
+    assert_eq!(access.file, "weights.safetensors");
+
+    for invalid in [
+        block(
+            "\"  \"",
+            "example/Official-Model",
+            &revision,
+            "weights.safetensors",
+        ),
+        block(
+            &"x".repeat(201),
+            "example/Official-Model",
+            &revision,
+            "weights.safetensors",
+        ),
+        block("License", "example", &revision, "weights.safetensors"),
+        block(
+            "License",
+            "example/../model",
+            &revision,
+            "weights.safetensors",
+        ),
+        block(
+            "License",
+            "example/Official-Model",
+            "main",
+            "weights.safetensors",
+        ),
+        block("License", "example/Official-Model", &revision, "../weights"),
+        format!(
+            "{}  url: https://example.com\n",
+            block(
+                "License",
+                "example/Official-Model",
+                &revision,
+                "weights.safetensors"
+            )
+        ),
+        "gated_access:\n  license_name: License\n  repo_id: example/Official-Model\n".to_owned(),
     ] {
         assert!(
             parse_recipe(&format!("{template}{invalid}")).is_err(),
