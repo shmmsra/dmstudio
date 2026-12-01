@@ -142,6 +142,7 @@ fn opaque_png_generates_with_image_strength_through_the_app() {
                 }),
                 inpainting: None,
                 lora_confirmation: None,
+                reference_image: None,
                 lora_rerun: None,
             },
             &registry,

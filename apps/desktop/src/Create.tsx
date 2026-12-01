@@ -761,6 +761,7 @@ function JobResult({
 export default function Create({
   active,
   preferredModelId,
+  preferredModelNonce = 0,
   rerun = null,
   examplePrefill = null,
   samplePrompt = null,
@@ -770,6 +771,7 @@ export default function Create({
 }: {
   active: boolean;
   preferredModelId: string | null;
+  preferredModelNonce?: number;
   samplePrompt?: CreateSamplePrompt | null;
   queuedSetupTrial?: GenerationJob | null;
   rerun?: CreateRerun | null;
@@ -777,6 +779,9 @@ export default function Create({
   onOpenModels: (modelId?: string) => void;
   onOpenLoraHelp?: () => void;
 }) {
+  const preferredModelRequestKey = preferredModelId
+    ? `${preferredModelNonce}:${preferredModelId}`
+    : null;
   const [options, setOptions] = useState<GenerationOptionsResponse | null>(
     null,
   );
@@ -1061,33 +1066,35 @@ export default function Create({
         previousRerun?.sourceImage ??
         (request as Partial<RerunRequest> | null)?.sourceImage;
       if (request) {
+        const recordedImage = request.referenceImage ?? request.imageToImage;
         const editedSource =
           previous &&
           changed(
             draft.inputSource
-              ? {
-                  sourceSha256: draft.inputSource.sha256,
-                  strength: draft.inputSource.strength,
-                }
+              ? previous.referenceImage
+                ? { sourceSha256: draft.inputSource.sha256 }
+                : {
+                    sourceSha256: draft.inputSource.sha256,
+                    strength: draft.inputSource.strength,
+                  }
               : undefined,
-            previous.imageToImage,
+            previous.referenceImage ?? previous.imageToImage,
           );
         replaceInputSource(
           editedSource
             ? draft.inputSource
-            : request.imageToImage
+            : recordedImage
               ? {
-                  ...(rerunSourceImage?.sha256 ===
-                  request.imageToImage.sourceSha256
+                  ...(rerunSourceImage?.sha256 === recordedImage.sourceSha256
                     ? rerunSourceImage
                     : {
-                        sha256: request.imageToImage.sourceSha256,
+                        sha256: recordedImage.sourceSha256,
                         name: "Saved PNG source",
                         width: 0,
                         height: 0,
                         sizeBytes: 0,
                       }),
-                  strength: request.imageToImage.strength,
+                  strength: request.imageToImage?.strength ?? 0.75,
                 }
               : null,
           previousRerun === undefined,
@@ -1276,7 +1283,7 @@ export default function Create({
           setCheckedRerun(null);
           if (prefilledRerun.current !== pendingRerun.nonce) {
             prefilledRerun.current = pendingRerun.nonce;
-            appliedPreference.current = preferredModelId;
+            appliedPreference.current = preferredModelRequestKey;
             applySavedRerun(
               pendingRerun,
               response.models,
@@ -1307,7 +1314,7 @@ export default function Create({
       if (pendingExamplePrefill) {
         appliedExamplePrefill.current = pendingExamplePrefill.nonce;
         setCheckedExamplePrefill(pendingExamplePrefill.nonce);
-        appliedPreference.current = preferredModelId;
+        appliedPreference.current = preferredModelRequestKey;
         applyExample(pendingExamplePrefill, response.models);
         return;
       }
@@ -1335,7 +1342,7 @@ export default function Create({
       }
       if (!pendingRerun || !check) return;
       appliedRerun.current = pendingRerun.nonce;
-      appliedPreference.current = preferredModelId;
+      appliedPreference.current = preferredModelRequestKey;
       setCheckedRerun(pendingRerun.nonce);
       const differences = [...check.differences];
       const target = response.models.find(
@@ -1386,7 +1393,7 @@ export default function Create({
     applySavedRerun,
     attempt,
     examplePrefill,
-    preferredModelId,
+    preferredModelRequestKey,
     rerun,
     subscribedAttempt,
   ]);
@@ -1485,12 +1492,16 @@ export default function Create({
       (!compatibilityKey || compatibilityApproval !== compatibilityKey)) ||
     (loraChanges && !loraSnapshot);
   const imageToImageBlocked =
-    inputSource !== null &&
-    (!(maskMode
-      ? model?.inpaintingSupport?.supported
-      : model?.imageToImageSupport.supported) ||
-      validatedSource?.sha256 !== inputSource.sha256 ||
-      !validatedSource.ready);
+    (model?.referenceImage === true && !inputSource) ||
+    (inputSource !== null &&
+      (!(
+        model?.referenceImage ||
+        (maskMode
+          ? model?.inpaintingSupport?.supported
+          : model?.imageToImageSupport.supported)
+      ) ||
+        validatedSource?.sha256 !== inputSource.sha256 ||
+        !validatedSource.ready));
   const currentMaskKey = maskOutputKey(
     aroundMask,
     settings?.width ?? 0,
@@ -1499,6 +1510,7 @@ export default function Create({
   const maskSizeRules = model ? sizeRules(model.options) : null;
   const inpaintingBlocked =
     maskEditorOpen ||
+    (model?.referenceImage === true && (maskMode || selectedMask !== null)) ||
     (model?.inpaintingOnly && !maskMode) ||
     (maskMode &&
       (!inputSource ||
@@ -1509,18 +1521,22 @@ export default function Create({
         validatedMask?.outputKey !== currentMaskKey ||
         !validatedMask.ready ||
         !model?.inpaintingSupport?.supported));
-  const inpaintingReason = maskEditorOpen
-    ? "Save or close the mask editor before generating."
-    : model?.inpaintingOnly && (!inputSource || !selectedMask)
-      ? "This model requires a source image and a saved mask."
-      : maskMode && !model?.inpaintingSupport?.supported
-        ? (model?.inpaintingSupport?.reason ??
-          "Inpainting is unavailable for this model.")
-        : inpaintingBlocked
-          ? validatedMask?.outputKey === currentMaskKey && validatedMask.issue
-            ? validatedMask.issue
-            : "The saved mask is not ready. Edit or remove it before generating."
-          : null;
+  const inpaintingReason =
+    model?.referenceImage && (maskMode || selectedMask)
+      ? "Remove the saved mask before using this reference-edit setup."
+      : maskEditorOpen
+        ? "Save or close the mask editor before generating."
+        : model?.inpaintingOnly && (!inputSource || !selectedMask)
+          ? "This model requires a source image and a saved mask."
+          : maskMode && !model?.inpaintingSupport?.supported
+            ? (model?.inpaintingSupport?.reason ??
+              "Inpainting is unavailable for this model.")
+            : inpaintingBlocked
+              ? validatedMask?.outputKey === currentMaskKey &&
+                validatedMask.issue
+                ? validatedMask.issue
+                : "The saved mask is not ready. Edit or remove it before generating."
+              : null;
   const checkingRerun =
     active && rerun !== null && checkedRerun !== rerun.nonce;
   const advancedAvailable = !!model && !!settings;
@@ -1554,7 +1570,10 @@ export default function Create({
     if (readyModels.length === 0 || checkingRerun) return;
     let target = readyModels.find((candidate) => candidate.id === modelId);
     let usedPreference = false;
-    if (preferredModelId && preferredModelId !== appliedPreference.current) {
+    if (
+      preferredModelId &&
+      preferredModelRequestKey !== appliedPreference.current
+    ) {
       const preferred = readyModels.find(
         (candidate) => candidate.id === preferredModelId,
       );
@@ -1562,7 +1581,7 @@ export default function Create({
         exampleSource.current = null;
         exampleTarget.current = null;
         exampleSelection.current = undefined;
-        appliedPreference.current = preferredModelId;
+        appliedPreference.current = preferredModelRequestKey;
         target = preferred;
         usedPreference = true;
       }
@@ -1604,7 +1623,7 @@ export default function Create({
         "The model loaded from Gallery is no longer ready. Return to Gallery to check available models, or select a model or edit the prompt to start a new request.",
       );
     }
-    if (target.id !== modelId || settings === null) {
+    if (usedPreference || target.id !== modelId || settings === null) {
       const previous = readyModels.find(
         (candidate) => candidate.id === modelId,
       );
@@ -1613,11 +1632,16 @@ export default function Create({
         setSelectedLoras((current) => switchedLoras(current, previous, next));
       }
       setModelId(target.id);
-      setSettings((current) => current ?? target.options.defaults);
+      setSettings((current) =>
+        usedPreference
+          ? target.options.defaults
+          : (current ?? target.options.defaults),
+      );
     }
   }, [
     readyModels,
     preferredModelId,
+    preferredModelRequestKey,
     modelId,
     settings,
     rerunNotice,
@@ -1643,7 +1667,7 @@ export default function Create({
       exampleSource.current = null;
       exampleTarget.current = null;
       exampleSelection.current = undefined;
-      appliedPreference.current = preferredModelId;
+      appliedPreference.current = preferredModelRequestKey;
       setModelId(target.id);
       setSettings(target.options.defaults);
       setPrompt(samplePrompt.prompt);
@@ -1658,7 +1682,7 @@ export default function Create({
       setRerunBlocked(false);
       setUnverifiedRerun(false);
     }
-  }, [samplePrompt, readyModels, preferredModelId, replaceInputSource]);
+  }, [samplePrompt, readyModels, preferredModelRequestKey, replaceInputSource]);
 
   useLayoutEffect(() => {
     if (rerunNotice) advancedRef.current?.setAttribute("open", "");
@@ -1683,7 +1707,7 @@ export default function Create({
     exampleSource.current = null;
     exampleTarget.current = null;
     exampleSelection.current = undefined;
-    appliedPreference.current = preferredModelId;
+    appliedPreference.current = preferredModelRequestKey;
     setSelectedJobId(null);
     setModelId(defaultModel?.id ?? null);
     setSettings(defaultModel?.options.defaults ?? null);
@@ -1709,14 +1733,15 @@ export default function Create({
     setSelectedJobId(job.id);
     setSourceImage(null);
     replaceInputSource(
-      job.spec.imageToImage
+      job.spec.referenceImage || job.spec.imageToImage
         ? {
-            sha256: job.spec.imageToImage.sourceSha256,
+            sha256: (job.spec.referenceImage ?? job.spec.imageToImage)!
+              .sourceSha256,
             name: "Saved PNG source",
             width: 0,
             height: 0,
             sizeBytes: 0,
-            strength: job.spec.imageToImage.strength,
+            strength: job.spec.imageToImage?.strength ?? 0.75,
           }
         : null,
     );
@@ -1744,7 +1769,7 @@ export default function Create({
     exampleSource.current = null;
     exampleTarget.current = null;
     exampleSelection.current = undefined;
-    appliedPreference.current = preferredModelId;
+    appliedPreference.current = preferredModelRequestKey;
     try {
       const outputName =
         job.status === "completed"
@@ -1767,9 +1792,13 @@ export default function Create({
         );
       } else {
         const eligible = readyModels.filter((candidate) =>
-          job.spec.inpainting
-            ? candidate.inpaintingSupport?.supported
-            : !candidate.inpaintingOnly,
+          job.spec.referenceImage
+            ? candidate.referenceImage
+            : candidate.referenceImage
+              ? false
+              : job.spec.inpainting
+                ? candidate.inpaintingSupport?.supported
+                : !candidate.inpaintingOnly,
         );
         const exact = eligible.find(
           (candidate) =>
@@ -1851,6 +1880,7 @@ export default function Create({
                 settings: compatible ? recorded : target.options.defaults,
                 seed: job.spec.seed,
                 imageToImage: job.spec.imageToImage,
+                referenceImage: job.spec.referenceImage,
                 inpainting: job.spec.inpainting,
                 loras: job.spec.loras?.map(({ sha256, weight }) => ({
                   sha256,
@@ -1967,12 +1997,14 @@ export default function Create({
         settings: effectiveSettings,
         seed: randomSeed ? null : seedValue,
         ...(inputSource
-          ? {
-              imageToImage: {
-                sourceSha256: inputSource.sha256,
-                strength: inputSource.strength,
-              },
-            }
+          ? model.referenceImage
+            ? { referenceImage: { sourceSha256: inputSource.sha256 } }
+            : {
+                imageToImage: {
+                  sourceSha256: inputSource.sha256,
+                  strength: inputSource.strength,
+                },
+              }
           : {}),
         ...(maskMode && selectedMask ? { inpainting: selectedMask } : {}),
         ...(selectedLoras !== null ? { loras: selectedLoras } : {}),
@@ -2270,7 +2302,7 @@ export default function Create({
                 exampleSource.current = null;
                 exampleTarget.current = null;
                 exampleSelection.current = undefined;
-                appliedPreference.current = preferredModelId;
+                appliedPreference.current = preferredModelRequestKey;
                 setModelId(next.id);
                 setSettings((current) =>
                   next.id.startsWith("custom:")
@@ -2390,7 +2422,7 @@ export default function Create({
 
           <fieldset className="create-image-to-image">
             <legend>
-              Image-to-image{" "}
+              {model?.referenceImage ? "Reference image" : "Image-to-image"}{" "}
               <CreateInfo
                 id="create-source-info"
                 label="About source images"
@@ -2398,23 +2430,46 @@ export default function Create({
               >
                 {() => (
                   <span>
-                    Start from an opaque PNG, JPEG, or BMP. The image is
-                    center-cropped and resized to the selected output
-                    dimensions. Transparent images are not supported.
+                    Start from an opaque PNG, JPEG, or BMP.
+                    {!model?.referenceImage &&
+                      " The image is center-cropped and resized to the selected output dimensions."}{" "}
+                    Transparent images are not supported.
                   </span>
                 )}
               </CreateInfo>
             </legend>
-            {model && !model.imageToImageSupport.supported && (
+            {model &&
+              !model.referenceImage &&
+              !model.imageToImageSupport.supported && (
+                <p className="muted-copy" role="status">
+                  {model.imageToImageSupport.reason}
+                </p>
+              )}
+            {model?.referenceImage && !inputSource && (
               <p className="muted-copy" role="status">
-                {model.imageToImageSupport.reason}
+                Choose a reference image before generating.
               </p>
+            )}
+            {model?.referenceImage && (selectedMask || maskMode) && (
+              <button
+                type="button"
+                className="button-secondary"
+                onClick={() => {
+                  changeMaskMode(false);
+                  setMaskDirty(false);
+                  reloadMaskEditor();
+                  replaceSelectedMask(null);
+                }}
+              >
+                Remove mask
+              </button>
             )}
             {!inputSource && (
               <button
                 className="button-secondary"
                 disabled={
-                  (!model?.imageToImageSupport.supported &&
+                  (!model?.referenceImage &&
+                    !model?.imageToImageSupport.supported &&
                     !model?.inpaintingSupport?.supported) ||
                   pickingSource
                 }
@@ -2442,7 +2497,8 @@ export default function Create({
                   <button
                     className="create-source-replace"
                     disabled={
-                      (!model?.imageToImageSupport.supported &&
+                      (!model?.referenceImage &&
+                        !model?.imageToImageSupport.supported &&
                         !model?.inpaintingSupport?.supported) ||
                       pickingSource
                     }
@@ -2474,121 +2530,128 @@ export default function Create({
                       ` · ${inputSource.width} × ${inputSource.height}`}
                   </p>
                 )}
+                {!model?.referenceImage && (
+                  <>
+                    <div className="create-control-heading">
+                      <label htmlFor="create-image-strength">
+                        Denoising strength ({inputSource.strength.toFixed(2)})
+                      </label>
+                      <CreateInfo
+                        id="create-strength-info"
+                        label="About denoising strength"
+                        guidanceLabel="Denoising strength guidance"
+                      >
+                        {() => (
+                          <span>
+                            Low strength mainly preserves or reconstructs the
+                            source, so masked edits may be subtle. For stronger
+                            replacements, try 0.65-0.85; prompt adherence
+                            depends on the model. Intermediate masked previews
+                            are approximate, blocky latent projections, not
+                            decoded images. To remove an object with Fill from
+                            surroundings, describe only the background and try
+                            0.9-1.0.
+                          </span>
+                        )}
+                      </CreateInfo>
+                    </div>
+                    <input
+                      id="create-image-strength"
+                      type="range"
+                      min={0.05}
+                      max={1}
+                      step={0.05}
+                      value={inputSource.strength}
+                      onChange={(event) =>
+                        replaceInputSource({
+                          ...inputSource,
+                          strength: Number(event.target.value),
+                        })
+                      }
+                    />
+                  </>
+                )}
+              </div>
+            )}
+            {!model?.referenceImage && (
+              <div className="create-inpainting">
                 <div className="create-control-heading">
-                  <label htmlFor="create-image-strength">
-                    Denoising strength ({inputSource.strength.toFixed(2)})
-                  </label>
+                  <strong>Inpainting</strong>
                   <CreateInfo
-                    id="create-strength-info"
-                    label="About denoising strength"
-                    guidanceLabel="Denoising strength guidance"
+                    id="create-inpainting-info"
+                    label="About inpainting"
+                    guidanceLabel="Inpainting guidance"
                   >
                     {() => (
                       <span>
-                        Low strength mainly preserves or reconstructs the
-                        source, so masked edits may be subtle. For stronger
-                        replacements, try 0.65-0.85; prompt adherence depends on
-                        the model. Intermediate masked previews are approximate,
-                        blocky latent projections, not decoded images. To remove
-                        an object with Fill from surroundings, describe only the
-                        background and try 0.9-1.0.
+                        Paint a mask to edit only part of the source image.
                       </span>
                     )}
                   </CreateInfo>
                 </div>
-                <input
-                  id="create-image-strength"
-                  type="range"
-                  min={0.05}
-                  max={1}
-                  step={0.05}
-                  value={inputSource.strength}
-                  onChange={(event) =>
-                    replaceInputSource({
-                      ...inputSource,
-                      strength: Number(event.target.value),
-                    })
-                  }
-                />
-              </div>
-            )}
-            <div className="create-inpainting">
-              <div className="create-control-heading">
-                <strong>Inpainting</strong>
-                <CreateInfo
-                  id="create-inpainting-info"
-                  label="About inpainting"
-                  guidanceLabel="Inpainting guidance"
-                >
-                  {() => (
-                    <span>
-                      Paint a mask to edit only part of the source image.
-                    </span>
-                  )}
-                </CreateInfo>
-              </div>
-              {!model?.inpaintingSupport?.supported && (
-                <p className="muted-copy" role="status">
-                  {model?.inpaintingSupport?.reason ??
-                    "Inpainting is unavailable for this model."}
-                </p>
-              )}
-              {inputSource && (
-                <div className="create-mask-actions">
-                  <button
-                    type="button"
-                    className="button-secondary"
-                    disabled={!model?.inpaintingSupport?.supported}
-                    onClick={openMaskEditor}
-                  >
-                    {selectedMask ? "Edit mask" : "Paint a mask"}
-                  </button>
-                  {selectedMask && (
+                {!model?.inpaintingSupport?.supported && (
+                  <p className="muted-copy" role="status">
+                    {model?.inpaintingSupport?.reason ??
+                      "Inpainting is unavailable for this model."}
+                  </p>
+                )}
+                {inputSource && (
+                  <div className="create-mask-actions">
                     <button
                       type="button"
                       className="button-secondary"
-                      onClick={() => {
-                        changeMaskMode(false);
-                        setMaskDirty(false);
-                        reloadMaskEditor();
-                        replaceSelectedMask(null);
-                      }}
+                      disabled={!model?.inpaintingSupport?.supported}
+                      onClick={openMaskEditor}
                     >
-                      Remove mask
+                      {selectedMask ? "Edit mask" : "Paint a mask"}
                     </button>
-                  )}
-                </div>
-              )}
-              {inputSource && maskEditorOpen && (
-                <MaskEditor
-                  key={`${inputSource.sha256}:${maskEditorRevision}`}
-                  sourceSha256={inputSource.sha256}
-                  outputWidth={settings?.width ?? 0}
-                  outputHeight={settings?.height ?? 0}
-                  sizeRules={maskSizeRules}
-                  initialMask={selectedMask}
-                  onDirtyChange={onMaskDirtyChange}
-                  onAbandonedError={setFormError}
-                  onAbandonedMask={releaseUnusedMask}
-                  onAbandonedSource={releaseUnusedSource}
-                  onClose={closeMaskEditor}
-                  onSaved={(mask) => {
-                    if (
-                      !maskEditorOpenRef.current ||
-                      inputSourceRef.current?.sha256 !== inputSource.sha256 ||
-                      maskEditorRevisionRef.current !== maskEditorRevision
-                    ) {
-                      releaseUnusedMask(mask.maskSha256);
-                      return;
-                    }
-                    replaceSelectedMask(mask);
-                    setMaskDirty(false);
-                    reloadMaskEditor();
-                    changeMaskMode(true);
-                  }}
-                />
-              )}
-            </div>
+                    {selectedMask && (
+                      <button
+                        type="button"
+                        className="button-secondary"
+                        onClick={() => {
+                          changeMaskMode(false);
+                          setMaskDirty(false);
+                          reloadMaskEditor();
+                          replaceSelectedMask(null);
+                        }}
+                      >
+                        Remove mask
+                      </button>
+                    )}
+                  </div>
+                )}
+                {inputSource && maskEditorOpen && (
+                  <MaskEditor
+                    key={`${inputSource.sha256}:${maskEditorRevision}`}
+                    sourceSha256={inputSource.sha256}
+                    outputWidth={settings?.width ?? 0}
+                    outputHeight={settings?.height ?? 0}
+                    sizeRules={maskSizeRules}
+                    initialMask={selectedMask}
+                    onDirtyChange={onMaskDirtyChange}
+                    onAbandonedError={setFormError}
+                    onAbandonedMask={releaseUnusedMask}
+                    onAbandonedSource={releaseUnusedSource}
+                    onClose={closeMaskEditor}
+                    onSaved={(mask) => {
+                      if (
+                        !maskEditorOpenRef.current ||
+                        inputSourceRef.current?.sha256 !== inputSource.sha256 ||
+                        maskEditorRevisionRef.current !== maskEditorRevision
+                      ) {
+                        releaseUnusedMask(mask.maskSha256);
+                        return;
+                      }
+                      replaceSelectedMask(mask);
+                      setMaskDirty(false);
+                      reloadMaskEditor();
+                      changeMaskMode(true);
+                    }}
+                  />
+                )}
+              </div>
+            )}
           </fieldset>
 
           <label htmlFor="create-prompt">Prompt</label>

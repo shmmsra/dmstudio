@@ -21,6 +21,7 @@ import {
   searchHuggingFaceModels,
   setModelBookmark,
   syncGalleryImages,
+  withSourceImage,
   MatureCatalogHiddenError,
   type CivitaiExampleImage,
   type CivitaiModel,
@@ -349,6 +350,7 @@ describe("Gallery folder synchronization", () => {
       ],
     });
     const imageToImage = { sourceSha256: "d".repeat(64), strength: 0.65 };
+    const referenceImage = { sourceSha256: "d".repeat(64) };
     const inpainting = {
       maskSha256: "e".repeat(64),
       feather: 12,
@@ -363,6 +365,10 @@ describe("Gallery folder synchronization", () => {
     };
     const filled = { ...inpainting, content: "surroundings" };
     for (const invalid of [
+      { ...metadata, referenceImage },
+      { ...metadata, version: 9, referenceImage: { sourceSha256: "bad" } },
+      { ...metadata, version: 9, referenceImage, imageToImage },
+      { ...metadata, version: 9, referenceImage, loras: [] },
       { ...metadata, version: 5, imageToImage, inpainting: aroundMask },
       { ...metadata, version: 5, imageToImage, inpainting: filled },
       {
@@ -433,6 +439,7 @@ describe("Gallery folder synchronization", () => {
     }
     for (const valid of [
       metadata,
+      { ...metadata, version: 9, referenceImage },
       { ...metadata, version: 2, loras: [] },
       { ...metadata, version: 3, imageToImage },
       { ...metadata, version: 4, loras: [], imageToImage },
@@ -646,6 +653,25 @@ beforeEach(() => {
 });
 
 describe("Reference image selection", () => {
+  it("replaces a strengthless edit reference without creating an image-to-image request", () => {
+    const request = {
+      modelId: "setup:qwen-image-2-1-edit",
+      prompt: "edit",
+      negativePrompt: "",
+      settings: readyModel.options!.defaults,
+      seed: 1,
+      referenceImage: { sourceSha256: "a".repeat(64) },
+    };
+    const updated = withSourceImage(request, {
+      sha256: "b".repeat(64),
+      name: "source.png",
+      width: 1,
+      height: 1,
+      sizeBytes: 123,
+    });
+    expect(updated.referenceImage.sourceSha256).toBe("b".repeat(64));
+    expect(updated).not.toHaveProperty("imageToImage");
+  });
   it("accepts retained PNG details through 64 MiB and rejects larger responses", async () => {
     const source = {
       sha256: "d".repeat(64),
@@ -908,6 +934,18 @@ describe("CivitAI example contract", () => {
 });
 
 describe("prepareCivitaiExampleRerun", () => {
+  it("does not automatically choose a reference-edit setup for a text example", () => {
+    const edit = { ...readyModel, id: "edit", referenceImage: true };
+    const text = { ...readyModel, id: "text" };
+    expect(
+      prepareCivitaiExampleRerun(example(), model, version, [edit, text])
+        .modelId,
+    ).toBe("text");
+    expect(
+      prepareCivitaiExampleRerun(example(), model, version, [edit]).modelId,
+    ).toBeNull();
+  });
+
   it("discloses a LoRA listing is not applied even without resource metadata", () => {
     const result = prepareCivitaiExampleRerun(
       example({ resources: [] }),

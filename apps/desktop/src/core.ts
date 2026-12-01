@@ -2159,6 +2159,7 @@ export interface GenerationModel {
   message: string | null;
   options: GenerationOptions | null;
   imageToImageSupport: { supported: boolean; reason: string | null };
+  referenceImage?: boolean;
   inpaintingSupport?: InpaintingSupport;
   inpaintingOnly?: boolean;
   /** LoRAs a setup applies by default; Create starts with them. */
@@ -2284,7 +2285,10 @@ export function resolveCivitaiExampleRerun(
     (candidate) =>
       candidate.readiness === "ready" && candidate.options !== null,
   );
-  const exact = readyModels.find(
+  const textModels = readyModels.filter(
+    (candidate) => !candidate.referenceImage,
+  );
+  const exact = textModels.find(
     (candidate) =>
       prefill.modelSha256 !== null &&
       candidate.modelSha256?.toLowerCase() ===
@@ -2295,7 +2299,7 @@ export function resolveCivitaiExampleRerun(
       ? readyModels.find((candidate) => candidate.id === selectedModelId)
       : undefined) ??
     exact ??
-    readyModels[0];
+    textModels[0];
   const notices = [...metadata.warnings];
   if (prefill.modelKind === "lora") {
     notices.push(
@@ -2710,6 +2714,7 @@ export interface GenerationJob {
     components?: SpecComponent[];
     loras?: RecordedLora[];
     imageToImage?: { sourceSha256: string; strength: number };
+    referenceImage?: { sourceSha256: string };
     inpainting?: InpaintingSpec;
     prompt: string;
     negativePrompt: string;
@@ -2758,6 +2763,7 @@ export interface GenerationInput {
   seed: number | null;
   loras?: LoraSelection[];
   imageToImage?: { sourceSha256: string; strength: number };
+  referenceImage?: { sourceSha256: string };
   inpainting?: InpaintingSpec;
   loraConfirmation?: LoraConfirmation;
   loraRerun?: LoraRerun;
@@ -2919,6 +2925,8 @@ function isGenerationOptionsResponse(
         isRecord(model.imageToImageSupport) &&
         typeof model.imageToImageSupport.supported === "boolean" &&
         isOptionalString(model.imageToImageSupport.reason) &&
+        (model.referenceImage === undefined ||
+          typeof model.referenceImage === "boolean") &&
         (model.inpaintingSupport === undefined ||
           isInpaintingSupport(model.inpaintingSupport)) &&
         (model.inpaintingOnly === undefined ||
@@ -2950,6 +2958,11 @@ export function isGenerationJob(value: unknown): value is GenerationJob {
         Number.isFinite(spec.imageToImage.strength) &&
         spec.imageToImage.strength >= 0.05 &&
         spec.imageToImage.strength <= 1)) &&
+    (spec.referenceImage === undefined ||
+      (isReferenceImage(spec.referenceImage) &&
+        spec.imageToImage === undefined &&
+        spec.inpainting === undefined &&
+        spec.loras === undefined)) &&
     (spec.inpainting === undefined ||
       (isInpaintingSpec(spec.inpainting) &&
         isImageToImageMetadata(spec.imageToImage))) &&
@@ -3209,6 +3222,13 @@ export function withSourceImage<
 >(request: T, source: GenerationSourceImage): T {
   const unmasked = { ...request };
   delete unmasked.inpainting;
+  if (request.referenceImage) {
+    delete unmasked.imageToImage;
+    return {
+      ...unmasked,
+      referenceImage: { sourceSha256: source.sha256 },
+    } as T;
+  }
   return {
     ...unmasked,
     imageToImage: {
@@ -3400,6 +3420,7 @@ export interface GenerationMetadata {
   version: number;
   loras?: RecordedLora[];
   imageToImage?: { sourceSha256: string; strength: number };
+  referenceImage?: { sourceSha256: string };
   inpainting?: InpaintingMetadata;
   app: { name: string; version: string };
   createdAtUnixMs: number;
@@ -3546,10 +3567,16 @@ function isGenerationMetadata(value: unknown): value is GenerationMetadata {
   const { app, model, settings, runtime } = value;
   return (
     typeof value.schema === "string" &&
-    ((value.version === 1 &&
+    (value.version === 9 || value.referenceImage === undefined) &&
+    ((value.version === 9 &&
+      isReferenceImage(value.referenceImage) &&
       value.loras === undefined &&
       value.imageToImage === undefined &&
       value.inpainting === undefined) ||
+      (value.version === 1 &&
+        value.loras === undefined &&
+        value.imageToImage === undefined &&
+        value.inpainting === undefined) ||
       (value.version === 2 &&
         isLoraSelections(value.loras, true) &&
         value.imageToImage === undefined &&
@@ -3618,6 +3645,15 @@ function isImageToImageMetadata(
     Number.isFinite(value.strength) &&
     value.strength >= 0.05 &&
     value.strength <= 1
+  );
+}
+
+function isReferenceImage(value: unknown): value is { sourceSha256: string } {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 1 &&
+    typeof value.sourceSha256 === "string" &&
+    /^[a-f0-9]{64}$/i.test(value.sourceSha256)
   );
 }
 
@@ -3740,6 +3776,11 @@ function isGalleryRerunResponse(value: unknown): value is GalleryRerunResponse {
         typeof request.negativePrompt === "string" &&
         (request.imageToImage === undefined ||
           isImageToImageMetadata(request.imageToImage)) &&
+        (request.referenceImage === undefined ||
+          (isReferenceImage(request.referenceImage) &&
+            request.imageToImage === undefined &&
+            request.inpainting === undefined &&
+            request.loras === undefined)) &&
         (request.inpainting === undefined ||
           (isInpaintingSpec(request.inpainting) &&
             isImageToImageMetadata(request.imageToImage))) &&

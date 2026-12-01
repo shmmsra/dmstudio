@@ -6,6 +6,54 @@
 
 ---
 
+## 2026-12-01 — DMS-085 delete a setup's files
+
+The owner ran low on disk space and asked for the counterpart of downloading a
+setup's files. A setup's Required files section now offers Delete setup files.
+It reviews every matched local file through the existing per-file removal check
+before anything changes. Files only that setup uses are deleted; files other
+setups use are kept unless the owner selects Also delete shared files; files
+imported from their original location are only removed from the list. Deletion
+reuses the single-file path, which re-checks each file, and is blocked during
+downloads. A failure part-way leaves earlier removals in place and asks the
+user to check again. At the owner's request, both this confirmation and the
+single-file Delete file/Remove from list confirmation open in a modal dialog
+that shares the image dialog's focus trap, Escape and scroll lock, instead of
+expanding in place. Also at the owner's request, Delete setup files and a new
+Download setup files button now sit beside Check again in the Required files
+heading, and the license review and download confirmation moved from an
+inline panel into a dialog. Hugging Face and CivitAI model/file previews use
+the same pattern: Download selected files sits beside Check compatibility,
+with file sizes, license or creator permissions, compatibility warnings and
+the acknowledgement checkbox in a dialog. Cancel queues nothing and reopening
+requires fresh acknowledgement; existing access checks and partial-failure
+retry behavior are unchanged. Download confirmations use a primary action;
+deletion confirmations retain their destructive styling. The owner confirmed
+the catalog dialog and setup/file deletion workflows passed on 2026-12-01.
+
+## 2026-11-30 — DMS-085 Models action prefills recommended settings
+
+Create with this model/file now replaces the generation settings with the
+selected model's defaults on every invocation, including the same model again.
+This removes stale Flow shift and Scheduler values and replaces fixed sigma
+schedules instead of merging incompatible fields. A new reset-button workaround
+was rejected in favor of correcting the action. Prompt, negative prompt, seed
+and source inputs remain; compatibility checks, dropdown parameter preservation
+and Gallery/history restoration are unchanged. The owner confirmed the
+manual walkthrough passed on 2026-12-01; DMS-085 stays open.
+
+## 2026-11-30 — DMS-085 Qwen 2.1 reference edits
+
+Separate experimental Base and Turbo edit setups reuse their pinned
+text-to-image components and add a vision encoder. Create, the queue, Gallery
+and MCP preserve a required strengthless reference; incompatible masks and
+LoRAs are blocked. Version 9 output metadata and the Gallery index preserve
+edit intent across readers. Bounded native desktop-core runs of both variants
+changed a red kite to blue; this is not output parity or comprehensive quality
+validation. The owner confirmed the reference-edit workflow passed its manual
+walkthrough on 2026-12-01. Other editing features and DMS-085 remain pending.
+No runtime upgrade or existing recipe revision overwrite was needed.
+
 ## 2026-11-30 — DMS-091 Setups tab, library sorting and page-only bookmarks
 
 The owner found files and setups hard to scan in one list. Models now has a

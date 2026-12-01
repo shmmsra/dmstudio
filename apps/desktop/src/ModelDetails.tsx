@@ -72,6 +72,7 @@ import {
   FitEstimateSummary,
   useFitEstimates,
 } from "./FitEstimate";
+import ConfirmDialog from "./ConfirmDialog";
 import ImageDetailDialog from "./ImageDetailDialog";
 import ModelDescription from "./ModelDescription";
 import { useToast } from "./Toasts";
@@ -754,6 +755,188 @@ function LicensePageButton({
   );
 }
 
+interface SetupFileReview {
+  review: FileRemovalReview;
+  displayName: string;
+  otherSetups: string[];
+}
+
+function SetupFileRemoval({
+  recipe,
+  files,
+  controls,
+  blocked,
+  onDone,
+  onError: setError,
+}: {
+  recipe: CatalogRecipe;
+  files: LocalImport[];
+  controls: FileControls;
+  blocked: boolean;
+  onDone: () => void;
+  onError: (message: string | null) => void;
+}) {
+  const [reviews, setReviews] = useState<SetupFileReview[] | null>(null);
+  const [includeShared, setIncludeShared] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const removalBlocked = blocked || controls.removalBlocked;
+
+  const startReview = async () => {
+    setBusy(true);
+    setError(null);
+    setIncludeShared(false);
+    try {
+      const reviewed: SetupFileReview[] = [];
+      for (const file of files) {
+        const review = await reviewLocalFileRemoval(file.sourcePath);
+        const others = new Map<string, string>();
+        for (const other of controls.usedBy(file))
+          if (other.id !== recipe.id) others.set(other.id, other.displayName);
+        for (const entry of review.affectedRecipes) {
+          const id = entry.replace(/@\d+$/, "");
+          if (id !== recipe.id && !others.has(id)) others.set(id, id);
+        }
+        reviewed.push({
+          review,
+          displayName: file.displayName,
+          otherSetups: [...others.values()],
+        });
+      }
+      setReviews(reviewed);
+    } catch (failure: unknown) {
+      setError(errorMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const shared = reviews?.filter((item) => item.otherSetups.length > 0) ?? [];
+  const selected =
+    reviews?.filter((item) => includeShared || item.otherSetups.length === 0) ??
+    [];
+  const deleted = selected.filter((item) => item.review.managed);
+  const unlisted = selected.filter((item) => !item.review.managed);
+  const freedBytes = deleted.reduce(
+    (total, item) => total + item.review.sizeBytes,
+    0,
+  );
+  const sharedSetups = [...new Set(shared.flatMap((item) => item.otherSetups))];
+
+  const confirm = async () => {
+    setBusy(true);
+    setError(null);
+    let removedBytes = 0;
+    let removedFiles = 0;
+    let removedEntries = 0;
+    try {
+      for (const item of selected) {
+        await removeLocalFile(item.review);
+        if (item.review.managed) {
+          removedFiles += 1;
+          removedBytes += item.review.sizeBytes;
+        } else {
+          removedEntries += 1;
+        }
+      }
+    } catch (failure: unknown) {
+      setError(
+        `${errorMessage(failure)} Files removed before the error stay removed; select Check again to review what's left.`,
+      );
+    }
+    const parts = [];
+    if (removedFiles > 0)
+      parts.push(
+        `Deleted ${removedFiles} setup ${removedFiles === 1 ? "file" : "files"} (${formatBytes(removedBytes)} freed).`,
+      );
+    if (removedEntries > 0)
+      parts.push(
+        `Removed ${removedEntries} imported ${removedEntries === 1 ? "file" : "files"} from the list; the originals were not deleted.`,
+      );
+    setBusy(false);
+    setReviews(null);
+    if (parts.length > 0) controls.onRemoved(parts.join(" "));
+    onDone();
+  };
+
+  return (
+    <>
+      {!reviews && (
+        <button
+          className="button-secondary button-destructive"
+          disabled={busy || removalBlocked || files.length === 0}
+          onClick={() => void startReview()}
+          type="button"
+        >
+          {busy ? "Checking files…" : "Delete setup files"}
+        </button>
+      )}
+      {reviews && (
+        <ConfirmDialog
+          title={`Delete the files for ${recipe.displayName}?`}
+          cancelLabel="Keep files"
+          confirmLabel={busy ? "Deleting…" : "Delete files"}
+          busy={busy}
+          confirmDisabled={selected.length === 0 || removalBlocked}
+          onCancel={() => {
+            setReviews(null);
+            setError(null);
+          }}
+          onConfirm={() => void confirm()}
+        >
+          <p>
+            {formatBytes(freedBytes)} will be permanently deleted from DM Studio
+            storage. You can download the setup again later.
+          </p>
+          {deleted.length > 0 && (
+            <ul aria-label="Files to delete">
+              {deleted.map((item) => (
+                <li key={item.review.sourcePath}>
+                  {item.displayName} ({formatBytes(item.review.sizeBytes)})
+                </li>
+              ))}
+            </ul>
+          )}
+          {shared.length > 0 && (
+            <>
+              <label>
+                <input
+                  checked={includeShared}
+                  disabled={busy}
+                  onChange={(event) => setIncludeShared(event.target.checked)}
+                  type="checkbox"
+                />{" "}
+                Also delete shared files (
+                {formatBytes(
+                  shared
+                    .filter((item) => item.review.managed)
+                    .reduce((total, item) => total + item.review.sizeBytes, 0),
+                )}
+                ). These setups will need them again:
+              </label>
+              <ul aria-label="Setups sharing these files">
+                {sharedSetups.map((name) => (
+                  <li key={name}>{name}</li>
+                ))}
+              </ul>
+              <p className="muted-copy">
+                Shared files:{" "}
+                {shared.map((item) => item.displayName).join(", ")}
+              </p>
+            </>
+          )}
+          {unlisted.length > 0 && (
+            <p className="muted-copy">
+              Imported from their original location, removed from the list only
+              (not deleted):{" "}
+              {unlisted.map((item) => item.displayName).join(", ")}
+            </p>
+          )}
+        </ConfirmDialog>
+      )}
+    </>
+  );
+}
+
 export function RecipeSetup({
   fileControls,
   recipe,
@@ -790,6 +973,7 @@ export function RecipeSetup({
   ) => void;
 }) {
   const [confirmed, setConfirmed] = useState(false);
+  const [reviewingDownload, setReviewingDownload] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const notify = useToast();
@@ -828,6 +1012,25 @@ export function RecipeSetup({
     fileControls,
     (job) => job.source?.kind === "recipe" && job.source.recipeId === recipe.id,
   );
+  const setupBusy =
+    downloading ||
+    Boolean(setupJob && activeJobStatuses.includes(setupJob.status));
+  const setupFiles = plan
+    ? [
+        ...new Map(
+          plan.components.flatMap((component) => {
+            const sha256 = component.localSha256?.toLowerCase();
+            const file = sha256
+              ? imports?.find(
+                  (item) =>
+                    item.available && item.sha256?.toLowerCase() === sha256,
+                )
+              : undefined;
+            return file ? [[file.sourcePath, file] as const] : [];
+          }),
+        ).values(),
+      ]
+    : [];
   return (
     <article
       aria-labelledby={titleId}
@@ -877,15 +1080,46 @@ export function RecipeSetup({
         )}
         <div className="section-heading">
           <h3>Required files</h3>
-          <button
-            className="button-secondary"
-            disabled={downloading || plan === undefined}
-            onClick={onRefreshPlan}
-            type="button"
-          >
-            Check again
-          </button>
+          <div className="section-heading-actions">
+            <button
+              className="button-secondary"
+              disabled={downloading || plan === undefined}
+              onClick={onRefreshPlan}
+              type="button"
+            >
+              Check again
+            </button>
+            {setupFiles.length > 0 && (
+              <SetupFileRemoval
+                recipe={recipe}
+                files={setupFiles}
+                controls={fileControls}
+                blocked={setupBusy}
+                onDone={onRefreshPlan}
+                onError={setError}
+              />
+            )}
+            {plan?.status === "ready_to_download" && (
+              <button
+                className="button-primary"
+                disabled={setupBusy}
+                onClick={() => {
+                  setConfirmed(false);
+                  setReviewingDownload(true);
+                }}
+                type="button"
+              >
+                {downloading ? "Adding to queue…" : "Download setup files"}
+              </button>
+            )}
+          </div>
         </div>
+        {setupFiles.length > 0 &&
+          (setupBusy || fileControls.removalBlocked) && (
+            <p className="muted-copy setup-removal-note">
+              Files can't be removed while a download is in progress.
+            </p>
+          )}
         {plan === undefined && !planError && (
           <p role="status">Checking which files are already on this device…</p>
         )}
@@ -981,39 +1215,42 @@ export function RecipeSetup({
                 </button>
               </div>
             )}
-            {plan.status === "ready_to_download" && (
-              <div className="dependency-confirm">
+            {plan.status === "ready_to_download" && reviewingDownload && (
+              <ConfirmDialog
+                title={`Download ${recipe.displayName}?`}
+                cancelLabel="Cancel"
+                confirmLabel="Add to download queue"
+                confirmVariant="primary"
+                busy={downloading}
+                confirmDisabled={!confirmed || setupBusy}
+                onCancel={() => setReviewingDownload(false)}
+                onConfirm={() => {
+                  setReviewingDownload(false);
+                  void download(plan);
+                }}
+              >
+                <ul aria-label="Files to download">
+                  {plan.components
+                    .filter((component) => component.status === "downloadable")
+                    .map((component) => (
+                      <li key={component.requirementId}>
+                        {roleLabels[component.role]} (
+                        {formatBytes(component.sizeBytes)})
+                      </li>
+                    ))}
+                </ul>
                 <p>License: {recipe.licenseHint ?? "Not declared"}</p>
                 <label>
                   <input
                     checked={confirmed}
-                    disabled={
-                      downloading ||
-                      Boolean(
-                        setupJob && activeJobStatuses.includes(setupJob.status),
-                      )
-                    }
+                    disabled={setupBusy}
                     onChange={(event) => setConfirmed(event.target.checked)}
                     type="checkbox"
                   />{" "}
                   I reviewed these files and the license, and want to download{" "}
                   {formatBytes(downloadBytes)}.
                 </label>
-                <button
-                  className="button-primary"
-                  disabled={
-                    !confirmed ||
-                    downloading ||
-                    Boolean(
-                      setupJob && activeJobStatuses.includes(setupJob.status),
-                    )
-                  }
-                  onClick={() => void download(plan)}
-                  type="button"
-                >
-                  {downloading ? "Adding to queue…" : "Add to download queue"}
-                </button>
-              </div>
+              </ConfirmDialog>
             )}
           </>
         )}
@@ -1179,6 +1416,7 @@ export function HuggingFaceDetail({
   const [checking, setChecking] = useState(false);
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
   const [confirmed, setConfirmed] = useState(false);
+  const [reviewingDownload, setReviewingDownload] = useState(false);
   const [queueing, setQueueing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const notify = useToast();
@@ -1453,25 +1691,42 @@ export function HuggingFaceDetail({
           )}
           <div className="section-heading">
             <h3>Files</h3>
-            {eligiblePaths.length > 0 && (
+            <div className="section-heading-actions">
+              {eligiblePaths.length > 0 && (
+                <button
+                  className="button-secondary button-small compatibility-check-button"
+                  disabled={
+                    checking ||
+                    !selectedPaths.some((path) => eligiblePaths.includes(path))
+                  }
+                  onClick={() => void checkCompatibility()}
+                  type="button"
+                >
+                  <span aria-live="polite" aria-atomic="true">
+                    {checking
+                      ? `Checked ${checkProgress.done} of ${checkProgress.total} selected files`
+                      : Object.keys(checks).length > 0
+                        ? "Check again"
+                        : "Check compatibility"}
+                  </span>
+                </button>
+              )}
               <button
-                className="button-secondary button-small compatibility-check-button"
+                className="button-primary button-small"
                 disabled={
-                  checking ||
-                  !selectedPaths.some((path) => eligiblePaths.includes(path))
+                  !selectedFiles.length ||
+                  queueing ||
+                  (model.gated && !accessAvailable)
                 }
-                onClick={() => void checkCompatibility()}
+                onClick={() => {
+                  setConfirmed(false);
+                  setReviewingDownload(true);
+                }}
                 type="button"
               >
-                <span aria-live="polite" aria-atomic="true">
-                  {checking
-                    ? `Checked ${checkProgress.done} of ${checkProgress.total} selected files`
-                    : Object.keys(checks).length > 0
-                      ? "Check again"
-                      : "Check compatibility"}
-                </span>
+                {queueing ? "Adding to queue…" : "Download selected files"}
               </button>
-            )}
+            </div>
           </div>
           <p className="muted-copy">
             Check compatibility reads only selected files' headers at the pinned
@@ -1579,12 +1834,40 @@ export function HuggingFaceDetail({
               );
             })}
           </ul>
-          {(selectedFiles.length > 0 || queueing) && (
-            <div className="hugging-face-confirm">
+          {reviewingDownload && (
+            <ConfirmDialog
+              title="Download selected files?"
+              cancelLabel="Cancel"
+              confirmLabel={`Add ${selectedFiles.length} ${selectedFiles.length === 1 ? "file" : "files"} to queue`}
+              confirmVariant="primary"
+              busy={queueing}
+              confirmDisabled={
+                !confirmed ||
+                !selectedFiles.length ||
+                (model.gated && !accessAvailable)
+              }
+              onCancel={() => setReviewingDownload(false)}
+              onConfirm={() => {
+                setReviewingDownload(false);
+                void queueSelected();
+              }}
+            >
               <p>
                 {selectedFiles.length}{" "}
                 {selectedFiles.length === 1 ? "file" : "files"} selected ·{" "}
                 {formatBytes(selectedBytes)}
+              </p>
+              <ul aria-label="Files to download">
+                {selectedFiles.map((file) => (
+                  <li key={file.path}>
+                    {file.path} ({formatBytes(file.sizeBytes)})
+                  </li>
+                ))}
+              </ul>
+              <p>
+                License: {model.license ?? "Not declared"}
+                {isNonCommercialLicense(model.license) &&
+                  " — non-commercial terms"}
               </p>
               {selectedFiles.some((file) => !checks[file.path]) && (
                 <p role="status">
@@ -1613,22 +1896,7 @@ export function HuggingFaceDetail({
                 />{" "}
                 I reviewed the license and want to download the selected files.
               </label>
-              <button
-                className="button-primary"
-                disabled={
-                  !confirmed ||
-                  !selectedFiles.length ||
-                  queueing ||
-                  (model.gated && !accessAvailable)
-                }
-                onClick={() => void queueSelected()}
-                type="button"
-              >
-                {queueing
-                  ? "Adding to queue…"
-                  : `Add ${selectedFiles.length} ${selectedFiles.length === 1 ? "file" : "files"} to queue`}
-              </button>
-            </div>
+            </ConfirmDialog>
           )}
           {error && (
             <p className="dependency-error" role="alert">
@@ -1927,6 +2195,7 @@ export function CivitaiDetail({
   const [checking, setChecking] = useState(false);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [confirmed, setConfirmed] = useState(false);
+  const [reviewingDownload, setReviewingDownload] = useState(false);
   const [queueing, setQueueing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const notify = useToast();
@@ -2354,25 +2623,38 @@ export function CivitaiDetail({
 
           <div className="section-heading">
             <h3>Files</h3>
-            {eligibleIds.length > 0 && (
+            <div className="section-heading-actions">
+              {eligibleIds.length > 0 && (
+                <button
+                  className="button-secondary button-small compatibility-check-button"
+                  disabled={
+                    checking ||
+                    !selectedIds.some((id) => eligibleIds.includes(id))
+                  }
+                  onClick={() => void checkCompatibility()}
+                  type="button"
+                >
+                  <span aria-live="polite" aria-atomic="true">
+                    {checking
+                      ? `Checked ${checkProgress.done} of ${checkProgress.total} selected files`
+                      : Object.keys(checks).length > 0
+                        ? "Check again"
+                        : "Check compatibility"}
+                  </span>
+                </button>
+              )}
               <button
-                className="button-secondary button-small compatibility-check-button"
-                disabled={
-                  checking ||
-                  !selectedIds.some((id) => eligibleIds.includes(id))
-                }
-                onClick={() => void checkCompatibility()}
+                className="button-primary button-small"
+                disabled={!version || !selectedFiles.length || queueing}
+                onClick={() => {
+                  setConfirmed(false);
+                  setReviewingDownload(true);
+                }}
                 type="button"
               >
-                <span aria-live="polite" aria-atomic="true">
-                  {checking
-                    ? `Checked ${checkProgress.done} of ${checkProgress.total} selected files`
-                    : Object.keys(checks).length > 0
-                      ? "Check again"
-                      : "Check compatibility"}
-                </span>
+                {queueing ? "Adding to queue…" : "Download selected files"}
               </button>
-            )}
+            </div>
           </div>
           <p className="muted-copy">
             {model.kind === "lora"
@@ -2475,12 +2757,37 @@ export function CivitaiDetail({
               );
             })}
           </ul>
-          {version && (selectedFiles.length > 0 || queueing) && (
-            <div className="hugging-face-confirm">
+          {version && reviewingDownload && (
+            <ConfirmDialog
+              title="Download selected files?"
+              cancelLabel="Cancel"
+              confirmLabel={`Add ${selectedFiles.length} ${selectedFiles.length === 1 ? "file" : "files"} to queue`}
+              confirmVariant="primary"
+              busy={queueing}
+              confirmDisabled={!confirmed || !selectedFiles.length}
+              onCancel={() => setReviewingDownload(false)}
+              onConfirm={() => {
+                setReviewingDownload(false);
+                void queueSelected();
+              }}
+            >
               <p>
                 {selectedFiles.length}{" "}
                 {selectedFiles.length === 1 ? "file" : "files"} selected ·{" "}
                 {formatBytes(selectedBytes)}
+              </p>
+              <ul aria-label="Files to download">
+                {selectedFiles.map((file) => (
+                  <li key={file.id}>
+                    {file.name} ({formatBytes(file.sizeBytes)})
+                  </li>
+                ))}
+              </ul>
+              <p>
+                Commercial use:{" "}
+                {model.commercialUse.length === 0
+                  ? "Not permitted by the creator"
+                  : model.commercialUse.join(", ")}
               </p>
               {selectedFiles.some((file) => !checks[String(file.id)]) && (
                 <p role="status">
@@ -2511,17 +2818,7 @@ export function CivitaiDetail({
                 I reviewed the creator's permissions and want to download the
                 selected files.
               </label>
-              <button
-                className="button-primary"
-                disabled={!confirmed || !selectedFiles.length || queueing}
-                onClick={() => void queueSelected()}
-                type="button"
-              >
-                {queueing
-                  ? "Adding to queue…"
-                  : `Add ${selectedFiles.length} ${selectedFiles.length === 1 ? "file" : "files"} to queue`}
-              </button>
-            </div>
+            </ConfirmDialog>
           )}
           {error && (
             <p className="dependency-error" role="alert">
@@ -2901,15 +3198,28 @@ export function LocalFileDetail({
         </p>
       )}
       {review && (
-        <section
-          aria-label="Confirm file removal"
-          className="file-removal-confirmation"
-        >
-          <h3>
-            {review.managed
+        <ConfirmDialog
+          title={
+            review.managed
               ? "Delete this file from DM Studio storage?"
-              : "Remove this file from the list?"}
-          </h3>
+              : "Remove this file from the list?"
+          }
+          cancelLabel="Keep file"
+          confirmLabel={
+            busy
+              ? "Removing…"
+              : review.managed
+                ? "Confirm deletion"
+                : "Confirm removal"
+          }
+          busy={busy}
+          onCancel={() => {
+            setReview(null);
+            setError(null);
+          }}
+          onConfirm={() => void confirmRemoval()}
+        >
+          <p className="local-model-path">{item.displayName}</p>
           <p>
             {formatBytes(review.sizeBytes)}
             {review.managed
@@ -2926,31 +3236,14 @@ export function LocalFileDetail({
               </ul>
             </>
           )}
-          <div className="detail-actions">
-            <button
-              className="button-secondary"
-              disabled={busy}
-              onClick={() => setReview(null)}
-              type="button"
-            >
-              Keep file
-            </button>
-            <button
-              className="button-secondary button-destructive"
-              disabled={busy}
-              onClick={() => void confirmRemoval()}
-              type="button"
-            >
-              {busy
-                ? "Removing…"
-                : review.managed
-                  ? "Confirm deletion"
-                  : "Confirm removal"}
-            </button>
-          </div>
-        </section>
+          {error && (
+            <p className="dependency-error" role="alert">
+              {error}
+            </p>
+          )}
+        </ConfirmDialog>
       )}
-      {error && (
+      {error && !review && (
         <p className="dependency-error" role="alert">
           {error}
         </p>

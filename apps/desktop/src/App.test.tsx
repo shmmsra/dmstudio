@@ -1011,13 +1011,15 @@ describe("application shell", () => {
       fireEvent.click(
         within(detail).getByRole("button", { name: "Remove from list" }),
       );
-      await within(detail).findByRole("button", { name: "Confirm removal" });
+      const dialog = await screen.findByRole("dialog", {
+        name: "Remove this file from the list?",
+      });
       expect(invokeMock).not.toHaveBeenCalledWith(
         "remove_local_file",
         expect.anything(),
       );
       fireEvent.click(
-        within(detail).getByRole("button", { name: "Confirm removal" }),
+        within(dialog).getByRole("button", { name: "Confirm removal" }),
       );
       await waitFor(() =>
         expect(within(detail).queryByText(item.displayName)).toBeNull(),
@@ -3072,6 +3074,9 @@ describe("application shell", () => {
       }),
     );
     fireEvent.click(
+      screen.getByRole("button", { name: "Download selected files" }),
+    );
+    fireEvent.click(
       screen.getByRole("checkbox", {
         name: /I reviewed the license and want to download the selected files/,
       }),
@@ -3148,6 +3153,9 @@ describe("application shell", () => {
     const fileSelectionButtons = screen.getAllByRole("checkbox", {
       name: /Select .* for download/,
     });
+    expect(
+      screen.getByRole("button", { name: "Download selected files" }),
+    ).toBeDisabled();
     expect(fileSelectionButtons).toHaveLength(2);
     expect(fileSelectionButtons[0]).toBeDisabled();
     expect(fileSelectionButtons[1]).toBeDisabled();
@@ -3194,6 +3202,34 @@ describe("application shell", () => {
     expect(
       screen.getByRole("checkbox", { name: "Select README.md for download" }),
     ).toBeDisabled();
+    const openDownload = screen.getByRole("button", {
+      name: "Download selected files",
+    });
+    expect(openDownload.parentElement).toBe(
+      screen.getByRole("button", { name: "Check again" }).parentElement,
+    );
+    expect(screen.queryByRole("checkbox", { name: /I reviewed/ })).toBeNull();
+    fireEvent.click(openDownload);
+    const downloadDialog = screen.getByRole("dialog", {
+      name: "Download selected files?",
+    });
+    expect(
+      within(downloadDialog).getByText(/License: cc-by-nc-4.0/),
+    ).toBeVisible();
+    expect(within(downloadDialog).getByText(/model.safetensors/)).toBeVisible();
+    expect(
+      within(downloadDialog).getByRole("button", { name: "Cancel" }),
+    ).toHaveFocus();
+    fireEvent.click(
+      within(downloadDialog).getByRole("checkbox", { name: /I reviewed/ }),
+    );
+    fireEvent.keyDown(downloadDialog, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "enqueue_hugging_face_download",
+      expect.anything(),
+    );
+    fireEvent.click(openDownload);
     const downloadButton = screen.getByRole("button", {
       name: "Add 1 file to queue",
     });
@@ -3431,6 +3467,9 @@ describe("application shell", () => {
     expect(
       await screen.findByText(/LoRA.*family.*not guaranteed/i),
     ).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Download selected files" }),
+    );
     const add = screen.getByRole("button", { name: "Add 1 file to queue" });
     expect(add).toBeDisabled();
     fireEvent.click(
@@ -3590,6 +3629,9 @@ describe("application shell", () => {
         name: "Select dreamshaper_8.ckpt for download",
       }),
     ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Download selected files" }),
+    ).toBeDisabled();
 
     expect(
       screen.getByRole("button", { name: "Check compatibility" }),
@@ -3611,9 +3653,39 @@ describe("application shell", () => {
       fileIds: [93211],
     });
 
+    const openDownload = screen.getByRole("button", {
+      name: "Download selected files",
+    });
+    expect(openDownload.parentElement).toBe(
+      screen.getByRole("button", { name: "Check again" }).parentElement,
+    );
+    expect(screen.queryByRole("checkbox", { name: /I reviewed/ })).toBeNull();
+    fireEvent.click(openDownload);
+    const downloadDialog = screen.getByRole("dialog", {
+      name: "Download selected files?",
+    });
     expect(
-      screen.getByText(/pinned to CivitAI version 8 \(128713\)/),
+      within(downloadDialog).getByText(
+        /pinned to CivitAI version 8 \(128713\)/,
+      ),
     ).toBeVisible();
+    expect(
+      within(downloadDialog).getByText(
+        /Commercial use: Not permitted by the creator/,
+      ),
+    ).toBeVisible();
+    expect(
+      within(downloadDialog).getByRole("button", { name: "Cancel" }),
+    ).toHaveFocus();
+    fireEvent.click(
+      within(downloadDialog).getByRole("button", { name: "Cancel" }),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "enqueue_civitai_download",
+      expect.anything(),
+    );
+    fireEvent.click(openDownload);
     const add = screen.getByRole("button", { name: "Add 1 file to queue" });
     expect(add).toBeDisabled();
     fireEvent.click(
@@ -4008,11 +4080,15 @@ describe("application shell", () => {
         name: "Select model.safetensors for download",
       }),
     );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Download selected files" }),
+    );
     expect(
       screen.getByText(
         "Check compatibility to see whether DM Studio can use the selected files.",
       ),
     ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.click(
       screen.getByRole("button", { name: "Check compatibility" }),
     );
@@ -4021,6 +4097,9 @@ describe("application shell", () => {
         "Not supported · It isn't an image model type DM Studio supports.",
       ),
     ).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Download selected files" }),
+    );
     expect(
       screen.getByText(
         "1 selected file won't be ready to generate in DM Studio after download.",
@@ -4472,6 +4551,9 @@ describe("application shell", () => {
     expect(file).toBeEnabled();
     fireEvent.click(file);
     fireEvent.click(
+      screen.getByRole("button", { name: "Download selected files" }),
+    );
+    fireEvent.click(
       screen.getByRole("checkbox", { name: /I reviewed the license/ }),
     );
     fireEvent.click(
@@ -4592,9 +4674,23 @@ describe("application shell", () => {
       await screen.findByRole("button", { name: /^local-checkpoint/ }),
     );
     fireEvent.click(await screen.findByRole("button", { name: "Delete file" }));
-    expect(await screen.findByText("test-recipe@1")).toBeVisible();
+    const dialog = await screen.findByRole("dialog", {
+      name: "Delete this file from DM Studio storage?",
+    });
+    expect(within(dialog).getByText("test-recipe@1")).toBeVisible();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete file" }));
     const approved = review();
-    fireEvent.click(screen.getByRole("button", { name: "Confirm deletion" }));
+    fireEvent.click(
+      within(
+        await screen.findByRole("dialog", {
+          name: "Delete this file from DM Studio storage?",
+        }),
+      ).getByRole("button", { name: "Confirm deletion" }),
+    );
     expect(
       await screen.findByText(
         "Downloaded file deleted. Setups that used it will need it again.",
@@ -4616,13 +4712,165 @@ describe("application shell", () => {
     ).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Remove from list" }));
     expect(
-      await screen.findByText(/The original file will not be deleted/),
+      within(
+        await screen.findByRole("dialog", {
+          name: "Remove this file from the list?",
+        }),
+      ).getByText(/The original file will not be deleted/),
     ).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Confirm removal" }));
     await waitFor(() =>
       expect(screen.queryByText("unknown.safetensors")).not.toBeInTheDocument(),
     );
   });
+
+  it.each([false, true])(
+    "deletes a setup's files after review, including shared files only when chosen (%s)",
+    async (includeShared) => {
+      const defaultInvoke = invokeMock.getMockImplementation()!;
+      const gib = 1024 ** 3;
+      const files = [
+        { name: "own.safetensors", sha: "a", managed: true, size: 4 * gib },
+        { name: "shared.safetensors", sha: "b", managed: true, size: 2 * gib },
+        { name: "original.safetensors", sha: "c", managed: false, size: gib },
+      ].map((file) => ({
+        ...localImports.imports[0],
+        displayName: file.name,
+        sourcePath: `/models/${file.name}`,
+        filePath: `/models/${file.name}`,
+        sha256: file.sha.repeat(64),
+        sizeBytes: file.size,
+        relativePath: file.managed ? `sha256/${file.sha}` : null,
+      }));
+      const component = checkpointPlan("cached").components[0];
+      const plan = {
+        ...checkpointPlan("cached"),
+        components: files.map((file, index) => ({
+          ...component,
+          requirementId: `part-${index}`,
+          localSha256: file.sha256,
+          sizeBytes: file.sizeBytes,
+          source: { ...component.source, file: file.displayName },
+        })),
+      };
+      const review = (sourcePath: string) => {
+        const file = files.find((item) => item.sourcePath === sourcePath)!;
+        const managed = file.relativePath !== null;
+        return {
+          sourcePath,
+          filePath: file.filePath,
+          sha256: file.sha256,
+          sizeBytes: file.sizeBytes,
+          managed,
+          affectedModels: [file.displayName],
+          affectedRecipes: !managed
+            ? []
+            : file.displayName === "shared.safetensors"
+              ? ["stable-diffusion-1-5@1", "other-setup@2"]
+              : ["stable-diffusion-1-5@1"],
+        };
+      };
+      invokeMock.mockImplementation(async (command, args) => {
+        if (command === "list_local_imports")
+          return { apiVersion: "1.0", imports: files };
+        if (
+          command === "get_dependency_plan" &&
+          (args as { recipeId: string }).recipeId === "stable-diffusion-1-5"
+        )
+          return { apiVersion: "1.0", plan };
+        if (command === "review_local_file_removal")
+          return {
+            apiVersion: "1.0",
+            review: review((args as { sourcePath: string }).sourcePath),
+          };
+        if (command === "remove_local_file") return undefined;
+        return defaultInvoke(command, args);
+      });
+      render(<App />);
+      await openSetup();
+      const required = await screen.findByRole("region", {
+        name: "Required files",
+      });
+      await within(required).findByRole("button", {
+        name: "View own.safetensors in My models",
+      });
+      const deleteFiles = within(required).getByRole("button", {
+        name: "Delete setup files",
+      });
+      expect(deleteFiles.parentElement).toBe(
+        within(required).getByRole("button", { name: "Check again" })
+          .parentElement,
+      );
+      fireEvent.click(deleteFiles);
+      const confirmation = await screen.findByRole("dialog", {
+        name: "Delete the files for Stable Diffusion 1.5?",
+      });
+      expect(required).not.toContainElement(confirmation);
+      expect(
+        within(confirmation).getByRole("button", { name: "Keep files" }),
+      ).toHaveFocus();
+      expect(
+        within(confirmation).getByText(/4\.00 GiB will be permanently deleted/),
+      ).toBeVisible();
+      expect(within(confirmation).getByText("other-setup")).toBeVisible();
+      expect(
+        within(confirmation).getByText(/original\.safetensors/),
+      ).toBeVisible();
+      const shared = within(confirmation).getByRole("checkbox", {
+        name: /Also delete shared files/,
+      });
+      expect(shared).not.toBeChecked();
+      if (includeShared) {
+        fireEvent.click(shared);
+        expect(
+          within(confirmation).getByText(
+            /6\.00 GiB will be permanently deleted/,
+          ),
+        ).toBeVisible();
+      }
+      expect(
+        invokeMock.mock.calls.some(
+          ([command]) => command === "remove_local_file",
+        ),
+      ).toBe(false);
+      fireEvent.click(
+        within(confirmation).getByRole("button", { name: "Delete files" }),
+      );
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("dialog", {
+            name: "Delete the files for Stable Diffusion 1.5?",
+          }),
+        ).not.toBeInTheDocument(),
+      );
+      const removed = invokeMock.mock.calls
+        .filter(([command]) => command === "remove_local_file")
+        .map(
+          ([, args]) =>
+            (args as { approved: { sourcePath: string } }).approved.sourcePath,
+        );
+      expect(removed).toEqual(
+        includeShared
+          ? [
+              "/models/own.safetensors",
+              "/models/shared.safetensors",
+              "/models/original.safetensors",
+            ]
+          : ["/models/own.safetensors", "/models/original.safetensors"],
+      );
+      expect(invokeMock).toHaveBeenCalledWith("remove_local_file", {
+        approved: review("/models/own.safetensors"),
+        confirmed: true,
+      });
+      expect(
+        await screen.findByText(
+          includeShared
+            ? /Deleted 2 setup files \(6\.00 GiB freed\)/
+            : /Deleted 1 setup file \(4\.00 GiB freed\)/,
+        ),
+      ).toBeVisible();
+    },
+  );
 
   it("surfaces cancellation failures without hiding the active download", async () => {
     const defaultInvoke = invokeMock.getMockImplementation()!;
@@ -4722,6 +4970,9 @@ describe("application shell", () => {
         }),
       );
     }
+    fireEvent.click(
+      screen.getByRole("button", { name: "Download selected files" }),
+    );
     expect(screen.getByText("3 files selected · 3.0 MiB")).toBeVisible();
     const download = screen.getByRole("button", {
       name: "Add 3 files to queue",
@@ -4752,6 +5003,9 @@ describe("application shell", () => {
         name: "Select third.safetensors for download",
       }),
     ).not.toBeChecked();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Download selected files" }),
+    );
     expect(
       screen.getByRole("button", { name: "Add 1 file to queue" }),
     ).toBeDisabled();
@@ -5048,8 +5302,14 @@ describe("application shell", () => {
     expect(await screen.findByText(guidance)).toBeInTheDocument();
     accessGranted = true;
     fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Download setup files" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Download Stable Diffusion 1.5?",
+    });
     expect(
-      await screen.findByRole("button", { name: "Add to download queue" }),
+      within(dialog).getByRole("button", { name: "Add to download queue" }),
     ).toBeDisabled();
     expect(screen.queryByText(guidance)).toBeNull();
     expect(
@@ -5058,14 +5318,14 @@ describe("application shell", () => {
     expect(
       screen.queryByRole("button", { name: "Manage access in Settings" }),
     ).toBeNull();
-    expect(screen.getByText(`License: ${license}`)).toBeInTheDocument();
+    expect(within(dialog).getByText(`License: ${license}`)).toBeInTheDocument();
     fireEvent.click(
-      screen.getByRole("checkbox", {
+      within(dialog).getByRole("checkbox", {
         name: /I reviewed these files and the license/,
       }),
     );
     expect(
-      screen.getByRole("button", { name: "Add to download queue" }),
+      within(dialog).getByRole("button", { name: "Add to download queue" }),
     ).toBeEnabled();
   });
 
@@ -5437,6 +5697,85 @@ describe("application shell", () => {
       screen.getByText("The image engine isn't installed on this device yet."),
     ).toBeVisible();
     expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+  });
+
+  it("reapplies model defaults on every Models action but not ordinary tab navigation", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const defaults = {
+      width: 512,
+      height: 512,
+      steps: 20,
+      cfgScale: 7,
+      sampler: "euler_a",
+      scheduler: "normal",
+    };
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "get_generation_options") {
+        return {
+          apiVersion: "1.0",
+          runtime: { available: true, message: null, recovery: null },
+          models: [
+            {
+              id: "setup:stable-diffusion-1-5",
+              kind: "setup",
+              displayName: "Stable Diffusion 1.5",
+              architecture: "stable-diffusion-1.5",
+              settings: {
+                kind: "setup",
+                id: "stable-diffusion-1-5",
+                revision: 2,
+              },
+              settingsName: "Stable Diffusion 1.5",
+              modelSha256: "a".repeat(64),
+              weightBytes: 4265146304,
+              readiness: "ready",
+              message: null,
+              imageToImageSupport: { supported: false, reason: null },
+              options: {
+                defaults,
+                presets: [{ label: "Square", width: 512, height: 512 }],
+                steps: { minimum: 1, maximum: 100 },
+                cfgScale: { minimum: 1, maximum: 20 },
+                width: { minimum: 256, maximum: 1024 },
+                height: { minimum: 256, maximum: 1024 },
+                dimensionMultiple: 64,
+                samplers: ["euler_a"],
+                schedulers: ["normal"],
+              },
+            },
+          ],
+        };
+      }
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    await openSetup();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Create with this model/ }),
+    );
+    fireEvent.change(await screen.findByLabelText("Prompt"), {
+      target: { value: "keep my prompt" },
+    });
+    fireEvent.click(screen.getByText("Advanced"));
+    fireEvent.change(screen.getByLabelText("Steps"), {
+      target: { value: "31" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Models" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByLabelText("Steps")).toHaveValue(31);
+
+    fireEvent.click(screen.getByRole("button", { name: "Models" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Create with this model/ }),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("Steps")).toHaveValue(defaults.steps),
+    );
+    expect(screen.getByLabelText("Prompt")).toHaveValue("keep my prompt");
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "enqueue_generation",
+      expect.anything(),
+    );
   });
 
   it("opens the experimental SDXL inpainting setup but blocks generation without a mask", async () => {
@@ -6170,7 +6509,7 @@ describe("application shell", () => {
       within(estimate).getByText(/never blocks downloads or images/),
     ).toBeVisible();
     expect(
-      screen.getByRole("button", { name: "Add to download queue" }),
+      screen.getByRole("button", { name: "Download setup files" }),
     ).toBeInTheDocument();
   });
 
@@ -6971,14 +7310,28 @@ describe("application shell", () => {
     await showSetups();
     fireEvent.click(await screen.findByRole("button", { name: setupRowName }));
     expect(await screen.findByText("Needs download")).toBeInTheDocument();
-    const downloadButton = screen.getByRole("button", {
+    const required = screen.getByRole("region", { name: "Required files" });
+    const openDownload = within(required).getByRole("button", {
+      name: "Download setup files",
+    });
+    expect(openDownload.parentElement).toBe(
+      within(required).getByRole("button", { name: "Check again" })
+        .parentElement,
+    );
+    expect(within(required).queryByText(/^License:/)).toBeNull();
+    fireEvent.click(openDownload);
+    const dialog = await screen.findByRole("dialog", {
+      name: "Download Stable Diffusion 1.5?",
+    });
+    expect(
+      within(dialog).getByRole("button", { name: "Cancel" }),
+    ).toHaveFocus();
+    const downloadButton = within(dialog).getByRole("button", {
       name: "Add to download queue",
     });
     expect(downloadButton).toBeDisabled();
     expect(
-      within(screen.getByRole("region", { name: "Required files" })).getByText(
-        "License: creativeml-openrail-m",
-      ),
+      within(dialog).getByText("License: creativeml-openrail-m"),
     ).toBeVisible();
     expect(
       invokeMock.mock.calls.some(
@@ -6986,8 +7339,13 @@ describe("application shell", () => {
       ),
     ).toBe(false);
 
-    fireEvent.click(screen.getByRole("checkbox", { name: /3\.97 GiB/ }));
+    fireEvent.click(
+      within(dialog).getByRole("checkbox", { name: /3\.97 GiB/ }),
+    );
     fireEvent.click(downloadButton);
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
     expect(
       await screen.findByText(
         "Added Stable Diffusion 1.5 to the download queue. Track it in My models.",
@@ -7012,6 +7370,9 @@ describe("application shell", () => {
     render(<App />);
     await showSetups();
     fireEvent.click(await screen.findByRole("button", { name: setupRowName }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Download setup files" }),
+    );
     fireEvent.click(await screen.findByRole("checkbox"));
     fireEvent.click(
       screen.getByRole("button", { name: "Add to download queue" }),
@@ -7064,6 +7425,9 @@ describe("application shell", () => {
     render(<App />);
     await showSetups();
     fireEvent.click(await screen.findByRole("button", { name: setupRowName }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Download setup files" }),
+    );
     fireEvent.click(await screen.findByRole("checkbox"));
     fireEvent.click(
       screen.getByRole("button", { name: "Add to download queue" }),

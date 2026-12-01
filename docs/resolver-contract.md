@@ -24,7 +24,7 @@ returned as provenance, but must never increase architecture confidence.
 
 | Field | Values |
 |---|---|
-| `architecture` | `stable-diffusion-1.5`, `stable-diffusion-xl`, `flux.1`, `moss-image`, `krea-2`, `qwen-image`, or `qwen-image-2-1`; an unrecognized architecture has no architecture value and returns `unsupported`. MOSS and Krea have detection-only cards; Qwen rules and runnable setups for all three remain pending. |
+| `architecture` | `stable-diffusion-1.5`, `stable-diffusion-xl`, `flux.1`, `moss-image`, `krea-2`, `qwen-image`, or `qwen-image-2-1`; an unrecognized architecture has no architecture value and returns `unsupported`. Detection cards and experimental component setups are distinct; detection alone does not establish readiness. |
 | `component_role` | `checkpoint` (a complete single file with diffusion-model, text-encoder, and VAE tensors; DMS-043), `diffusion-model`, `text-encoder`, `vae`, `lora`, `unknown` (mixed or partial roles) |
 | `format` | `safetensors`, `gguf`; implementations may report other formats as unsupported |
 | `precision` | A known storage dtype such as `float16`, `bfloat16`, `float32`, or `mixed`; `null` when it cannot be derived |
@@ -38,6 +38,11 @@ ambiguous result carries candidate architectures and evidence. An unsupported
 result carries an error `code` and `reason`. Files ending in `.ckpt`, `.pt`, or
 `.bin` are rejected before parsing; none are deserialized. These suffixes are
 denylist safety gates, not positive architecture evidence.
+
+Qwen-Image 2.1 recipes marked `reference_image` additionally require the
+vision-encoder slot and cannot declare LoRAs. The family completeness check
+permits this extra slot only for these marked Qwen 2.1 recipes. Text setups do
+not become edit setups merely because they share diffusion weights.
 
 ## Operations
 

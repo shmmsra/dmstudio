@@ -983,6 +983,7 @@ function Workspace() {
     boolean | null
   >(null);
   const [createModelId, setCreateModelId] = useState<string | null>(null);
+  const [createModelNonce, setCreateModelNonce] = useState(0);
   const [setupTrialJob, setSetupTrialJob] = useState<GenerationJob | null>(
     null,
   );
@@ -1256,6 +1257,7 @@ function Workspace() {
               }}
               onCreate={(modelId, sample) => {
                 setCreateModelId(modelId);
+                setCreateModelNonce((current) => current + 1);
                 if (sample) {
                   setCreateSamplePrompt((current) => ({
                     ...sample,
@@ -1289,6 +1291,7 @@ function Workspace() {
             <Create
               active={activeSection === "generation"}
               preferredModelId={createModelId}
+              preferredModelNonce={createModelNonce}
               samplePrompt={createSamplePrompt}
               queuedSetupTrial={setupTrialJob}
               rerun={createRerun}

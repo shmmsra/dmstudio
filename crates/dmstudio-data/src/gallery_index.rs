@@ -53,6 +53,7 @@ fn uses_companion(metadata: &gallery::GenerationMetadata) -> bool {
             | gallery::AROUND_MASK_METADATA_VERSION
             | gallery::MASKED_CONTENT_METADATA_VERSION
             | gallery::INPAINTING_LORA_METADATA_VERSION
+            | gallery::REFERENCE_IMAGE_METADATA_VERSION
     )
 }
 
@@ -548,6 +549,7 @@ mod tests {
                 source_sha256: "b".repeat(64),
                 strength: 0.75,
             }),
+            reference_image: None,
             inpainting: None,
         };
         registry
@@ -580,9 +582,52 @@ mod tests {
         assert_eq!(
             registry.sync_gallery_index(&outputs).unwrap()[0].metadata,
             gallery::MetadataState::Recorded {
-                metadata: Box::new(metadata),
+                metadata: Box::new(metadata.clone()),
             }
         );
+        let mut reference = metadata;
+        reference.version = gallery::REFERENCE_IMAGE_METADATA_VERSION;
+        reference.image_to_image = None;
+        reference.reference_image = Some(gallery::ReferenceImageInfo {
+            source_sha256: "c".repeat(64),
+        });
+        registry
+            .publish_gallery_output(&outputs, "reference.png", || {
+                gallery::save_png(
+                    &outputs.join("reference.png"),
+                    1,
+                    1,
+                    &[1, 2, 3],
+                    Some(&reference),
+                )
+            })
+            .unwrap();
+        let legacy: String = registry
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT metadata_json FROM gallery_images WHERE name = 'reference.png'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<gallery::MetadataState>(&legacy).unwrap(),
+            gallery::MetadataState::Unsupported {
+                version: Some(u64::from(gallery::LORA_METADATA_VERSION))
+            }
+        );
+        assert!(registry
+            .list_gallery_index(&outputs)
+            .unwrap()
+            .iter()
+            .any(|image| {
+                image.name == "reference.png"
+                    && image.metadata
+                        == gallery::MetadataState::Recorded {
+                            metadata: Box::new(reference.clone()),
+                        }
+            }));
     }
 
     #[test]
@@ -659,6 +704,7 @@ mod tests {
             },
             loras: None,
             image_to_image: None,
+            reference_image: None,
             inpainting: None,
         };
         gallery::save_png(

@@ -8,7 +8,7 @@ use super::{
 };
 use dmstudio_data::gallery::{
     self, AppInfo, ComponentInfo, GenerationMetadata, ImageToImageInfo, InpaintingInfo, LoraInfo,
-    ModelInfo, RuntimeInfo, SettingsInfo,
+    ModelInfo, ReferenceImageInfo, RuntimeInfo, SettingsInfo,
 };
 use dmstudio_data::{ComponentStore, Registry, SavedSetup};
 use dmstudio_resolver::{
@@ -25,11 +25,12 @@ use dmstudio_worker::inpaint::{
 use dmstudio_worker::protocol::{
     ComponentSlot, FeatherPlacement, GenerationStage, MaskedContent, ModelComponent, ResidentModel,
     Sampler, SamplingOptions, Scheduler, WorkerImageInput, WorkerLora, WorkerMaskInput,
-    MAX_INPAINT_FEATHER, MAX_LORAS, MAX_SOURCE_IMAGE_BYTES, MAX_SOURCE_IMAGE_PIXELS,
+    WorkerReferenceImage, MAX_INPAINT_FEATHER, MAX_LORAS, MAX_SOURCE_IMAGE_BYTES,
+    MAX_SOURCE_IMAGE_PIXELS,
 };
 use dmstudio_worker::queue::{
     GenerationExecutor, GenerationJob, GenerationQueue, GenerationSpec, ImageToImageSpec,
-    InpaintingSpec, SettingsKind, SettingsSource, SpecComponent, SpecLora,
+    InpaintingSpec, ReferenceImageSpec, SettingsKind, SettingsSource, SpecComponent, SpecLora,
 };
 use dmstudio_worker::supervisor::{
     bytes_sha256, file_sha256, GenerationRequest, GenerationUpdate, WorkerError, WorkerSupervisor,
@@ -55,6 +56,8 @@ pub(super) const VALIDATED_IMAGE_TO_IMAGE_MODEL_SHA256: &str =
     "6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa";
 const IMAGE_TO_IMAGE_UNVERIFIED_REASON: &str =
     "Image-to-image is enabled only for supported model families on macOS with Metal. Text-to-image remains available.";
+const REFERENCE_IMAGE_UNVERIFIED_REASON: &str =
+    "Reference editing requires a ready Qwen-Image 2.1 edit setup on an Apple silicon Mac with Metal.";
 const INPAINTING_UNVERIFIED_REASON: &str =
     "Inpainting requires a ready standard SD 1.5, SDXL, or complete FLUX.1 model on an Apple silicon Mac with Metal. Other specialized variants are unsupported.";
 #[cfg(test)]
@@ -248,7 +251,10 @@ impl GenerationExecutor for DesktopExecutor {
                     INPAINTING_UNVERIFIED_REASON.to_owned(),
                 ));
             }
-            if job.spec.loras.is_some() || job.spec.inpainting.is_some() {
+            if job.spec.loras.is_some()
+                || job.spec.inpainting.is_some()
+                || job.spec.reference_image.is_some()
+            {
                 let verification_started = std::time::Instant::now();
                 let verification = self
                     .model_verification
@@ -289,6 +295,28 @@ impl GenerationExecutor for DesktopExecutor {
                         path: path.to_string_lossy().into_owned(),
                         sha256: image.source_sha256.clone(),
                         strength: image.strength,
+                    })
+                })
+                .transpose()?;
+            let reference = job
+                .spec
+                .reference_image
+                .as_ref()
+                .map(|image| {
+                    let path = source_image_path(&self.paths, &image.source_sha256)
+                        .map_err(WorkerError::Configuration)?;
+                    if !file_sha256(&path)
+                        .is_ok_and(|actual| actual.eq_ignore_ascii_case(&image.source_sha256))
+                    {
+                        return Err(WorkerError::JobFailed {
+                            code: "source_image_changed".to_owned(),
+                            message: "The selected reference image is missing or changed."
+                                .to_owned(),
+                        });
+                    }
+                    Ok(WorkerReferenceImage {
+                        path: path.to_string_lossy().into_owned(),
+                        sha256: image.source_sha256.clone(),
                     })
                 })
                 .transpose()?;
@@ -340,28 +368,42 @@ impl GenerationExecutor for DesktopExecutor {
                 },
             ));
             let worker_started = std::time::Instant::now();
-            let generated = match (image.as_ref(), mask.as_ref(), loras.is_empty()) {
-                (Some(image), Some(mask), true) => self
-                    .supervisor
-                    .generate_with_mask(&request, image, mask, cancelled, on_update),
-                (Some(image), Some(mask), false) => self.supervisor.generate_with_mask_and_loras(
-                    &request, image, mask, &loras, cancelled, on_update,
-                ),
-                (Some(image), None, false) => self
-                    .supervisor
-                    .generate_with_image_and_loras(&request, image, &loras, cancelled, on_update),
-                (Some(image), None, true) => self
-                    .supervisor
-                    .generate_with_image(&request, image, cancelled, on_update),
-                (None, None, false) => self
-                    .supervisor
-                    .generate_with_loras_and_updates(&request, &loras, cancelled, on_update),
-                (None, None, true) => self
-                    .supervisor
-                    .generate_with_updates(&request, cancelled, on_update),
-                _ => Err(WorkerError::Configuration(
-                    "Inpainting requires a source image.".to_owned(),
-                )),
+            let generated = if let Some(reference) = reference.as_ref() {
+                if image.is_some() || mask.is_some() || !loras.is_empty() {
+                    Err(WorkerError::Configuration(
+                        "Reference editing cannot be combined with other edits or LoRAs."
+                            .to_owned(),
+                    ))
+                } else {
+                    self.supervisor
+                        .generate_with_reference(&request, reference, cancelled, on_update)
+                }
+            } else {
+                match (image.as_ref(), mask.as_ref(), loras.is_empty()) {
+                    (Some(image), Some(mask), true) => self
+                        .supervisor
+                        .generate_with_mask(&request, image, mask, cancelled, on_update),
+                    (Some(image), Some(mask), false) => {
+                        self.supervisor.generate_with_mask_and_loras(
+                            &request, image, mask, &loras, cancelled, on_update,
+                        )
+                    }
+                    (Some(image), None, false) => self.supervisor.generate_with_image_and_loras(
+                        &request, image, &loras, cancelled, on_update,
+                    ),
+                    (Some(image), None, true) => self
+                        .supervisor
+                        .generate_with_image(&request, image, cancelled, on_update),
+                    (None, None, false) => self
+                        .supervisor
+                        .generate_with_loras_and_updates(&request, &loras, cancelled, on_update),
+                    (None, None, true) => self
+                        .supervisor
+                        .generate_with_updates(&request, cancelled, on_update),
+                    _ => Err(WorkerError::Configuration(
+                        "Inpainting requires a source image.".to_owned(),
+                    )),
+                }
             };
             crate::logging::elapsed("generation_worker", worker_started, generated.is_ok());
             let result = generated.and_then(|_| {
@@ -433,17 +475,23 @@ fn output_metadata(
     GenerationMetadata {
         content_rating: gallery::ContentRating::Unknown,
         schema: gallery::METADATA_SCHEMA.to_owned(),
-        version: match (&spec.loras, &spec.image_to_image, &spec.inpainting) {
-            (Some(_), _, Some(_)) => gallery::INPAINTING_LORA_METADATA_VERSION,
-            (_, _, Some(mask)) if !mask.content.is_original() => {
-                gallery::MASKED_CONTENT_METADATA_VERSION
+        version: if spec.reference_image.is_some() {
+            gallery::REFERENCE_IMAGE_METADATA_VERSION
+        } else {
+            match (&spec.loras, &spec.image_to_image, &spec.inpainting) {
+                (Some(_), _, Some(_)) => gallery::INPAINTING_LORA_METADATA_VERSION,
+                (_, _, Some(mask)) if !mask.content.is_original() => {
+                    gallery::MASKED_CONTENT_METADATA_VERSION
+                }
+                (_, _, Some(mask)) if mask.region.is_some() => {
+                    gallery::AROUND_MASK_METADATA_VERSION
+                }
+                (_, _, Some(_)) => gallery::INPAINTING_METADATA_VERSION,
+                (Some(_), Some(_), None) => gallery::IMAGE_TO_IMAGE_LORA_METADATA_VERSION,
+                (Some(_), None, None) => gallery::LORA_METADATA_VERSION,
+                (None, Some(_), None) => gallery::IMAGE_TO_IMAGE_METADATA_VERSION,
+                (None, None, None) => gallery::METADATA_VERSION,
             }
-            (_, _, Some(mask)) if mask.region.is_some() => gallery::AROUND_MASK_METADATA_VERSION,
-            (_, _, Some(_)) => gallery::INPAINTING_METADATA_VERSION,
-            (Some(_), Some(_), None) => gallery::IMAGE_TO_IMAGE_LORA_METADATA_VERSION,
-            (Some(_), None, None) => gallery::LORA_METADATA_VERSION,
-            (None, Some(_), None) => gallery::IMAGE_TO_IMAGE_METADATA_VERSION,
-            (None, None, None) => gallery::METADATA_VERSION,
         },
         app: AppInfo {
             name: APP_NAME.to_owned(),
@@ -484,6 +532,12 @@ fn output_metadata(
             source_sha256: image.source_sha256.clone(),
             strength: image.strength,
         }),
+        reference_image: spec
+            .reference_image
+            .as_ref()
+            .map(|image| ReferenceImageInfo {
+                source_sha256: image.source_sha256.clone(),
+            }),
         inpainting: spec.inpainting.as_ref().map(|mask| InpaintingInfo {
             mask_sha256: mask.mask_sha256.clone(),
             feather: mask.feather,
@@ -1039,6 +1093,7 @@ pub struct GenerationModel {
     image_to_image_support: ImageToImageSupport,
     inpainting_support: ImageToImageSupport,
     inpainting_only: bool,
+    reference_image: bool,
     /// LoRAs a setup applies by default; Create starts with them (DMS-020).
     pub(crate) default_loras: Vec<RecipeLora>,
     /// Example prompts a setup suggests.
@@ -1099,6 +1154,8 @@ pub struct GenerationInput {
     pub(crate) loras: Option<Vec<LoraSelection>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) image_to_image: Option<ImageToImageSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reference_image: Option<ReferenceImageSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) inpainting: Option<InpaintingSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1796,11 +1853,16 @@ pub fn release_generation_source_image(
     if source_is_referenced(&generation.paths.outputs_dir, &sha256)?
         || generation.queue.list().iter().any(|job| {
             job.status != dmstudio_worker::queue::GenerationJobStatus::Completed
-                && job
+                && (job
                     .spec
                     .image_to_image
                     .as_ref()
                     .is_some_and(|image| image.source_sha256.eq_ignore_ascii_case(&sha256))
+                    || job
+                        .spec
+                        .reference_image
+                        .as_ref()
+                        .is_some_and(|image| image.source_sha256.eq_ignore_ascii_case(&sha256)))
         })
     {
         return Ok(());
@@ -1845,10 +1907,16 @@ fn retained_image_is_referenced(
             | gallery::MetadataState::Unreadable => return Ok(true),
         };
         let referenced = match kind {
-            RetainedImageKind::Source => metadata
-                .image_to_image
-                .as_ref()
-                .is_some_and(|image| image.source_sha256.eq_ignore_ascii_case(sha256)),
+            RetainedImageKind::Source => {
+                metadata
+                    .image_to_image
+                    .as_ref()
+                    .is_some_and(|image| image.source_sha256.eq_ignore_ascii_case(sha256))
+                    || metadata
+                        .reference_image
+                        .as_ref()
+                        .is_some_and(|image| image.source_sha256.eq_ignore_ascii_case(sha256))
+            }
             RetainedImageKind::Mask => metadata
                 .inpainting
                 .as_ref()
@@ -1944,7 +2012,12 @@ pub(crate) fn prune_generation_source_images(generation: &GenerationState) -> Re
             .list()
             .into_iter()
             .filter(|job| job.status != dmstudio_worker::queue::GenerationJobStatus::Completed)
-            .filter_map(|job| job.spec.image_to_image.map(|image| image.source_sha256)),
+            .filter_map(|job| {
+                job.spec
+                    .image_to_image
+                    .map(|image| image.source_sha256)
+                    .or_else(|| job.spec.reference_image.map(|image| image.source_sha256))
+            }),
     );
     prune_orphaned_source_images(&generation.paths, &protected)?;
     let selected_masks = generation
@@ -2100,6 +2173,7 @@ pub(crate) struct ReadyModel {
     pub(crate) components: Vec<SpecComponent>,
     /// A dedicated inpainting checkpoint that can only generate with a mask.
     pub(crate) inpainting_only: bool,
+    pub(crate) reference_image: bool,
 }
 
 fn setup_id(recipe_id: &str) -> String {
@@ -2154,6 +2228,7 @@ fn setup_readiness_with_inventory(
             reason: Some(INPAINTING_UNVERIFIED_REASON.to_owned()),
         },
         inpainting_only: false,
+        reference_image: recipe.reference_image,
         default_loras: recipe_loras(recipe),
         sample_prompts: recipe_sample_prompts(recipe),
     };
@@ -2244,6 +2319,7 @@ fn setup_readiness_with_inventory(
                         model_sha256,
                         components: Vec::new(),
                         inpainting_only: model.inpainting_only,
+                        reference_image: model.reference_image,
                     };
                     (model, Some(ready))
                 }
@@ -2306,6 +2382,10 @@ fn setup_readiness_with_inventory(
                 && loras_present
                 && plan.status == DependencyPlanStatus::Complete =>
         {
+            if model.reference_image && !current_inpainting_backend_supported() {
+                model.message = Some(REFERENCE_IMAGE_UNVERIFIED_REASON.to_owned());
+                return Ok((model, None));
+            }
             model.readiness = GenerationReadiness::Ready;
             model.model_sha256 = Some(model_sha256.clone());
             model.components = components.clone();
@@ -2317,6 +2397,7 @@ fn setup_readiness_with_inventory(
                 model_sha256,
                 components,
                 inpainting_only: false,
+                reference_image: model.reference_image,
             };
             Ok((model, Some(ready)))
         }
@@ -2440,6 +2521,7 @@ fn file_models(
                     reason: Some(INPAINTING_UNVERIFIED_REASON.to_owned()),
                 },
                 inpainting_only,
+                reference_image: false,
                 default_loras: Vec::new(),
                 sample_prompts: Vec::new(),
             },
@@ -2451,6 +2533,7 @@ fn file_models(
                 model_sha256: sha256,
                 components: Vec::new(),
                 inpainting_only,
+                reference_image: false,
             },
         ));
     }
@@ -2664,6 +2747,7 @@ fn setup_profile(
                         reason: Some(INPAINTING_UNVERIFIED_REASON.to_owned()),
                     },
                     inpainting_only,
+                    reference_image: false,
                     default_loras: Vec::new(),
                     sample_prompts: Vec::new(),
                 },
@@ -2745,6 +2829,11 @@ fn custom_setup_readiness(
         model.message = Some(problems.join(" "));
         return Ok((model, None));
     }
+    if model.reference_image && !current_inpainting_backend_supported() {
+        model.readiness = GenerationReadiness::Unavailable;
+        model.message = Some(REFERENCE_IMAGE_UNVERIFIED_REASON.to_owned());
+        return Ok((model, None));
+    }
     let base = configuration
         .files
         .iter()
@@ -2785,6 +2874,7 @@ fn custom_setup_readiness(
         model_sha256: base.sha256.clone(),
         components,
         inpainting_only: model.inpainting_only,
+        reference_image: model.reference_image,
     };
     Ok((model, Some(ready)))
 }
@@ -3174,6 +3264,36 @@ pub(crate) fn generation_spec(
     if seed > MAX_SEED {
         return Err(format!("Seed must be from 0 to {MAX_SEED}."));
     }
+    if ready.reference_image || input.reference_image.is_some() {
+        let image = input
+            .reference_image
+            .as_ref()
+            .ok_or_else(|| "Choose a reference image for this edit setup.".to_owned())?;
+        if image.source_sha256.len() != 64
+            || !image
+                .source_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err("The reference image identity is invalid. Select it again.".to_owned());
+        }
+        if !ready.reference_image
+            || ready.architecture != "qwen-image-2-1"
+            || !ready
+                .components
+                .iter()
+                .any(|component| component.slot == ComponentSlot::LlmVision)
+            || !current_inpainting_backend_supported()
+        {
+            return Err(REFERENCE_IMAGE_UNVERIFIED_REASON.to_owned());
+        }
+        if input.image_to_image.is_some()
+            || input.inpainting.is_some()
+            || input.loras.as_ref().is_some_and(|loras| !loras.is_empty())
+        {
+            return Err("Reference editing cannot be combined with image-to-image, inpainting, or LoRA adapters.".to_owned());
+        }
+    }
     if let Some(mask) = &input.inpainting {
         if input.image_to_image.is_none() {
             return Err("Choose a source image before painting a mask.".to_owned());
@@ -3224,6 +3344,7 @@ pub(crate) fn generation_spec(
         components: ready.components.clone(),
         loras: None,
         image_to_image: input.image_to_image,
+        reference_image: input.reference_image,
         inpainting: input.inpainting,
         prompt: prompt.to_owned(),
         negative_prompt: input.negative_prompt.trim().to_owned(),
@@ -3451,6 +3572,9 @@ pub(crate) fn enqueue_masked_job(
     queue: &GenerationQueue,
     recorded: Option<&[LoraSelection]>,
 ) -> Result<GenerationJob, String> {
+    if let Some(image) = &input.reference_image {
+        validate_retained_source_image(paths, &image.source_sha256)?;
+    }
     let geometry = match &input.inpainting {
         Some(mask) => {
             let source = input
@@ -3556,7 +3680,11 @@ fn enqueue_job_with_recorded_loras(
     validate_lora_rerun(&input, &ready, recorded)?;
     let loras = resolve_lora_selections(&input, &ready, &generation_loras(registry, store)?)?;
     let mut spec = generation_spec(input, &ready, seed)?;
-    spec.loras = loras;
+    spec.loras = if spec.reference_image.is_some() {
+        None
+    } else {
+        loras
+    };
     Ok(queue.enqueue(spec))
 }
 
@@ -3805,6 +3933,7 @@ pub(crate) mod tests_support {
                     reason: Some(INPAINTING_UNVERIFIED_REASON.to_owned()),
                 },
                 inpainting_only: false,
+                reference_image: false,
                 default_loras: Vec::new(),
                 sample_prompts: Vec::new(),
             },
@@ -3816,6 +3945,7 @@ pub(crate) mod tests_support {
                 model_sha256: sha256.to_owned(),
                 components: Vec::new(),
                 inpainting_only: false,
+                reference_image: false,
             }),
         )
     }
@@ -4217,6 +4347,7 @@ mod tests {
             options: generation_options(&recipe, &catalog.families[0].presets).unwrap(),
             model_sha256: "a".repeat(64),
             inpainting_only: false,
+            reference_image: false,
             components: Vec::new(),
         }
     }
@@ -4232,8 +4363,43 @@ mod tests {
             image_to_image: None,
             inpainting: None,
             lora_confirmation: None,
+            reference_image: None,
             lora_rerun: None,
         }
+    }
+
+    #[test]
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    fn reference_edits_require_the_correct_setup_source_and_vision_without_other_edits() {
+        let mut ready = ready_sd15();
+        ready.architecture = "qwen-image-2-1".to_owned();
+        ready.reference_image = true;
+        ready.components.push(SpecComponent {
+            slot: ComponentSlot::LlmVision,
+            sha256: "a".repeat(64),
+        });
+        let mut request = input("change the kite to blue");
+        assert!(generation_spec(request.clone(), &ready, 42).is_err());
+        request.reference_image = Some(ReferenceImageSpec {
+            source_sha256: "b".repeat(64),
+        });
+        assert!(generation_spec(request.clone(), &ready, 42).is_ok());
+        request.image_to_image = Some(ImageToImageSpec {
+            source_sha256: "b".repeat(64),
+            strength: 0.75,
+        });
+        assert!(generation_spec(request.clone(), &ready, 42).is_err());
+        request.image_to_image = None;
+        request.loras = Some(vec![LoraSelection {
+            sha256: "c".repeat(64),
+            weight: 1.0,
+        }]);
+        assert!(generation_spec(request.clone(), &ready, 42).is_err());
+        request.loras = None;
+        ready.components.clear();
+        assert!(generation_spec(request.clone(), &ready, 42).is_err());
+        ready.reference_image = false;
+        assert!(generation_spec(request, &ready, 42).is_err());
     }
 
     #[test]
@@ -4899,6 +5065,37 @@ mod tests {
         fs::remove_file(unreadable_output).unwrap();
         prune_orphaned_source_images(&paths, &HashSet::new()).unwrap();
         assert!(!source.exists(), "unreferenced source can be pruned");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn reference_edit_output_retains_its_source_until_the_output_is_removed() {
+        let (root, paths) = source_test_paths("reference-retention");
+        let hash = "a".repeat(64);
+        let source = paths.source_images_dir.join(format!("{hash}.png"));
+        fs::write(&source, b"source").unwrap();
+        let mut spec = generation_spec(input("edit"), &ready_sd15(), 42).unwrap();
+        spec.reference_image = Some(ReferenceImageSpec {
+            source_sha256: hash.clone(),
+        });
+        let mut metadata = output_metadata(
+            &completed_job(spec),
+            RuntimeIdentity::new(Backend::Metal, None).info(),
+            SystemTime::now(),
+        );
+        assert_eq!(metadata.version, gallery::REFERENCE_IMAGE_METADATA_VERSION);
+        assert_eq!(
+            metadata.reference_image.as_ref().unwrap().source_sha256,
+            hash
+        );
+        let output = paths.outputs_dir.join("reference.png");
+        metadata.model.architecture = "qwen-image-2-1".to_owned();
+        gallery::save_png(&output, 1, 1, &[1, 2, 3], Some(&metadata)).unwrap();
+        prune_orphaned_source_images(&paths, &HashSet::new()).unwrap();
+        assert!(source.exists());
+        fs::remove_file(output).unwrap();
+        prune_orphaned_source_images(&paths, &HashSet::new()).unwrap();
+        assert!(!source.exists());
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -6138,6 +6335,7 @@ mod tests {
                 image_to_image: None,
                 inpainting: None,
                 lora_confirmation: None,
+                reference_image: None,
                 lora_rerun: None,
             },
             ready,
@@ -6250,6 +6448,16 @@ mod tests {
                     GenerationReadiness::NeedsFiles,
                     false
                 ),
+                (
+                    "setup:qwen-image-2-1-edit".to_owned(),
+                    GenerationReadiness::NeedsFiles,
+                    false
+                ),
+                (
+                    "setup:qwen-image-2-1-turbo-edit".to_owned(),
+                    GenerationReadiness::NeedsFiles,
+                    false
+                ),
                 (file_id(&fine_tune), GenerationReadiness::Ready, true),
             ]
         );
@@ -6345,6 +6553,7 @@ mod tests {
                             image_to_image: None,
                             inpainting: None,
                             lora_confirmation: None,
+                            reference_image: None,
                             lora_rerun: None,
                         },
                         &ready,
@@ -6448,6 +6657,7 @@ mod tests {
                 image_to_image: None,
                 inpainting: None,
                 lora_confirmation: None,
+                reference_image: None,
                 lora_rerun: None,
             },
             &ready,
@@ -6903,6 +7113,7 @@ mod tests {
                 image_to_image: None,
                 inpainting: None,
                 lora_confirmation: None,
+                reference_image: None,
                 lora_rerun: None,
             },
             &ready,

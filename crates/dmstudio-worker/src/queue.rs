@@ -86,6 +86,12 @@ pub struct ImageToImageSpec {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReferenceImageSpec {
+    pub source_sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InpaintingSpec {
     pub mask_sha256: String,
     pub feather: u32,
@@ -118,6 +124,8 @@ pub struct GenerationSpec {
     pub loras: Option<Vec<SpecLora>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_to_image: Option<ImageToImageSpec>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference_image: Option<ReferenceImageSpec>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inpainting: Option<InpaintingSpec>,
     pub prompt: String,

@@ -26,6 +26,8 @@ pub const AROUND_MASK_METADATA_VERSION: u32 = 6;
 pub const MASKED_CONTENT_METADATA_VERSION: u32 = 7;
 /// Inpainting with an explicit LoRA selection, for either area and content.
 pub const INPAINTING_LORA_METADATA_VERSION: u32 = 8;
+/// A strengthless reference-image edit.
+pub const REFERENCE_IMAGE_METADATA_VERSION: u32 = 9;
 pub const MAX_LORAS: usize = 8;
 const MAX_INPAINT_FEATHER: u32 = 64;
 const MAX_OUTPUT_NAME_CHARS: usize = 128;
@@ -86,6 +88,12 @@ pub struct LoraInfo {
 pub struct ImageToImageInfo {
     pub source_sha256: String,
     pub strength: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReferenceImageInfo {
+    pub source_sha256: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -204,6 +212,8 @@ pub struct GenerationMetadata {
     /// Present when the image was generated from a retained PNG source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_to_image: Option<ImageToImageInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_image: Option<ReferenceImageInfo>,
     /// Present only for a mask-aware generation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inpainting: Option<InpaintingInfo>,
@@ -230,6 +240,21 @@ fn valid_sampling_schedule(metadata: &GenerationMetadata) -> bool {
 
 pub(crate) fn valid_metadata(metadata: &GenerationMetadata) -> bool {
     if metadata.schema != METADATA_SCHEMA || !valid_sampling_schedule(metadata) {
+        return false;
+    }
+    if metadata.version == REFERENCE_IMAGE_METADATA_VERSION {
+        return metadata.loras.is_none()
+            && metadata.image_to_image.is_none()
+            && metadata.inpainting.is_none()
+            && metadata.reference_image.as_ref().is_some_and(|image| {
+                image.source_sha256.len() == 64
+                    && image
+                        .source_sha256
+                        .bytes()
+                        .all(|byte| byte.is_ascii_hexdigit())
+            });
+    }
+    if metadata.reference_image.is_some() {
         return false;
     }
     match (
@@ -598,7 +623,7 @@ fn parse_metadata(text: &str) -> MetadataState {
     let Ok(probe) = serde_json::from_str::<Probe>(text) else {
         return MetadataState::Malformed;
     };
-    if probe.schema.as_deref() != Some(METADATA_SCHEMA) || !matches!(probe.version, Some(1..=8)) {
+    if probe.schema.as_deref() != Some(METADATA_SCHEMA) || !matches!(probe.version, Some(1..=9)) {
         return MetadataState::Unsupported {
             version: probe.version,
         };
@@ -812,12 +837,37 @@ mod tests {
             },
             loras: None,
             image_to_image: None,
+            reference_image: None,
             inpainting: None,
         }
     }
 
     fn pixels() -> Vec<u8> {
         (0..4 * 3 * 3).map(|value| value as u8).collect()
+    }
+
+    #[test]
+    fn reference_edit_metadata_is_versioned_and_excludes_other_edit_inputs() {
+        let mut metadata = sample_metadata();
+        metadata.version = REFERENCE_IMAGE_METADATA_VERSION;
+        metadata.reference_image = Some(ReferenceImageInfo {
+            source_sha256: "ab".repeat(32),
+        });
+        assert!(valid_metadata(&metadata));
+        let json = serde_json::to_value(&metadata).unwrap();
+        assert_eq!(json["referenceImage"]["sourceSha256"], "ab".repeat(32));
+        assert!(json["referenceImage"].get("strength").is_none());
+        metadata.version = METADATA_VERSION;
+        assert!(!valid_metadata(&metadata));
+        metadata.version = REFERENCE_IMAGE_METADATA_VERSION;
+        metadata.image_to_image = Some(ImageToImageInfo {
+            source_sha256: "ab".repeat(32),
+            strength: 0.75,
+        });
+        assert!(!valid_metadata(&metadata));
+        metadata.image_to_image = None;
+        metadata.reference_image.as_mut().unwrap().source_sha256 = "bad".to_owned();
+        assert!(!valid_metadata(&metadata));
     }
 
     #[test]
@@ -1430,11 +1480,11 @@ mod tests {
             read_png_metadata(&path).unwrap().1
         };
         let mut newer = serde_json::to_value(sample_metadata()).unwrap();
-        newer["version"] = (INPAINTING_LORA_METADATA_VERSION + 1).into();
+        newer["version"] = (REFERENCE_IMAGE_METADATA_VERSION + 1).into();
         assert_eq!(
             write_chunk("newer.png", &newer.to_string()),
             MetadataState::Unsupported {
-                version: Some(u64::from(INPAINTING_LORA_METADATA_VERSION + 1))
+                version: Some(u64::from(REFERENCE_IMAGE_METADATA_VERSION + 1))
             }
         );
         assert_eq!(

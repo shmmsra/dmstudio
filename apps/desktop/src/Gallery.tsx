@@ -426,10 +426,14 @@ function MetadataFacts({
             </dd>
           </div>
         )}
-        {metadata.imageToImage ? (
+        {metadata.imageToImage || metadata.referenceImage ? (
           <div>
             <dt>Reference image</dt>
-            <dd>Used · strength {metadata.imageToImage.strength.toFixed(2)}</dd>
+            <dd>
+              Used
+              {metadata.imageToImage &&
+                ` · strength ${metadata.imageToImage.strength.toFixed(2)}`}
+            </dd>
           </div>
         ) : (
           <div>
@@ -865,16 +869,21 @@ function ImageDetails({
           {image.metadata.state === "recorded" ? (
             <>
               <MetadataFacts image={image} metadata={image.metadata.metadata} />
-              {image.metadata.metadata.imageToImage && (
+              {(image.metadata.metadata.referenceImage ??
+                image.metadata.metadata.imageToImage) && (
                 <section
                   aria-label="Reference image preview"
                   className="gallery-reference-preview-area"
                 >
                   <p className="muted-copy">Reference image</p>
                   <ReferenceImagePreview
-                    key={image.metadata.metadata.imageToImage.sourceSha256}
+                    key={
+                      (image.metadata.metadata.referenceImage ??
+                        image.metadata.metadata.imageToImage)!.sourceSha256
+                    }
                     sourceSha256={
-                      image.metadata.metadata.imageToImage.sourceSha256
+                      (image.metadata.metadata.referenceImage ??
+                        image.metadata.metadata.imageToImage)!.sourceSha256
                     }
                   />
                 </section>

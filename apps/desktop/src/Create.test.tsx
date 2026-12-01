@@ -357,6 +357,70 @@ describe("Create", () => {
     request: imageRerun,
   };
 
+  it("restores a reference-edit Gallery re-run and keeps a replacement chosen during rechecking", async () => {
+    const check = deferred<unknown>();
+    const edit = {
+      ...setupModel("ready"),
+      id: "setup:qwen-image-2-1-edit",
+      architecture: "qwen-image-2-1",
+      referenceImage: true,
+      imageToImageSupport: { supported: false, reason: "Not available" },
+    };
+    const request = {
+      ...imageRerun,
+      modelId: edit.id,
+      imageToImage: undefined,
+      referenceImage: { sourceSha256: "f".repeat(64) },
+    };
+    const replacement = {
+      sha256: "e".repeat(64),
+      name: "replacement.png",
+      width: 512,
+      height: 512,
+      sizeBytes: 123,
+    };
+    mockCore(
+      {
+        check_gallery_rerun: () => check.promise,
+        get_generation_source_image: () => pngBytes.buffer,
+        pick_generation_source_image: () => replacement,
+      },
+      optionsResponse({ readiness: "needs_files", files: [edit] }),
+    );
+    render(
+      <Create
+        active
+        preferredModelId={null}
+        onOpenModels={vi.fn()}
+        rerun={request}
+      />,
+    );
+    await screen.findByAltText("Source image for generation");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Replace source image" }),
+    );
+    await screen.findByText(/replacement\.png/);
+    await act(async () => {
+      check.resolve({ ...imageCheck, request });
+      await check.promise;
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
+    );
+    expect(screen.queryByLabelText(/Denoising strength/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "enqueue_generation",
+        expect.objectContaining({
+          input: expect.objectContaining({
+            referenceImage: { sourceSha256: replacement.sha256 },
+          }),
+        }),
+      ),
+    );
+  });
+
   it("renders the saved form and reference while the re-run check is pending, preserving edits", async () => {
     const check = deferred<unknown>();
     const source = deferred<unknown>();
@@ -890,6 +954,59 @@ describe("Create", () => {
     );
   });
 
+  it("requires a strengthless reference image for a reference-edit setup", async () => {
+    const source = {
+      sha256: "f".repeat(64),
+      name: "source.png",
+      width: 512,
+      height: 512,
+      sizeBytes: 123,
+    };
+    const edit = {
+      ...setupModel("ready"),
+      id: "setup:qwen-image-2-1-turbo-edit",
+      architecture: "qwen-image-2-1",
+      displayName: "Qwen-Image 2.1 Turbo Edit",
+      referenceImage: true,
+      imageToImageSupport: { supported: false, reason: "Not available" },
+    };
+    mockCore(
+      { pick_generation_source_image: () => source },
+      optionsResponse({
+        readiness: "needs_files",
+        files: [edit],
+      }),
+    );
+    renderCreate();
+    fireEvent.change(await screen.findByLabelText("Prompt"), {
+      target: { value: "Change the kite to blue" },
+    });
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    await chooseSourceImage();
+    await screen.findByAltText(/source image for generation/i);
+    expect(screen.queryByLabelText(/Denoising strength/)).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "enqueue_generation",
+        expect.objectContaining({
+          input: expect.objectContaining({
+            referenceImage: { sourceSha256: source.sha256 },
+          }),
+        }),
+      ),
+    );
+    const call = invokeMock.mock.calls.find(
+      ([command]) => command === "enqueue_generation",
+    );
+    expect((call?.[1] as { input: object }).input).not.toHaveProperty(
+      "imageToImage",
+    );
+  });
+
   describe("inpainting", () => {
     const source = {
       sha256: "f".repeat(64),
@@ -1041,6 +1158,35 @@ describe("Create", () => {
       fireEvent.keyDown(canvas, { key: "Enter" });
       return canvas;
     }
+
+    it("keeps a painted mask visible for removal when switching to reference editing", async () => {
+      const edit = {
+        ...supported,
+        id: "setup:qwen-image-2-1-edit",
+        architecture: "qwen-image-2-1",
+        referenceImage: true,
+        imageToImageSupport: { supported: false, reason: "Not available" },
+        inpaintingSupport: { supported: false, reason: "Not available" },
+      };
+      setup({}, [supported, edit]);
+      renderCreate();
+      await chooseAndPaint();
+      fireEvent.click(screen.getByRole("button", { name: "Save mask" }));
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Remove mask" }),
+        ).toBeVisible(),
+      );
+      fireEvent.change(screen.getByLabelText("Model"), {
+        target: { value: edit.id },
+      });
+      expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Remove mask" })).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Remove mask" }));
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
+      );
+    });
 
     it("requires a saved mask for an inpainting-only checkpoint and submits its settings", async () => {
       const dedicated = {
@@ -3127,6 +3273,51 @@ describe("Create", () => {
     },
   );
 
+  it("restores an unfinished reference edit only with a reference-capable setup", async () => {
+    const edit = {
+      ...setupModel("ready"),
+      id: "setup:qwen-image-2-1-edit",
+      architecture: "qwen-image-2-1",
+      referenceImage: true,
+      imageToImageSupport: { supported: false, reason: "Not available" },
+    };
+    const recorded = job({
+      status: "failed",
+      spec: {
+        ...job().spec,
+        architecture: edit.architecture,
+        prompt: "make the kite blue",
+        referenceImage: { sourceSha256: "f".repeat(64) },
+      },
+    });
+    mockCore(
+      { list_generation_jobs: () => ({ apiVersion: "1.0", jobs: [recorded] }) },
+      optionsResponse({ files: [edit] }),
+    );
+    renderCreate();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /make the kite blue/ }),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("Model")).toHaveValue(edit.id),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
+    );
+    expect(screen.queryByLabelText(/Denoising strength/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "enqueue_generation",
+        expect.objectContaining({
+          input: expect.objectContaining({
+            referenceImage: recorded.spec.referenceImage,
+          }),
+        }),
+      ),
+    );
+  });
+
   it("uses Gallery's refreshed fallback settings when selecting a completed history item", async () => {
     const recorded = job({
       status: "completed",
@@ -3738,6 +3929,129 @@ describe("Create", () => {
       ),
     );
   });
+
+  it.each([false, true])(
+    "loads complete recommended settings for a Models action without dropping inputs (Turbo: %s)",
+    async (turbo) => {
+      const sigmas = [
+        1, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568,
+        0,
+      ];
+      const defaults = {
+        width: 512,
+        height: 512,
+        steps: turbo ? 8 : 20,
+        cfgScale: turbo ? 1 : 6,
+        sampler: "euler",
+        scheduler: "flux",
+        ...(turbo ? { sigmas } : {}),
+      };
+      const target = {
+        ...setupModel("ready"),
+        id: `setup:qwen-image-2-1${turbo ? "-turbo" : ""}-edit`,
+        displayName: "Qwen-Image 2.1",
+        architecture: "qwen-image-2-1",
+        referenceImage: true,
+        imageToImageSupport: { supported: false, reason: null },
+        options: {
+          ...sd15Options,
+          defaults,
+          samplers: ["euler"],
+          schedulers: ["flux"],
+        },
+      };
+      const source = {
+        sha256: "f".repeat(64),
+        name: "kite.png",
+        width: 512,
+        height: 512,
+        sizeBytes: 123,
+      };
+      mockCore(
+        { pick_generation_source_image: () => source },
+        {
+          ...optionsResponse(),
+          models: [
+            {
+              ...setupModel("ready"),
+              options: {
+                ...sd15Options,
+                defaults: {
+                  ...sd15Options.defaults,
+                  width: 768,
+                  height: 768,
+                  steps: 2,
+                  scheduler: "karras",
+                  flowShift: 5,
+                  sigmas: [1, 0.5, 0],
+                },
+                flowShift: { minimum: 1, maximum: 10 },
+              },
+            },
+            target,
+          ],
+        },
+      );
+      const props = { active: true, onOpenModels: vi.fn() };
+      const view = render(<Create {...props} preferredModelId={null} />);
+      fireEvent.change(await screen.findByLabelText("Prompt"), {
+        target: { value: "make the kite blue" },
+      });
+      openAdvanced();
+      fireEvent.change(screen.getByLabelText("Negative prompt"), {
+        target: { value: "blur" },
+      });
+      fireEvent.click(screen.getByLabelText("Random seed"));
+      fireEvent.change(screen.getByLabelText("Seed"), {
+        target: { value: "42" },
+      });
+      await chooseSourceImage();
+      await screen.findByRole("button", { name: "Remove source image" });
+
+      view.rerender(<Create {...props} preferredModelId={target.id} />);
+
+      expect(screen.getByLabelText("Model")).toHaveValue(target.id);
+      expect(screen.getByLabelText("Width")).toHaveValue(defaults.width);
+      expect(screen.getByLabelText("Height")).toHaveValue(defaults.height);
+      expect(screen.getByLabelText("Steps")).toHaveValue(defaults.steps);
+      if (turbo) expect(screen.getByLabelText("Steps")).toBeDisabled();
+      else expect(screen.getByLabelText("Steps")).toBeEnabled();
+      expect(screen.getByLabelText("Guidance (CFG)")).toHaveValue(
+        defaults.cfgScale,
+      );
+      expect(screen.getByLabelText("Sampler")).toHaveValue(defaults.sampler);
+      expect(screen.getByLabelText("Scheduler")).toHaveValue(
+        defaults.scheduler,
+      );
+      expect(screen.queryByLabelText("Flow shift")).not.toBeInTheDocument();
+      expect(screen.getByLabelText("Prompt")).toHaveValue("make the kite blue");
+      expect(screen.getByLabelText("Negative prompt")).toHaveValue("blur");
+      expect(screen.getByLabelText("Random seed")).not.toBeChecked();
+      expect(screen.getByLabelText("Seed")).toHaveValue("42");
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled(),
+      );
+      expect(invokeMock).not.toHaveBeenCalledWith(
+        "enqueue_generation",
+        expect.anything(),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+      await waitFor(() =>
+        expect(invokeMock).toHaveBeenCalledWith(
+          "enqueue_generation",
+          expect.objectContaining({
+            input: expect.objectContaining({
+              modelId: target.id,
+              prompt: "make the kite blue",
+              settings: defaults,
+              seed: 42,
+              referenceImage: { sourceSha256: source.sha256 },
+            }),
+          }),
+        ),
+      );
+    },
+  );
 
   it("keeps all edited parameters when switching between compatible models", async () => {
     const alternate = {

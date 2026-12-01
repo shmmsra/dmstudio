@@ -1578,6 +1578,38 @@ first, then add image-to-image, inpainting and LoRA. Every feature must be
 supported for every model unless the model itself cannot support it; app
 limitations are not acceptable reasons to leave a feature gated.
 
+**Qwen 2.1 reference editing (2026-11-30)**: The owner reports trying a few
+families successfully for text-to-image; this is not a complete family
+walkthrough. The approved next slice adds separate Base and Turbo edit
+recipes, reusing the text stacks plus a pinned Qwen3-VL vision encoder.
+Create requires a strengthless source, and the queue, Gallery and MCP preserve
+the reference independently of strength-based image-to-image. Version 9 PNG
+metadata and the index sentinel prevent older readers silently dropping it.
+On the M3 Max, both setups generated a visibly blue kite from the same red-kite
+source through the desktop-core queue, with saved metadata and compatible
+re-run checks. This is bounded evidence, not parity or a quality guarantee.
+The owner confirmed the reference-edit walkthrough passed on 2026-12-01.
+Other families' editing, inpainting, LoRA, fit and parity remain open; DMS-085
+is not complete.
+
+**Delete setup files (2026-12-01)**: For reclaiming disk space, the owner
+asked for a delete-all counterpart to setup downloads and chose to keep shared
+files by default with an opt-in checkbox. Required files now offers Delete setup
+files with a reviewed confirmation; deletion reuses the per-file removal check
+and is blocked during downloads. Original-location imports are only unlisted.
+Two regressions (with and without shared files) failed before implementation.
+The owner confirmed the setup/file deletion walkthrough passed on 2026-12-01.
+
+**Models action prefill correction (2026-11-30)**: The owner encountered stale
+Flow shift and Scheduler values after Create with this model selected Qwen.
+That explicit action now replaces the whole generation-settings object with
+the target's defaults, including fixed sigma schedules, on every invocation
+even for the same model. Prompt, negative prompt, seed and source inputs remain
+subject to compatibility checks. Ordinary dropdown parameter preservation and
+Gallery/history checks are unchanged. A reset-button workaround was rejected.
+Three new regressions failed before the fix; `make check` now passes with
+443 frontend tests. The owner confirmed the walkthrough passed on 2026-12-01.
+
 **Implementation update (2026-11-29)**: The owner approved this plan and
 reference testing under the Qwen Research and Krea 2 Community licenses.
 Alpha-preserving output, Gallery PNG thumbnails, extended worker-component

@@ -24,6 +24,42 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
+**Delete setup files (DMS-085, 2026-12-01; owner walkthrough passed)**:
+A setup's Required files section offers Delete setup files to reclaim disk
+space. A confirmation lists exclusive files and the space freed. Shared files
+are kept unless Also delete shared files is selected, and original-location
+imports are only removed from the list. Each file uses the existing re-checked
+single-file deletion, and the action is unavailable during downloads.
+Setup download/delete actions sit beside Check again. Hugging Face and
+CivitAI model/file previews place Download selected files beside Check
+compatibility. Download review (files, sizes, license/creator permissions,
+warnings and acknowledgement) now opens in a dialog instead of expanding
+inline; cancellation does not enqueue files.
+The full `make check` gate passes with 446 frontend tests using
+`NO_PROXY=127.0.0.1,localhost`. The owner confirmed the catalog download
+dialog and setup/file deletion workflows passed.
+
+**Models action defaults (DMS-085, 2026-11-30; owner walkthrough passed)**:
+Create with this model/file loads complete recommended generation settings
+on each invocation, even for the same selected model, instead of carrying
+stale Flow shift, Scheduler or sigma values. Prompt, seed and source inputs
+are preserved with compatibility checks. Dropdown selection and Gallery/history
+restoration retain their existing behavior; no reset-button workaround was added.
+Three regressions reproduced the failures before implementation. The full
+`make check` gate passes with 443 frontend tests using
+`NO_PROXY=127.0.0.1,localhost`. The owner confirmed the walkthrough passed
+on 2026-12-01.
+
+**Qwen 2.1 reference edits (DMS-085, 2026-11-30; owner walkthrough passed)**:
+Separate experimental Base and Turbo edit setups use the existing pinned text
+stacks plus a vision encoder. Create, queue, Gallery and MCP preserve a
+required reference without strength, masks or LoRAs. Both variants changed a
+red kite to blue in bounded native desktop-core runs, with metadata and re-run
+checks; this is not parity evidence. The owner confirmed the reference-edit
+workflow passed on 2026-12-01. The owner has tried some new-family
+text-to-image models but has not reported a complete family walkthrough.
+DMS-085 and other editing, LoRA, fit and parity work remain open.
+
 **Setups tab and library sorting (DMS-091, 2026-11-30)**:
 Models now separates My models (Downloads and Files) from a new Setups tab, with
 per-tab Sort by controls and toolbars. Setup bookmark stars are gone; earlier
@@ -183,8 +219,8 @@ Qwen 2.1 reference editing uses a separate vision component and reference-image
 input, not the existing initial-image bridge. A pinned-runtime Turbo CLI
 probe with the vision encoder successfully changed the source's red kite to
 blue while retaining a lake scene. The owner selected separate edit setups;
-the reference-image worker and bridge now run this Turbo edit, but setup,
-desktop queue, Create, Gallery and MCP integration remain outstanding.
+the reference-image worker, desktop queue, Create, Gallery and MCP now carry
+the reference input. The owner confirmed the workflow passed its walkthrough.
 A licensed MOSS SFT anime LoRA also produced an anime-style astronaut through
 the native worker and changed the output compared to a same-seed baseline; the
 CLI reported applying all 504 tensors. This is not desktop-path or general LoRA

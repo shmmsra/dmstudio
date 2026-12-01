@@ -55,6 +55,53 @@ fn next_generation_architectures_and_extended_worker_slots_are_representable() {
 }
 
 #[test]
+fn reference_edit_recipes_require_qwen_21_and_a_vision_encoder() {
+    let template = include_str!("../../../recipes/qwen-image-2-1.yaml");
+    let vision =
+        "  - id: vision\n    role: vision-encoder-llm\n    source: null\n    size_bytes: null\n";
+    let edit = template
+        .replace(
+            "status: experimental",
+            "status: experimental\nreference_image: true",
+        )
+        .replace("provenance:\n", &format!("{vision}provenance:\n"));
+    let recipe = parse_recipe(&edit).unwrap();
+    assert!(recipe.reference_image);
+    assert!(!parse_recipe(template).unwrap().reference_image);
+    assert!(parse_recipe(&edit.replace(vision, "")).is_err());
+    assert!(parse_recipe(
+        &edit.replace("architecture: qwen-image-2-1", "architecture: qwen-image")
+    )
+    .is_err());
+}
+
+#[test]
+fn qwen_reference_setups_reuse_text_generation_components_and_add_vision() {
+    for (text, edit) in [
+        (
+            include_str!("../../../recipes/qwen-image-2-1.yaml"),
+            include_str!("../../../recipes/qwen-image-2-1-edit.yaml"),
+        ),
+        (
+            include_str!("../../../recipes/qwen-image-2-1-turbo.yaml"),
+            include_str!("../../../recipes/qwen-image-2-1-turbo-edit.yaml"),
+        ),
+    ] {
+        let text = parse_recipe(text).unwrap();
+        let edit = parse_recipe(edit).unwrap();
+        assert!(edit.reference_image);
+        assert_eq!(edit.dependencies.len(), text.dependencies.len() + 1);
+        for component in &text.dependencies {
+            assert!(edit.dependencies.contains(component));
+        }
+        assert!(edit.dependencies.iter().any(|component| {
+            component.slot() == Some(ModelSlot::LlmVision)
+                && component.size_bytes == Some(1_159_029_824)
+        }));
+    }
+}
+
+#[test]
 fn rejects_unknown_schema_versions_and_mutable_or_invalid_revisions() {
     let template = include_str!("fixtures/recipes/sdxl.yaml");
     for invalid in [

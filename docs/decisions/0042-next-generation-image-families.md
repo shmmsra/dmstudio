@@ -23,6 +23,15 @@ before offering or executing the download. Preserve Qwen 2.1 alpha and
 variant-specific sampling, including Turbo's fixed sigma schedule, through
 worker requests and Gallery metadata.
 
+For Qwen-Image 2.1 Base and Turbo, ship separate experimental reference-edit
+recipes with a pinned Qwen3-VL vision encoder. The required, strengthless
+reference is a distinct worker request, not the strength-based image-to-image
+path. It cannot be combined with masks or LoRAs. Version 9 PNG metadata retains
+its checksum, and the Gallery index uses its existing future-version sentinel
+so older readers do not silently drop edit intent. Re-runs require the
+retained, unchanged reference and a compatible edit setup. Generation remains
+gated to Apple silicon macOS/Metal.
+
 ## Rationale
 
 Reuse of verified local components avoids large duplicate downloads without
@@ -50,7 +59,7 @@ official Krea gate.
 Recipes are experimental until the applicable parity gate and owner walkthrough
 are complete. Downloads require immutable identities and license/access
 disclosure; Krea access failures remain actionable and block setup downloads.
-New-family LoRA, image-to-image and inpainting remain gated pending independent
+New-family LoRA, strength-based image-to-image and inpainting remain gated pending independent
 validation and an owner decision if first-class scope must be reduced. Fit
 remains unknown without calibrated guidance. See DMS-085 in
 [`docs/issues.md`](../issues.md) for exact evidence and outstanding work.

@@ -395,6 +395,7 @@ fn run_case(
             content: MaskedContent::Original,
         }),
         lora_confirmation: None,
+        reference_image: None,
         lora_rerun: None,
     };
     let enqueue =

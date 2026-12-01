@@ -144,6 +144,18 @@
       "id": "qwen-image-2-1-turbo",
       "revision": 2,
       "sha256": "3713e8b1d0af412dcc11926e27827d149137b91ae64cb63fe155cf13dd03159c"
+    },
+    {
+      "kind": "recipe",
+      "id": "qwen-image-2-1-edit",
+      "revision": 1,
+      "sha256": "5213edd880a0802448ae7d27c2d56584578b1aed953e578bfd27779d00b3e122"
+    },
+    {
+      "kind": "recipe",
+      "id": "qwen-image-2-1-turbo-edit",
+      "revision": 1,
+      "sha256": "82ad7cb10a2d3d324e503eaefa0b5b0fbdc3753dc8a6a2e0e3082b3dd3cdd4da"
     }
   ]
 }

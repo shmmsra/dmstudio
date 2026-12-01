@@ -24,6 +24,9 @@ pub struct Recipe {
     pub display_name: String,
     pub status: RecipeStatus,
     pub architecture: Architecture,
+    /// The setup requires a strengthless reference image for each generation.
+    #[serde(default)]
+    pub reference_image: bool,
     pub resolver_compatibility: VersionRange,
     pub runtime_compatibility: RuntimeCompatibility,
     pub sources: Vec<SourceReference>,
@@ -413,6 +416,21 @@ fn validate(recipe: &Recipe) -> Result<(), RecipeError> {
     validate_sources(&recipe.sources)?;
     validate_dependencies(&recipe.dependencies)?;
     validate_composition(&recipe.dependencies)?;
+    if recipe.reference_image
+        && (recipe.architecture != Architecture::QwenImage21
+            || !recipe
+                .dependencies
+                .iter()
+                .any(|dependency| dependency.role == DependencyRole::VisionEncoderLlm)
+            || recipe
+                .dependencies
+                .iter()
+                .any(|dependency| dependency.role == DependencyRole::Lora))
+    {
+        return invalid(
+            "reference-image setups require Qwen-Image 2.1 and a vision encoder, without LoRAs",
+        );
+    }
     validate_sample_prompts(&recipe.sample_prompts)?;
     if let Some(access) = &recipe.gated_access {
         validate_gated_access(access)?;

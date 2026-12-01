@@ -71,6 +71,7 @@ and tokenizer roles for downloaded components.
 | Field | Contract |
 |---|---|
 | `architecture` | `stable-diffusion-1.5`, `stable-diffusion-xl`, `flux.1`, `moss-image`, `krea-2`, `qwen-image`, or `qwen-image-2-1` |
+| `reference_image` | Optional boolean, default false. When true, the recipe must be Qwen-Image 2.1 with a `vision-encoder-llm` and no LoRA dependencies. The reference-edit stack adds that vision slot to the normal family requirements and requires an input reference; it is not strength-based image-to-image. |
 | `sources` | General provenance references, limited to Hugging Face references with a two-part `repo_id`, relative `file` path, and optional 40-hex commit revision and 64-hex SHA-256. No free-form URL or local path. |
 | `dependencies` | Required bundle components, each with a unique slug `id`, role (`checkpoint` for a single-file full checkpoint, `diffusion-model`, `text-encoder`, `text-encoder-llm`, `vision-encoder-llm`, `tokenizer`, or `vae`), optional Hugging Face `source`, and optional positive `size_bytes`. `text-encoder` dependencies must name `text_encoder: clip-l` or `t5-xxl`; other roles must not (DMS-040). Each dependency maps to one runtime slot (`checkpoint`, `diffusion-model`, `clip-l`, `t5-xxl`, `llm`, `llm-vision`, `tokenizer`, `vae`). A recipe has at most one file per slot, a `checkpoint` cannot be combined with other files, and a multi-file recipe must include a `diffusion-model`. Which slots a family needs is family-card data (`required_components`). `source: null` or an empty list is unresolved, not permission to infer a source. |
 | `detection.rules` | A rule has a unique slug ID and non-empty `all` list. Predicates are exact/prefix/suffix tensor-name matches or a tensor dimension equality. Regexes, scripts, and arbitrary expressions are not part of v1. `minimum_matches` must be positive and no greater than the rule count. |
@@ -100,8 +101,7 @@ cached component is reused only when its checksum matches.
 [`recipes/`](../recipes/) holds the recipes shipped inside the desktop app.
 They are embedded at build time and pinned by the
 [recipe lock](#recipe-lock-dms-029); the app never fetches or accepts arbitrary
-recipe YAML over IPC and has no remote recipe updates or recipe import. Three
-recipes are bundled. The stable
+recipe YAML over IPC and has no remote recipe updates or recipe import. The stable
 [`stable-diffusion-1-5.yaml`](../recipes/stable-diffusion-1-5.yaml) pins
 `v1-5-pruned-emaonly.safetensors` (4,265,146,304 bytes) from
 `stable-diffusion-v1-5/stable-diffusion-v1-5` at revision

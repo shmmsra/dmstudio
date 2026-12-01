@@ -1,10 +1,10 @@
 //! Native DMS-085 setup, queue, Gallery and re-run validation.
 
 use super::app_path_parity::{bridge_library, repository, worker_executable, JOB_TIMEOUT};
-use super::gallery::{rerun_check, RerunStatus};
+use super::gallery::{rerun_check, rerun_check_with_inputs, RerunStatus};
 use super::generation::{
-    enqueue_job, generation_models, GenerationInput, GenerationPaths, GenerationState,
-    RuntimeIdentity,
+    enqueue_job, enqueue_masked_job, generation_models, GenerationInput, GenerationPaths,
+    GenerationState, RuntimeIdentity,
 };
 use super::{
     bundled_recipe, download_planned_components, import_local_model_file, plan_for,
@@ -15,8 +15,8 @@ use dmstudio_data::gallery::{self, MetadataState};
 use dmstudio_data::{AppDataPaths, ComponentStore, DownloadCancellation, Registry};
 use dmstudio_resolver::DependencyStatus;
 use dmstudio_worker::backend::Backend;
-use dmstudio_worker::queue::GenerationJobStatus;
-use dmstudio_worker::supervisor::{WorkerConfig, WorkerSupervisor};
+use dmstudio_worker::queue::{GenerationJobStatus, ReferenceImageSpec};
+use dmstudio_worker::supervisor::{file_sha256, WorkerConfig, WorkerSupervisor};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -97,6 +97,213 @@ fn qwen_21_turbo_setup_imports_generates_and_reruns_through_the_app() {
         8,
         true,
     );
+}
+
+#[test]
+#[ignore = "requires Qwen-Image 2.1 Base and Turbo components, a source image, and the pinned bridge"]
+fn qwen_21_reference_edits_generate_and_rerun_through_the_app() {
+    let reference =
+        PathBuf::from(std::env::var_os("DMS_QWEN21_REFERENCE").expect("set DMS_QWEN21_REFERENCE"));
+    let source = PathBuf::from(
+        std::env::var_os("DMS_QWEN21_EDIT_SOURCE").expect("set DMS_QWEN21_EDIT_SOURCE"),
+    );
+    let run_id = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let artifacts = repository().join(format!("tmp/dms085-qwen-edit-app-{run_id}"));
+    let paths = AppDataPaths::create(artifacts.join("data"), artifacts.join("cache")).unwrap();
+    let registry = Registry::open(paths.registry_path()).unwrap();
+    let store = ComponentStore::open(&paths, registry.clone()).unwrap();
+    let catalog = DetectionCatalog::bundled().unwrap();
+    for file in [
+        "qwen21-q4.gguf",
+        "qwen21-turbo-q4.gguf",
+        "qwen3vl-8b-q4.gguf",
+        "qwen3vl-8b-mmproj-f16.gguf",
+        "qwen21-vae.safetensors",
+    ] {
+        import_local_model_file(&reference.join(file), false, &registry, &store, &catalog)
+            .unwrap_or_else(|error| panic!("{file}: {error}"));
+    }
+    let backend = Backend::for_current_platform().unwrap();
+    assert_eq!(backend, Backend::Metal);
+    let bridge = bridge_library();
+    let worker = WorkerSupervisor::new(WorkerConfig {
+        executable: worker_executable(),
+        arguments: Vec::new(),
+        environment: Vec::new(),
+        bridge_library: Some(bridge.clone()),
+        backend,
+        startup_timeout: Duration::from_secs(10),
+        request_timeout: Duration::from_secs(60 * 60),
+        idle_ttl: Duration::from_secs(10 * 60),
+    });
+    let generation = GenerationState::new(
+        worker.clone(),
+        store.clone(),
+        registry.clone(),
+        GenerationPaths::create(paths.data_dir(), paths.cache_dir()).unwrap(),
+        RuntimeIdentity::new(backend, Some(bridge)),
+        |_| {},
+    );
+    let source_sha256 = file_sha256(&source).unwrap();
+    fs::copy(
+        &source,
+        generation
+            .paths
+            .source_images_dir
+            .join(format!("{source_sha256}.png")),
+    )
+    .unwrap();
+    let prompt = "Change the red kite to a blue kite, preserving the landscape and composition.";
+    for recipe_id in ["qwen-image-2-1-edit", "qwen-image-2-1-turbo-edit"] {
+        let models = generation_models(&registry, &store).unwrap();
+        let setup_id = format!("setup:{recipe_id}");
+        let (model, ready) = models
+            .iter()
+            .find(|(model, _)| model.id == setup_id)
+            .unwrap();
+        let ready = ready
+            .as_ref()
+            .unwrap_or_else(|| panic!("{recipe_id} is not ready: {model:?}"));
+        assert!(ready.reference_image);
+        assert_eq!(ready.components.len(), 4);
+        let job = enqueue_masked_job(
+            GenerationInput {
+                model_id: setup_id.clone(),
+                prompt: prompt.to_owned(),
+                negative_prompt: String::new(),
+                settings: ready.options.defaults.clone(),
+                seed: Some(42),
+                loras: None,
+                image_to_image: None,
+                inpainting: None,
+                lora_confirmation: None,
+                reference_image: Some(ReferenceImageSpec {
+                    source_sha256: source_sha256.clone(),
+                }),
+                lora_rerun: None,
+            },
+            &generation.paths,
+            &registry,
+            &store,
+            &worker,
+            &generation.queue,
+            None,
+        )
+        .unwrap();
+        let started = Instant::now();
+        let job = loop {
+            let job = generation.queue.get(&job.id).unwrap();
+            if job.status.is_finished() {
+                break job;
+            }
+            assert!(
+                started.elapsed() < JOB_TIMEOUT,
+                "{recipe_id} generation timed out"
+            );
+            std::thread::sleep(Duration::from_millis(250));
+        };
+        assert_eq!(
+            job.status,
+            GenerationJobStatus::Completed,
+            "{:?}",
+            job.failure
+        );
+        let output = PathBuf::from(job.output_path.unwrap());
+        let MetadataState::Recorded { metadata } = gallery::read_png_metadata(&output).unwrap().1
+        else {
+            panic!("saved PNG has no metadata");
+        };
+        assert_eq!(metadata.version, gallery::REFERENCE_IMAGE_METADATA_VERSION);
+        assert_eq!(
+            metadata.reference_image.as_ref().unwrap().source_sha256,
+            source_sha256
+        );
+        assert!(
+            metadata.image_to_image.is_none()
+                && metadata.inpainting.is_none()
+                && metadata.loras.is_none()
+        );
+        assert_eq!(metadata.model.components.len(), 4);
+        let (status, differences, rerun) = rerun_check_with_inputs(
+            &metadata,
+            &models,
+            &generation.runtime.info(),
+            &generation.paths,
+        );
+        assert_eq!(status, RerunStatus::Ready, "{differences:?}");
+        let rerun = rerun.unwrap();
+        assert_eq!(rerun.model_id, setup_id);
+        assert_eq!(
+            rerun.reference_image.as_ref().unwrap().source_sha256,
+            source_sha256
+        );
+        if recipe_id == "qwen-image-2-1-turbo-edit" {
+            let repeated = enqueue_masked_job(
+                rerun,
+                &generation.paths,
+                &registry,
+                &store,
+                &worker,
+                &generation.queue,
+                None,
+            )
+            .unwrap();
+            let started = Instant::now();
+            let repeated = loop {
+                let job = generation.queue.get(&repeated.id).unwrap();
+                if job.status.is_finished() {
+                    break job;
+                }
+                assert!(
+                    started.elapsed() < JOB_TIMEOUT,
+                    "reference re-run timed out"
+                );
+                std::thread::sleep(Duration::from_millis(250));
+            };
+            assert_eq!(
+                repeated.status,
+                GenerationJobStatus::Completed,
+                "{:?}",
+                repeated.failure
+            );
+            let MetadataState::Recorded {
+                metadata: repeated_metadata,
+            } = gallery::read_png_metadata(&PathBuf::from(repeated.output_path.unwrap()))
+                .unwrap()
+                .1
+            else {
+                panic!("re-run has no metadata");
+            };
+            assert_eq!(
+                repeated_metadata.reference_image.unwrap().source_sha256,
+                source_sha256
+            );
+            fs::remove_file(
+                generation
+                    .paths
+                    .source_images_dir
+                    .join(format!("{source_sha256}.png")),
+            )
+            .unwrap();
+            let (status, _, request) = rerun_check_with_inputs(
+                &metadata,
+                &models,
+                &generation.runtime.info(),
+                &generation.paths,
+            );
+            assert_eq!(status, RerunStatus::Blocked);
+            assert!(request.is_none());
+        }
+        println!(
+            "{recipe_id} source: {} output: {}",
+            source.display(),
+            output.display()
+        );
+    }
+    println!("Qwen edit app-path artifacts: {}", artifacts.display());
 }
 
 #[test]
@@ -205,6 +412,7 @@ fn qwen_setup_app_path(
             image_to_image: None,
             inpainting: None,
             lora_confirmation: None,
+            reference_image: None,
             lora_rerun: None,
         },
         &registry,
@@ -417,6 +625,7 @@ fn moss_setups_import_generate_and_rerun_through_the_app() {
                 image_to_image: None,
                 inpainting: None,
                 lora_confirmation: None,
+                reference_image: None,
                 lora_rerun: None,
             },
             &registry,

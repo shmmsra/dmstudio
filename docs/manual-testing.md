@@ -287,8 +287,183 @@ image, fails to generate, or produces an image without the requested change.
 **Verification status**: The retained native CLI result passed this bounded
 check. The same edit subsequently passed through the separately negotiated
 native worker/bridge path and visibly changed the kite to blue. This
-reference-image API is distinct from DM Studio's initial-image editing path
-and is not yet available in the app.
+reference-image API is distinct from DM Studio's initial-image editing path.
+
+## DMS-085 catalog file download dialogs
+
+**Test command(s)** (from the repository root):
+
+```bash
+npm run tauri dev
+```
+
+**Setup**: Open a Hugging Face model page from search or a file in My models;
+use an authorized token if the model is gated. Repeat with a CivitAI model.
+
+**What to observe**:
+
+1. In Files, **Download selected files** sits beside **Check compatibility**
+   (or **Check again**) and is disabled until a downloadable file is selected.
+2. Select a file and click **Download selected files**. A dialog shows selected
+   filenames, sizes, license or creator permissions, compatibility warnings
+   and pinned source information. Focus starts on **Cancel**.
+3. **Add 1 file to queue** is disabled until the acknowledgement is checked.
+   Check it, then use **Cancel** or Escape: no download is queued. Reopen:
+   acknowledgement is unchecked and the file selection is preserved.
+4. Acknowledge and confirm. The dialog closes and the existing queue toast
+   appears; My models > Downloads shows the queued file. The download button
+   is disabled while queuing. Multi-file selection still queues each file;
+   failed files remain selected for a fresh review and retry.
+5. On a narrow window, confirm the header actions remain usable and long lists
+   scroll within the dialog.
+
+**Pass criteria**: Both providers use the header action and review dialog;
+only explicit acknowledgement and confirmation enqueue selected files.
+
+**Fail indicators**: An inline confirmation remains, Cancel starts a download,
+acknowledgement survives reopening, or access restrictions can be bypassed.
+
+**Verification status**: Automated regressions pass; the owner confirmed this
+workflow passed on 2026-12-01.
+
+## DMS-085 delete setup files
+
+**Test command(s)** (from the repository root):
+
+```bash
+npm run tauri dev
+```
+
+**Setup**: Use a downloaded setup that shares at least one file with another
+downloaded setup, such as Qwen-Image 2.1 and Qwen-Image 2.1 Edit. Note the free
+disk space first.
+
+**What to observe**:
+
+1. In Models > Setups, open Qwen-Image 2.1 Edit. Under Required files, click
+   **Delete setup files**. Nothing is deleted yet. A modal dialog opens with
+   focus on **Keep files**; Escape closes it. It lists the
+   files only this setup uses (the vision encoder) and the space they free.
+   It names Qwen-Image 2.1 as a setup that shares the other files.
+   **Also delete shared files** is unchecked.
+2. Click **Keep files**: nothing changes. Open the confirmation again and click
+   **Delete files**. A toast reports the files deleted and space freed. The
+   setup shows the vision encoder as needing download, and Qwen-Image 2.1
+   stays ready.
+3. Open Qwen-Image 2.1, click **Delete setup files**, select **Also delete
+   shared files**, and confirm. The space freed increases, all its files leave
+   My models, and free disk space grows accordingly.
+4. Start any download, then open a ready setup: **Delete setup files** is
+   disabled with an explanation until the download finishes.
+5. For a setup whose file was imported from its original location, confirm the
+   file is only removed from the list and still exists on disk.
+6. In My models, open a downloaded file's details and click **Delete file**.
+   The confirmation opens in the same kind of dialog (focus on **Keep file**,
+   Escape cancels) instead of expanding inside the details panel.
+7. In the Required files heading, **Check again**, **Delete setup files** and,
+   for a setup that needs files, **Download setup files** sit side by side.
+   **Download setup files** opens a dialog listing the files to download, their
+   sizes and the license; **Add to download queue** stays disabled until the
+   review checkbox is selected, and **Cancel** closes it without queuing.
+
+**Verification status**: Automated regressions pass; the owner confirmed this
+workflow passed on 2026-12-01.
+
+## DMS-085 Models action recommended-settings prefill
+
+**Test command(s)** (from the repository root):
+
+```bash
+npm run tauri dev
+```
+
+**Setup**: Use ready Qwen-Image 2.1 Base and Turbo setups and a ready model
+with Flow shift, such as MOSS. No generation is required for this check.
+
+**What to observe**:
+
+1. In Create, select MOSS, enter a distinctive prompt and negative prompt, set
+   a fixed seed, and change Flow shift and Scheduler from their defaults.
+   In Models > Setups, select Qwen-Image 2.1 and click **Create with this model**.
+   The controls use that setup's recommended width, height, steps, CFG, sampler
+   and scheduler. Flow shift is absent, and no stale Flow shift/Scheduler
+   correction warning appears. Prompt, negative prompt and fixed seed remain.
+2. Change Steps in Create. Navigate to Models and return using the sidebar's
+   Create tab: the edit remains. Return to Models and click **Create with this
+   model** for the same Qwen setup: Steps returns to its recommendation.
+3. Use the same Models action for Qwen-Image 2.1 Turbo. Its recommended fixed
+   8-step sigma schedule is shown and Steps is disabled. Use the action for
+   Base again: the Turbo schedule disappears and Steps becomes editable.
+4. Choose a source image in Create, then invoke **Create with this model** for
+   the corresponding Qwen edit setup. The source remains, reference editing
+   does not expose strength, and no new job is queued automatically.
+5. In Create's Model dropdown, switch models after editing settings: the edits
+   are retained, with correction warnings for unsupported values. Re-run a
+   saved Gallery image and select a history card: saved settings and seed,
+   not model defaults, populate the form subject to existing checks.
+6. Open Help > Inference controls > Create workspace. It distinguishes Models
+   actions from the dropdown and ordinary tab navigation.
+
+**Pass criteria**: Each explicit Models action loads the target's full defaults,
+even for the same model. Prompts, seed and source inputs remain; incompatible
+inputs stay visibly blocked. Tab navigation, dropdown edits and saved re-runs
+are not reset, and nothing generates without clicking Generate.
+
+**Fail indicators**: Stale Flow shift/Scheduler warnings after the Models
+action, a leaked Turbo sigma schedule on Base, ignored repeated actions, lost
+inputs, automatic generation, or overwritten dropdown/re-run settings.
+
+**Verification status**: The owner confirmed the walkthrough passed on
+2026-12-01.
+
+## DMS-085 Qwen 2.1 reference-edit app path
+
+**Test command(s)** (native Apple silicon macOS, repository root):
+
+```bash
+make native
+DMS_QWEN21_REFERENCE="$PWD/tmp/dms085-reference" \
+DMS_QWEN21_EDIT_SOURCE="$PWD/tmp/dms085-moss-app-1795974502767783000/data/outputs/gen-1a2286c3306-1.png" \
+  cargo test -p dmstudio --lib qwen_21_reference_edits_generate_and_rerun_through_the_app -- --ignored --nocapture
+npm run tauri dev
+```
+
+**Setup**: Review the Qwen 2.1 research-only license and each companion's
+terms. The automated test expects the pinned Base, Turbo, Qwen3-VL text and
+vision encoders, and VAE under `tmp/dms085-reference/`; it imports them in
+place into isolated test data, not the user's app data. The example source is
+an opaque red-kite PNG; replace the path with an equivalent local file if
+needed. In the app, use Models > Setups to review and download or match the
+files for Qwen-Image 2.1 Edit and Turbo Edit. Existing exact-match text
+components are reused; the vision encoder is additional.
+
+**What to observe**: Run each edit setup in Create with the opaque red-kite
+source and prompt `Change the red kite to a blue kite, preserving the landscape
+and composition.` Generate is disabled until a source is chosen and checked.
+There is no strength or mask control. Inspect the result, then in Gallery open
+its details and larger preview and try both Re-run with these settings and
+Re-run from this image. Re-run the first through Create; verify the source
+thumbnail, settings and reference survive. In a separate selection, create a
+mask with a supported inpainting setup and switch to an edit setup: generation
+stays blocked until Remove mask is selected.
+
+**Pass criteria**: Both setups finish and show a blue kite with the lake scene,
+the Gallery identifies the used reference without a strength and previews it,
+and the re-runs retain or replace the reference as selected. Missing or changed
+references and selected LoRAs block generation rather than being dropped.
+The automated test produces two initial outputs and a Turbo re-run; each records
+version 9 and its source checksum, and both saved re-run checks are ready. Visually inspect its printed
+output paths; a successful PNG alone does not establish a correct edit.
+
+**Fail indicators**: A setup is unexpectedly unavailable after its pinned
+files are present, generation succeeds without a source or with a mask/LoRA,
+the requested change is absent, Gallery reports no reference, or re-running
+silently becomes text-to-image.
+
+**Verification status**: Both native desktop-core paths passed on the M3 Max;
+both printed outputs visibly changed the red kite to blue. The owner confirmed
+the desktop walkthrough passed on 2026-12-01. These examples do not establish
+parity or general edit quality.
 
 ## DMS-085 transparent Gallery thumbnails (groundwork)
 
@@ -1994,8 +2169,10 @@ test. Never paste the key into an issue or log.
    read; the call takes seconds, not a full download. `dreamshaper_8.safetensors`
    shows "Compatible · ready to generate after download (Stable Diffusion
    1.5 …)".
-4. **Download.** Keep the file selected, tick "I reviewed the creator's permissions…",
-   and **Add 1 file to queue**. My models → Downloads shows progress, then
+4. **Download.** Keep the file selected, click **Download selected files**
+   beside **Check again**, review the creator permissions in the dialog,
+   tick "I reviewed the creator's permissions…", and **Add 1 file to queue**.
+   My models → Downloads shows progress, then
    the file appears under Files as Downloaded and Ready to generate. In
    Create, the file generates an image.
 5. **Sign-in required.** Without a saved key, open a model whose files need
@@ -3815,7 +3992,8 @@ cancellation or deletion.
    size. A completed download appears once, as a Files row, not also as a job.
 3. **Setup detail.** Select **Stable Diffusion 1.5**. The pane explains it is a
    curated setup, shows required files immediately, and offers **Check
-   again**. Confirm the license checkbox and **Add to download queue**; the job
+   again**. Click **Download setup files** beside it; in the dialog, confirm the
+   license checkbox and **Add to download queue**; the job
    appears in Downloads at once while **Find a model** stays usable.
 4. **File detail.** Select a downloaded or imported file. The pane explains
    whether DM Studio can use it: **Used by** a setup, **Recognized** but not

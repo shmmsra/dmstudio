@@ -183,6 +183,7 @@ fn the_flux_setup_generates_at_its_presets_through_the_app() {
         image_to_image: None,
         inpainting: None,
         lora_confirmation: None,
+        reference_image: None,
         lora_rerun: None,
     };
     let enqueue = |prompt: &str, settings: GenerationSettings, seed: u64| {

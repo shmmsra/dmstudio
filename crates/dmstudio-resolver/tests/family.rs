@@ -17,6 +17,32 @@ const SD15_RECIPE: &str = include_str!("../../../recipes/stable-diffusion-1-5.ya
 const SDXL_RECIPE: &str = include_str!("../../../recipes/stable-diffusion-xl.yaml");
 const FLUX_SCHNELL_RECIPE: &str = include_str!("../../../recipes/flux-1-schnell.yaml");
 
+#[test]
+fn qwen_reference_recipes_require_the_normal_stack_plus_vision() {
+    let family = parse_model_family(include_str!(
+        "../../../recipes/families/qwen-image-2-1.yaml"
+    ))
+    .unwrap();
+    for yaml in [
+        include_str!("../../../recipes/qwen-image-2-1-edit.yaml"),
+        include_str!("../../../recipes/qwen-image-2-1-turbo-edit.yaml"),
+    ] {
+        let recipe = parse_recipe(yaml).unwrap();
+        assert_eq!(missing_required_components(&family, &recipe), Ok(vec![]));
+        let mut without_vae = recipe.clone();
+        without_vae
+            .dependencies
+            .retain(|component| component.slot() != Some(ModelSlot::Vae));
+        assert_eq!(
+            missing_required_components(&family, &without_vae),
+            Ok(vec![ModelSlot::Vae])
+        );
+        let mut unmarked = recipe.clone();
+        unmarked.reference_image = false;
+        assert!(missing_required_components(&family, &unmarked).is_err());
+    }
+}
+
 fn families() -> Vec<ModelFamily> {
     [SD15_FAMILY, SDXL_FAMILY, FLUX_FAMILY]
         .map(|yaml| parse_model_family(yaml).expect("bundled family card is valid"))

@@ -552,7 +552,7 @@ impl McpTools {
     }
 
     #[tool(
-        description = "Queue an image generation or supported edit. Supply a GenerationInput JSON object using the model and settings returned by list_generation_options."
+        description = "Queue an image generation or supported edit. Supply a GenerationInput JSON object using the model and settings returned by list_generation_options. For a referenceImage setup, first use save_generation_source, then include referenceImage: {sourceSha256: <checksum>} without strength, imageToImage, inpainting, or LoRA adapters."
     )]
     async fn enqueue_generation(
         &self,
@@ -604,7 +604,7 @@ impl McpTools {
     }
 
     #[tool(
-        description = "Retain a PNG, JPEG, or BMP source image for a supported image-to-image or inpainting request. Pass its bytes as base64 and use the returned checksum in the generation request."
+        description = "Retain a PNG, JPEG, or BMP source image for a supported reference edit, image-to-image, or inpainting request. Pass its bytes as base64 and use the returned checksum in the generation request."
     )]
     fn save_generation_source(
         &self,

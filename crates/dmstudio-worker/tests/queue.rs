@@ -46,6 +46,7 @@ fn spec(prompt: &str) -> GenerationSpec {
         components: Vec::new(),
         loras: None,
         image_to_image: None,
+        reference_image: None,
         inpainting: None,
         prompt: prompt.to_owned(),
         negative_prompt: String::new(),
@@ -99,6 +100,28 @@ fn queued_jobs_snapshot_mask_identity_and_feather_settings() {
         serde_json::to_value(queue.get(&job.id).unwrap()).unwrap()["spec"]["inpainting"]["content"],
         "surroundings"
     );
+}
+
+#[test]
+fn queued_reference_edit_snapshots_source_without_strength() {
+    let (executor, _) = scripted(|_, _, _| Ok("saved.png".to_owned()));
+    let queue = GenerationQueue::new(executor, |_| {});
+    let mut request = spec("edit");
+    request.reference_image = Some(dmstudio_worker::queue::ReferenceImageSpec {
+        source_sha256: "b".repeat(64),
+    });
+    let job = queue.enqueue(request);
+    let snapshot = queue.get(&job.id).unwrap();
+    assert_eq!(
+        snapshot.spec.reference_image.unwrap().source_sha256,
+        "b".repeat(64)
+    );
+    let value = serde_json::to_value(job).unwrap();
+    assert_eq!(
+        value["spec"]["referenceImage"]["sourceSha256"],
+        "b".repeat(64)
+    );
+    assert!(value["spec"]["referenceImage"].get("strength").is_none());
 }
 
 /// Collects every observed snapshot and lets tests wait for a job state.

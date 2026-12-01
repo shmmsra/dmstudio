@@ -71,6 +71,8 @@ const BUNDLED_RECIPES: &[&str] = &[
     include_str!("../../../../recipes/qwen-image.yaml"),
     include_str!("../../../../recipes/qwen-image-2-1.yaml"),
     include_str!("../../../../recipes/qwen-image-2-1-turbo.yaml"),
+    include_str!("../../../../recipes/qwen-image-2-1-edit.yaml"),
+    include_str!("../../../../recipes/qwen-image-2-1-turbo-edit.yaml"),
 ];
 
 /// Per-family generation settings cards compiled into the app (DMS-043),
@@ -1132,10 +1134,11 @@ impl DetectionCatalog {
         self.recipes
             .iter()
             .filter(|recipe| {
-                !recipe
-                    .dependencies
-                    .iter()
-                    .any(|dependency| dependency.role == DependencyRole::Lora)
+                !recipe.reference_image
+                    && !recipe
+                        .dependencies
+                        .iter()
+                        .any(|dependency| dependency.role == DependencyRole::Lora)
             })
             .map(Recipe::detection_profile)
             .chain(self.families.iter().map(ModelFamily::detection_profile))
@@ -5105,6 +5108,9 @@ mod tests {
         assert!(!profile_ids.iter().any(
             |id| id == "stable-diffusion-xl-pixel-art" || id == "stable-diffusion-1-5-stickers"
         ));
+        assert!(!profile_ids
+            .iter()
+            .any(|id| id == "qwen-image-2-1-edit" || id == "qwen-image-2-1-turbo-edit"));
     }
 
     #[test]

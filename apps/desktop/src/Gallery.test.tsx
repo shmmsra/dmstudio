@@ -1000,6 +1000,7 @@ describe("Gallery", () => {
     mockCore([imageToImage], {
       get_generation_source_image: () => pngBytes.buffer,
     });
+
     renderGallery();
     fireEvent.click(
       await screen.findByRole("button", { name: "a red paper kite" }),
@@ -1039,6 +1040,54 @@ describe("Gallery", () => {
         name: "Reference image used for this generation",
       }),
     ).toHaveAttribute("src", expect.stringMatching(/^data:image\/png;base64,/));
+    expect(invokeMock).toHaveBeenCalledWith("get_generation_source_image", {
+      sha256: sourceSha256,
+    });
+  });
+
+  it("shows a strengthless reference edit and its source preview", async () => {
+    const sourceSha256 = "d".repeat(64);
+    mockCore(
+      [
+        {
+          ...kite,
+          metadata: {
+            state: "recorded",
+            metadata: metadata({
+              version: 9,
+              referenceImage: { sourceSha256 },
+            }),
+          },
+        },
+      ],
+      {
+        get_generation_source_image: () => pngBytes.buffer,
+      },
+    );
+    renderGallery();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "a red paper kite" }),
+    );
+    const details = within(
+      screen.getByRole("region", { name: "Image details" }),
+    );
+    expect(details.getByText("Reference image").nextSibling).toHaveTextContent(
+      "Used",
+    );
+    expect(
+      details.getByText("Reference image").nextSibling,
+    ).not.toHaveTextContent("strength");
+    fireEvent.click(
+      details.getByRole("button", { name: "Open image details" }),
+    );
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Saved image details" }),
+    );
+    expect(
+      await dialog.findByRole("img", {
+        name: "Reference image used for this generation",
+      }),
+    ).toBeVisible();
     expect(invokeMock).toHaveBeenCalledWith("get_generation_source_image", {
       sha256: sourceSha256,
     });

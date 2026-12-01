@@ -4,6 +4,18 @@ import Help from "./Help";
 
 afterEach(cleanup);
 
+it("explains catalog download review dialogs offline", () => {
+  render(<Help initialTopic="Compatibility, licenses, and access" />);
+  const explanation = screen.getByRole("region", {
+    name: "Concept explanation",
+  });
+  expect(explanation).toHaveTextContent(
+    "Download selected files beside Check compatibility",
+  );
+  expect(explanation).toHaveTextContent("license or creator permissions");
+  expect(explanation).toHaveTextContent("Cancel queues nothing");
+});
+
 it("explains toast lifetime, cross-tab visibility and persistent inline errors offline", () => {
   render(<Help initialTopic="Notifications" />);
   const explanation = screen.getByRole("region", {
@@ -32,6 +44,9 @@ it("explains explicit setup saves, exact-stack compatibility and immutable histo
   expect(explanation).toHaveTextContent("normal generation queue");
   expect(explanation).toHaveTextContent("cannot mutate an already queued job");
   expect(explanation).toHaveTextContent("never deletes shared model files");
+  expect(explanation).toHaveTextContent(
+    "files other setups also use are kept unless you select Also delete shared files",
+  );
   expect(explanation).toHaveTextContent("Both require explicit confirmation");
   expect(explanation).toHaveTextContent("one Save setup button on the right");
   expect(explanation).toHaveTextContent("clickable sample prompt rows");
@@ -108,6 +123,9 @@ it("distinguishes new family recognition from runnable setups", () => {
     "experimental original Qwen-Image setup",
   );
   expect(explanation).toHaveTextContent("fixed eight-step schedule");
+  expect(explanation).toHaveTextContent("Qwen-Image 2.1 Edit and Turbo Edit");
+  expect(explanation).toHaveTextContent("no denoising strength");
+  expect(explanation).toHaveTextContent("cannot combine");
   expect(explanation).toHaveTextContent("fit is unknown");
   expect(explanation).toHaveTextContent(
     "only non-commercial research and evaluation",
@@ -524,7 +542,13 @@ it("explains bounded Create panes, custom dimensions, and collapsed preparation 
   expect(explanation).toHaveTextContent(/Each pane scrolls independently/i);
   expect(explanation).toHaveTextContent(/Generate stays at the bottom/i);
   expect(explanation).toHaveTextContent(
-    /Changing the model keeps the current parameters/i,
+    /Changing the model in Create's dropdown keeps the current parameters/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /Create with this model.*recommended generation settings.*same model again/i,
+  );
+  expect(explanation).toHaveTextContent(
+    /preserves your prompt, negative prompt, seed and source inputs/i,
   );
   expect(explanation).toHaveTextContent(
     /adjust any settings that the new model does not support/i,

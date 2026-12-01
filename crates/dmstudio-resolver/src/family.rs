@@ -151,7 +151,8 @@ fn validate_family(family: &ModelFamily) -> Result<(), RecipeError> {
 
 /// The slots a multi-file recipe still has to declare to be complete for its
 /// family. Errors when the family has no multi-file setups or the recipe
-/// declares a slot the family does not use.
+/// declares a slot the family does not use. Qwen 2.1 reference recipes add
+/// their required vision encoder to the family's text-to-image stack.
 pub fn missing_required_components(
     family: &ModelFamily,
     recipe: &Recipe,
@@ -167,10 +168,13 @@ pub fn missing_required_components(
         .iter()
         .filter_map(ComponentRequirement::slot)
         .collect::<Vec<_>>();
-    if let Some(extra) = declared
-        .iter()
-        .find(|slot| !family.required_components.contains(slot))
-    {
+    if let Some(extra) = declared.iter().find(|slot| {
+        !(family.required_components.contains(slot)
+            || recipe.reference_image
+                && recipe.architecture == Architecture::QwenImage21
+                && family.architecture == Architecture::QwenImage21
+                && **slot == ModelSlot::LlmVision)
+    }) {
         return Err(format!(
             "{} setups don't use a {} file in this version.",
             family.display_name,

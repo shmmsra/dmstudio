@@ -5,8 +5,9 @@
 use super::generation::{
     apply_around_mask_region, generation_loras, generation_models, generation_spec,
     inpainting_backend_supported, inpainting_model_identity_supported, metadata_components,
-    validate_retained_mask, GenerationInput, GenerationLora, GenerationModel, GenerationPaths,
-    GenerationState, LoraRerun, LoraRerunSource, LoraSelection, ReadyModel, MAX_SEED,
+    validate_retained_mask, validate_retained_source_image, GenerationInput, GenerationLora,
+    GenerationModel, GenerationPaths, GenerationState, LoraRerun, LoraRerunSource, LoraSelection,
+    ReadyModel, MAX_SEED,
 };
 use super::{StorageState, API_VERSION};
 use dmstudio_data::gallery::{
@@ -202,7 +203,11 @@ pub(super) fn rerun_check(
         .iter()
         .filter_map(|(model, ready)| Some((model, ready.as_ref()?)))
         .filter(|(_, ready)| {
-            if metadata.inpainting.is_some() {
+            if metadata.reference_image.is_some() {
+                ready.reference_image
+            } else if ready.reference_image {
+                false
+            } else if metadata.inpainting.is_some() {
                 inpainting_backend_supported(&runtime.backend)
                     && inpainting_model_identity_supported(
                         &ready.architecture,
@@ -433,6 +438,11 @@ pub(super) fn rerun_check(
             }
         }),
         lora_confirmation: None,
+        reference_image: metadata.reference_image.as_ref().map(|image| {
+            dmstudio_worker::queue::ReferenceImageSpec {
+                source_sha256: image.source_sha256.clone(),
+            }
+        }),
         lora_rerun: None,
     };
     if let Err(error) = generation_spec(input.clone(), ready, seed) {
@@ -463,6 +473,17 @@ pub(super) fn rerun_check_with_inputs(
     paths: &GenerationPaths,
 ) -> (RerunStatus, Vec<RerunDifference>, Option<GenerationInput>) {
     let (mut status, mut differences, mut request) = rerun_check(metadata, models, runtime);
+    if let Some(image) = &metadata.reference_image {
+        if let Err(error) = validate_retained_source_image(paths, &image.source_sha256) {
+            status = RerunStatus::Blocked;
+            differences.push(difference(
+                "source_unavailable",
+                true,
+                format!("The recorded reference image is unavailable: {error} Start a new session in Create and select a reference image."),
+            ));
+            request = None;
+        }
+    }
     if let (Some(mask), Some(source)) = (
         metadata.inpainting.as_ref(),
         metadata.image_to_image.as_ref(),
@@ -990,6 +1011,7 @@ mod tests {
             runtime: runtime(),
             loras: None,
             image_to_image: None,
+            reference_image: None,
             inpainting: None,
         }
     }
@@ -1077,6 +1099,44 @@ mod tests {
         let image = request.unwrap().image_to_image.unwrap();
         assert_eq!(image.source_sha256, "d".repeat(64));
         assert_eq!(image.strength, 0.65);
+    }
+
+    #[test]
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    fn reference_reruns_keep_the_reference_and_require_a_compatible_edit_setup() {
+        let mut recorded = metadata();
+        recorded.version = gallery::REFERENCE_IMAGE_METADATA_VERSION;
+        recorded.reference_image = Some(gallery::ReferenceImageInfo {
+            source_sha256: "d".repeat(64),
+        });
+        let mut models = ready_setup(SHA);
+        let ready = models[0].1.as_mut().unwrap();
+        ready.architecture = "qwen-image-2-1".to_owned();
+        ready.reference_image = true;
+        ready
+            .components
+            .push(dmstudio_worker::queue::SpecComponent {
+                slot: dmstudio_worker::protocol::ComponentSlot::DiffusionModel,
+                sha256: SHA.to_owned(),
+            });
+        ready
+            .components
+            .push(dmstudio_worker::queue::SpecComponent {
+                slot: dmstudio_worker::protocol::ComponentSlot::LlmVision,
+                sha256: "e".repeat(64),
+            });
+        recorded.model.components = metadata_components(&ready.model_sha256, &ready.components);
+        let (status, differences, request) = rerun_check(&recorded, &models, &runtime());
+        assert_eq!(status, RerunStatus::Ready, "{differences:?}");
+        assert_eq!(
+            request.unwrap().reference_image.unwrap().source_sha256,
+            "d".repeat(64)
+        );
+        models[0].1.as_mut().unwrap().reference_image = false;
+        assert_eq!(
+            rerun_check(&recorded, &models, &runtime()).0,
+            RerunStatus::Blocked
+        );
     }
 
     #[test]
