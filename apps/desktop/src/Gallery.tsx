@@ -206,7 +206,7 @@ function SavedImage({
     if (!thumbnail || !active || !frame.current) return;
     if (typeof IntersectionObserver === "undefined") return;
     const element = frame.current;
-    const root = element.closest(".model-browser-results");
+    const root = element.closest(".gallery-list-scroll");
     let observer: IntersectionObserver;
     const observe = () => {
       observer?.disconnect();
@@ -1321,52 +1321,54 @@ export default function Gallery({
             </p>
           </div>
         )}
-        <ul className="gallery-grid" aria-label="Gallery images">
-          {visible.map((image) => (
-            <li key={image.name}>
-              <button
-                aria-label={imageLabel(image)}
-                aria-pressed={image.name === selectedName}
-                className="gallery-tile"
-                data-blurred={
-                  blurMatureImages &&
-                  galleryContentRating(image).state === "potential_nsfw"
-                }
-                onClick={() => {
-                  setSelectedName(image.name);
-                }}
-                title={imageLabel(image)}
-                type="button"
-              >
-                <SavedImage
-                  active={active}
-                  thumbnail
-                  key={`${image.name}-${sourceRevision}`}
-                  alt=""
-                  className="gallery-thumbnail"
-                  height={image.height}
-                  load={load}
-                  name={image.name}
-                  width={image.width}
-                />
-                {galleryContentRating(image).state === "potential_nsfw" && (
-                  <span className="gallery-content-label">
-                    Potentially NSFW
-                  </span>
-                )}
-              </button>
-            </li>
-          ))}
-        </ul>
-        {filtered.length > visibleCount && (
-          <button
-            className="button-secondary gallery-more"
-            onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}
-            type="button"
-          >
-            Show more ({filtered.length - visibleCount} more)
-          </button>
-        )}
+        <div className="model-list-scroll gallery-list-scroll">
+          <ul className="gallery-grid" aria-label="Gallery images">
+            {visible.map((image) => (
+              <li key={image.name}>
+                <button
+                  aria-label={imageLabel(image)}
+                  aria-pressed={image.name === selectedName}
+                  className="gallery-tile"
+                  data-blurred={
+                    blurMatureImages &&
+                    galleryContentRating(image).state === "potential_nsfw"
+                  }
+                  onClick={() => {
+                    setSelectedName(image.name);
+                  }}
+                  title={imageLabel(image)}
+                  type="button"
+                >
+                  <SavedImage
+                    active={active}
+                    thumbnail
+                    key={`${image.name}-${sourceRevision}`}
+                    alt=""
+                    className="gallery-thumbnail"
+                    height={image.height}
+                    load={load}
+                    name={image.name}
+                    width={image.width}
+                  />
+                  {galleryContentRating(image).state === "potential_nsfw" && (
+                    <span className="gallery-content-label">
+                      Potentially NSFW
+                    </span>
+                  )}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {filtered.length > visibleCount && (
+            <button
+              className="button-secondary gallery-more"
+              onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}
+              type="button"
+            >
+              Show more ({filtered.length - visibleCount} more)
+            </button>
+          )}
+        </div>
       </section>
       <section aria-label="Image details" className="model-browser-detail">
         {selected ? (

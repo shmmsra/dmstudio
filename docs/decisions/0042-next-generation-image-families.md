@@ -23,6 +23,11 @@ before offering or executing the download. Preserve Qwen 2.1 alpha and
 variant-specific sampling, including Turbo's fixed sigma schedule, through
 worker requests and Gallery metadata.
 
+Allow compatible LoRAs for MOSS Base and SFT text-to-image after independent
+native desktop-core validation. Keep ADR-033's explicit unknown-family
+confirmation, mismatch and checksum checks, worker capability negotiation,
+required-adapter application and source-bound re-run checks.
+
 For Qwen-Image 2.1 Base and Turbo, ship separate experimental reference-edit
 recipes with a pinned Qwen3-VL vision encoder. The required, strengthless
 reference is a distinct worker request, not the strength-based image-to-image
@@ -59,7 +64,9 @@ official Krea gate.
 Recipes are experimental until the applicable parity gate and owner walkthrough
 are complete. Downloads require immutable identities and license/access
 disclosure; Krea access failures remain actionable and block setup downloads.
-New-family LoRA, strength-based image-to-image and inpainting remain gated pending independent
-validation and an owner decision if first-class scope must be reduced. Fit
-remains unknown without calibrated guidance. See DMS-085 in
+Krea and Qwen LoRAs, strength-based image-to-image and inpainting remain gated
+pending independent validation and an owner decision if first-class scope must
+be reduced. MOSS LoRA evidence is limited to one adapter on the native macOS
+baseline; it does not establish general compatibility. Fit remains unknown
+without calibrated guidance. See DMS-085 in
 [`docs/issues.md`](../issues.md) for exact evidence and outstanding work.

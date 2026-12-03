@@ -3373,7 +3373,7 @@ fn resolve_lora_selections(
     if !selections.is_empty()
         && matches!(
             ready.architecture.as_str(),
-            "moss-image" | "krea-2" | "qwen-image" | "qwen-image-2-1"
+            "krea-2" | "qwen-image" | "qwen-image-2-1"
         )
     {
         return Err("LoRA adapters are not yet supported for this model family.".to_owned());
@@ -5107,7 +5107,7 @@ mod tests {
         };
         let mut request = input("kite");
         request.loras = Some(vec![selection]);
-        for architecture in ["moss-image", "krea-2", "qwen-image", "qwen-image-2-1"] {
+        for architecture in ["krea-2", "qwen-image", "qwen-image-2-1"] {
             let mut ready = ready_sd15();
             ready.architecture = architecture.to_owned();
             let error = resolve_lora_selections(&request, &ready, &[]).unwrap_err();
@@ -5122,6 +5122,58 @@ mod tests {
                 weight: 1.0,
             }]);
         }
+    }
+
+    #[test]
+    fn moss_lora_selection_requires_review_and_rejects_missing_or_mismatched_adapters() {
+        let mut ready = ready_sd15();
+        ready.architecture = "moss-image".to_owned();
+        let adapter = GenerationLora {
+            sha256: "b".repeat(64),
+            display_name: "MOSS adapter".to_owned(),
+            family: None,
+            size_bytes: 10,
+            available: true,
+        };
+        let selection = LoraSelection {
+            sha256: adapter.sha256.clone(),
+            weight: 1.0,
+        };
+        let mut request = input("an astronaut");
+        request.loras = Some(vec![selection.clone()]);
+        let error =
+            resolve_lora_selections(&request, &ready, std::slice::from_ref(&adapter)).unwrap_err();
+        assert!(
+            error.contains("Confirm the unknown LoRA compatibility"),
+            "{error}"
+        );
+
+        request.lora_confirmation = Some(LoraConfirmation {
+            model_sha256: ready.model_sha256.clone(),
+            components: ready.components.clone(),
+            loras: vec![selection.clone()],
+        });
+        let resolved =
+            resolve_lora_selections(&request, &ready, std::slice::from_ref(&adapter)).unwrap();
+        let selected = resolved.unwrap();
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].sha256, selection.sha256);
+        assert_eq!(selected[0].weight, selection.weight);
+
+        let missing = GenerationLora {
+            available: false,
+            ..adapter.clone()
+        };
+        assert!(resolve_lora_selections(&request, &ready, &[missing])
+            .unwrap_err()
+            .contains("missing or changed"));
+        let mismatch = GenerationLora {
+            family: Some("stable-diffusion-xl".to_owned()),
+            ..adapter
+        };
+        assert!(resolve_lora_selections(&request, &ready, &[mismatch])
+            .unwrap_err()
+            .contains("different model family"));
     }
 
     #[test]

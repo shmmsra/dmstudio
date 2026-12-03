@@ -1578,6 +1578,21 @@ first, then add image-to-image, inpainting and LoRA. Every feature must be
 supported for every model unless the model itself cannot support it; app
 limitations are not acceptable reasons to leave a feature gated.
 
+**MOSS LoRAs (2026-12-01)**: The approved slice enables compatible LoRAs for
+Base and SFT text-to-image while retaining unknown-compatibility confirmation,
+known mismatch rejection, checksum verification, worker negotiation and
+required-adapter application. On the M3 Max, the anime adapter identified
+below was imported in place with each pinned component stack. Both variants
+produced recognizable astronaut images through the desktop-core queue; the
+Gallery index and source-bound re-runs retained the LoRA selection and weight.
+Two same-seed baselines matched exactly, as did each LoRA output and re-run.
+Mean absolute RGB changes from baseline were 44.088 for Base and 40.817 for
+SFT. Artifacts are under
+`tmp/moss-lora-20261201-231854/`. This is one adapter and one device, not
+general compatibility or independent parity evidence; the Tauri UI and
+owner walkthrough remain pending. Krea and Qwen LoRAs and MOSS
+image-to-image and inpainting remain gated.
+
 **Qwen 2.1 reference editing (2026-11-30)**: The owner reports trying a few
 families successfully for text-to-image; this is not a complete family
 walkthrough. The approved next slice adds separate Base and Turbo edit
@@ -1830,8 +1845,8 @@ for the same prompt and seed.
 The images were similar, but not pixel-identical. Artifacts are under
 `tmp/dms085-moss-sft-lora-cli/`, `tmp/dms085-worker-1795978641936619000/` and
 `tmp/dms085-worker-1795978807433865000/`.
-This is not desktop-path, all-adapter, or independent parity evidence; new-family
-LoRA remains gated.
+This initial worker investigation was not desktop-path, all-adapter, or
+independent parity evidence; the later desktop-core validation is noted above.
 
 An isolated native Tauri app with a disposable registry and synthetic MCP token
 checked MOSS, Krea and Qwen dependency plans; without official Krea access, both

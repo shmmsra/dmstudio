@@ -2230,6 +2230,70 @@ details > div > p {
 .detail-lead[data-tone="missing"] {
   color: var(--warning);
 }
+.setup-capabilities {
+  margin: 16px 0;
+}
+.setup-capabilities h3 {
+  margin: 0 0 8px;
+  font-size: 0.9rem;
+}
+.setup-capabilities table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: left;
+}
+.setup-capabilities th,
+.setup-capabilities td {
+  padding: 6px 0;
+  vertical-align: top;
+}
+.setup-capabilities thead th {
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 500;
+}
+.setup-capabilities th:last-child,
+.setup-capabilities td {
+  width: 112px;
+  padding-left: 16px;
+  white-space: nowrap;
+}
+.setup-capabilities tbody th {
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.setup-capability {
+  font-size: 0.82rem;
+}
+.setup-capability-marker {
+  display: inline-block;
+  width: 18px;
+  margin-right: 8px;
+  font-weight: 700;
+}
+.setup-capability-available .setup-capability-marker {
+  color: var(--success);
+}
+.setup-capability-needs-setup .setup-capability-marker {
+  color: var(--warning);
+}
+.setup-capability-unavailable .setup-capability-marker {
+  color: var(--text-muted);
+}
+.setup-capability-label {
+  font-weight: 600;
+}
+.setup-capability-status {
+  color: var(--text-secondary);
+}
+.setup-capability-detail {
+  display: block;
+  margin: 4px 0 0 26px;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
 .detail-facts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));

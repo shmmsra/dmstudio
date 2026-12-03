@@ -6,6 +6,58 @@
 
 ---
 
+## 2026-12-02 — Setup capabilities
+
+Setup details now show a compact capability table for text-to-image,
+image-to-image, reference editing, inpainting and LoRA. Statuses distinguish
+availability from missing setup files, and reuse the generation model's
+platform and family support data. Qwen-Image 2.1 text-to-image setups also
+identify transparent output. The display does not change generation behavior
+or defaults. Statuses share a fixed-width column so long explanations do not
+shift their alignment.
+
+## 2026-12-02 — Prompt guidance in setup descriptions
+
+Every bundled setup description now includes model-specific prompt guidance;
+setups without a dedicated description get a general tip. The tips cover
+subjects, styles, exact text, image edits and masks where relevant. In
+particular, the MOSS anime LoRA tip says to describe an anime character
+naturally and that its trigger is optional. Generation defaults, sample
+prompts and setup behavior are unchanged. Focused description tests pass;
+native UI review remains pending.
+
+## 2026-12-02 — MOSS LoRA style check
+
+The owner generated the default ramen prompt with MOSS Base, with and without
+the anime adapter. Both completed, and the same-seed images visibly differ,
+but both look photographic. The LoRA run records the correct adapter at weight
+1; this is not an anime-quality pass. The creator favors SFT and explicitly
+anime-character prompts, with an optional trigger. Corrected the runbook's
+trigger requirement; further style and complete walkthrough checks remain open.
+
+## 2026-12-02 — Gallery card scrolling
+
+The shared Models layout had clipped Gallery's image list. Gallery now keeps
+its filters and image count fixed while cards and Show more scroll in their
+own pane. Thumbnail preloading follows that pane, preserving buffered
+back-scrolling. Focused Gallery tests and browser checks with sample images
+passed. The owner confirmed the native scrolling check on 2026-12-02. The full
+test gate was not rerun at the owner's request.
+
+## 2026-12-01 — DMS-085 MOSS LoRAs
+
+Experimental MOSS Base and SFT setups can use compatible SafeTensors LoRAs in
+text-to-image. Unknown compatibility still requires confirmation; known family
+mismatches, missing files and changed checksums remain blocked. The existing
+worker capability and required-adapter checks and Gallery re-run safeguards
+are unchanged. On the M3 Max, one MOSS anime LoRA changed recognizable
+astronaut images for both setups through the desktop-core queue. Repeated
+same-seed baselines and Gallery re-runs were pixel-identical within each pair;
+the adapter changed mean RGB values by 44.088 and 40.817 respectively. This is
+bounded evidence for one adapter, not general compatibility or parity. The
+owner's desktop walkthrough remains pending. Krea and Qwen LoRAs, MOSS
+image-to-image and inpainting, and the rest of DMS-085 remain open.
+
 ## 2026-12-01 — DMS-085 delete a setup's files
 
 The owner ran low on disk space and asked for the counterpart of downloading a
@@ -212,7 +264,8 @@ A Qwen 2.1 Turbo reference-image probe with its vision encoder successfully
 recolored a kite through the new worker/bridge command. Separate edit setups
 and desktop integration remain outstanding.
 A licensed MOSS SFT anime LoRA generated a recognizable worker result; general
-new-family LoRA support remains gated pending app-path validation.
+new-family LoRA support was gated pending app-path validation. See the later
+MOSS LoRA entry for subsequent desktop-core evidence.
 An isolated native app's MCP queue successfully re-ran Qwen 2.1 Turbo with
 its saved settings and transparency. A separate confirmed MCP download job
 fetched only the missing pinned MOSS tokenizer and made the setup ready.

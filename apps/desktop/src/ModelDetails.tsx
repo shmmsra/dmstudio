@@ -75,6 +75,10 @@ import {
 import ConfirmDialog from "./ConfirmDialog";
 import ImageDetailDialog from "./ImageDetailDialog";
 import ModelDescription from "./ModelDescription";
+import {
+  RecipeSetupCapabilities,
+  SetupCapabilities,
+} from "./SetupCapabilities";
 import { useToast } from "./Toasts";
 
 const MAX_FILE_ESTIMATES = 200;
@@ -451,12 +455,12 @@ const recipePresentation: Record<
   "moss-image-base": {
     subtitle: "Experimental MOSS-Image Base text-to-image",
     description:
-      "A pinned Q4_K diffusion model with Qwen3.5 text encoder, FLUX.2 VAE and tokenizer. The default is 512 × 512 with 20 steps and guidance 3. LoRA, image-to-image and inpainting are not yet supported for this family.",
+      "A pinned Q4_K diffusion model with Qwen3.5 text encoder, FLUX.2 VAE and tokenizer. The default is 512 × 512 with 20 steps and guidance 3. Compatible LoRAs can be selected in Create; unknown compatibility requires confirmation. Image-to-image and inpainting are not yet supported.",
   },
   "moss-image-sft": {
     subtitle: "Experimental MOSS-Image SFT text-to-image",
     description:
-      "The SFT variant uses a pinned Q4_K diffusion model and shares the Qwen3.5 text encoder, FLUX.2 VAE and tokenizer with MOSS-Image Base. The default is 512 × 512 with 20 steps and guidance 3. LoRA, image-to-image and inpainting are not yet supported.",
+      "The SFT variant uses a pinned Q4_K diffusion model and shares the Qwen3.5 text encoder, FLUX.2 VAE and tokenizer with MOSS-Image Base. The default is 512 × 512 with 20 steps and guidance 3. Compatible LoRAs can be selected in Create; unknown compatibility requires confirmation. Image-to-image and inpainting are not yet supported.",
   },
   "krea-2-raw": {
     subtitle: "Experimental Krea 2 Raw text-to-image",
@@ -500,6 +504,39 @@ const recipePresentation: Record<
   },
 };
 
+const recipePromptTips: Record<string, string> = {
+  "stable-diffusion-1-5":
+    "Name the subject and action, then add a visual style, setting and lighting. Use the negative prompt for details to avoid.",
+  "stable-diffusion-xl":
+    "Describe the subject, environment and composition, then call out the visual style and lighting you want.",
+  "flux-1-schnell":
+    "Describe the scene in direct natural language and prioritize its subject, action and most important visual details.",
+  "moss-image-base":
+    "Name the subject and intended visual style explicitly. For the anime LoRA, describe an anime character naturally; its trigger is optional.",
+  "moss-image-sft":
+    "Name the subject and intended visual style explicitly. For the anime LoRA, describe an anime character naturally; its trigger is optional.",
+  "krea-2-raw":
+    "State the subject, desired style and scene clearly. Raw is primarily a fine-tuning base, so results may vary.",
+  "krea-2-turbo":
+    "Use a clear natural-language description of the subject, action, setting and lighting; Turbo uses a fixed eight-step schedule.",
+  "qwen-image":
+    "For visible text, include the exact wording in quotation marks; describe the subject and surrounding scene directly.",
+  "qwen-image-2-1":
+    "Describe the scene and visual style directly. Put exact desired wording in quotes; ask for a transparent background if needed.",
+  "qwen-image-2-1-turbo":
+    "Use a concise description of the subject, action and setting. Ask for a transparent background explicitly if needed.",
+  "qwen-image-2-1-edit":
+    "Describe the change to make to the reference and what should stay unchanged; the reference image is required.",
+  "qwen-image-2-1-turbo-edit":
+    "Describe the change to make to the reference and what should stay unchanged; the reference image is required.",
+  "stable-diffusion-1-5-stickers":
+    'Start with "Stickers, Sticker", then describe the character or object and its pose.',
+  "stable-diffusion-xl-pixel-art":
+    'Include "pixel art", then describe the scene, character and palette you want.',
+  "stable-diffusion-xl-inpainting":
+    "Describe what should replace or change inside the mask and how it should fit the surrounding image.",
+};
+
 export function recipeSubtitle(recipe: CatalogRecipe): string {
   return (
     recipePresentation[recipe.id]?.subtitle ??
@@ -508,10 +545,13 @@ export function recipeSubtitle(recipe: CatalogRecipe): string {
 }
 
 export function recipeDescription(recipe: CatalogRecipe): string {
-  return (
+  const description =
     recipePresentation[recipe.id]?.description ??
-    `A curated ${describeModelKind(recipe.architecture, null)} setup with pinned, checksum-verified files. Review its defaults, license and required files before use.`
-  );
+    `A curated ${describeModelKind(recipe.architecture, null)} setup with pinned, checksum-verified files. Review its defaults, license and required files before use.`;
+  const promptTip =
+    recipePromptTips[recipe.id] ??
+    "Describe the subject and action, then add its setting, visual style, lighting and composition. Put any exact text in quotes.";
+  return `${description} Prompt tip: ${promptTip}`;
 }
 
 function SetupDefaults({ defaults }: { defaults: GenerationSettings }) {
@@ -642,6 +682,7 @@ export function CustomSetupDetail({
             "No description yet. Add notes in Manage setups to explain when to use this setup."}
         </p>
       </section>
+      <SetupCapabilities model={model} />
       {ready && (
         <div className="detail-actions">
           <button
@@ -1057,6 +1098,7 @@ export function RecipeSetup({
           {recipeDescription(recipe)}
         </p>
       </section>
+      <RecipeSetupCapabilities recipeId={recipe.id} />
       {plan?.status === "complete" && (
         <div className="detail-actions">
           <button

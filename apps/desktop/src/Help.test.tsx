@@ -111,6 +111,12 @@ it("distinguishes new family recognition from runnable setups", () => {
     name: "Concept explanation",
   });
   expect(explanation).toHaveTextContent("Experimental MOSS-Image Base and SFT");
+  expect(explanation).toHaveTextContent(
+    "MOSS-Image Base and SFT support compatible LoRAs",
+  );
+  expect(explanation).toHaveTextContent(
+    "Krea 2 and Qwen-Image LoRAs are not yet supported",
+  );
   expect(explanation).toHaveTextContent("Krea 2 Community License");
   expect(explanation).toHaveTextContent("authorized Hugging Face token");
   expect(explanation).toHaveTextContent(

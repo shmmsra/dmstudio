@@ -53,7 +53,7 @@ import ImageDetailDialog from "./ImageDetailDialog";
 import CreateInfo from "./InfoPopover";
 import MaskEditor, { maskOverlayImage } from "./MaskEditor";
 import { sizeRules } from "./inpaint";
-import { architectureLabel } from "./modelLabels";
+import { architectureLabel, supportsLoraArchitecture } from "./modelLabels";
 
 /** A gallery re-run request; `nonce` distinguishes repeated requests. */
 export type CreateRerun = RerunRequest & { nonce: number };
@@ -1427,9 +1427,7 @@ export default function Create({
   const loraInventory = options?.loras ?? [];
   const loras = selectedLoras ?? [];
   const lorasUnsupported = model
-    ? ["moss-image", "krea-2", "qwen-image", "qwen-image-2-1"].includes(
-        model.architecture,
-      )
+    ? !supportsLoraArchitecture(model.architecture)
     : false;
   const selectedAdapters = loras.map((selection) => ({
     selection,

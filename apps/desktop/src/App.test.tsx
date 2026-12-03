@@ -7402,6 +7402,13 @@ describe("application shell", () => {
           return capabilities;
         case "get_hardware_fit":
           return hardwareFit;
+        case "get_generation_options":
+          return {
+            apiVersion: "1.0",
+            runtime: { available: true, message: null, recovery: null },
+            models: [],
+            loras: [],
+          };
         case "list_catalog_recipes":
           return catalog;
         case "list_local_imports":

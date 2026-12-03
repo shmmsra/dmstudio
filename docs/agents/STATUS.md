@@ -24,6 +24,40 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
+**Setup capabilities (2026-12-02; native walkthrough pending)**:
+Setup details show the availability of text-to-image, image-to-image, reference
+editing, inpainting and LoRA, including setup-file prerequisites. Capability
+states reuse the current generation model support data; Qwen-Image 2.1
+text-to-image setups also show transparent output. Focused tests and typecheck
+pass; native UI verification remains pending.
+
+**Setup prompt guidance (2026-12-02; native walkthrough pending)**:
+Every bundled setup description now has model-specific prompt guidance, with
+a useful generic tip for unlisted setups. The guidance covers styles, exact
+text, edits and masks as appropriate. Defaults and sample prompts are
+unchanged. Focused tests pass; the full gate was not run.
+
+**Gallery card scrolling (2026-12-02; owner check passed)**:
+The filters and image count stay fixed while the cards and Show more scroll
+separately. Thumbnail preloading follows the card pane. Focused Gallery tests
+and browser checks with sample images passed, as did the owner-confirmed
+native scrolling check. The full gate was not rerun at the owner's request.
+
+**MOSS LoRAs (DMS-085, 2026-12-01; owner check partial)**:
+Base and SFT now allow compatible text-to-image LoRAs with the existing
+unknown-compatibility confirmation, mismatch and checksum checks. One MOSS
+anime adapter changed recognizable outputs for both variants on the native
+M3 Max desktop-core queue; repeated baselines and Gallery re-runs matched
+pixel-for-pixel, and the Gallery index retained the adapter metadata. This
+does not validate other adapters, platforms or parity. On 2026-12-02 the owner
+confirmed Base generates with and without the anime adapter at default ramen
+settings, but reported no apparent anime style. The same-seed images visibly
+differ and the adapter is recorded at weight 1; style quality and the complete
+desktop walkthrough remain pending. Krea and Qwen LoRAs, MOSS image-to-image
+and inpainting, and DMS-085 remain open.
+The full `make check` gate passes with 451 frontend tests using
+`NO_PROXY=127.0.0.1,localhost`.
+
 **Delete setup files (DMS-085, 2026-12-01; owner walkthrough passed)**:
 A setup's Required files section offers Delete setup files to reclaim disk
 space. A confirmation lists exclusive files and the space freed. Shared files
@@ -207,7 +241,7 @@ lake. Experimental Krea Raw and Turbo setups now pin the tested components
 and check access to the corresponding official gated model before downloading.
 Both passed native desktop-core import, generation, metadata and re-run
 reconstruction; their outputs show the requested cat and sign. Authorized live
-access and UI validation remain pending. Unverified new-family LoRAs remain blocked.
+access and UI validation remain pending. Krea and Qwen LoRAs remain blocked.
 Advisory hardware-fit estimates now report unknown for these families rather
 than applying an uncalibrated activation heuristic.
 A MOSS Base worker image-to-image investigation ran at strengths 0.6 and 0.75
@@ -223,8 +257,9 @@ the reference-image worker, desktop queue, Create, Gallery and MCP now carry
 the reference input. The owner confirmed the workflow passed its walkthrough.
 A licensed MOSS SFT anime LoRA also produced an anime-style astronaut through
 the native worker and changed the output compared to a same-seed baseline; the
-CLI reported applying all 504 tensors. This is not desktop-path or general LoRA
-compatibility evidence, so the gate remains.
+CLI reported applying all 504 tensors. Subsequent desktop-core tests verified
+that adapter with both MOSS variants, as noted above; this is not general LoRA
+compatibility or parity evidence.
 An isolated native app's MCP queue re-ran Qwen 2.1 Turbo with alpha and its
 original metadata intact. A separate MCP-confirmed MOSS Base download queued
 and verified only the missing tokenizer and made the setup ready. Full

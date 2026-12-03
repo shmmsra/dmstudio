@@ -47,6 +47,10 @@ export function architectureLabel(architecture: string): string {
   return architectureLabels[architecture] ?? architecture;
 }
 
+export function supportsLoraArchitecture(architecture: string): boolean {
+  return !["krea-2", "qwen-image", "qwen-image-2-1"].includes(architecture);
+}
+
 export function describeModelKind(
   architecture: string | null,
   role: string | null,

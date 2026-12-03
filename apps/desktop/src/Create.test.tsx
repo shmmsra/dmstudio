@@ -2624,41 +2624,192 @@ describe("Create", () => {
     );
   });
 
-  it("disables unverified LoRAs for the MOSS family", async () => {
+  it.each(["moss-image-base", "moss-image-sft"])(
+    "requires confirmation before generating with an unknown LoRA on %s",
+    async (recipeId) => {
+      const adapter = {
+        sha256: "b".repeat(64),
+        displayName: "MOSS style",
+        family: null,
+        sizeBytes: 123,
+        available: true,
+      };
+      const components = [
+        { slot: "diffusion_model", sha256: "a".repeat(64) },
+        { slot: "llm", sha256: "c".repeat(64) },
+        { slot: "vae", sha256: "d".repeat(64) },
+        { slot: "tokenizer", sha256: "e".repeat(64) },
+      ];
+      mockCore(
+        {},
+        {
+          ...optionsResponse(),
+          models: [
+            {
+              ...setupModel("ready"),
+              id: `setup:${recipeId}`,
+              architecture: "moss-image",
+              components,
+              settings: { kind: "setup", id: recipeId, revision: 2 },
+            },
+          ],
+          loras: [adapter],
+        },
+      );
+      renderCreate();
+      fireEvent.change(await screen.findByLabelText("Prompt"), {
+        target: { value: "an astronaut" },
+      });
+      openAdvanced();
+      expect(
+        screen.getByRole("combobox", { name: "LoRA adapter to add" }),
+      ).toBeEnabled();
+      addLora(adapter.sha256);
+      const confirm = screen.getByRole("checkbox", {
+        name: /confirm unknown LoRA compatibility/i,
+      });
+      const generate = screen.getByRole("button", { name: "Generate" });
+      expect(generate).toBeDisabled();
+      fireEvent.click(confirm);
+      expect(generate).toBeEnabled();
+      fireEvent.click(generate);
+      await waitFor(() =>
+        expect(invokeMock).toHaveBeenCalledWith(
+          "enqueue_generation",
+          expect.objectContaining({
+            input: expect.objectContaining({
+              loras: [{ sha256: adapter.sha256, weight: 1 }],
+              loraConfirmation: expect.objectContaining({
+                modelSha256: "a".repeat(64),
+                components,
+                loras: [{ sha256: adapter.sha256, weight: 1 }],
+              }),
+            }),
+          }),
+        ),
+      );
+    },
+  );
+
+  it("re-runs a MOSS LoRA image after confirming unknown compatibility", async () => {
+    const adapter = {
+      sha256: "b".repeat(64),
+      displayName: "MOSS style",
+      family: null,
+      sizeBytes: 123,
+      available: true,
+    };
+    const loras = [{ sha256: adapter.sha256, weight: 1 }];
+    const request: NonNullable<GalleryRerunResponse["request"]> = {
+      modelId: "setup:moss-image-sft",
+      prompt: "an astronaut",
+      negativePrompt: "",
+      settings: {
+        ...sd15Options.defaults,
+        sampler: "euler_a",
+        scheduler: "normal",
+      },
+      seed: 42,
+      loras,
+      loraRerun: {
+        source: { kind: "gallery", id: "moss.png", sha256: "d".repeat(64) },
+        recordedLoras: loras,
+      },
+    };
     mockCore(
-      {},
+      {
+        check_gallery_rerun: () => ({
+          apiVersion: "1.0",
+          name: "moss.png",
+          status: "ready",
+          differences: [],
+          request,
+        }),
+      },
       {
         ...optionsResponse(),
         models: [
           {
             ...setupModel("ready"),
+            id: request.modelId,
             architecture: "moss-image",
             components: [],
           },
         ],
-        loras: [
-          {
-            sha256: "b".repeat(64),
-            displayName: "Style",
-            family: null,
-            sizeBytes: 123,
-            available: true,
-          },
-        ],
+        loras: [adapter],
       },
     );
-    renderCreate();
-    await screen.findByText("Advanced");
-    openAdvanced();
-    expect(
-      screen.getByText(
-        /LoRA adapters are not yet supported for this model family/,
+    render(
+      <Create
+        active
+        preferredModelId={null}
+        onOpenModels={vi.fn()}
+        rerun={{ ...request, imageName: "moss.png", nonce: 1 }}
+      />,
+    );
+    const confirm = await screen.findByRole("checkbox", {
+      name: /confirm unknown LoRA compatibility/i,
+    });
+    const generate = screen.getByRole("button", { name: "Generate" });
+    expect(generate).toBeDisabled();
+    fireEvent.click(confirm);
+    await waitFor(() => expect(generate).toBeEnabled());
+    fireEvent.click(generate);
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "enqueue_generation",
+        expect.objectContaining({
+          input: expect.objectContaining({
+            loras,
+            loraConfirmation: expect.objectContaining({ loras }),
+            loraRerun: expect.objectContaining({
+              source: request.loraRerun?.source,
+              recordedLoras: loras,
+            }),
+          }),
+        }),
       ),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("combobox", { name: "LoRA adapter to add" }),
-    ).toBeDisabled();
+    );
   });
+
+  it.each(["krea-2", "qwen-image", "qwen-image-2-1"])(
+    "disables unverified LoRAs for %s",
+    async (architecture) => {
+      mockCore(
+        {},
+        {
+          ...optionsResponse(),
+          models: [
+            {
+              ...setupModel("ready"),
+              architecture,
+              components: [],
+            },
+          ],
+          loras: [
+            {
+              sha256: "b".repeat(64),
+              displayName: "Style",
+              family: null,
+              sizeBytes: 123,
+              available: true,
+            },
+          ],
+        },
+      );
+      renderCreate();
+      await screen.findByText("Advanced");
+      openAdvanced();
+      expect(
+        screen.getByText(
+          /LoRA adapters are not yet supported for this model family/,
+        ),
+      ).toBeVisible();
+      expect(
+        screen.getByRole("combobox", { name: "LoRA adapter to add" }),
+      ).toBeDisabled();
+    },
+  );
 
   it("adds LoRAs from a picker that hides added and greys unusable adapters", async () => {
     const adapters = Array.from({ length: 11 }, (_, index) => ({

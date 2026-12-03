@@ -248,8 +248,67 @@ generation fails, or the two outputs are identical.
 
 **Verification status**: The worker produced a recognizable LoRA output that
 differed from its same-seed baseline. The pinned CLI reported applying all
-504 tensors. This is not a desktop-path test or general compatibility
-validation; new-family LoRA remains gated.
+504 tensors. This was not a desktop-path test or general compatibility
+validation; see the separate desktop-path check below.
+
+## DMS-085 MOSS LoRAs in Create and Gallery
+
+**Test command(s)** (native macOS, repository root):
+
+```bash
+npm run tauri dev
+```
+
+For the isolated desktop-core test, use a unique test run ID:
+
+```bash
+DMS_TEST_RUN_ID="moss-lora-$(date +%Y%m%d-%H%M%S)" \
+DMS_MOSS_REFERENCE="$PWD/tmp/dms085-reference" \
+cargo test -p dmstudio --lib lora_generates_and_reruns_through_the_app -- \
+  --ignored --nocapture --test-threads=1
+```
+
+**Setup**: Build the native bridge with `make native`. Make MOSS Base and
+SFT ready using their pinned component stacks. Import the MOSS anime LoRA
+identified in the preceding section, keeping its original location to avoid
+another model-file copy. The isolated test checks for at least 5 GiB free disk
+and 15% free system memory and imports all model files in place.
+
+**What to observe**: For each MOSS setup, create a baseline at seed 42, then
+use the same settings and prompt with the adapter selected in Create's
+Advanced controls at weight 1. The recorded native test used
+`moss_seinen_style, an anime illustration of an astronaut standing on a hill beneath a starry sky`.
+Confirm unknown compatibility before generating, then inspect the output in
+Gallery and re-run it.
+
+For a creator-aligned style check, the [pinned model card](https://huggingface.co/axiomofmind/Moss-image-anime-lora/blob/38fa56fa567b70412828ac67c050a4c2c1a5c40a/README.md)
+recommends SFT, 50 steps, CFG 3, weight 1 and typically 1024x1024, with natural
+`anime character` wording. The trigger is optional; the preferred configuration
+omits it. Photographic food-only prompts are not covered by the recorded style
+evidence.
+
+**Pass criteria**: Both setups produce recognizable images; the LoRA changes
+the result compared with the same-seed baseline. Generate is disabled until
+unknown compatibility is confirmed. Gallery records the adapter and weight;
+re-running retains them and requires confirmation again. Image-to-image and
+inpainting remain unavailable for MOSS, and Krea/Qwen LoRAs remain disabled.
+The isolated test also checks repeated baseline variation, adapter influence,
+the Gallery index, recorded settings and a source-bound re-run for each setup.
+
+**Fail indicators**: The adapter is silently ignored, confirmation is
+skipped, a known family mismatch is accepted, generation fails, the output is
+unrecognizable, or Gallery loses or changes the recorded selection.
+
+**Verification status**: Both variants passed the native M3 Max desktop-core
+test with the listed adapter. Repeated baselines and Gallery re-runs were
+pixel-identical; mean absolute RGB differences with the adapter were 44.088
+for Base and 40.817 for SFT. The outputs show recognizable astronauts.
+Evidence is under `tmp/moss-lora-20261201-231854/`. This does not exercise
+Tauri IPC or React or establish compatibility with other adapters. On
+2026-12-02 the owner generated MOSS Base ramen images with and without the
+adapter at defaults. Both completed; the same-seed images visibly differ and
+the LoRA metadata records weight 1, but both look photographic. Anime-style
+quality and the complete desktop walkthrough remain pending.
 
 ## DMS-085 Qwen 2.1 Turbo reference-image investigation
 
@@ -688,6 +747,42 @@ flows still work.
 unchanged or misordered, missing toolbar actions, a setup star, a file page
 opened while Setups stays selected, scrolling headers, clipped search filters,
 unreachable rows, or an earlier setup bookmark that cannot be removed.
+
+### Setup description prompt guidance
+
+**Test command(s)**: Close the development app, then run `npm run tauri dev`
+from the repository root.
+
+**Setup**: Open Models → Setups. Keep setup rows available for all bundled
+families.
+
+**What to observe**: Open each bundled setup and read its Description. Every
+description includes a `Prompt tip:` tailored to that setup. Check that the
+MOSS tips say anime-character wording is natural and the trigger is optional;
+sticker and pixel-art tips name their style wording; Qwen edit tips say to
+describe the change and what should stay unchanged; and inpainting guidance
+mentions the masked area. Unlisted catalog recipes show the general prompt tip;
+saved custom setups retain their own description.
+Sample prompts and generation defaults remain unchanged. Beneath the
+description, check the Capabilities table. Statuses should line up in their
+own column even when explanations wrap. Qwen edit setups should distinguish
+reference editing from text-to-image; an inpainting-only checkpoint should
+require an image and mask; MOSS should show LoRA available while Krea and Qwen
+show it unavailable; and Qwen-Image 2.1 text-to-image setups should mention
+transparent output. On non-Metal platforms, image-to-image and inpainting
+availability may differ. If required files are missing, supported capabilities
+should say Needs setup rather than appear unsupported. Check a saved custom
+setup too.
+
+**Pass criteria**: Every bundled setup description contains relevant, usable
+prompt guidance without claiming guaranteed output quality or changing its
+generation defaults. Capability states match the selected setup and current
+platform, and missing files are distinguished from unsupported features.
+
+**Fail indicators**: A bundled setup lacks a prompt tip, tips are mismatched to
+the setup, the MOSS trigger is presented as mandatory, or its defaults or sample
+prompts change. Capabilities are missing or misreported, or missing setup files
+are shown as unsupported.
 
 ### DMS-085 stored recipe revision recovery
 
@@ -1978,7 +2073,8 @@ remaining gap is DMS-062. Windows CUDA validation is pending.
 ## Gallery responsiveness follow-up (2026-11-11)
 
 **Status**: The owner confirmed improved native macOS performance and
-approved the corrected buffered back-scrolling. Other steps below and other
+approved the corrected buffered back-scrolling. The owner confirmed the
+fixed-header scrolling check on 2026-12-02; other steps below and other
 platforms were not separately confirmed.
 
 **Test command(s)**: `npm run tauri dev` from the repository root.
@@ -1994,15 +2090,16 @@ command. Other-platform verification remains pending.
    controls should respond without waiting for image reads. On the first visit,
    an inventory loader may appear; each nearby card then loads independently
    without shifting its square layout.
-2. Scroll and use Show more. Newly nearby cards load; unrelated controls remain
-   usable. After thumbnails finish loading, scroll inside the Gallery cards
-   pane down one or two pane heights and back: retained thumbnails must appear
-   without another spinner, including when that pane has its own scrollbar.
-   Resize the window and repeat; the two-viewport buffer above and below must
-   follow the new viewport height. Cards farther away may reload on return.
-   Leave Gallery while cards are loading, then return: no broken/revoked
-   images or stale error messages should appear. Repeated browsing must not
-   keep every previously viewed full-resolution PNG alive.
+2. Scroll and use Show more. Filters, sorting, the image count and Sync folder
+   stay fixed while the cards and Show more scroll. Newly nearby cards load;
+   unrelated controls remain usable. After thumbnails finish loading, scroll
+   inside the Gallery cards pane down one or two pane heights and back: retained
+   thumbnails must appear without another spinner. Resize the window and repeat;
+   the two-viewport buffer above and below must follow the new viewport height.
+   Cards farther away may reload on return. Leave Gallery while cards are
+   loading, then return: no broken/revoked images or stale error messages should
+   appear. Repeated browsing must not keep every previously viewed
+   full-resolution PNG alive.
 3. Select a portrait and a landscape image. The details preview should use the
    original resolution, show its own loader, and preserve proportions. View
    larger should show its loading label while preparing, then open the full
@@ -2016,12 +2113,14 @@ command. Other-platform verification remains pending.
    other cards. Restore the disposable file and Sync folder to recover.
 
 **Pass criteria**: Navigation paints without waiting for card/detail loading;
-nearby cards show independent progress, full details remain sharp, errors stay
+the Gallery header stays fixed and the last cards and Show more are reachable.
+Nearby cards show independent progress, full details remain sharp, errors stay
 local, and existing Gallery actions work.
 
 **Fail indicators**: App-wide freezes, every card fetching originals, blank
-cards after tab switches, indefinite loaders, distorted/blurred full details,
-or broken filters/re-runs/Sync.
+cards after tab switches, a clipped card list or moving Gallery header,
+indefinite loaders, distorted/blurred full details, or broken
+filters/re-runs/Sync.
 
 ## DMS-054–060 Help, settings, gallery, catalog details, and diagnostics
 

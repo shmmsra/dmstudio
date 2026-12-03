@@ -368,7 +368,7 @@ fn footprint_bytes(pid: u32) -> Option<u64> {
         .ok()
 }
 
-fn assert_nonblank(image: &RgbImage, width: u32, height: u32) {
+pub(super) fn assert_nonblank(image: &RgbImage, width: u32, height: u32) {
     assert_eq!((image.width, image.height), (width, height));
     let luma = image
         .pixels
@@ -386,7 +386,7 @@ fn assert_nonblank(image: &RgbImage, width: u32, height: u32) {
     );
 }
 
-fn difference(first: &RgbImage, second: &RgbImage) -> f64 {
+pub(super) fn difference(first: &RgbImage, second: &RgbImage) -> f64 {
     assert_eq!((first.width, first.height), (second.width, second.height));
     first
         .pixels

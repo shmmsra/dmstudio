@@ -226,6 +226,27 @@ function deferred<T>() {
 }
 
 describe("Gallery", () => {
+  it("keeps filters and the image count outside the scrolling cards", async () => {
+    mockCore(
+      Array.from({ length: 49 }, (_, index) => ({
+        ...legacy,
+        name: `gen-${index}-1.png`,
+      })),
+    );
+    renderGallery();
+    const list = await screen.findByRole("list", { name: "Gallery images" });
+    const scroller = list.closest(".gallery-list-scroll");
+    expect(scroller).not.toBeNull();
+    expect(scroller).toHaveClass("model-list-scroll");
+    expect(scroller).not.toContainElement(
+      screen.getByRole("group", { name: "Gallery filters and sorting" }),
+    );
+    expect(scroller).not.toContainElement(screen.getByText("49 of 49 images"));
+    expect(scroller).toContainElement(
+      screen.getByRole("button", { name: "Show more (1 more)" }),
+    );
+  });
+
   it("limits requests to three and drops queued hidden-tab work", async () => {
     const finish: (() => void)[] = [];
     const cards = Array.from({ length: 20 }, (_, index) => ({
@@ -328,7 +349,8 @@ describe("Gallery", () => {
     const { setActive } = renderGallery();
     await screen.findByRole("list", { name: "Gallery images" });
     const list = screen.getByRole("list", { name: "Gallery images" });
-    const pane = list.closest(".model-browser-results");
+    const pane = list.closest(".gallery-list-scroll");
+    expect(pane).not.toBeNull();
     expect(roots).toEqual(Array(3).fill(pane));
     expect(margins).toEqual(Array(3).fill("1200px 0px"));
     expect(observeSize).toHaveBeenCalledWith(pane);
