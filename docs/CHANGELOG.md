@@ -20,6 +20,15 @@ lists, focus reuse, same-size file edits and unavailable setup actions. The
 Windows `make check` gate passes with 498 frontend tests; the owner native
 walkthrough remains pending.
 
+## 2026-12-06 — Setup-pinned capabilities
+
+The Capabilities table now shows what a setup's pinned files support, before
+download: Supported or Not supported. Downloads and the image engine no longer
+change rows (Needs setup and Not verified are removed); readiness stays in the
+setup's own status. Device hardware limits appear as a separate "Not available
+on this device" note. SDXL Inpainting 0.1 is recognized as inpainting-only from
+its pinned checksum. See the ADR-043 amendment.
+
 ## 2026-12-02 — Setup capabilities
 
 Setup details show a compact capability table with backend-owned statuses for

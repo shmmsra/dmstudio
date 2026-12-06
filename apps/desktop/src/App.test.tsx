@@ -5813,31 +5813,29 @@ describe("application shell", () => {
             modelSha256: fileMissing ? null : "a".repeat(64),
             weightBytes: null,
             readiness: fileMissing ? "needs_files" : "ready",
-            message: null,
+            message: fileMissing ? "Required model file is missing." : null,
             options: null,
             imageToImageSupport: { supported: false, reason: null },
             capabilities: [
-              {
-                id: "text-to-image",
-                status: fileMissing ? "needs-setup" : "available",
-                reason: fileMissing ? "Required model file is missing." : null,
-              },
+              { id: "text-to-image", status: "supported", reason: null },
               {
                 id: "image-to-image",
-                status: "unavailable",
-                reason: "Unsupported platform.",
+                status: "supported",
+                reason: null,
+                deviceReason: "Requires macOS with Metal.",
               },
               {
                 id: "reference-editing",
-                status: "unavailable",
+                status: "unsupported",
                 reason: "Not an edit setup.",
               },
               {
                 id: "inpainting",
-                status: "unavailable",
-                reason: "Requires Apple silicon with Metal.",
+                status: "supported",
+                reason: null,
+                deviceReason: "Requires Apple silicon with Metal.",
               },
-              { id: "lora", status: "needs-setup", reason: "Missing adapter." },
+              { id: "lora", status: "supported", reason: null },
             ],
           };
           return {
@@ -5854,12 +5852,12 @@ describe("application shell", () => {
         ).length;
       render(<App />);
       await openSetup();
-      await screen.findByRole("row", { name: "Text-to-image Available" });
+      await screen.findByRole("row", { name: "Text-to-image Supported" });
       expect(requests()).toBe(1);
       fireEvent.click(screen.getByRole("button", { name: "Close details" }));
       await openSetup();
       expect(
-        screen.getByRole("row", { name: "Text-to-image Available" }),
+        screen.getByRole("row", { name: "Text-to-image Supported" }),
       ).toBeVisible();
       expect(requests()).toBe(1);
       fileMissing = true;
@@ -5875,9 +5873,10 @@ describe("application shell", () => {
           { timeout: 3000 },
         ),
       ).toBeVisible();
+      // Missing files change readiness, never the setup's capabilities.
       expect(
-        screen.queryByRole("row", { name: "Text-to-image Available" }),
-      ).not.toBeInTheDocument();
+        screen.getByRole("row", { name: "Text-to-image Supported" }),
+      ).toBeVisible();
       expect(requests()).toBe(2);
     },
   );
@@ -6166,15 +6165,15 @@ describe("application shell", () => {
           capabilities: [
             {
               id: "text-to-image",
-              status: "available",
+              status: "supported",
               reason: `Setup revision ${saved.revision}.`,
             },
-            { id: "image-to-image", status: "unavailable", reason: null },
-            { id: "reference-editing", status: "unavailable", reason: null },
-            { id: "inpainting", status: "unavailable", reason: null },
+            { id: "image-to-image", status: "unsupported", reason: null },
+            { id: "reference-editing", status: "unsupported", reason: null },
+            { id: "inpainting", status: "unsupported", reason: null },
             {
               id: "lora",
-              status: "needs-setup",
+              status: "unsupported",
               reason: "No adapter is configured.",
             },
           ],

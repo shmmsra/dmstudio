@@ -1,7 +1,7 @@
 # ADR-043: Authoritative setup capabilities and session cache
 
 **Date**: 2026-12-02
-**Status**: Accepted; owner native walkthrough pending
+**Status**: Accepted; amended 2026-12-06; owner native walkthrough pending
 **Decider**: Owner-approved capability logic and caching plan
 
 ## Context
@@ -31,6 +31,21 @@ and Refresh; returning focus alone does not invalidate it. Revision guards
 discard responses started before invalidation. Clear stale success immediately
 and surface fetch failures with a retry. Older responses without capability
 metadata render Not verified rather than frontend guesses.
+
+## Amendment (2026-12-06): setup-pinned capabilities
+
+The owner found the four-state table confusing and noted that a bundled setup
+pins its exact files, so capabilities must be known before download to help
+choose what to download. Capability rows now report only what the setup's
+pinned files support: Supported or Not supported. File downloads and the image
+engine are readiness, shown separately, and never change a row. A device that
+lacks required hardware keeps the row Supported with a separate device note.
+The checkpoint layout of bundled setups comes from their pinned SHA-256
+(SDXL Inpainting 0.1 is the pinned dedicated 9-channel checkpoint), and
+inpainting identity uses the recipe's pinned file hashes before download.
+Unknown remains only for a saved setup whose unpinned local checkpoint is
+absent. Needs setup and Not verified are removed. The cache and invalidation
+decisions above are unchanged.
 
 ## Rationale
 

@@ -1083,160 +1083,237 @@ enum CapabilityKind {
     TransparentOutput,
 }
 
+/// Whether a setup's pinned files support a workflow. This is fixed by the
+/// setup, not by downloads or the engine on this device (DMS-092).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum CapabilityStatus {
-    Available,
-    Unavailable,
-    NeedsSetup,
-    Unverified,
+    Supported,
+    Unsupported,
+    /// Only for unpinned local files whose layout cannot be inspected yet.
+    Unknown,
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct GenerationCapability {
     id: CapabilityKind,
     status: CapabilityStatus,
     reason: Option<String>,
+    /// Why this device cannot run a supported capability.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device_reason: Option<String>,
+}
+
+/// Bundled checkpoints pinned by SHA-256 that are dedicated 9-channel
+/// inpainting checkpoints, so their layout is known before download.
+const PINNED_INPAINTING_ONLY_CHECKPOINTS: &[&str] =
+    &["fe1b97fe6544814eb6fc8ce53f04ad8d339ec6946b58b0afd566fcc47813fa8a"];
+
+fn pinned_inpainting_only(checkpoint_sha256: &str) -> bool {
+    PINNED_INPAINTING_ONLY_CHECKPOINTS
+        .iter()
+        .any(|pinned| pinned.eq_ignore_ascii_case(checkpoint_sha256))
+}
+
+fn requirement_sha256(requirement: &ComponentRequirement) -> Option<String> {
+    match &requirement.source {
+        Some(SourceReference::HuggingFace {
+            sha256: Some(sha256),
+            ..
+        }) => Some(sha256.to_ascii_lowercase()),
+        _ => None,
+    }
+}
+
+/// The model checksum and components a recipe pins, known before download.
+fn recipe_pinned_identity(recipe: &Recipe) -> Option<(String, Vec<SpecComponent>)> {
+    let files: Vec<_> = recipe
+        .dependencies
+        .iter()
+        .filter(|dependency| dependency.role != DependencyRole::Lora)
+        .collect();
+    if let [checkpoint] = files.as_slice() {
+        if checkpoint.role == DependencyRole::Checkpoint {
+            return Some((requirement_sha256(checkpoint)?, Vec::new()));
+        }
+    }
+    let mut components = files
+        .into_iter()
+        .map(|dependency| {
+            Some(SpecComponent {
+                slot: component_slot(dependency)?,
+                sha256: requirement_sha256(dependency)?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    components.sort_by_key(|component| component.slot);
+    let diffusion = components
+        .iter()
+        .find(|component| component.slot == ComponentSlot::DiffusionModel)?
+        .sha256
+        .clone();
+    Some((diffusion, components))
+}
+
+/// Readiness messages that describe this device rather than the setup.
+fn device_restriction(model: &GenerationModel) -> bool {
+    model.readiness == GenerationReadiness::Unavailable
+        && matches!(
+            model.message.as_deref(),
+            Some(INPAINTING_PLATFORM_REASON | REFERENCE_IMAGE_UNVERIFIED_REASON)
+        )
 }
 
 fn model_capabilities(
     model: &GenerationModel,
-    runtime: &GenerationRuntime,
     metal_on_macos: bool,
     inpainting_backend: bool,
 ) -> Vec<GenerationCapability> {
-    let checkpoint_unverified = model.readiness == GenerationReadiness::NeedsFiles
-        && matches!(
-            model.architecture.as_str(),
-            "stable-diffusion-1.5" | "stable-diffusion-xl"
-        )
-        && model.model_sha256.is_none()
-        && !model.inpainting_only;
-    let unavailable = |id, reason: &str| GenerationCapability {
-        id,
-        status: CapabilityStatus::Unavailable,
-        reason: Some(reason.to_owned()),
-    };
-    let prerequisites = |id, detail: Option<&str>| {
-        let (status, reason) = if model.readiness == GenerationReadiness::Unavailable {
-            (
-                CapabilityStatus::Unavailable,
-                Some(model.message.as_deref().unwrap_or(
-                    "This setup's files or configuration cannot be used for generation.",
-                )),
-            )
-        } else if checkpoint_unverified {
-            (
-                CapabilityStatus::Unverified,
-                Some("The checkpoint layout is not verified. Complete its required files and check again to identify supported workflows."),
-            )
-        } else if model.readiness == GenerationReadiness::NeedsFiles {
-            (
-                CapabilityStatus::NeedsSetup,
-                Some(model.message.as_deref().unwrap_or(
-                    "Complete the required downloads or imports to use this capability.",
-                )),
-            )
-        } else if !runtime.available {
-            (
-                CapabilityStatus::NeedsSetup,
-                Some(
-                    runtime
-                        .message
-                        .as_deref()
-                        .unwrap_or("The image engine is not installed on this device."),
-                ),
-            )
-        } else {
-            (CapabilityStatus::Available, detail)
-        };
-        GenerationCapability {
+    let row =
+        |id, status, reason: Option<&str>, device_reason: Option<&str>| GenerationCapability {
             id,
             status,
             reason: reason.map(str::to_owned),
-        }
+            device_reason: device_reason.map(str::to_owned),
+        };
+    let unsupported = |id, reason: &str| row(id, CapabilityStatus::Unsupported, Some(reason), None);
+    let supported = |id, reason: Option<&str>, device_reason: Option<&str>| {
+        row(id, CapabilityStatus::Supported, reason, device_reason)
     };
+    if model.readiness == GenerationReadiness::Unavailable && !device_restriction(model) {
+        let reason = model
+            .message
+            .as_deref()
+            .unwrap_or("This setup's files or configuration cannot be used for generation.");
+        let mut rows: Vec<_> = [
+            CapabilityKind::TextToImage,
+            CapabilityKind::ImageToImage,
+            CapabilityKind::ReferenceEditing,
+            CapabilityKind::Inpainting,
+            CapabilityKind::Lora,
+        ]
+        .into_iter()
+        .map(|id| unsupported(id, reason))
+        .collect();
+        if model.architecture == "qwen-image-2-1" && !model.reference_image {
+            rows.push(unsupported(CapabilityKind::TransparentOutput, reason));
+        }
+        return rows;
+    }
+    let layout_unknown = !model.layout_known
+        && matches!(
+            model.architecture.as_str(),
+            "stable-diffusion-1.5" | "stable-diffusion-xl"
+        );
+    let unknown = |id| {
+        row(
+            id,
+            CapabilityStatus::Unknown,
+            Some("The checkpoint layout is identified once its file is present on this device."),
+            None,
+        )
+    };
+    let inpainting_device = (!inpainting_backend).then_some(INPAINTING_PLATFORM_REASON);
     let text = if model.reference_image {
-        unavailable(
+        unsupported(
             CapabilityKind::TextToImage,
             "This setup requires a reference image.",
         )
+    } else if layout_unknown {
+        unknown(CapabilityKind::TextToImage)
     } else if model.inpainting_only {
-        unavailable(
+        unsupported(
             CapabilityKind::TextToImage,
             "This checkpoint requires a source image and painted mask.",
         )
     } else {
-        prerequisites(CapabilityKind::TextToImage, None)
+        supported(CapabilityKind::TextToImage, None, None)
     };
     let image = if model.reference_image {
-        unavailable(
+        unsupported(
             CapabilityKind::ImageToImage,
             "This setup uses reference editing instead of image-to-image.",
         )
-    } else if model.inpainting_only {
-        unavailable(
-            CapabilityKind::ImageToImage,
-            "This checkpoint requires inpainting with a painted mask.",
-        )
     } else if !image_to_image_architecture_supported(&model.architecture) {
-        unavailable(
+        unsupported(
             CapabilityKind::ImageToImage,
             "Image-to-image is not supported for this model family.",
         )
-    } else if !metal_on_macos {
-        unavailable(
+    } else if layout_unknown {
+        unknown(CapabilityKind::ImageToImage)
+    } else if model.inpainting_only {
+        unsupported(
             CapabilityKind::ImageToImage,
-            "Image-to-image is unavailable on this device. It requires macOS with Metal.",
+            "This checkpoint requires inpainting with a painted mask.",
         )
     } else {
-        prerequisites(CapabilityKind::ImageToImage, None)
+        supported(
+            CapabilityKind::ImageToImage,
+            None,
+            (!metal_on_macos).then_some("Image-to-image requires macOS with Metal."),
+        )
     };
-    let reference = if !model.reference_image || model.architecture != "qwen-image-2-1" {
-        unavailable(
+    let reference = if model.reference_image && model.architecture == "qwen-image-2-1" {
+        supported(
+            CapabilityKind::ReferenceEditing,
+            None,
+            (!inpainting_backend)
+                .then_some("Reference editing requires an Apple silicon Mac with Metal."),
+        )
+    } else {
+        unsupported(
             CapabilityKind::ReferenceEditing,
             "This setup does not support reference-image editing.",
         )
-    } else if !inpainting_backend {
-        unavailable(
-            CapabilityKind::ReferenceEditing,
-            "Reference editing is unavailable on this device. It requires an Apple silicon Mac with Metal.",
-        )
-    } else {
-        prerequisites(CapabilityKind::ReferenceEditing, None)
     };
+    let identity_verified = model
+        .model_sha256
+        .as_deref()
+        .map(|sha256| (sha256, model.components.as_slice()))
+        .or_else(|| {
+            model
+                .pinned_identity
+                .as_ref()
+                .map(|(sha256, components)| (sha256.as_str(), components.as_slice()))
+        })
+        .is_some_and(|(sha256, components)| {
+            inpainting_model_identity_supported(&model.architecture, sha256, components)
+        });
     let inpainting = if model.reference_image
         || !image_to_image_architecture_supported(&model.architecture)
     {
-        unavailable(
+        unsupported(
             CapabilityKind::Inpainting,
             "Inpainting is not supported for this model family or reference-edit setup.",
         )
-    } else if !inpainting_backend {
-        unavailable(CapabilityKind::Inpainting, INPAINTING_PLATFORM_REASON)
-    } else if model.readiness == GenerationReadiness::Ready
-        && !model.model_sha256.as_deref().is_some_and(|sha256| {
-            inpainting_model_identity_supported(&model.architecture, sha256, &model.components)
-        })
-    {
-        unavailable(
+    } else if layout_unknown {
+        unknown(CapabilityKind::Inpainting)
+    } else if !identity_verified {
+        unsupported(
             CapabilityKind::Inpainting,
             "This setup does not have the verified checkpoint or complete component identities required for inpainting.",
         )
     } else {
-        prerequisites(
+        supported(
             CapabilityKind::Inpainting,
             Some("Requires a source image and painted mask."),
+            inpainting_device,
         )
     };
-    let mut lora = if model.reference_image
+    let lora = if model.reference_image
         || !matches!(
             model.architecture.as_str(),
             "stable-diffusion-1.5" | "stable-diffusion-xl" | "flux.1" | "moss-image"
         ) {
-        unavailable(
+        unsupported(
             CapabilityKind::Lora,
             "LoRA adapters are not supported for this model family or reference-edit setup.",
+        )
+    } else if model.id.starts_with("custom:") && model.default_loras.is_empty() {
+        unsupported(
+            CapabilityKind::Lora,
+            "This saved setup has no adapter. Edit the setup to add one.",
         )
     } else {
         let workflow = if model.inpainting_only {
@@ -1247,7 +1324,7 @@ fn model_capabilities(
         GenerationCapability {
             id: CapabilityKind::Lora,
             status: workflow.status,
-            reason: if workflow.status == CapabilityStatus::Available {
+            reason: if workflow.status == CapabilityStatus::Supported {
                 Some(
                     "Compatible adapters only; unknown compatibility may require confirmation."
                         .to_owned(),
@@ -1255,25 +1332,16 @@ fn model_capabilities(
             } else {
                 workflow.reason.clone()
             },
+            device_reason: workflow.device_reason.clone(),
         }
     };
-    if lora.status == CapabilityStatus::Available
-        && model.id.starts_with("custom:")
-        && model.default_loras.is_empty()
-    {
-        lora.status = CapabilityStatus::NeedsSetup;
-        lora.reason = Some("No adapter is configured in this saved setup.".to_owned());
-    }
     let transparent =
         (model.architecture == "qwen-image-2-1" && !model.reference_image).then(|| {
             GenerationCapability {
                 id: CapabilityKind::TransparentOutput,
                 status: text.status,
-                reason: if text.status == CapabilityStatus::Available {
-                    Some("Ask for a transparent background in the prompt.".to_owned())
-                } else {
-                    text.reason.clone()
-                },
+                reason: Some("Ask for a transparent background in the prompt.".to_owned()),
+                device_reason: None,
             }
         });
     let mut rows = vec![text, image, reference, inpainting, lora];
@@ -1311,6 +1379,12 @@ pub struct GenerationModel {
     pub(crate) sample_prompts: Vec<RecipeSamplePrompt>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     capabilities: Vec<GenerationCapability>,
+    /// Model checksum and components the setup pins before any download.
+    #[serde(skip)]
+    pinned_identity: Option<(String, Vec<SpecComponent>)>,
+    /// Whether the checkpoint layout (standard or inpainting-only) is known.
+    #[serde(skip)]
+    layout_known: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2445,7 +2519,15 @@ fn setup_readiness_with_inventory(
         default_loras: recipe_loras(recipe),
         sample_prompts: recipe_sample_prompts(recipe),
         capabilities: Vec::new(),
+        pinned_identity: recipe_pinned_identity(recipe),
+        layout_known: true,
     };
+    model.inpainting_only = model
+        .pinned_identity
+        .as_ref()
+        .is_some_and(|(sha256, components)| {
+            components.is_empty() && pinned_inpainting_only(sha256)
+        });
     let family = catalog
         .families
         .iter()
@@ -2739,6 +2821,8 @@ fn file_models(
                 default_loras: Vec::new(),
                 sample_prompts: Vec::new(),
                 capabilities: Vec::new(),
+                pinned_identity: None,
+                layout_known: true,
             },
             ReadyModel {
                 display_name,
@@ -2906,6 +2990,7 @@ fn setup_profile(
                 .map(|file| file.sha256.clone())
                 .unwrap_or_default();
             let mut inpainting_only = false;
+            let layout_known = model_file(store, registry, &hash).is_some();
             if let Some(path) = model_file(store, registry, &hash) {
                 // Use the registered format-bearing name, never a user-supplied filename.
                 let record = registry
@@ -2961,6 +3046,8 @@ fn setup_profile(
                     default_loras: Vec::new(),
                     sample_prompts: Vec::new(),
                     capabilities: Vec::new(),
+                    pinned_identity: None,
+                    layout_known,
                 },
                 vec![(ModelSlot::Checkpoint, hash)],
             ))
@@ -3035,6 +3122,7 @@ fn custom_setup_readiness_with_inventory(
     model.weight_bytes = None;
     model.model_sha256 = None;
     model.components.clear();
+    model.pinned_identity = custom_pinned_identity(configuration);
     if !problems.is_empty() {
         model.readiness = GenerationReadiness::NeedsFiles;
         model.message = Some(problems.join(" "));
@@ -3088,6 +3176,37 @@ fn custom_setup_readiness_with_inventory(
         reference_image: model.reference_image,
     };
     Ok((model, Some(ready)))
+}
+
+/// The model checksum and components a saved setup pins, before download.
+fn custom_pinned_identity(configuration: &CustomSetup) -> Option<(String, Vec<SpecComponent>)> {
+    let base = configuration
+        .files
+        .iter()
+        .find(|file| matches!(file.slot, ModelSlot::Checkpoint | ModelSlot::DiffusionModel))?;
+    let mut components = configuration
+        .files
+        .iter()
+        .filter(|file| file.slot != ModelSlot::Checkpoint)
+        .map(|file| {
+            let slot = match file.slot {
+                ModelSlot::DiffusionModel => ComponentSlot::DiffusionModel,
+                ModelSlot::ClipL => ComponentSlot::ClipL,
+                ModelSlot::T5Xxl => ComponentSlot::T5xxl,
+                ModelSlot::Vae => ComponentSlot::Vae,
+                ModelSlot::Llm => ComponentSlot::Llm,
+                ModelSlot::LlmVision => ComponentSlot::LlmVision,
+                ModelSlot::Tokenizer => ComponentSlot::Tokenizer,
+                ModelSlot::Checkpoint => return None,
+            };
+            Some(SpecComponent {
+                slot,
+                sha256: file.sha256.clone(),
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    components.sort_by_key(|component| component.slot);
+    Some((base.sha256.clone(), components))
 }
 
 pub(crate) fn generation_models(
@@ -3414,8 +3533,7 @@ pub async fn get_generation_options(
                 supported,
                 reason: (!supported).then(|| INPAINTING_UNVERIFIED_REASON.to_owned()),
             };
-            model.capabilities =
-                model_capabilities(model, &runtime, metal_on_macos, inpainting_backend);
+            model.capabilities = model_capabilities(model, metal_on_macos, inpainting_backend);
         }
         Ok(GenerationOptionsResponse {
             api_version: API_VERSION,
@@ -4152,6 +4270,8 @@ pub(crate) mod tests_support {
                 default_loras: Vec::new(),
                 sample_prompts: Vec::new(),
                 capabilities: Vec::new(),
+                pinned_identity: None,
+                layout_known: true,
             },
             Some(ReadyModel {
                 display_name: settings_name,
@@ -6081,138 +6201,175 @@ mod tests {
         );
     }
 
+    fn capability(rows: &[GenerationCapability], id: CapabilityKind) -> &GenerationCapability {
+        rows.iter().find(|row| row.id == id).unwrap()
+    }
+
     #[test]
-    fn capability_statuses_distinguish_dedicated_checkpoints_platforms_and_missing_engines() {
+    fn capabilities_are_pinned_by_the_setup_and_device_limits_are_separate() {
         let (mut model, _) = tests_support::ready_setup_models(&"a".repeat(64)).remove(0);
         model.architecture = "stable-diffusion-xl".to_owned();
         model.inpainting_only = true;
-        let mut runtime = GenerationRuntime {
-            available: true,
-            message: None,
-            recovery: None,
-        };
-        let status = |rows: &[GenerationCapability], id| {
-            rows.iter().find(|row| row.id == id).unwrap().status
-        };
-        let rows = model_capabilities(&model, &runtime, true, true);
+        let rows = model_capabilities(&model, true, true);
         assert_eq!(
-            status(&rows, CapabilityKind::TextToImage),
-            CapabilityStatus::Unavailable
+            capability(&rows, CapabilityKind::TextToImage).status,
+            CapabilityStatus::Unsupported
         );
         assert_eq!(
-            status(&rows, CapabilityKind::ImageToImage),
-            CapabilityStatus::Unavailable
+            capability(&rows, CapabilityKind::ImageToImage).status,
+            CapabilityStatus::Unsupported
         );
-        assert_eq!(
-            status(&rows, CapabilityKind::Inpainting),
-            CapabilityStatus::Available
-        );
-        assert_eq!(
-            status(&rows, CapabilityKind::Lora),
-            CapabilityStatus::Available
-        );
-        let rows = model_capabilities(&model, &runtime, false, false);
         for id in [CapabilityKind::Inpainting, CapabilityKind::Lora] {
-            let row = rows.iter().find(|row| row.id == id).unwrap();
-            assert_eq!(row.status, CapabilityStatus::Unavailable);
-            assert!(row.reason.as_deref().unwrap().contains("Apple silicon"));
+            let row = capability(&rows, id);
+            assert_eq!(row.status, CapabilityStatus::Supported);
+            assert!(row.device_reason.is_none());
         }
-        runtime.available = false;
-        runtime.message = Some("The image engine isn't installed on this device yet.".to_owned());
-        let rows = model_capabilities(&model, &runtime, true, true);
+        // A device that cannot inpaint keeps the setup's capabilities and only
+        // adds a device note.
+        let rows = model_capabilities(&model, false, false);
         for id in [CapabilityKind::Inpainting, CapabilityKind::Lora] {
-            let row = rows.iter().find(|row| row.id == id).unwrap();
-            assert_eq!(row.status, CapabilityStatus::NeedsSetup);
-            assert!(row.reason.as_deref().unwrap().contains("image engine"));
+            let row = capability(&rows, id);
+            assert_eq!(row.status, CapabilityStatus::Supported);
+            assert!(row
+                .device_reason
+                .as_deref()
+                .unwrap()
+                .contains("Apple silicon"));
         }
+        model.readiness = GenerationReadiness::Unavailable;
+        model.message = Some(INPAINTING_PLATFORM_REASON.to_owned());
+        let rows = model_capabilities(&model, false, false);
         assert_eq!(
-            status(&rows, CapabilityKind::TextToImage),
-            CapabilityStatus::Unavailable
+            capability(&rows, CapabilityKind::Inpainting).status,
+            CapabilityStatus::Supported
         );
     }
 
     #[test]
-    fn capability_statuses_do_not_turn_unsupported_or_unverified_workflows_into_download_promises()
-    {
-        let (mut model, _) = tests_support::ready_setup_models(&"a".repeat(64)).remove(0);
-        let runtime = GenerationRuntime {
-            available: true,
-            message: None,
-            recovery: None,
+    fn capabilities_do_not_change_when_files_are_missing() {
+        let (mut ready, _) = tests_support::ready_setup_models(&"a".repeat(64)).remove(0);
+        ready.pinned_identity = Some(("a".repeat(64), Vec::new()));
+        let before_download = GenerationModel {
+            readiness: GenerationReadiness::NeedsFiles,
+            model_sha256: None,
+            ..ready.clone()
         };
-        model.readiness = GenerationReadiness::NeedsFiles;
-        model.model_sha256 = None;
-        let rows = model_capabilities(&model, &runtime, true, true);
-        for id in [
-            CapabilityKind::TextToImage,
-            CapabilityKind::ImageToImage,
-            CapabilityKind::Inpainting,
-        ] {
-            assert_eq!(
-                rows.iter().find(|row| row.id == id).unwrap().status,
-                CapabilityStatus::Unverified
-            );
-        }
-        model.architecture = "moss-image".to_owned();
-        let rows = model_capabilities(&model, &runtime, true, true);
+        let statuses = |model: &GenerationModel| {
+            model_capabilities(model, true, true)
+                .into_iter()
+                .map(|row| (row.id, row.status))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(statuses(&before_download), statuses(&ready));
+        assert!(statuses(&before_download)
+            .iter()
+            .all(|(_, status)| *status == CapabilityStatus::Supported
+                || *status == CapabilityStatus::Unsupported));
+        assert_eq!(
+            capability(
+                &model_capabilities(&before_download, true, true),
+                CapabilityKind::Inpainting
+            )
+            .status,
+            CapabilityStatus::Supported
+        );
+        let mut moss = before_download.clone();
+        moss.architecture = "moss-image".to_owned();
+        let rows = model_capabilities(&moss, true, true);
+        assert_eq!(
+            capability(&rows, CapabilityKind::TextToImage).status,
+            CapabilityStatus::Supported
+        );
         for id in [CapabilityKind::ImageToImage, CapabilityKind::Inpainting] {
-            assert_eq!(
-                rows.iter().find(|row| row.id == id).unwrap().status,
-                CapabilityStatus::Unavailable
-            );
+            assert_eq!(capability(&rows, id).status, CapabilityStatus::Unsupported);
         }
+        let mut edit = before_download.clone();
+        edit.architecture = "qwen-image-2-1".to_owned();
+        edit.reference_image = true;
+        let rows = model_capabilities(&edit, true, true);
         assert_eq!(
-            rows.iter()
-                .find(|row| row.id == CapabilityKind::TextToImage)
-                .unwrap()
-                .status,
-            CapabilityStatus::NeedsSetup
-        );
-        model.architecture = "flux.1".to_owned();
-        let rows = model_capabilities(&model, &runtime, false, false);
-        assert_eq!(
-            rows.iter()
-                .find(|row| row.id == CapabilityKind::Inpainting)
-                .unwrap()
-                .status,
-            CapabilityStatus::Unavailable
-        );
-        model.architecture = "qwen-image-2-1".to_owned();
-        model.reference_image = true;
-        let rows = model_capabilities(&model, &runtime, true, true);
-        assert_eq!(
-            rows.iter()
-                .find(|row| row.id == CapabilityKind::ReferenceEditing)
-                .unwrap()
-                .status,
-            CapabilityStatus::NeedsSetup
+            capability(&rows, CapabilityKind::ReferenceEditing).status,
+            CapabilityStatus::Supported
         );
         assert_eq!(
-            rows.iter()
-                .find(|row| row.id == CapabilityKind::Lora)
-                .unwrap()
-                .status,
-            CapabilityStatus::Unavailable
+            capability(&rows, CapabilityKind::Lora).status,
+            CapabilityStatus::Unsupported
         );
         assert!(!rows
             .iter()
             .any(|row| row.id == CapabilityKind::TransparentOutput));
+        // Only an unpinned local file whose layout cannot be inspected is unknown.
+        let mut unpinned = before_download;
+        unpinned.layout_known = false;
+        assert_eq!(
+            capability(
+                &model_capabilities(&unpinned, true, true),
+                CapabilityKind::TextToImage
+            )
+            .status,
+            CapabilityStatus::Unknown
+        );
     }
 
     #[test]
-    fn capability_statuses_preserve_invalid_layouts_and_custom_setup_restrictions() {
+    fn bundled_setups_report_capabilities_before_download() {
+        let catalog = DetectionCatalog::bundled().unwrap();
+        let (registry_root, _) = source_test_paths("capabilities-before-download");
+        let app_paths = dmstudio_data::AppDataPaths::create(
+            registry_root.join("data"),
+            registry_root.join("cache"),
+        )
+        .unwrap();
+        let registry = Registry::open(app_paths.registry_path()).unwrap();
+        let store = ComponentStore::open(&app_paths, registry.clone()).unwrap();
+        for bundled in bundled_recipes().unwrap() {
+            let (model, _) =
+                setup_readiness_with_inventory(&bundled.recipe, &catalog, &registry, &store, &[])
+                    .unwrap();
+            let rows = model_capabilities(&model, true, true);
+            assert!(
+                rows.iter()
+                    .all(|row| row.status != CapabilityStatus::Unknown),
+                "{} has unknown capabilities before download",
+                bundled.recipe.id
+            );
+            let status = |id| capability(&rows, id).status;
+            match bundled.recipe.id.as_str() {
+                "stable-diffusion-xl-inpainting" => {
+                    assert_eq!(
+                        status(CapabilityKind::TextToImage),
+                        CapabilityStatus::Unsupported
+                    );
+                    assert_eq!(
+                        status(CapabilityKind::Inpainting),
+                        CapabilityStatus::Supported
+                    );
+                }
+                "stable-diffusion-xl" | "stable-diffusion-1-5" | "flux-1-schnell" => {
+                    assert_eq!(
+                        status(CapabilityKind::TextToImage),
+                        CapabilityStatus::Supported
+                    );
+                    assert_eq!(
+                        status(CapabilityKind::Inpainting),
+                        CapabilityStatus::Supported
+                    );
+                }
+                _ => {}
+            }
+        }
+        fs::remove_dir_all(registry_root).ok();
+    }
+
+    #[test]
+    fn capabilities_preserve_invalid_layouts_and_custom_setup_restrictions() {
         let (mut model, _) = tests_support::ready_setup_models(&"a".repeat(64)).remove(0);
-        let runtime = GenerationRuntime {
-            available: true,
-            message: None,
-            recovery: None,
-        };
         model.readiness = GenerationReadiness::Unavailable;
         model.message = Some("This setup's checkpoint layout is not supported.".to_owned());
-        let rows = model_capabilities(&model, &runtime, true, true);
+        let rows = model_capabilities(&model, true, true);
         assert!(rows
             .iter()
-            .all(|row| row.status == CapabilityStatus::Unavailable));
+            .all(|row| row.status == CapabilityStatus::Unsupported));
         assert!(rows[0]
             .reason
             .as_deref()
@@ -6221,31 +6378,20 @@ mod tests {
         model.readiness = GenerationReadiness::Ready;
         model.message = None;
         model.id = "custom:portrait:1".to_owned();
-        let rows = model_capabilities(&model, &runtime, true, true);
-        let lora = rows
-            .iter()
-            .find(|row| row.id == CapabilityKind::Lora)
-            .unwrap();
-        assert_eq!(lora.status, CapabilityStatus::NeedsSetup);
-        assert!(lora.reason.as_deref().unwrap().contains("No adapter"));
+        let rows = model_capabilities(&model, true, true);
+        let lora = capability(&rows, CapabilityKind::Lora);
+        assert_eq!(lora.status, CapabilityStatus::Unsupported);
+        assert!(lora.reason.as_deref().unwrap().contains("no adapter"));
         model.architecture = "qwen-image-2-1".to_owned();
-        let rows = model_capabilities(&model, &runtime, true, true);
-        let transparent = rows
-            .iter()
-            .find(|row| row.id == CapabilityKind::TransparentOutput)
-            .unwrap();
-        assert_eq!(transparent.status, CapabilityStatus::Available);
+        let rows = model_capabilities(&model, true, true);
+        assert_eq!(
+            capability(&rows, CapabilityKind::TransparentOutput).status,
+            CapabilityStatus::Supported
+        );
         let serialized = serde_json::to_value(&rows).unwrap();
         assert_eq!(serialized[0]["id"], "text-to-image");
-        assert_eq!(serialized[0]["status"], "available");
-        model.reference_image = true;
-        let rows = model_capabilities(&model, &runtime, false, false);
-        assert!(rows
-            .iter()
-            .all(|row| row.status == CapabilityStatus::Unavailable));
-        assert!(!rows
-            .iter()
-            .any(|row| row.id == CapabilityKind::TransparentOutput));
+        assert_eq!(serialized[0]["status"], "supported");
+        assert!(serialized[0].get("deviceReason").is_none());
     }
 
     #[test]

@@ -26,10 +26,10 @@ _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / �
 
 **Setup capabilities (DMS-092, 2026-12-02; native walkthrough pending)**:
 Setup details show the availability of text-to-image, image-to-image, reference
-editing, inpainting and LoRA. Rust now supplies authoritative statuses with
-unsupported-platform/family checks before missing-file prerequisites; Available
-also requires the image engine. Uninspected SD checkpoint layouts are Not
-verified, not promised text-to-image support. Dedicated 9-channel checkpoints
+editing, inpainting and LoRA. Since the 2026-12-06 ADR-043 amendment, Rust
+reports what each setup's pinned files support (Supported/Not supported) before
+download; device limits are separate notes and file/engine readiness is shown
+separately, so downloads never change rows. Dedicated 9-channel checkpoints
 remain inpainting-only, including their platform-bound LoRA support.
 Qwen-Image 2.1 text setups, including custom ones, show transparent output.
 A shared, in-memory snapshot avoids repeat capability requests when switching

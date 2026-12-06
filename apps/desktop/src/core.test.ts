@@ -622,26 +622,27 @@ const readyModel: GenerationModel = {
 
 it("validates authoritative capability statuses and rejects malformed or duplicate rows", async () => {
   const capabilities = [
-    { id: "text-to-image", status: "available", reason: null },
+    { id: "text-to-image", status: "supported", reason: null },
     {
       id: "image-to-image",
-      status: "unavailable",
-      reason: "Unsupported platform.",
+      status: "supported",
+      reason: null,
+      deviceReason: "Requires macOS with Metal.",
     },
     {
       id: "reference-editing",
-      status: "unavailable",
+      status: "unsupported",
       reason: "Not an edit setup.",
     },
     {
       id: "inpainting",
-      status: "unverified",
-      reason: "Checkpoint layout not verified.",
+      status: "unknown",
+      reason: "Checkpoint layout not inspected.",
     },
     {
       id: "lora",
-      status: "needs-setup",
-      reason: "Image engine not installed.",
+      status: "unsupported",
+      reason: "Not supported for this family.",
     },
   ];
   const response = (rows: unknown) => ({
@@ -658,6 +659,8 @@ it("validates authoritative capability statuses and rejects malformed or duplica
     [...capabilities, capabilities[0]],
     capabilities.slice(1),
     capabilities.map((row) => ({ ...row, status: "maybe" })),
+    capabilities.map((row) => ({ ...row, status: "needs-setup" })),
+    capabilities.map((row) => ({ ...row, deviceReason: 7 })),
     capabilities.map((row) => ({ ...row, reason: 7 })),
     capabilities.map((row) => ({ ...row, id: "made-up" })),
   ]) {

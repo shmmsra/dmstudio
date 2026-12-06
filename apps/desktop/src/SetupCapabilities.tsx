@@ -7,6 +7,7 @@ export interface SetupCapability {
   label: string;
   status: CapabilityStatus;
   detail?: string;
+  deviceDetail?: string;
 }
 
 const CAPABILITY_LABELS: Record<CapabilityId, string> = {
@@ -31,35 +32,45 @@ export function setupCapabilities(model: GenerationModel): SetupCapability[] {
     ).map((id) => ({
       id,
       label: CAPABILITY_LABELS[id],
-      status: "unverified",
+      status: "unknown",
       detail:
         "Capability information is unavailable. Restart or update DM Studio and check again.",
     }));
   }
-  return model.capabilities.map(({ id, status, reason }) => ({
+  return model.capabilities.map(({ id, status, reason, deviceReason }) => ({
     id,
     label: CAPABILITY_LABELS[id],
     status,
     detail: reason ?? undefined,
+    deviceDetail: deviceReason,
   }));
 }
 
 const STATUS_LABELS: Record<CapabilityStatus, string> = {
-  available: "Available",
-  unavailable: "Unavailable",
-  "needs-setup": "Needs setup",
-  unverified: "Not verified",
+  supported: "Supported",
+  unsupported: "Not supported",
+  unknown: "Unknown",
+};
+
+const STATUS_MARKERS: Record<CapabilityStatus, string> = {
+  supported: "✓",
+  unsupported: "×",
+  unknown: "?",
 };
 
 function CapabilityList({ capabilities }: { capabilities: SetupCapability[] }) {
   return (
     <section aria-label="Capabilities" className="setup-capabilities">
       <h3>Capabilities</h3>
+      <p className="muted-copy setup-capabilities-note">
+        What this setup's files support, known before you download them.
+        Download and device readiness are shown separately.
+      </p>
       <table aria-label="Setup capabilities">
         <thead>
           <tr>
             <th scope="col">Capability</th>
-            <th scope="col">Status</th>
+            <th scope="col">Supported</th>
           </tr>
         </thead>
         <tbody>
@@ -70,17 +81,16 @@ function CapabilityList({ capabilities }: { capabilities: SetupCapability[] }) {
             >
               <th scope="row">
                 <span aria-hidden="true" className="setup-capability-marker">
-                  {item.status === "available"
-                    ? "✓"
-                    : item.status === "needs-setup"
-                      ? "!"
-                      : item.status === "unverified"
-                        ? "?"
-                        : "×"}
+                  {STATUS_MARKERS[item.status]}
                 </span>
                 <span className="setup-capability-label">{item.label}</span>
                 {item.detail && (
                   <span className="setup-capability-detail">{item.detail}</span>
+                )}
+                {item.deviceDetail && (
+                  <span className="setup-capability-detail setup-capability-device">
+                    Not available on this device: {item.deviceDetail}
+                  </span>
                 )}
               </th>
               <td className="setup-capability-status">

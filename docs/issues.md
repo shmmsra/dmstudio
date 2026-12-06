@@ -745,8 +745,8 @@ checksum validation remains authoritative.
 **Acceptance criteria**:
 
 - [x] Dedicated 9-channel checkpoints remain inpainting-only with precise platform explanations.
-- [x] Unsupported family/platform checks precede file prerequisites; unknown SD layouts are Not verified.
-- [x] Available requires the model prerequisites and existing image-engine readiness check.
+- [x] Capabilities are fixed by the setup's pinned files and known before download (2026-12-06 amendment): Supported/Not supported, with device restrictions as notes; unknown remains only for absent unpinned custom checkpoints.
+- [x] File and image-engine readiness is shown separately and never changes capability rows.
 - [x] Bundled and custom setups reuse the shared snapshot on unchanged revisits.
 - [x] Saved setup lists do not wait for capabilities; capability loading starts only when a setup detail is opened.
 - [x] File/setup mutations, Check again and Refresh invalidate it; window focus alone does not. Old responses cannot overwrite current data.

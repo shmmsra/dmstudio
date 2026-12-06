@@ -764,26 +764,25 @@ describe the change and what should stay unchanged; and inpainting guidance
 mentions the masked area. Unlisted catalog recipes show the general prompt tip;
 saved custom setups retain their own description.
 Sample prompts and generation defaults remain unchanged. Beneath the
-description, check the Capabilities table. Statuses should line up in their
-own column even when explanations wrap. Qwen edit setups should distinguish
-reference editing from text-to-image; an inpainting-only checkpoint should
-require an image and mask; MOSS should show LoRA available while Krea and Qwen
-show it unavailable; and Qwen-Image 2.1 text-to-image setups should mention
-transparent output. On non-Metal platforms, image-to-image and inpainting
-availability differs. Available requires ready files and the image engine.
-Missing prerequisites show Needs setup; uninspected SD checkpoint layouts show
-Not verified instead. Unsupported families/platforms remain Unavailable even
-when files are missing. Check a saved custom setup too.
+description, check the Capabilities table. The Supported column should line up
+even when explanations wrap. Qwen edit setups should distinguish reference
+editing from text-to-image; an inpainting-only checkpoint should require an
+image and mask; MOSS should show LoRA Supported while Krea and Qwen show it Not
+supported; and Qwen-Image 2.1 text-to-image setups should mention transparent
+output. Rows are identical before and after downloading the setup's files:
+readiness (missing files, image engine) is shown separately. On non-Metal
+platforms, supported image-to-image and inpainting rows add a Not available on
+this device note instead of changing. Check a saved custom setup too.
 
 **Pass criteria**: Every bundled setup description contains relevant, usable
 prompt guidance without claiming guaranteed output quality or changing its
-generation defaults. Capability states match the selected setup and current
-platform, and missing files are distinguished from unsupported features.
+generation defaults. Capability rows match the selected setup, are shown
+before download, and do not change with file or engine readiness.
 
 **Fail indicators**: A bundled setup lacks a prompt tip, tips are mismatched to
 the setup, the MOSS trigger is presented as mandatory, or its defaults or sample
-prompts change. Capabilities are missing or misreported, or missing setup files
-are shown as unsupported. Follow the capability-specific walkthrough below
+prompts change. Capabilities are missing or misreported, show Needs setup or
+Not verified, or change after downloading files. Follow the capability-specific walkthrough below
 for caching, invalidation and dedicated-checkpoint cases.
 
 ### DMS-092 setup capabilities and cache
@@ -800,20 +799,20 @@ native device; leave unavailable-device cases pending, not simulated.
 
 **What to observe**:
 
-1. Open a ready setup: inspect the separate capability/status columns.
-   Available requires the engine and files. With no engine installed, an
-   otherwise supported ready capability says Needs setup with the engine
-   explanation. Unknown SD checkpoint layouts say Not verified until inspected.
-2. Open SDXL Inpainting 0.1. Text-to-image and unmasked image-to-image are
-   Unavailable because it requires a source and mask. On Windows, Inpainting
-   and LoRA remain Unavailable with the Apple silicon/Metal explanation,
-   regardless of whether files are missing. Its Create action and sample
+1. Open a bundled setup whose files are not downloaded: every row is Supported
+   or Not supported, never Needs setup or Not verified. Download its files (or
+   open a ready one) and confirm the rows are unchanged; missing files or a
+   missing engine appear only in the setup's readiness message.
+2. Open SDXL Inpainting 0.1, before or after download. Text-to-image and
+   unmasked image-to-image are Not supported because it requires a source and
+   mask. Inpainting and LoRA are Supported; on Windows they add a Not available
+   on this device note with the Apple silicon/Metal explanation. Its Create action and sample
    prompts remain visible but disabled with the device explanation; clicking a
    disabled prompt does not open Create. On a supported Mac with the checkpoint
-   ready and engine installed, inpainting and LoRA are Available and the sample
+   ready and engine installed, inpainting and LoRA have no device note and the sample
    prompt opens Create with its text prefilled, without starting a job.
 3. Check an incomplete MOSS, Krea or Qwen setup: unsupported image-to-image,
-   inpainting and applicable LoRA rows stay Unavailable, not Needs setup.
+   inpainting and applicable LoRA rows are Not supported.
    Qwen-Image 2.1 text setups and their custom clones show transparent output.
 4. Open Setups and wait for the saved rows. Before selecting a setup, confirm
    the list loads without a `get_generation_options` request. Select a setup:

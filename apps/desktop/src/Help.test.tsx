@@ -9,8 +9,9 @@ it("explains capability prerequisites, checksum checks and lazy cache refreshes 
   const explanation = screen.getByRole("region", {
     name: "Concept explanation",
   });
-  expect(explanation).toHaveTextContent("installed image engine");
-  expect(explanation).toHaveTextContent("Not verified");
+  expect(explanation).toHaveTextContent("before downloading");
+  expect(explanation).toHaveTextContent("never changes them");
+  expect(explanation).toHaveTextContent("Not available on this device");
   expect(explanation).toHaveTextContent("SDXL Inpainting 0.1");
   expect(explanation).toHaveTextContent("Apple silicon Mac with Metal");
   expect(explanation).toHaveTextContent("in memory");

@@ -2272,14 +2272,21 @@ details > div > p {
   margin-right: 8px;
   font-weight: 700;
 }
-.setup-capability-available .setup-capability-marker {
+.setup-capability-supported .setup-capability-marker {
   color: var(--success);
 }
-.setup-capability-needs-setup .setup-capability-marker {
+.setup-capability-unknown .setup-capability-marker {
   color: var(--warning);
 }
-.setup-capability-unavailable .setup-capability-marker {
+.setup-capability-unsupported .setup-capability-marker {
   color: var(--text-muted);
+}
+.setup-capabilities-note {
+  margin: 0 0 8px;
+  font-size: 0.78rem;
+}
+.setup-capability-detail.setup-capability-device {
+  color: var(--warning);
 }
 .setup-capability-label {
   font-weight: 600;

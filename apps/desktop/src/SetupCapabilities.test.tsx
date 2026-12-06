@@ -39,19 +39,19 @@ function model(overrides: Partial<GenerationModel> = {}): GenerationModel {
     imageToImageSupport: { supported: true, reason: null },
     inpaintingSupport: { supported: false, reason: "Not available." },
     capabilities: [
-      { id: "text-to-image", status: "available", reason: null },
-      { id: "image-to-image", status: "available", reason: null },
+      { id: "text-to-image", status: "supported", reason: null },
+      { id: "image-to-image", status: "supported", reason: null },
       {
         id: "reference-editing",
-        status: "unavailable",
+        status: "unsupported",
         reason: "Not a reference-edit setup.",
       },
       {
         id: "inpainting",
-        status: "unavailable",
-        reason: "Not supported on this device.",
+        status: "unsupported",
+        reason: "Not supported for this setup.",
       },
-      { id: "lora", status: "available", reason: "Compatible adapters only." },
+      { id: "lora", status: "supported", reason: "Compatible adapters only." },
     ],
     ...overrides,
   };
@@ -66,24 +66,21 @@ function response(models = [model()]): GenerationOptionsResponse {
 }
 
 describe("setupCapabilities", () => {
-  it("uses authoritative statuses instead of guessing from architecture and file readiness", () => {
+  it("maps setup-pinned support and keeps device limits separate", () => {
     const checkpoint = model({
       readiness: "needs_files",
       capabilities: [
-        {
-          id: "text-to-image",
-          status: "unverified",
-          reason: "Checkpoint layout not verified.",
-        },
+        { id: "text-to-image", status: "supported", reason: null },
         {
           id: "inpainting",
-          status: "unavailable",
-          reason: "Requires an Apple silicon Mac with Metal.",
+          status: "supported",
+          reason: "Requires a source image and painted mask.",
+          deviceReason: "Requires an Apple silicon Mac with Metal.",
         },
         {
           id: "lora",
-          status: "needs-setup",
-          reason: "The image engine is not installed.",
+          status: "unsupported",
+          reason: "Not supported for this model family.",
         },
       ],
     });
@@ -91,20 +88,23 @@ describe("setupCapabilities", () => {
       {
         id: "text-to-image",
         label: "Text-to-image",
-        status: "unverified",
-        detail: "Checkpoint layout not verified.",
+        status: "supported",
+        detail: undefined,
+        deviceDetail: undefined,
       },
       {
         id: "inpainting",
         label: "Inpainting",
-        status: "unavailable",
-        detail: "Requires an Apple silicon Mac with Metal.",
+        status: "supported",
+        detail: "Requires a source image and painted mask.",
+        deviceDetail: "Requires an Apple silicon Mac with Metal.",
       },
       {
         id: "lora",
         label: "LoRA",
-        status: "needs-setup",
-        detail: "The image engine is not installed.",
+        status: "unsupported",
+        detail: "Not supported for this model family.",
+        deviceDetail: undefined,
       },
     ]);
   });
@@ -112,39 +112,27 @@ describe("setupCapabilities", () => {
   it("does not claim capabilities when an older response lacks support metadata", () => {
     const rows = setupCapabilities(model({ capabilities: undefined }));
     expect(rows).toHaveLength(5);
-    expect(rows.every((row) => row.status === "unverified")).toBe(true);
+    expect(rows.every((row) => row.status === "unknown")).toBe(true);
     expect(rows[0].detail).toContain("Restart or update");
   });
 
-  it("renders supported transparent output for custom setups when reported by the backend", () => {
-    const rows = setupCapabilities(
-      model({
-        id: "custom:transparent:2",
-        capabilities: [
-          {
-            id: "transparent-output",
-            status: "available",
-            reason: "Ask for a transparent background.",
-          },
-        ],
-      }),
-    );
-    expect(rows[0]).toMatchObject({
-      label: "Transparent output",
-      status: "available",
-    });
-  });
-
-  it("renders statuses in separate columns, including unverified layouts", () => {
+  it("renders a Supported column, before download, with device notes", () => {
     render(
       <SetupCapabilities
         model={model({
+          readiness: "needs_files",
           capabilities: [
-            { id: "image-to-image", status: "available", reason: null },
+            { id: "image-to-image", status: "supported", reason: null },
             {
               id: "inpainting",
-              status: "unverified",
-              reason: "Checkpoint layout not verified.",
+              status: "supported",
+              reason: null,
+              deviceReason: "Requires an Apple silicon Mac with Metal.",
+            },
+            {
+              id: "reference-editing",
+              status: "unsupported",
+              reason: "Not an edit setup.",
             },
           ],
         })}
@@ -152,18 +140,20 @@ describe("setupCapabilities", () => {
     );
     const table = screen.getByRole("table", { name: "Setup capabilities" });
     expect(
-      within(table).getByRole("columnheader", { name: "Capability" }),
+      within(table).getByRole("columnheader", { name: "Supported" }),
     ).toBeVisible();
     expect(
-      within(table).getByRole("columnheader", { name: "Status" }),
+      within(table).getByRole("row", { name: /^Image-to-image.*Supported$/ }),
     ).toBeVisible();
-    const row = within(table).getByRole("row", {
-      name: "Image-to-image Available",
-    });
-    expect(within(row).getByRole("cell")).toHaveTextContent("Available");
     expect(
-      within(table).getByRole("cell", { name: "Not verified" }),
+      within(table).getByText(
+        "Not available on this device: Requires an Apple silicon Mac with Metal.",
+      ),
     ).toBeVisible();
+    expect(
+      within(table).getByRole("cell", { name: "Not supported" }),
+    ).toBeVisible();
+    expect(screen.queryByText(/Needs setup|Not verified/)).toBeNull();
   });
 });
 
@@ -172,7 +162,7 @@ describe("cached setup capabilities", () => {
     const updated = model({
       capabilities: model().capabilities?.map((row): GenerationCapability =>
         row.id === "text-to-image"
-          ? { ...row, status: "needs-setup", reason: "Required file removed." }
+          ? { ...row, status: "unsupported", reason: "Setup changed." }
           : row,
       ),
     });
@@ -184,18 +174,18 @@ describe("cached setup capabilities", () => {
     const initial = render(
       <CachedSetupCapabilities modelId={model().id} cache={cache} />,
     );
-    await screen.findByRole("row", { name: "Text-to-image Available" });
+    await screen.findByRole("row", { name: "Text-to-image Supported" });
     initial.unmount();
     render(<CachedSetupCapabilities modelId={model().id} cache={cache} />);
     expect(
-      screen.getByRole("row", { name: "Text-to-image Available" }),
+      screen.getByRole("row", { name: "Text-to-image Supported" }),
     ).toBeVisible();
     expect(load).toHaveBeenCalledTimes(1);
     act(() => cache.invalidate());
     expect(
-      screen.queryByRole("row", { name: "Text-to-image Available" }),
+      screen.queryByRole("row", { name: "Text-to-image Supported" }),
     ).not.toBeInTheDocument();
-    expect(await screen.findByText("Required file removed.")).toBeVisible();
+    expect(await screen.findByText("Setup changed.")).toBeVisible();
     expect(load).toHaveBeenCalledTimes(2);
   });
 

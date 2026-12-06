@@ -2144,8 +2144,11 @@ export interface SettingsSource {
   revision: number;
 }
 
-export type CapabilityStatus =
-  "available" | "unavailable" | "needs-setup" | "unverified";
+/**
+ * Whether a setup's pinned files support a workflow. Fixed by the setup, not
+ * by downloads or the engine; `unknown` is only for uninspected local files.
+ */
+export type CapabilityStatus = "supported" | "unsupported" | "unknown";
 
 export type CapabilityId =
   | "text-to-image"
@@ -2159,6 +2162,8 @@ export interface GenerationCapability {
   id: CapabilityId;
   status: CapabilityStatus;
   reason: string | null;
+  /** Why this device cannot run a capability the setup supports. */
+  deviceReason?: string;
 }
 
 export interface GenerationModel {
@@ -2917,10 +2922,12 @@ function isGenerationCapabilities(
       (row) =>
         isRecord(row) &&
         [...required, "transparent-output"].includes(row.id as string) &&
-        ["available", "unavailable", "needs-setup", "unverified"].includes(
+        ["supported", "unsupported", "unknown"].includes(
           row.status as string,
         ) &&
-        isOptionalString(row.reason),
+        isOptionalString(row.reason) &&
+        (row.deviceReason === undefined ||
+          typeof row.deviceReason === "string"),
     ) &&
     new Set(value.map((row) => row.id)).size === value.length &&
     required.every((id) => value.some((row) => row.id === id))
