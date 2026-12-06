@@ -770,9 +770,10 @@ reference editing from text-to-image; an inpainting-only checkpoint should
 require an image and mask; MOSS should show LoRA available while Krea and Qwen
 show it unavailable; and Qwen-Image 2.1 text-to-image setups should mention
 transparent output. On non-Metal platforms, image-to-image and inpainting
-availability may differ. If required files are missing, supported capabilities
-should say Needs setup rather than appear unsupported. Check a saved custom
-setup too.
+availability differs. Available requires ready files and the image engine.
+Missing prerequisites show Needs setup; uninspected SD checkpoint layouts show
+Not verified instead. Unsupported families/platforms remain Unavailable even
+when files are missing. Check a saved custom setup too.
 
 **Pass criteria**: Every bundled setup description contains relevant, usable
 prompt guidance without claiming guaranteed output quality or changing its
@@ -782,7 +783,73 @@ platform, and missing files are distinguished from unsupported features.
 **Fail indicators**: A bundled setup lacks a prompt tip, tips are mismatched to
 the setup, the MOSS trigger is presented as mandatory, or its defaults or sample
 prompts change. Capabilities are missing or misreported, or missing setup files
-are shown as unsupported.
+are shown as unsupported. Follow the capability-specific walkthrough below
+for caching, invalidation and dedicated-checkpoint cases.
+
+### DMS-092 setup capabilities and cache
+
+**Test command(s)**: From the repository root, close any old development app
+and run `npm run tauri dev`. For request-count evidence, inspect the Tauri
+`get_generation_options` invoke traffic in the development WebView tools.
+
+**Setup**: Use bundled and saved custom setups. Keep at least one ready
+SD 1.5/SDXL setup, one incomplete setup and SDXL Inpainting 0.1 visible.
+Do not delete valuable model bytes: use disposable files for removal tests.
+The installed-engine and Apple silicon/Metal cases require the corresponding
+native device; leave unavailable-device cases pending, not simulated.
+
+**What to observe**:
+
+1. Open a ready setup: inspect the separate capability/status columns.
+   Available requires the engine and files. With no engine installed, an
+   otherwise supported ready capability says Needs setup with the engine
+   explanation. Unknown SD checkpoint layouts say Not verified until inspected.
+2. Open SDXL Inpainting 0.1. Text-to-image and unmasked image-to-image are
+   Unavailable because it requires a source and mask. On Windows, Inpainting
+   and LoRA remain Unavailable with the Apple silicon/Metal explanation,
+   regardless of whether files are missing. Its Create action and sample
+   prompts remain visible but disabled with the device explanation; clicking a
+   disabled prompt does not open Create. On a supported Mac with the checkpoint
+   ready and engine installed, inpainting and LoRA are Available and the sample
+   prompt opens Create with its text prefilled, without starting a job.
+3. Check an incomplete MOSS, Krea or Qwen setup: unsupported image-to-image,
+   inpainting and applicable LoRA rows stay Unavailable, not Needs setup.
+   Qwen-Image 2.1 text setups and their custom clones show transparent output.
+4. Open Setups and wait for the saved rows. Before selecting a setup, confirm
+   the list loads without a `get_generation_options` request. Select a setup:
+   its detail should show Loading capabilities… while the first request runs,
+   without blocking or removing the saved list. Close and reopen the same or
+   another setup; cached capability rows should appear without another
+   request. Create may make its own generation-options request.
+5. Switch away from DM Studio and return focus while a setup remains open.
+   The existing capability snapshot should remain and no new
+   `get_generation_options` request should occur. Click Check again or the
+   Setups toolbar's Refresh and confirm the snapshot is fetched again. Import a
+   disposable compatible file, complete a download, remove a disposable
+   registered file, and save/edit/clone/delete a custom setup. Revisit affected
+   details: current file and setup revisions must be reflected without
+   restarting. A same-size edit may still appear present in the preview, but
+   generation must reject its changed checksum before loading the file.
+6. If a capability fetch fails, it must show an error with Retry capabilities,
+   not the previous success. In Help, search for Setup capabilities and read
+   the four statuses, dedicated-checkpoint platform boundary and in-memory
+   refresh behavior.
+
+**Pass criteria**: Statuses match actual workflow/platform/prerequisites;
+the saved setup list loads independently of capability work; the first detail
+visit loads capabilities, unchanged revisits reuse one snapshot, and focus
+alone does not refresh it. Mutations and explicit refreshes replace it; no old
+response restores stale capabilities. Generation rejects changed file bytes
+even when the setup preview only checks file presence and size. Defaults and
+supported inference combinations remain unchanged.
+
+**Fail indicators**: A dedicated checkpoint promises ordinary text-to-image;
+missing files override an unsupported platform/family; a missing engine shows
+Available; the saved setup list waits for capability loading; capabilities
+load before a setup detail is opened; every unchanged revisit or window-focus
+change repeats capability IPC; changed file bytes pass generation-time
+verification; custom revisions retain stale rows; errors display stale success
+or have no retry.
 
 ### DMS-085 stored recipe revision recovery
 

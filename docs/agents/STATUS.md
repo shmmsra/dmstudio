@@ -1,6 +1,6 @@
 # DM Studio — Current Status & Backlog
 
-> Updated: 2026-11-30
+> Updated: 2026-12-02
 > For the full feature history see [`docs/CHANGELOG.md`](../CHANGELOG.md).
 > For per-ticket detail see [`docs/issues.md`](../issues.md).
 > For the full phase breakdown see [`docs/requirements.md`](../requirements.md).
@@ -24,12 +24,29 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
-**Setup capabilities (2026-12-02; native walkthrough pending)**:
+**Setup capabilities (DMS-092, 2026-12-02; native walkthrough pending)**:
 Setup details show the availability of text-to-image, image-to-image, reference
-editing, inpainting and LoRA, including setup-file prerequisites. Capability
-states reuse the current generation model support data; Qwen-Image 2.1
-text-to-image setups also show transparent output. Focused tests and typecheck
-pass; native UI verification remains pending.
+editing, inpainting and LoRA. Rust now supplies authoritative statuses with
+unsupported-platform/family checks before missing-file prerequisites; Available
+also requires the image engine. Uninspected SD checkpoint layouts are Not
+verified, not promised text-to-image support. Dedicated 9-channel checkpoints
+remain inpainting-only, including their platform-bound LoRA support.
+Qwen-Image 2.1 text setups, including custom ones, show transparent output.
+A shared, in-memory snapshot avoids repeat capability requests when switching
+or reopening unchanged setups. The request starts when a setup detail opens,
+not while the saved setup list loads. File/setup mutations, Check again and
+Refresh invalidate it; focus alone does not. Setup display checks file
+presence/size, while generation-time checksum validation remains authoritative.
+Late responses cannot restore stale results, and errors offer a retry. Setup
+Create actions and sample prompts stay visible but disabled until the cached
+readiness confirms the setup is usable on this device; unavailable prompts
+show the reason instead of silently doing nothing. Generation guards and
+supported inference combinations are unchanged. See
+[ADR-043](../decisions/0043-setup-capabilities-and-cache.md) and the
+[manual walkthrough](../manual-testing.md#dms-092-setup-capabilities-and-cache).
+The full native Windows `make check` gate passes, including 498 frontend tests,
+with `NO_PROXY=127.0.0.1,localhost`. The owner walkthrough remains pending;
+no native Mac verification was performed for this change.
 
 **Setup prompt guidance (2026-12-02; native walkthrough pending)**:
 Every bundled setup description now has model-specific prompt guidance, with

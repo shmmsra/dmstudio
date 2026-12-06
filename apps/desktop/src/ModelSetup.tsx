@@ -3,6 +3,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type FormEvent,
   type ReactNode,
 } from "react";
@@ -13,7 +14,6 @@ import {
   deleteCustomSetup,
   CivitaiVisibilityError,
   getDependencyPlan,
-  getGenerationOptions,
   getSetupEditor,
   importLocalModels,
   listCatalogRecipes,
@@ -44,7 +44,6 @@ import {
   type ModelBookmarksResponse,
   type PartialDownload,
   type GenerationJob,
-  type GenerationModel,
   type SavedSetup,
   type SetupEditorResponse,
 } from "./core";
@@ -89,6 +88,7 @@ import {
 import SetupEditor, { matchingTemplate } from "./SetupEditor";
 import InfoPopover from "./InfoPopover";
 import { useToast } from "./Toasts";
+import { SetupCapabilityCache } from "./setupCapabilityCache";
 
 type Mode = "library" | "setups" | "search" | "bookmarks";
 type FocusedFile = { sourcePath: string; remotePath?: string };
@@ -258,9 +258,14 @@ export default function ModelSetup({
   const [plans, setPlans] = useState<Record<string, DependencyPlan | null>>({});
   const [planErrors, setPlanErrors] = useState<Record<string, string>>({});
   const [inventoryRevision, setInventoryRevision] = useState(0);
+  const [capabilityCache] = useState(() => new SetupCapabilityCache());
+  const capabilitySnapshot = useSyncExternalStore(
+    capabilityCache.subscribe,
+    capabilityCache.getSnapshot,
+  );
   const [setupSnapshot, setSetupSnapshot] =
     useState<SetupEditorResponse | null>(null);
-  const [customModels, setCustomModels] = useState<GenerationModel[]>([]);
+  const customModels = capabilitySnapshot.response?.models ?? [];
   const [setupsError, setSetupsError] = useState<string | null>(null);
   const [setupEditorTarget, setSetupEditorTarget] = useState<{
     modelId: string | null;
@@ -279,10 +284,10 @@ export default function ModelSetup({
   const pendingEditorSelection = useRef<Selection | null | undefined>(
     undefined,
   );
-  const onFilesChanged = useCallback(
-    () => setInventoryRevision((value) => value + 1),
-    [],
-  );
+  const onFilesChanged = useCallback(() => {
+    capabilityCache.invalidate();
+    setInventoryRevision((value) => value + 1);
+  }, [capabilityCache]);
 
   const [imports, setImports] = useState<LocalImport[] | null>(null);
   const [libraryError, setLibraryError] = useState<string | null>(null);
@@ -450,12 +455,8 @@ export default function ModelSetup({
     const request = ++setupsRequest.current;
     try {
       const snapshot = await getSetupEditor();
-      const models = snapshot.setups.length
-        ? (await getGenerationOptions()).models
-        : [];
       if (!mounted.current || request !== setupsRequest.current) return;
       setSetupSnapshot(snapshot);
-      setCustomModels(models);
       setSetupsError(null);
     } catch (failure: unknown) {
       if (mounted.current && request === setupsRequest.current)
@@ -492,6 +493,7 @@ export default function ModelSetup({
   }, []);
 
   const setupSaved = async (saved: SavedSetup) => {
+    capabilityCache.invalidate();
     await refreshSetups();
     setMode("setups");
     pendingEditorSelection.current = { kind: "custom", id: saved.id };
@@ -538,6 +540,7 @@ export default function ModelSetup({
       // Clear the confirmation before refreshing so a failed read cannot
       // invite a second, already-successful clone or deletion.
       setSetupAction(null);
+      capabilityCache.invalidate();
       await refreshSetups().catch((failure: unknown) => {
         setSetupsError(errorMessage(failure));
       });
@@ -684,29 +687,33 @@ export default function ModelSetup({
     };
   }, [recipeAttempt]);
 
-  const refreshPlan = useCallback((recipeId: string) => {
-    setPlans((current) => {
-      const next = { ...current };
-      delete next[recipeId];
-      return next;
-    });
-    return getDependencyPlan(recipeId)
-      .then((response) => {
-        setPlans((current) => ({ ...current, [recipeId]: response.plan }));
-        setPlanErrors((current) => {
-          const next = { ...current };
-          delete next[recipeId];
-          return next;
-        });
-      })
-      .catch((failure: unknown) => {
-        setPlans((current) => ({ ...current, [recipeId]: null }));
-        setPlanErrors((current) => ({
-          ...current,
-          [recipeId]: errorMessage(failure),
-        }));
+  const refreshPlan = useCallback(
+    (recipeId: string) => {
+      capabilityCache.invalidate();
+      setPlans((current) => {
+        const next = { ...current };
+        delete next[recipeId];
+        return next;
       });
-  }, []);
+      return getDependencyPlan(recipeId)
+        .then((response) => {
+          setPlans((current) => ({ ...current, [recipeId]: response.plan }));
+          setPlanErrors((current) => {
+            const next = { ...current };
+            delete next[recipeId];
+            return next;
+          });
+        })
+        .catch((failure: unknown) => {
+          setPlans((current) => ({ ...current, [recipeId]: null }));
+          setPlanErrors((current) => ({
+            ...current,
+            [recipeId]: errorMessage(failure),
+          }));
+        });
+    },
+    [capabilityCache],
+  );
 
   useEffect(() => {
     let active = true;
@@ -751,6 +758,7 @@ export default function ModelSetup({
       fromSnapshot = false,
     ) => {
       let changed = false;
+      let completed = false;
       for (const job of updates) {
         const previous = queueJobs.current.get(job.id);
         const differs = !previous || !sameDownloadJob(previous, job);
@@ -763,11 +771,21 @@ export default function ModelSetup({
         if (differs && (!preserveExisting || !previous)) {
           queueJobs.current.set(job.id, job);
           changed = true;
+          if (
+            job.status === "completed" &&
+            previous?.status !== "completed" &&
+            (!fromSnapshot || previous)
+          )
+            completed = true;
         }
       }
       if (changed) setJobs([...queueJobs.current.values()]);
+      if (completed) {
+        void refreshImports();
+        onFilesChanged();
+      }
     },
-    [],
+    [onFilesChanged, refreshImports],
   );
 
   const refreshQueue = useCallback(async () => {
@@ -816,10 +834,6 @@ export default function ModelSetup({
     void onDownloadQueueChanged((job) => {
       if (!active) return;
       applyQueueJobs([job]);
-      if (job.status === "completed") {
-        void refreshImports();
-        onFilesChanged();
-      }
     })
       .then((stopListening) => {
         if (active) unlisten = stopListening;
@@ -2190,6 +2204,8 @@ export default function ModelSetup({
         )}
         {selectedRecipe && (
           <RecipeSetup
+            capabilityCache={capabilityCache}
+            capabilitiesEnabled={active && mode === "setups"}
             onManage={() =>
               setSetupEditorTarget({ modelId: `setup:${selectedRecipe.id}` })
             }
@@ -2250,13 +2266,10 @@ export default function ModelSetup({
         )}
         {selectedCustom && (
           <CustomSetupDetail
+            capabilityCache={capabilityCache}
+            capabilitiesEnabled={active && mode === "setups"}
             key={selectedCustom.id}
             saved={selectedCustom}
-            model={customModels.find(
-              (item) =>
-                item.id ===
-                `custom:${selectedCustom.id}:${selectedCustom.revision}`,
-            )}
             template={
               setupSnapshot
                 ? matchingTemplate(

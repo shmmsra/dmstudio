@@ -2144,6 +2144,23 @@ export interface SettingsSource {
   revision: number;
 }
 
+export type CapabilityStatus =
+  "available" | "unavailable" | "needs-setup" | "unverified";
+
+export type CapabilityId =
+  | "text-to-image"
+  | "image-to-image"
+  | "reference-editing"
+  | "inpainting"
+  | "lora"
+  | "transparent-output";
+
+export interface GenerationCapability {
+  id: CapabilityId;
+  status: CapabilityStatus;
+  reason: string | null;
+}
+
 export interface GenerationModel {
   /** `setup:<recipe-id>` or `file:<sha256>`. */
   id: string;
@@ -2165,6 +2182,7 @@ export interface GenerationModel {
   /** LoRAs a setup applies by default; Create starts with them. */
   defaultLoras?: RecipeLora[];
   samplePrompts?: RecipeSamplePrompt[];
+  capabilities?: GenerationCapability[];
 }
 
 export type SetupSlot =
@@ -2883,6 +2901,32 @@ function isSettingsSource(value: unknown): value is SettingsSource {
   );
 }
 
+function isGenerationCapabilities(
+  value: unknown,
+): value is GenerationCapability[] {
+  if (!Array.isArray(value)) return false;
+  const required = [
+    "text-to-image",
+    "image-to-image",
+    "reference-editing",
+    "inpainting",
+    "lora",
+  ];
+  return (
+    value.every(
+      (row) =>
+        isRecord(row) &&
+        [...required, "transparent-output"].includes(row.id as string) &&
+        ["available", "unavailable", "needs-setup", "unverified"].includes(
+          row.status as string,
+        ) &&
+        isOptionalString(row.reason),
+    ) &&
+    new Set(value.map((row) => row.id)).size === value.length &&
+    required.every((id) => value.some((row) => row.id === id))
+  );
+}
+
 function isGenerationOptionsResponse(
   value: unknown,
 ): value is GenerationOptionsResponse {
@@ -2931,6 +2975,8 @@ function isGenerationOptionsResponse(
           isInpaintingSupport(model.inpaintingSupport)) &&
         (model.inpaintingOnly === undefined ||
           typeof model.inpaintingOnly === "boolean") &&
+        (model.capabilities === undefined ||
+          isGenerationCapabilities(model.capabilities)) &&
         isRecipeLoras(model.defaultLoras) &&
         isRecipeSamplePrompts(model.samplePrompts),
     )

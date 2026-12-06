@@ -4,6 +4,35 @@ import Help from "./Help";
 
 afterEach(cleanup);
 
+it("explains capability prerequisites, checksum checks and lazy cache refreshes offline", () => {
+  render(<Help initialTopic="Setup capabilities" />);
+  const explanation = screen.getByRole("region", {
+    name: "Concept explanation",
+  });
+  expect(explanation).toHaveTextContent("installed image engine");
+  expect(explanation).toHaveTextContent("Not verified");
+  expect(explanation).toHaveTextContent("SDXL Inpainting 0.1");
+  expect(explanation).toHaveTextContent("Apple silicon Mac with Metal");
+  expect(explanation).toHaveTextContent("in memory");
+  expect(explanation).toHaveTextContent("expected sizes");
+  expect(explanation).toHaveTextContent("when you open a setup detail");
+  expect(explanation).toHaveTextContent(
+    "Returning focus to the app alone does not",
+  );
+  expect(explanation).toHaveTextContent("checksums before loading files");
+  expect(explanation).toHaveTextContent("Retry capabilities");
+});
+
+it("explains why unavailable setup prompts and Create actions stay disabled", () => {
+  render(<Help initialTopic="Setup sample prompts" />);
+  const explanation = screen.getByRole("region", {
+    name: "Concept explanation",
+  });
+  expect(explanation).toHaveTextContent("available on this device");
+  expect(explanation).toHaveTextContent("remain visible but disabled");
+  expect(explanation).toHaveTextContent("does not open Create");
+});
+
 it("explains catalog download review dialogs offline", () => {
   render(<Help initialTopic="Compatibility, licenses, and access" />);
   const explanation = screen.getByRole("region", {

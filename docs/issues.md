@@ -723,6 +723,40 @@ active cancellation cleanup, token storage and recipe-plan validation.
 **Related**: DMS-038 (download manager), DMS-085 (stale Krea source plan),
 and DMS-088 (sequential downloads).
 
+#### DMS-092 · P2 · IN PROGRESS (2026-12-02) · Accurate, cached setup capabilities
+
+**Report current eligibility without repeating unchanged capability scans**
+
+SDXL Inpainting 0.1's capability explanation obscured its dedicated-checkpoint
+support and platform restriction. Missing files could also override unsupported
+workflows, and the details panel did not refresh after setup/library mutations.
+
+**Owner-approved scope**: Backend-owned statuses including image-engine
+readiness; in-memory shared capability snapshots, deduplicated requests and
+revision-safe invalidation; focused regressions, offline Help, runbook and
+ADR-043. No new inference support, recipe/default changes or disk cache.
+
+**Owner-approved refinement (2026-12-06)**: Setup lists must not wait for
+capability requests. Load the shared snapshot only when opening a setup detail;
+do not invalidate it on window focus. Setup display checks registered-file
+presence and expected size without hashing model weights; generation-time
+checksum validation remains authoritative.
+
+**Acceptance criteria**:
+
+- [x] Dedicated 9-channel checkpoints remain inpainting-only with precise platform explanations.
+- [x] Unsupported family/platform checks precede file prerequisites; unknown SD layouts are Not verified.
+- [x] Available requires the model prerequisites and existing image-engine readiness check.
+- [x] Bundled and custom setups reuse the shared snapshot on unchanged revisits.
+- [x] Saved setup lists do not wait for capabilities; capability loading starts only when a setup detail is opened.
+- [x] File/setup mutations, Check again and Refresh invalidate it; window focus alone does not. Old responses cannot overwrite current data.
+- [x] Setup display uses file presence and expected size; checksum verification remains in the generation path.
+- [x] Failed refreshes show an explicit error and retry rather than stale success.
+- [x] Bundled and custom setup Create actions and sample prompts stay visible but disabled with an explanation until cached readiness is ready.
+- [x] Focused backend, IPC contract, cache and Models integration regressions pass.
+- [x] Full `make check` passes on the current native Windows device (498 frontend tests; `NO_PROXY=127.0.0.1,localhost`).
+- [ ] Owner confirms the [native walkthrough](manual-testing.md#dms-092-setup-capabilities-and-cache) before diff/commit approval; Mac-specific checks remain pending until reported.
+
 #### DMS-091 · P2 · DONE (2026-11-30) · Separate Setups tab, library sorting and page-only bookmarks
 
 **Make files and setups easier to scan**

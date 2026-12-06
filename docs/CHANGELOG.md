@@ -6,15 +6,38 @@
 
 ---
 
+## 2026-12-06 — Responsive setup capability loading
+
+The saved Setups list no longer waits for capability checks. Capabilities are
+loaded when a setup detail is opened, retained in the shared session cache, and
+not invalidated solely by returning focus to the app. Setup display now checks
+registered-file presence and expected size without hashing model weights;
+generation-time checksum validation still rejects changed content before load.
+Create actions and sample prompts now stay visible but disabled until cached
+readiness confirms the setup is usable on this device, with an explanation
+instead of a silent no-op. Added regressions for lazy loading, responsive
+lists, focus reuse, same-size file edits and unavailable setup actions. The
+Windows `make check` gate passes with 498 frontend tests; the owner native
+walkthrough remains pending.
+
 ## 2026-12-02 — Setup capabilities
 
-Setup details now show a compact capability table for text-to-image,
-image-to-image, reference editing, inpainting and LoRA. Statuses distinguish
-availability from missing setup files, and reuse the generation model's
-platform and family support data. Qwen-Image 2.1 text-to-image setups also
-identify transparent output. The display does not change generation behavior
-or defaults. Statuses share a fixed-width column so long explanations do not
-shift their alignment.
+Setup details show a compact capability table with backend-owned statuses for
+text-to-image, image-to-image, reference editing, inpainting and LoRA. DMS-092
+corrects misleading dedicated-checkpoint explanations and prevents missing
+files from hiding platform/family restrictions or promising an unverified SD
+checkpoint workflow. Available now requires the existing image-engine readiness
+check as well as model prerequisites. Qwen-Image 2.1 text setups, including
+custom ones, also identify transparent output.
+
+An in-memory, shared generation-options snapshot makes unchanged setup revisits
+immediate without another capability IPC request. Imports, completed downloads,
+removals and custom setup mutations invalidate it, as do Check again, Refresh
+and window focus. Requests are deduplicated and revision-guarded; failures show
+an explicit retry instead of retaining stale success. Persistent disk caching,
+new inference support and recipe/default changes were deliberately excluded.
+Offline Help and the manual runbook cover the four statuses and refresh behavior;
+owner native acceptance remains pending. See ADR-043.
 
 ## 2026-12-02 — Prompt guidance in setup descriptions
 

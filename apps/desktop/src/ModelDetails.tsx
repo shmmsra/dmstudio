@@ -76,9 +76,10 @@ import ConfirmDialog from "./ConfirmDialog";
 import ImageDetailDialog from "./ImageDetailDialog";
 import ModelDescription from "./ModelDescription";
 import {
-  RecipeSetupCapabilities,
-  SetupCapabilities,
+  CachedSetupCapabilities,
+  useCachedSetupModel,
 } from "./SetupCapabilities";
+import type { SetupCapabilityCache } from "./setupCapabilityCache";
 import { useToast } from "./Toasts";
 
 const MAX_FILE_ESTIMATES = 200;
@@ -587,10 +588,12 @@ function SetupDefaults({ defaults }: { defaults: GenerationSettings }) {
 function SetupPrompts({
   prompts,
   ready,
+  readinessMessage,
   onCreate,
 }: {
   prompts: (RecipeSamplePrompt & { name?: string })[];
   ready: boolean;
+  readinessMessage: string | null;
   onCreate: (sample: RecipeSamplePrompt) => void;
 }) {
   if (!prompts.length) return null;
@@ -600,7 +603,8 @@ function SetupPrompts({
       <p className="muted-copy">
         {ready
           ? "Open a prompt in Create to review it. Nothing runs until you choose Generate."
-          : "These prompts open in Create once this setup is ready."}
+          : (readinessMessage ??
+            "These prompts open in Create once this setup is ready.")}
       </p>
       <ul>
         {prompts.map((sample, index) => (
@@ -630,9 +634,56 @@ function SetupPrompts({
   );
 }
 
+function setupReadiness(
+  state: {
+    model: GenerationModel | undefined;
+    loading: boolean;
+    error: string | undefined;
+  },
+  prerequisitesReady = true,
+): { ready: boolean; message: string | null } {
+  if (state.error) {
+    return {
+      ready: false,
+      message:
+        "Could not check this setup's availability. Retry capabilities before opening it in Create.",
+    };
+  }
+  if (state.loading) {
+    return {
+      ready: false,
+      message: "Checking whether this setup is available on this device…",
+    };
+  }
+  if (!state.model) {
+    return {
+      ready: false,
+      message:
+        "This setup's availability could not be confirmed. Retry capabilities before opening it in Create.",
+    };
+  }
+  if (state.model.readiness !== "ready") {
+    return {
+      ready: false,
+      message:
+        state.model.message ??
+        "This setup is not currently available for generation.",
+    };
+  }
+  if (!prerequisitesReady) {
+    return {
+      ready: false,
+      message:
+        "Download the required files before opening this setup in Create.",
+    };
+  }
+  return { ready: true, message: null };
+}
+
 export function CustomSetupDetail({
   saved,
-  model,
+  capabilityCache,
+  capabilitiesEnabled,
   template,
   imports,
   onManage,
@@ -641,7 +692,8 @@ export function CustomSetupDetail({
   onOpenFile,
 }: {
   saved: SavedSetup;
-  model: GenerationModel | undefined;
+  capabilityCache: SetupCapabilityCache;
+  capabilitiesEnabled: boolean;
   template: SetupTemplate | undefined;
   imports: LocalImport[] | null;
   onManage: () => void;
@@ -650,7 +702,14 @@ export function CustomSetupDetail({
   onOpenFile: (sourcePath: string) => void;
 }) {
   const configuration = saved.configuration;
-  const ready = model?.readiness === "ready";
+  const modelId = `custom:${saved.id}:${saved.revision}`;
+  const availabilityState = useCachedSetupModel(
+    modelId,
+    capabilityCache,
+    capabilitiesEnabled,
+  );
+  const availability = setupReadiness(availabilityState);
+  const ready = availability.ready;
   const titleId = `custom-setup-${saved.id}`;
   return (
     <article
@@ -682,31 +741,40 @@ export function CustomSetupDetail({
             "No description yet. Add notes in Manage setups to explain when to use this setup."}
         </p>
       </section>
-      <SetupCapabilities model={model} />
-      {ready && (
-        <div className="detail-actions">
-          <button
-            className="button-primary"
-            type="button"
-            onClick={() => onCreate()}
-          >
-            Create with this setup <span aria-hidden="true">→</span>
-          </button>
-        </div>
-      )}
+      <CachedSetupCapabilities
+        modelId={modelId}
+        cache={capabilityCache}
+        enabled={capabilitiesEnabled}
+      />
+      <div className="detail-actions">
+        <button
+          className="button-primary"
+          type="button"
+          disabled={!ready}
+          onClick={() => onCreate()}
+        >
+          Create with this setup <span aria-hidden="true">→</span>
+        </button>
+        {!ready && configuration.prompts.length === 0 && (
+          <p className="dependency-error" role="status">
+            {availability.message}
+          </p>
+        )}
+      </div>
       <SetupPrompts
         prompts={configuration.prompts}
         ready={ready}
+        readinessMessage={availability.message}
         onCreate={onCreate}
       />
       <hr className="model-files-separator" />
       <section aria-label="Required files" className="dependency-plan">
         <h3>Required files</h3>
         <p role="status" className={ready ? "muted-copy" : "dependency-error"}>
-          {model?.message ??
-            (ready
-              ? "This setup is ready to generate."
-              : "This setup is not currently available for generation. Review its file stack in Manage setups.")}
+          {ready
+            ? (availabilityState.model?.message ??
+              "This setup is ready to generate.")
+            : "This setup is not currently available. See the availability message above."}
         </p>
         <ul className="dependency-components">
           {configuration.files.map((file) => {
@@ -980,6 +1048,8 @@ function SetupFileRemoval({
 
 export function RecipeSetup({
   fileControls,
+  capabilityCache,
+  capabilitiesEnabled,
   recipe,
   plan,
   planError,
@@ -995,6 +1065,8 @@ export function RecipeSetup({
   defaults,
 }: {
   fileControls: FileControls;
+  capabilityCache: SetupCapabilityCache;
+  capabilitiesEnabled: boolean;
   recipe: CatalogRecipe;
   plan: DependencyPlan | null | undefined;
   planError: string | null;
@@ -1049,6 +1121,16 @@ export function RecipeSetup({
         : [],
     ) ?? [];
   const titleId = `recipe-${recipe.id}`;
+  const modelId = `setup:${recipe.id}`;
+  const availabilityState = useCachedSetupModel(
+    modelId,
+    capabilityCache,
+    capabilitiesEnabled,
+  );
+  const availability = setupReadiness(
+    availabilityState,
+    plan?.status === "complete",
+  );
   const setupJob = latestJob(
     fileControls,
     (job) => job.source?.kind === "recipe" && job.source.recipeId === recipe.id,
@@ -1098,21 +1180,32 @@ export function RecipeSetup({
           {recipeDescription(recipe)}
         </p>
       </section>
-      <RecipeSetupCapabilities recipeId={recipe.id} />
+      <CachedSetupCapabilities
+        modelId={modelId}
+        cache={capabilityCache}
+        enabled={capabilitiesEnabled}
+      />
       {plan?.status === "complete" && (
         <div className="detail-actions">
           <button
             className="button-primary"
+            disabled={!availability.ready}
             onClick={() => onCreate()}
             type="button"
           >
             Create with this model <span aria-hidden="true">→</span>
           </button>
+          {!availability.ready && (recipe.samplePrompts?.length ?? 0) === 0 && (
+            <p className="dependency-error" role="status">
+              {availability.message}
+            </p>
+          )}
         </div>
       )}
       <SetupPrompts
         prompts={recipe.samplePrompts ?? []}
-        ready={plan?.status === "complete"}
+        ready={availability.ready}
+        readinessMessage={availability.message}
         onCreate={onCreate}
       />
       <hr className="model-files-separator" />

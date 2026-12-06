@@ -10,6 +10,7 @@ import {
   getHuggingFaceModel,
   getDependencyPlan,
   getSetupEditor,
+  getGenerationOptions,
   listModelBookmarks,
   listDownloadJobs,
   prepareCivitaiExampleRerun,
@@ -618,6 +619,52 @@ const readyModel: GenerationModel = {
     schedulers: ["normal", "karras"],
   },
 };
+
+it("validates authoritative capability statuses and rejects malformed or duplicate rows", async () => {
+  const capabilities = [
+    { id: "text-to-image", status: "available", reason: null },
+    {
+      id: "image-to-image",
+      status: "unavailable",
+      reason: "Unsupported platform.",
+    },
+    {
+      id: "reference-editing",
+      status: "unavailable",
+      reason: "Not an edit setup.",
+    },
+    {
+      id: "inpainting",
+      status: "unverified",
+      reason: "Checkpoint layout not verified.",
+    },
+    {
+      id: "lora",
+      status: "needs-setup",
+      reason: "Image engine not installed.",
+    },
+  ];
+  const response = (rows: unknown) => ({
+    apiVersion: "1.0",
+    runtime: { available: true, message: null, recovery: null },
+    models: [{ ...readyModel, capabilities: rows }],
+  });
+  invokeMock.mockResolvedValueOnce(response(capabilities));
+  expect((await getGenerationOptions()).models[0].capabilities).toEqual(
+    capabilities,
+  );
+  for (const invalid of [
+    [],
+    [...capabilities, capabilities[0]],
+    capabilities.slice(1),
+    capabilities.map((row) => ({ ...row, status: "maybe" })),
+    capabilities.map((row) => ({ ...row, reason: 7 })),
+    capabilities.map((row) => ({ ...row, id: "made-up" })),
+  ]) {
+    invokeMock.mockResolvedValueOnce(response(invalid));
+    await expect(getGenerationOptions()).rejects.toThrow();
+  }
+});
 
 function example(
   overrides: Partial<CivitaiExampleImage["metadata"]> = {},

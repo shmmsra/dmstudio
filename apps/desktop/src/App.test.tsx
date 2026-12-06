@@ -5778,10 +5778,177 @@ describe("application shell", () => {
     );
   });
 
+  it.each([
+    "Check again",
+    "Refresh",
+    "download completion",
+    "download recovery",
+  ])(
+    "reuses capability snapshots on reopening and invalidates on %s",
+    async (trigger) => {
+      const defaultInvoke = invokeMock.getMockImplementation()!;
+      let fileMissing = false;
+      invokeMock.mockImplementation(async (command, args) => {
+        if (command === "list_download_jobs" && trigger === "download recovery")
+          return {
+            apiVersion: "1.0",
+            jobs: [
+              downloadJob("c", {
+                status: fileMissing ? "completed" : "downloading",
+              }),
+            ],
+          };
+        if (command === "get_generation_options") {
+          const model: GenerationModel = {
+            id: "setup:stable-diffusion-1-5",
+            kind: "setup",
+            displayName: "Stable Diffusion 1.5",
+            architecture: "stable-diffusion-1.5",
+            settings: {
+              kind: "setup",
+              id: "stable-diffusion-1-5",
+              revision: 1,
+            },
+            settingsName: "Stable Diffusion 1.5",
+            modelSha256: fileMissing ? null : "a".repeat(64),
+            weightBytes: null,
+            readiness: fileMissing ? "needs_files" : "ready",
+            message: null,
+            options: null,
+            imageToImageSupport: { supported: false, reason: null },
+            capabilities: [
+              {
+                id: "text-to-image",
+                status: fileMissing ? "needs-setup" : "available",
+                reason: fileMissing ? "Required model file is missing." : null,
+              },
+              {
+                id: "image-to-image",
+                status: "unavailable",
+                reason: "Unsupported platform.",
+              },
+              {
+                id: "reference-editing",
+                status: "unavailable",
+                reason: "Not an edit setup.",
+              },
+              {
+                id: "inpainting",
+                status: "unavailable",
+                reason: "Requires Apple silicon with Metal.",
+              },
+              { id: "lora", status: "needs-setup", reason: "Missing adapter." },
+            ],
+          };
+          return {
+            apiVersion: "1.0",
+            runtime: { available: true, message: null, recovery: null },
+            models: [model],
+          };
+        }
+        return defaultInvoke(command, args);
+      });
+      const requests = () =>
+        invokeMock.mock.calls.filter(
+          ([name]) => name === "get_generation_options",
+        ).length;
+      render(<App />);
+      await openSetup();
+      await screen.findByRole("row", { name: "Text-to-image Available" });
+      expect(requests()).toBe(1);
+      fireEvent.click(screen.getByRole("button", { name: "Close details" }));
+      await openSetup();
+      expect(
+        screen.getByRole("row", { name: "Text-to-image Available" }),
+      ).toBeVisible();
+      expect(requests()).toBe(1);
+      fileMissing = true;
+      if (trigger === "download completion") {
+        emitDownloadJob(downloadJob("c", { status: "completed" }));
+      } else if (trigger !== "download recovery") {
+        fireEvent.click(screen.getByRole("button", { name: trigger }));
+      }
+      expect(
+        await screen.findByText(
+          "Required model file is missing.",
+          {},
+          { timeout: 3000 },
+        ),
+      ).toBeVisible();
+      expect(
+        screen.queryByRole("row", { name: "Text-to-image Available" }),
+      ).not.toBeInTheDocument();
+      expect(requests()).toBe(2);
+    },
+  );
+
+  it("loads capabilities only after opening a setup and never blocks the saved setup list", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    const capabilityResponse = deferred<unknown>();
+    invokeMock.mockImplementation((command, args) => {
+      if (command === "get_generation_options")
+        return capabilityResponse.promise;
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    await showSetups();
+    expect(
+      await screen.findByRole("button", { name: setupRowName }),
+    ).toBeVisible();
+    expect(invokeMock).not.toHaveBeenCalledWith("get_generation_options", {});
+
+    fireEvent.click(screen.getByRole("button", { name: setupRowName }));
+    expect(await screen.findByText("Loading capabilities…")).toBeVisible();
+    expect(invokeMock).toHaveBeenCalledWith("get_generation_options", {});
+    expect(screen.getByRole("button", { name: setupRowName })).toBeVisible();
+
+    capabilityResponse.resolve({
+      apiVersion: "1.0",
+      runtime: { available: true, message: null, recovery: null },
+      models: [],
+    });
+    expect(
+      await screen.findByText(
+        "No capability data is available for this setup.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("does not invalidate the capability snapshot when the window regains focus", async () => {
+    const defaultInvoke = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "get_generation_options") {
+        return {
+          apiVersion: "1.0",
+          runtime: { available: true, message: null, recovery: null },
+          models: [],
+        };
+      }
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    await openSetup();
+    await screen.findByText("No capability data is available for this setup.");
+    expect(
+      invokeMock.mock.calls.filter(
+        ([name]) => name === "get_generation_options",
+      ),
+    ).toHaveLength(1);
+
+    fireEvent(window, new Event("focus"));
+    await screen.findByRole("button", { name: setupRowName });
+    expect(
+      invokeMock.mock.calls.filter(
+        ([name]) => name === "get_generation_options",
+      ),
+    ).toHaveLength(1);
+  });
+
   it("opens the experimental SDXL inpainting setup but blocks generation without a mask", async () => {
     const defaultInvoke = invokeMock.getMockImplementation()!;
     const id = "stable-diffusion-xl-inpainting";
     const displayName = "SDXL Inpainting 0.1";
+    let setupReady = false;
     invokeMock.mockImplementation(async (command, args) => {
       if (command === "list_catalog_recipes") {
         return {
@@ -5793,6 +5960,9 @@ describe("application shell", () => {
               displayName,
               architecture: "stable-diffusion-xl",
               licenseHint: "openrail++",
+              samplePrompts: [
+                { prompt: "a black dress", negativePrompt: null },
+              ],
             },
           ],
         };
@@ -5822,8 +5992,10 @@ describe("application shell", () => {
               modelSha256: "a".repeat(64),
               components: [],
               weightBytes: 6938069944,
-              readiness: "ready",
-              message: "Requires a source image and painted mask.",
+              readiness: setupReady ? "ready" : "unavailable",
+              message: setupReady
+                ? "Requires a source image and painted mask."
+                : "Inpainting requires Apple silicon with Metal.",
               inpaintingOnly: true,
               imageToImageSupport: {
                 supported: false,
@@ -5863,8 +6035,30 @@ describe("application shell", () => {
     );
     expect(await screen.findByText(/openrail\+\+/i)).toBeVisible();
     expect(screen.getAllByText(/experimental/i).length).toBeGreaterThan(0);
+    const unavailableCreate = await screen.findByRole("button", {
+      name: /Create with this model/,
+    });
+    expect(unavailableCreate).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Use in Create: a black dress" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByText("Inpainting requires Apple silicon with Metal."),
+    ).toBeVisible();
+    fireEvent.click(unavailableCreate);
+    expect(
+      screen.getByRole("button", { name: /Create with this model/ }),
+    ).toBeDisabled();
+
+    setupReady = true;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /Create with this model/ }),
+      ).toBeEnabled(),
+    );
     fireEvent.click(
-      await screen.findByRole("button", { name: /Create with this model/ }),
+      screen.getByRole("button", { name: /Create with this model/ }),
     );
     expect(await screen.findByLabelText("Model")).toHaveValue(`setup:${id}`);
     expect(
@@ -5926,6 +6120,7 @@ describe("application shell", () => {
       { id: "portraits", revision: 1, configuration },
     ];
     let failCopyDeletion = true;
+    let setupReady = false;
     invokeMock.mockImplementation(async (command, args) => {
       if (command === "get_setup_editor")
         return {
@@ -5963,9 +6158,26 @@ describe("application shell", () => {
           settingsName: saved.configuration.name,
           modelSha256: "a".repeat(64),
           weightBytes: 1024,
-          readiness: "ready",
-          message: null,
+          readiness: setupReady ? "ready" : "unavailable",
+          message: setupReady
+            ? null
+            : "This setup is unavailable on this device.",
           imageToImageSupport: { supported: false, reason: null },
+          capabilities: [
+            {
+              id: "text-to-image",
+              status: "available",
+              reason: `Setup revision ${saved.revision}.`,
+            },
+            { id: "image-to-image", status: "unavailable", reason: null },
+            { id: "reference-editing", status: "unavailable", reason: null },
+            { id: "inpainting", status: "unavailable", reason: null },
+            {
+              id: "lora",
+              status: "needs-setup",
+              reason: "No adapter is configured.",
+            },
+          ],
           options: { ...options, defaults: saved.configuration.defaults },
         }));
         return {
@@ -6031,6 +6243,7 @@ describe("application shell", () => {
       await screen.findByRole("button", { name: /^Portrait setup, Custom/ }),
     );
     const preview = screen.getByRole("region", { name: "Model details" });
+    expect(await within(preview).findByText("Setup revision 1.")).toBeVisible();
     expect(
       within(preview).getByText("Natural daylight portraits"),
     ).toBeVisible();
@@ -6038,6 +6251,19 @@ describe("application shell", () => {
       within(preview).getByText("A reusable portrait stack."),
     ).toBeVisible();
     expect(within(preview).getByText("Lighting trial")).toBeVisible();
+    expect(
+      within(preview).getByRole("button", {
+        name: "Create with this setup",
+      }),
+    ).toBeDisabled();
+    expect(
+      within(preview).getByRole("button", {
+        name: "Use in Create: portrait in daylight",
+      }),
+    ).toBeDisabled();
+    expect(
+      within(preview).getByText("This setup is unavailable on this device."),
+    ).toBeVisible();
     expect(
       within(preview)
         .getByText(/Negative prompt:/)
@@ -6072,6 +6298,7 @@ describe("application shell", () => {
     fireEvent.change(within(editor).getByLabelText("Steps"), {
       target: { value: "32" },
     });
+    setupReady = true;
     fireEvent.click(within(editor).getByRole("button", { name: "Save setup" }));
     await within(editor).findByText(/Setup saved/);
     fireEvent.click(
@@ -6083,6 +6310,10 @@ describe("application shell", () => {
     expect(
       await within(preview).findByText("Updated portrait notes."),
     ).toBeVisible();
+    expect(await within(preview).findByText("Setup revision 2.")).toBeVisible();
+    expect(
+      within(preview).queryByText("Setup revision 1."),
+    ).not.toBeInTheDocument();
     await waitFor(() =>
       expect(
         within(preview).getByRole("button", { name: "Manage setups" }),

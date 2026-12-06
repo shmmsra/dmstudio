@@ -38,12 +38,16 @@ matches are unavailable, not accepted on family labels or filename guesses.
 The existing explicitly reviewed, less restrictive direct-file LoRA workflow
 remains available separately.
 
-Use the existing verification cache and file stamps to verify current bytes.
+Setup readiness and editor choices use registered-file presence and expected
+size without hashing model weights. Generation verifies component checksums
+before loading them, using the existing verification cache and file stamps.
 Missing or conflicting required slots can be saved as drafts but cannot run.
 A base change retains companions and adapters for explicit review rather than
-silently replacing them. Component choices only offer available, verified
-matches. Missing bundled components link to the existing Models download
-review and confirmation flow; downloads are never automatic.
+silently replacing them. Component choices only offer present matches admitted
+by trusted-stack checks; current presence is checked by registered size, with
+exact checksums verified before generation. Missing bundled components link
+to the existing Models download review and confirmation flow; downloads are
+never automatic.
 
 Create lists custom configurations as setups alongside immutable bundled
 setups and complete standalone checkpoints. Saving is explicit in Manage
@@ -121,3 +125,9 @@ broader comparative per-family curation evidence were not reported as complete.
 DMS-085 adds new families separately and must extend this contract for any new
 required roles, not bypass it. DMS-044/049/050/066 remain open for their
 remaining scope; DMS-019 still owns remote recipe trust.
+
+Owner-approved refinement (2026-12-06): setup display uses the shared
+size-checked local inventory rather than re-hashing each custom setup's
+multi-gigabyte weights. Same-size file edits may remain marked present in the
+setup preview; generation-time checksum verification still rejects changed
+content before it is loaded.

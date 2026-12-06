@@ -59,7 +59,9 @@ const IMAGE_TO_IMAGE_UNVERIFIED_REASON: &str =
 const REFERENCE_IMAGE_UNVERIFIED_REASON: &str =
     "Reference editing requires a ready Qwen-Image 2.1 edit setup on an Apple silicon Mac with Metal.";
 const INPAINTING_UNVERIFIED_REASON: &str =
-    "Inpainting requires a ready standard SD 1.5, SDXL, or complete FLUX.1 model on an Apple silicon Mac with Metal. Other specialized variants are unsupported.";
+    "Inpainting supports ready standard or dedicated 9-channel SD 1.5/SDXL checkpoints and complete FLUX.1 setups on an Apple silicon Mac with Metal. Other specialized variants are unsupported.";
+const INPAINTING_PLATFORM_REASON: &str =
+    "Inpainting is unavailable on this device. It requires an Apple silicon Mac with Metal.";
 #[cfg(test)]
 const VALIDATED_FLUX_DIFFUSION_SHA256: &str =
     "098c424cfa97526d9227da984563ad1509298f7573458ed210cd5ba0220ab635";
@@ -1024,7 +1026,7 @@ fn checkpoint_readiness(
     } else {
         (
             GenerationReadiness::Unavailable,
-            Some(INPAINTING_UNVERIFIED_REASON.to_owned()),
+            Some(INPAINTING_PLATFORM_REASON.to_owned()),
         )
     }
 }
@@ -1070,6 +1072,215 @@ fn image_to_image_architecture_supported(architecture: &str) -> bool {
     )
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum CapabilityKind {
+    TextToImage,
+    ImageToImage,
+    ReferenceEditing,
+    Inpainting,
+    Lora,
+    TransparentOutput,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum CapabilityStatus {
+    Available,
+    Unavailable,
+    NeedsSetup,
+    Unverified,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct GenerationCapability {
+    id: CapabilityKind,
+    status: CapabilityStatus,
+    reason: Option<String>,
+}
+
+fn model_capabilities(
+    model: &GenerationModel,
+    runtime: &GenerationRuntime,
+    metal_on_macos: bool,
+    inpainting_backend: bool,
+) -> Vec<GenerationCapability> {
+    let checkpoint_unverified = model.readiness == GenerationReadiness::NeedsFiles
+        && matches!(
+            model.architecture.as_str(),
+            "stable-diffusion-1.5" | "stable-diffusion-xl"
+        )
+        && model.model_sha256.is_none()
+        && !model.inpainting_only;
+    let unavailable = |id, reason: &str| GenerationCapability {
+        id,
+        status: CapabilityStatus::Unavailable,
+        reason: Some(reason.to_owned()),
+    };
+    let prerequisites = |id, detail: Option<&str>| {
+        let (status, reason) = if model.readiness == GenerationReadiness::Unavailable {
+            (
+                CapabilityStatus::Unavailable,
+                Some(model.message.as_deref().unwrap_or(
+                    "This setup's files or configuration cannot be used for generation.",
+                )),
+            )
+        } else if checkpoint_unverified {
+            (
+                CapabilityStatus::Unverified,
+                Some("The checkpoint layout is not verified. Complete its required files and check again to identify supported workflows."),
+            )
+        } else if model.readiness == GenerationReadiness::NeedsFiles {
+            (
+                CapabilityStatus::NeedsSetup,
+                Some(model.message.as_deref().unwrap_or(
+                    "Complete the required downloads or imports to use this capability.",
+                )),
+            )
+        } else if !runtime.available {
+            (
+                CapabilityStatus::NeedsSetup,
+                Some(
+                    runtime
+                        .message
+                        .as_deref()
+                        .unwrap_or("The image engine is not installed on this device."),
+                ),
+            )
+        } else {
+            (CapabilityStatus::Available, detail)
+        };
+        GenerationCapability {
+            id,
+            status,
+            reason: reason.map(str::to_owned),
+        }
+    };
+    let text = if model.reference_image {
+        unavailable(
+            CapabilityKind::TextToImage,
+            "This setup requires a reference image.",
+        )
+    } else if model.inpainting_only {
+        unavailable(
+            CapabilityKind::TextToImage,
+            "This checkpoint requires a source image and painted mask.",
+        )
+    } else {
+        prerequisites(CapabilityKind::TextToImage, None)
+    };
+    let image = if model.reference_image {
+        unavailable(
+            CapabilityKind::ImageToImage,
+            "This setup uses reference editing instead of image-to-image.",
+        )
+    } else if model.inpainting_only {
+        unavailable(
+            CapabilityKind::ImageToImage,
+            "This checkpoint requires inpainting with a painted mask.",
+        )
+    } else if !image_to_image_architecture_supported(&model.architecture) {
+        unavailable(
+            CapabilityKind::ImageToImage,
+            "Image-to-image is not supported for this model family.",
+        )
+    } else if !metal_on_macos {
+        unavailable(
+            CapabilityKind::ImageToImage,
+            "Image-to-image is unavailable on this device. It requires macOS with Metal.",
+        )
+    } else {
+        prerequisites(CapabilityKind::ImageToImage, None)
+    };
+    let reference = if !model.reference_image || model.architecture != "qwen-image-2-1" {
+        unavailable(
+            CapabilityKind::ReferenceEditing,
+            "This setup does not support reference-image editing.",
+        )
+    } else if !inpainting_backend {
+        unavailable(
+            CapabilityKind::ReferenceEditing,
+            "Reference editing is unavailable on this device. It requires an Apple silicon Mac with Metal.",
+        )
+    } else {
+        prerequisites(CapabilityKind::ReferenceEditing, None)
+    };
+    let inpainting = if model.reference_image
+        || !image_to_image_architecture_supported(&model.architecture)
+    {
+        unavailable(
+            CapabilityKind::Inpainting,
+            "Inpainting is not supported for this model family or reference-edit setup.",
+        )
+    } else if !inpainting_backend {
+        unavailable(CapabilityKind::Inpainting, INPAINTING_PLATFORM_REASON)
+    } else if model.readiness == GenerationReadiness::Ready
+        && !model.model_sha256.as_deref().is_some_and(|sha256| {
+            inpainting_model_identity_supported(&model.architecture, sha256, &model.components)
+        })
+    {
+        unavailable(
+            CapabilityKind::Inpainting,
+            "This setup does not have the verified checkpoint or complete component identities required for inpainting.",
+        )
+    } else {
+        prerequisites(
+            CapabilityKind::Inpainting,
+            Some("Requires a source image and painted mask."),
+        )
+    };
+    let mut lora = if model.reference_image
+        || !matches!(
+            model.architecture.as_str(),
+            "stable-diffusion-1.5" | "stable-diffusion-xl" | "flux.1" | "moss-image"
+        ) {
+        unavailable(
+            CapabilityKind::Lora,
+            "LoRA adapters are not supported for this model family or reference-edit setup.",
+        )
+    } else {
+        let workflow = if model.inpainting_only {
+            &inpainting
+        } else {
+            &text
+        };
+        GenerationCapability {
+            id: CapabilityKind::Lora,
+            status: workflow.status,
+            reason: if workflow.status == CapabilityStatus::Available {
+                Some(
+                    "Compatible adapters only; unknown compatibility may require confirmation."
+                        .to_owned(),
+                )
+            } else {
+                workflow.reason.clone()
+            },
+        }
+    };
+    if lora.status == CapabilityStatus::Available
+        && model.id.starts_with("custom:")
+        && model.default_loras.is_empty()
+    {
+        lora.status = CapabilityStatus::NeedsSetup;
+        lora.reason = Some("No adapter is configured in this saved setup.".to_owned());
+    }
+    let transparent =
+        (model.architecture == "qwen-image-2-1" && !model.reference_image).then(|| {
+            GenerationCapability {
+                id: CapabilityKind::TransparentOutput,
+                status: text.status,
+                reason: if text.status == CapabilityStatus::Available {
+                    Some("Ask for a transparent background in the prompt.".to_owned())
+                } else {
+                    text.reason.clone()
+                },
+            }
+        });
+    let mut rows = vec![text, image, reference, inpainting, lora];
+    rows.extend(transparent);
+    rows
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerationModel {
@@ -1098,6 +1309,8 @@ pub struct GenerationModel {
     pub(crate) default_loras: Vec<RecipeLora>,
     /// Example prompts a setup suggests.
     pub(crate) sample_prompts: Vec<RecipeSamplePrompt>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    capabilities: Vec<GenerationCapability>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2231,6 +2444,7 @@ fn setup_readiness_with_inventory(
         reference_image: recipe.reference_image,
         default_loras: recipe_loras(recipe),
         sample_prompts: recipe_sample_prompts(recipe),
+        capabilities: Vec::new(),
     };
     let family = catalog
         .families
@@ -2524,6 +2738,7 @@ fn file_models(
                 reference_image: false,
                 default_loras: Vec::new(),
                 sample_prompts: Vec::new(),
+                capabilities: Vec::new(),
             },
             ReadyModel {
                 display_name,
@@ -2545,9 +2760,9 @@ fn file_models(
 fn base_generation_models(
     registry: &Registry,
     store: &ComponentStore,
+    inventory: &[LocalComponent],
 ) -> Result<Vec<(GenerationModel, Option<ReadyModel>)>, String> {
     let catalog = DetectionCatalog::bundled()?;
-    let inventory = present_local_components(registry, store)?;
     let mut models = Vec::new();
     for bundled in bundled_recipes()? {
         models.push(setup_readiness_with_inventory(
@@ -2555,7 +2770,7 @@ fn base_generation_models(
             &catalog,
             registry,
             store,
-            &inventory,
+            inventory,
         )?);
     }
     let used_by_setups = models
@@ -2627,27 +2842,22 @@ fn same_stack(left: &[(ModelSlot, String)], right: &[(ModelSlot, String)]) -> bo
     left.len() == right.len() && left.iter().all(|item| right.contains(item))
 }
 
-fn verified_setup_files(
-    registry: &Registry,
-    store: &ComponentStore,
+fn present_setup_files(
+    inventory: &[LocalComponent],
     hashes: impl IntoIterator<Item = String>,
-) -> Result<std::collections::BTreeSet<String>, String> {
-    let mut verification = ModelVerification::new(registry.clone());
-    let mut verified = std::collections::BTreeSet::new();
-    for hash in hashes {
-        let Some(path) = model_file(store, registry, &hash) else {
-            continue;
-        };
-        match verification.verify_file(&path, &hash, file_sha256, &mut || {}) {
-            Ok(()) => {
-                verified.insert(hash.to_ascii_lowercase());
-            }
-            Err(_) => {
-                crate::logging::event("setup_file_verification_failed");
-            }
-        }
-    }
-    Ok(verified)
+) -> std::collections::BTreeSet<String> {
+    let present = inventory
+        .iter()
+        .map(|component| component.sha256.to_ascii_lowercase())
+        .collect::<HashSet<_>>();
+    hashes
+        .into_iter()
+        .filter_map(|hash| {
+            present
+                .contains(&hash.to_ascii_lowercase())
+                .then(|| hash.to_ascii_lowercase())
+        })
+        .collect()
 }
 
 fn trusted_setup_loras(stack: &[(ModelSlot, String)]) -> Result<Vec<RecipeLora>, String> {
@@ -2750,6 +2960,7 @@ fn setup_profile(
                     reference_image: false,
                     default_loras: Vec::new(),
                     sample_prompts: Vec::new(),
+                    capabilities: Vec::new(),
                 },
                 vec![(ModelSlot::Checkpoint, hash)],
             ))
@@ -2757,10 +2968,11 @@ fn setup_profile(
     }
 }
 
-fn custom_setup_readiness(
+fn custom_setup_readiness_with_inventory(
     saved: &SavedSetup<CustomSetup>,
     registry: &Registry,
     store: &ComponentStore,
+    inventory: &[LocalComponent],
 ) -> Result<(GenerationModel, Option<ReadyModel>), String> {
     let configuration = &saved.configuration;
     let (mut model, required) = setup_profile(configuration, registry, store)?;
@@ -2769,24 +2981,23 @@ fn custom_setup_readiness(
         .clone()
         .ok_or("This base has no verified generation settings.")?;
     configuration.validate(&options)?;
-    let verified = verified_setup_files(
-        registry,
-        store,
+    let present = present_setup_files(
+        inventory,
         configuration
             .files
             .iter()
             .map(|file| file.sha256.clone())
             .chain(configuration.loras.iter().map(|lora| lora.sha256.clone())),
-    )?;
-    let mut problems = setup_stack_problems(&configuration.files, &required, &verified);
+    );
+    let mut problems = setup_stack_problems(&configuration.files, &required, &present);
     let trusted_loras = trusted_setup_loras(&required)?;
     for lora in &configuration.loras {
         if !trusted_loras.iter().any(|item| item.sha256 == lora.sha256) {
             problems.push(
                 "A selected LoRA has no verified compatibility with this exact stack.".to_owned(),
             );
-        } else if !verified.contains(&lora.sha256) {
-            problems.push("A selected LoRA is missing or changed.".to_owned());
+        } else if !present.contains(&lora.sha256.to_ascii_lowercase()) {
+            problems.push("A selected LoRA is missing or has an unexpected size.".to_owned());
         }
     }
     options.defaults = configuration.defaults.clone();
@@ -2883,12 +3094,13 @@ pub(crate) fn generation_models(
     registry: &Registry,
     store: &ComponentStore,
 ) -> Result<Vec<(GenerationModel, Option<ReadyModel>)>, String> {
-    let mut models = base_generation_models(registry, store)?;
+    let inventory = present_local_components(registry, store)?;
+    let mut models = base_generation_models(registry, store, &inventory)?;
     for saved in registry
         .list_setups::<CustomSetup>()
         .map_err(|error| error.to_string())?
     {
-        match custom_setup_readiness(&saved, registry, store) {
+        match custom_setup_readiness_with_inventory(&saved, registry, store, &inventory) {
             Ok(model) => models.push(model),
             Err(error) => {
                 // Keep invalid configurations visible and editable instead of losing the library.
@@ -2917,8 +3129,9 @@ fn setup_editor(
     registry: &Registry,
     store: &ComponentStore,
 ) -> Result<SetupEditorResponse, String> {
+    let inventory = present_local_components(registry, store)?;
     let mut templates = Vec::new();
-    for (model, _) in base_generation_models(registry, store)? {
+    for (model, _) in base_generation_models(registry, store, &inventory)? {
         let Some(options) = &model.options else {
             continue;
         };
@@ -2962,14 +3175,13 @@ fn setup_editor(
             )
         };
         let trusted_loras = trusted_setup_loras(&required)?;
-        let verified = verified_setup_files(
-            registry,
-            store,
+        let present = present_setup_files(
+            &inventory,
             required
                 .iter()
                 .map(|(_, hash)| hash.clone())
                 .chain(trusted_loras.iter().map(|item| item.sha256.clone())),
-        )?;
+        );
         templates.push(SetupTemplate {
             model_id: model.id.clone(),
             display_name: model.display_name.clone(),
@@ -3015,13 +3227,13 @@ fn setup_editor(
                         .get(&sha256)
                         .cloned()
                         .unwrap_or_else(|| sha256.clone()),
-                    available: verified.contains(&sha256),
+                    available: present.contains(&sha256),
                     sha256,
                 })
                 .collect(),
             loras: trusted_loras
                 .into_iter()
-                .filter(|item| verified.contains(&item.sha256))
+                .filter(|item| present.contains(&item.sha256))
                 .collect(),
         });
     }
@@ -3182,6 +3394,7 @@ pub async fn get_generation_options(
         let metal_on_macos = cfg!(target_os = "macos")
             && matches!(Backend::for_current_platform(), Ok(Backend::Metal));
         let inpainting_backend = current_inpainting_backend_supported();
+        let runtime = runtime_status(&worker);
         let mut models = generation_models(&registry, &store)?
             .into_iter()
             .map(|(model, _)| model)
@@ -3201,10 +3414,12 @@ pub async fn get_generation_options(
                 supported,
                 reason: (!supported).then(|| INPAINTING_UNVERIFIED_REASON.to_owned()),
             };
+            model.capabilities =
+                model_capabilities(model, &runtime, metal_on_macos, inpainting_backend);
         }
         Ok(GenerationOptionsResponse {
             api_version: API_VERSION,
-            runtime: runtime_status(&worker),
+            runtime,
             models,
             loras: generation_loras(&registry, &store)?,
         })
@@ -3936,6 +4151,7 @@ pub(crate) mod tests_support {
                 reference_image: false,
                 default_loras: Vec::new(),
                 sample_prompts: Vec::new(),
+                capabilities: Vec::new(),
             },
             Some(ReadyModel {
                 display_name: settings_name,
@@ -5866,6 +6082,173 @@ mod tests {
     }
 
     #[test]
+    fn capability_statuses_distinguish_dedicated_checkpoints_platforms_and_missing_engines() {
+        let (mut model, _) = tests_support::ready_setup_models(&"a".repeat(64)).remove(0);
+        model.architecture = "stable-diffusion-xl".to_owned();
+        model.inpainting_only = true;
+        let mut runtime = GenerationRuntime {
+            available: true,
+            message: None,
+            recovery: None,
+        };
+        let status = |rows: &[GenerationCapability], id| {
+            rows.iter().find(|row| row.id == id).unwrap().status
+        };
+        let rows = model_capabilities(&model, &runtime, true, true);
+        assert_eq!(
+            status(&rows, CapabilityKind::TextToImage),
+            CapabilityStatus::Unavailable
+        );
+        assert_eq!(
+            status(&rows, CapabilityKind::ImageToImage),
+            CapabilityStatus::Unavailable
+        );
+        assert_eq!(
+            status(&rows, CapabilityKind::Inpainting),
+            CapabilityStatus::Available
+        );
+        assert_eq!(
+            status(&rows, CapabilityKind::Lora),
+            CapabilityStatus::Available
+        );
+        let rows = model_capabilities(&model, &runtime, false, false);
+        for id in [CapabilityKind::Inpainting, CapabilityKind::Lora] {
+            let row = rows.iter().find(|row| row.id == id).unwrap();
+            assert_eq!(row.status, CapabilityStatus::Unavailable);
+            assert!(row.reason.as_deref().unwrap().contains("Apple silicon"));
+        }
+        runtime.available = false;
+        runtime.message = Some("The image engine isn't installed on this device yet.".to_owned());
+        let rows = model_capabilities(&model, &runtime, true, true);
+        for id in [CapabilityKind::Inpainting, CapabilityKind::Lora] {
+            let row = rows.iter().find(|row| row.id == id).unwrap();
+            assert_eq!(row.status, CapabilityStatus::NeedsSetup);
+            assert!(row.reason.as_deref().unwrap().contains("image engine"));
+        }
+        assert_eq!(
+            status(&rows, CapabilityKind::TextToImage),
+            CapabilityStatus::Unavailable
+        );
+    }
+
+    #[test]
+    fn capability_statuses_do_not_turn_unsupported_or_unverified_workflows_into_download_promises()
+    {
+        let (mut model, _) = tests_support::ready_setup_models(&"a".repeat(64)).remove(0);
+        let runtime = GenerationRuntime {
+            available: true,
+            message: None,
+            recovery: None,
+        };
+        model.readiness = GenerationReadiness::NeedsFiles;
+        model.model_sha256 = None;
+        let rows = model_capabilities(&model, &runtime, true, true);
+        for id in [
+            CapabilityKind::TextToImage,
+            CapabilityKind::ImageToImage,
+            CapabilityKind::Inpainting,
+        ] {
+            assert_eq!(
+                rows.iter().find(|row| row.id == id).unwrap().status,
+                CapabilityStatus::Unverified
+            );
+        }
+        model.architecture = "moss-image".to_owned();
+        let rows = model_capabilities(&model, &runtime, true, true);
+        for id in [CapabilityKind::ImageToImage, CapabilityKind::Inpainting] {
+            assert_eq!(
+                rows.iter().find(|row| row.id == id).unwrap().status,
+                CapabilityStatus::Unavailable
+            );
+        }
+        assert_eq!(
+            rows.iter()
+                .find(|row| row.id == CapabilityKind::TextToImage)
+                .unwrap()
+                .status,
+            CapabilityStatus::NeedsSetup
+        );
+        model.architecture = "flux.1".to_owned();
+        let rows = model_capabilities(&model, &runtime, false, false);
+        assert_eq!(
+            rows.iter()
+                .find(|row| row.id == CapabilityKind::Inpainting)
+                .unwrap()
+                .status,
+            CapabilityStatus::Unavailable
+        );
+        model.architecture = "qwen-image-2-1".to_owned();
+        model.reference_image = true;
+        let rows = model_capabilities(&model, &runtime, true, true);
+        assert_eq!(
+            rows.iter()
+                .find(|row| row.id == CapabilityKind::ReferenceEditing)
+                .unwrap()
+                .status,
+            CapabilityStatus::NeedsSetup
+        );
+        assert_eq!(
+            rows.iter()
+                .find(|row| row.id == CapabilityKind::Lora)
+                .unwrap()
+                .status,
+            CapabilityStatus::Unavailable
+        );
+        assert!(!rows
+            .iter()
+            .any(|row| row.id == CapabilityKind::TransparentOutput));
+    }
+
+    #[test]
+    fn capability_statuses_preserve_invalid_layouts_and_custom_setup_restrictions() {
+        let (mut model, _) = tests_support::ready_setup_models(&"a".repeat(64)).remove(0);
+        let runtime = GenerationRuntime {
+            available: true,
+            message: None,
+            recovery: None,
+        };
+        model.readiness = GenerationReadiness::Unavailable;
+        model.message = Some("This setup's checkpoint layout is not supported.".to_owned());
+        let rows = model_capabilities(&model, &runtime, true, true);
+        assert!(rows
+            .iter()
+            .all(|row| row.status == CapabilityStatus::Unavailable));
+        assert!(rows[0]
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("layout is not supported"));
+        model.readiness = GenerationReadiness::Ready;
+        model.message = None;
+        model.id = "custom:portrait:1".to_owned();
+        let rows = model_capabilities(&model, &runtime, true, true);
+        let lora = rows
+            .iter()
+            .find(|row| row.id == CapabilityKind::Lora)
+            .unwrap();
+        assert_eq!(lora.status, CapabilityStatus::NeedsSetup);
+        assert!(lora.reason.as_deref().unwrap().contains("No adapter"));
+        model.architecture = "qwen-image-2-1".to_owned();
+        let rows = model_capabilities(&model, &runtime, true, true);
+        let transparent = rows
+            .iter()
+            .find(|row| row.id == CapabilityKind::TransparentOutput)
+            .unwrap();
+        assert_eq!(transparent.status, CapabilityStatus::Available);
+        let serialized = serde_json::to_value(&rows).unwrap();
+        assert_eq!(serialized[0]["id"], "text-to-image");
+        assert_eq!(serialized[0]["status"], "available");
+        model.reference_image = true;
+        let rows = model_capabilities(&model, &runtime, false, false);
+        assert!(rows
+            .iter()
+            .all(|row| row.status == CapabilityStatus::Unavailable));
+        assert!(!rows
+            .iter()
+            .any(|row| row.id == CapabilityKind::TransparentOutput));
+    }
+
+    #[test]
     fn inpainting_platform_requires_apple_silicon_macos_and_metal() {
         assert!(inpainting_platform_supported("macos", "aarch64", "metal"));
         assert!(!inpainting_platform_supported("macos", "x86_64", "metal"));
@@ -5877,7 +6260,7 @@ mod tests {
             checkpoint_readiness(true, false),
             (
                 GenerationReadiness::Unavailable,
-                Some(INPAINTING_UNVERIFIED_REASON.to_owned())
+                Some(INPAINTING_PLATFORM_REASON.to_owned())
             )
         );
         assert_eq!(
@@ -6256,7 +6639,9 @@ mod tests {
             negative_prompt: "blur".to_owned(),
         }];
         let saved = registry.save_setup(None, configuration.clone()).unwrap();
-        let (model, ready) = custom_setup_readiness(&saved, &registry, &store).unwrap();
+        let inventory = present_local_components(&registry, &store).unwrap();
+        let (model, ready) =
+            custom_setup_readiness_with_inventory(&saved, &registry, &store, &inventory).unwrap();
         assert_eq!(model.readiness, GenerationReadiness::Ready);
         let ready = ready.unwrap();
         let request = GenerationInput {
@@ -6285,7 +6670,7 @@ mod tests {
     }
 
     #[test]
-    fn custom_setups_block_unverified_adapters_and_modified_checkpoint_bytes() {
+    fn custom_setup_readiness_uses_size_but_generation_verifies_the_checksum() {
         let (root, registry, store) = storage("custom-setup-safety");
         let hash = import_checkpoint(&registry, &root, "portrait.safetensors", REALISTIC_VISION);
         let mut configuration = setup_editor(&registry, &store)
@@ -6300,21 +6685,39 @@ mod tests {
             weight: 1.0,
         });
         let mut saved = registry.save_setup(None, configuration).unwrap();
-        let (model, ready) = custom_setup_readiness(&saved, &registry, &store).unwrap();
+        let inventory = present_local_components(&registry, &store).unwrap();
+        let (model, ready) =
+            custom_setup_readiness_with_inventory(&saved, &registry, &store, &inventory).unwrap();
         assert!(ready.is_none());
         assert!(model.message.unwrap().contains("no verified compatibility"));
         saved.configuration.loras.clear();
-        assert!(custom_setup_readiness(&saved, &registry, &store)
-            .unwrap()
-            .1
-            .is_some());
+        assert!(
+            custom_setup_readiness_with_inventory(&saved, &registry, &store, &inventory)
+                .unwrap()
+                .1
+                .is_some()
+        );
         let path = root.join("portrait.safetensors");
         let mut bytes = fs::read(&path).unwrap();
         *bytes.last_mut().unwrap() ^= 1;
         fs::write(&path, bytes).unwrap();
-        let (model, ready) = custom_setup_readiness(&saved, &registry, &store).unwrap();
-        assert!(ready.is_none());
-        assert!(model.message.unwrap().contains("missing or changed"));
+        let (model, ready) =
+            custom_setup_readiness_with_inventory(&saved, &registry, &store, &inventory).unwrap();
+        assert_eq!(model.readiness, GenerationReadiness::Ready);
+        assert!(ready.is_some());
+        assert!(
+            setup_editor(&registry, &store)
+                .unwrap()
+                .templates
+                .iter()
+                .find(|template| template.model_id == file_id(&hash))
+                .unwrap()
+                .files[0]
+                .available
+        );
+        assert!(ModelVerification::new(registry.clone())
+            .verify_with(&path, &hash, file_sha256)
+            .is_err());
         fs::remove_dir_all(root).unwrap();
     }
 

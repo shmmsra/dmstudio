@@ -101,6 +101,7 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0040](0040-reusable-generation-setups.md) | Reusable generation setups with exact-stack compatibility | Accepted; owner closed DMS-086; full walkthrough and broader curation evidence not reported |
 | [0041](0041-app-wide-toasts.md) | App-wide transient notifications | Accepted; owner approved for now, detailed walkthrough not reported |
 | [0042](0042-next-generation-image-families.md) | Next-generation image families | Accepted direction; implementation and validation in progress |
+| [0043](0043-setup-capabilities-and-cache.md) | Authoritative setup capabilities and session cache | Accepted; owner native walkthrough pending |
 
 *Add new rows as ADRs accumulate.*
 
