@@ -960,7 +960,6 @@ export default function Create({
     null,
   );
   const [loraRerun, setLoraRerun] = useState<LoraRerun | null>(null);
-  const [compatibilityApproval, setCompatibilityApproval] = useState("");
   const exampleSource = useRef<CivitaiExampleRerunPrefill | null>(null);
   const exampleTarget = useRef<GenerationModel | null>(null);
   const exampleSelection = useRef<string | undefined>(undefined);
@@ -1146,7 +1145,6 @@ export default function Create({
                 }
               : null),
         );
-        setCompatibilityApproval("");
       }
       const target =
         request &&
@@ -1464,9 +1462,6 @@ export default function Create({
   const invalidLoraWeight = loras.some(
     ({ weight }) => !Number.isFinite(weight) || weight < -2 || weight > 2,
   );
-  const unknownCompatibility = selectedAdapters.some(
-    ({ adapter }) => adapter?.available && adapter.family === null,
-  );
   const loraSnapshot: LoraConfirmation | null =
     model?.modelSha256 && model.components
       ? {
@@ -1475,7 +1470,6 @@ export default function Create({
           loras,
         }
       : null;
-  const compatibilityKey = loraSnapshot ? JSON.stringify(loraSnapshot) : "";
   const loraChanges =
     loraRerun !== null &&
     JSON.stringify(loraRerun.recordedLoras) !== JSON.stringify(loras);
@@ -1486,8 +1480,6 @@ export default function Create({
     invalidLoraWeight ||
     loras.length > 8 ||
     (loras.length > 0 && !loraSnapshot) ||
-    (unknownCompatibility &&
-      (!compatibilityKey || compatibilityApproval !== compatibilityKey)) ||
     (loraChanges && !loraSnapshot);
   const imageToImageBlocked =
     (model?.referenceImage === true && !inputSource) ||
@@ -1672,7 +1664,6 @@ export default function Create({
       setNegativePrompt(samplePrompt.negativePrompt ?? "");
       setSelectedLoras(setupLoras(target));
       setLoraRerun(null);
-      setCompatibilityApproval("");
       setFormError(null);
       setRerunNotice(false);
       setRerunSource(null);
@@ -1715,7 +1706,6 @@ export default function Create({
     setSeed("0");
     setSelectedLoras(setupLoras(defaultModel));
     setLoraRerun(null);
-    setCompatibilityApproval("");
     setFormError(null);
     setRerunCheckError(null);
     setRerunNotice(false);
@@ -2006,9 +1996,6 @@ export default function Create({
           : {}),
         ...(maskMode && selectedMask ? { inpainting: selectedMask } : {}),
         ...(selectedLoras !== null ? { loras: selectedLoras } : {}),
-        ...(unknownCompatibility && loraSnapshot
-          ? { loraConfirmation: loraSnapshot }
-          : {}),
         ...(loraRerun
           ? {
               loraRerun: {
@@ -2954,24 +2941,6 @@ export default function Create({
                 )}
                 {invalidLoraWeight && (
                   <p role="status">Enter a finite LoRA weight from -2 to 2.</p>
-                )}
-                {unknownCompatibility && (
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={
-                        !!compatibilityKey &&
-                        compatibilityApproval === compatibilityKey
-                      }
-                      onChange={(event) =>
-                        setCompatibilityApproval(
-                          event.target.checked ? compatibilityKey : "",
-                        )
-                      }
-                    />{" "}
-                    Confirm unknown LoRA compatibility for this model and
-                    selection. The result may fail or differ.
-                  </label>
                 )}
               </fieldset>
               <label htmlFor="create-negative">Negative prompt</label>

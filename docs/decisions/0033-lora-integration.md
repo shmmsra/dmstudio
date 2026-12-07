@@ -23,8 +23,9 @@ could therefore generate an image without the selected adapters.
   eight distinct identities and finite individual weights from `-2.0` to
   `2.0`, default `1.0`. GGUF base models remain unchanged. Bounded header
   analysis recognizes paired LoRA tensors; structural family signals are
-  suggestions, not compatibility proofs. Block known family mismatches and
-  require explicit confirmation for unknown compatibility.
+  suggestions, not compatibility proofs. Block known family mismatches. Since the
+  2026-12-06 amendment, unknown compatibility is a non-blocking
+  `(compatibility unknown)` note rather than a confirmation gate.
 - Keep CivitAI checkpoint search intact and add a separate LoRA search.
   Preserve mature filtering, clean scan requirements, pinned model/version/
   file/SHA-256 identities, verified downloads, source-bound credentials, and
@@ -55,13 +56,24 @@ could therefore generate an image without the selected adapters.
   owner-approved UX follow-up removes the extra change-confirmation checkbox:
   Generate submits the current selection with the existing source-bound
   snapshot of model components, adapter identities, and weights. Unknown-family
-  compatibility still requires explicit confirmation. A failed or blocked saved-image check cannot be
+  compatibility is shown as a note and does not block Generate. A failed or blocked saved-image check cannot be
   bypassed by editing the draft; choose another history item or start a new
   session. The source PNG is hashed again before enqueue. These checks are
   not a security boundary against a malicious IPC client or concurrent
   adversarial file mutation.
 - Measured fit and offload profiles remain base-only and are not applied to
   LoRA jobs. The UI does not present them as adapter-inclusive estimates.
+
+### Amendment (2026-12-06): non-blocking unknown compatibility
+
+The owner found the unknown-compatibility checkbox excessive. Create now shows
+only the muted `(compatibility unknown)` note on such an adapter row, and
+Generate is not blocked by it. The backend no longer requires
+`loraConfirmation` for unknown-family adapters; the field is still accepted
+for older clients and ignored. Known family mismatches, missing or changed
+files, checksum verification, weight bounds, duplicate and count limits, and
+the source-bound Gallery re-run snapshot are unchanged. An unknown adapter may
+still fail at load or produce a different result than expected.
 
 ## Rationale
 

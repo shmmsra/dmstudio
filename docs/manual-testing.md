@@ -278,8 +278,8 @@ and 15% free system memory and imports all model files in place.
 use the same settings and prompt with the adapter selected in Create's
 Advanced controls at weight 1. The recorded native test used
 `moss_seinen_style, an anime illustration of an astronaut standing on a hill beneath a starry sky`.
-Confirm unknown compatibility before generating, then inspect the output in
-Gallery and re-run it.
+The adapter row shows `(compatibility unknown)`; generate without any
+confirmation, then inspect the output in Gallery and re-run it.
 
 For a creator-aligned style check, the [pinned model card](https://huggingface.co/axiomofmind/Moss-image-anime-lora/blob/38fa56fa567b70412828ac67c050a4c2c1a5c40a/README.md)
 recommends SFT, 50 steps, CFG 3, weight 1 and typically 1024x1024, with natural
@@ -288,9 +288,9 @@ omits it. Photographic food-only prompts are not covered by the recorded style
 evidence.
 
 **Pass criteria**: Both setups produce recognizable images; the LoRA changes
-the result compared with the same-seed baseline. Generate is disabled until
-unknown compatibility is confirmed. Gallery records the adapter and weight;
-re-running retains them and requires confirmation again. Image-to-image and
+the result compared with the same-seed baseline. Generate stays enabled with only the
+`(compatibility unknown)` note and no confirmation checkbox. Gallery records
+the adapter and weight; re-running retains them. Image-to-image and
 inpainting remain unavailable for MOSS, and Krea/Qwen LoRAs remain disabled.
 The isolated test also checks repeated baseline variation, adapter influence,
 the Gallery index, recorded settings and a source-bound re-run for each setup.
@@ -1654,7 +1654,7 @@ prompt, and that the box's top border resumes immediately after the info icon.
    Create, add `owner-test.safetensors` and the seven copies; at `8 / 8`
    confirm the LoRA dropdown is disabled while `sd15.safetensors` remains
    unselected. Change individual weights,
-   confirm unknown compatibility if requested, and generate an image. Gallery
+   and generate an image; unknown-compatibility adapters show only a note. Gallery
    must show those eight names, shortened checksums, and weights. Remove one
    and verify `sd15.safetensors` can be added. Record this step as
    blocked if the fixtures are unavailable.
@@ -1680,8 +1680,8 @@ baseline variation. Record which steps, files, and device were actually
 checked; do not treat skipped tests as passed.
 
 **Fail indicators**: A selected LoRA silently disappears, a known mismatch
-generates, generation proceeds with unconfirmed unknown compatibility or a
-failed/blocked saved-image check, a selected missing or changed file produces
+generates, an unknown-compatibility adapter blocks Generate or asks for
+confirmation, generation proceeds after a failed/blocked saved-image check, a selected missing or changed file produces
 an image, wrong weights/metadata are saved, a failed job poisons the next job,
 an example auto-selects an adapter, an invalid file downloads, the app crashes,
 or the measurements fail the stated thresholds.
@@ -6148,7 +6148,7 @@ that all checkpoints work or fail.
 
 **Fail indicators**: At the tested lower strength, the source or adapter has
 no measurable effect; the worker accepts unsupported or transparent inputs,
-an incompatible LoRA or unconfirmed unknown-family LoRA is allowed, Gallery
+a known incompatible LoRA is allowed, Gallery
 silently drops either input on re-run, a changed/missing input is silently
 discarded, or text-to-image behavior regresses. The documented FLUX
 0.75/four-step limitation is not evidence that every strength preserves the
@@ -6251,8 +6251,8 @@ other output uses and restore it afterward; never alter a shared model file.
 3. Add a compatible LoRA in Advanced while a mask is active: Generate remains
    enabled. Generate with and without that adapter at the same seed and
    settings; the mask and source stay present and the selected LoRA is recorded.
-   A known mismatched adapter or an unconfirmed unknown-family adapter must
-   still block Generate. Switch to a model outside the supported families or a disallowed specialized variant:
+   A known mismatched adapter must still block Generate; an unknown-family
+   adapter shows only a `(compatibility unknown)` note. Switch to a model outside the supported families or a disallowed specialized variant:
    Generate remains disabled with the mask retained and an explanation beside it.
    A ready downloaded standard SD 1.5/SDXL checkpoint must not be blocked solely
    because its checksum differs from a base model.

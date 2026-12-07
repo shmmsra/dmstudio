@@ -563,7 +563,9 @@ it("explains LoRA selection, compatibility, and the current validation limits", 
   expect(explanation).toHaveTextContent(/Advanced.*automatically.*preselect/i);
   expect(explanation).toHaveTextContent(/up to eight/i);
   expect(explanation).toHaveTextContent(/-2.*2/i);
-  expect(explanation).toHaveTextContent(/unknown compatibility.*confirm/i);
+  expect(explanation).toHaveTextContent(
+    /compatibility unknown.*can still be used/i,
+  );
   expect(explanation).toHaveTextContent(/validation.*macOS/i);
 });
 

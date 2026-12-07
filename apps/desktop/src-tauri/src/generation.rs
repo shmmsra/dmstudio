@@ -3716,7 +3716,6 @@ fn resolve_lora_selections(
     }
     let mut seen = HashSet::new();
     let mut result = Vec::with_capacity(selections.len());
-    let mut unknown = false;
     for selection in selections {
         if selection.sha256.len() != 64
             || !selection
@@ -3747,7 +3746,6 @@ fn resolve_lora_selections(
                     adapter.display_name
                 ));
             }
-            None => unknown = true,
             _ => {}
         }
         result.push(SpecLora {
@@ -3755,16 +3753,6 @@ fn resolve_lora_selections(
             sha256: adapter.sha256.clone(),
             weight: selection.weight,
         });
-    }
-    if unknown {
-        let expected = LoraConfirmation {
-            model_sha256: ready.model_sha256.clone(),
-            components: ready.components.clone(),
-            loras: selections.clone(),
-        };
-        if input.lora_confirmation.as_ref() != Some(&expected) {
-            return Err("Confirm the unknown LoRA compatibility for the current model and adapter selection before generating.".to_owned());
-        }
     }
     Ok(Some(result))
 }
@@ -5461,7 +5449,7 @@ mod tests {
     }
 
     #[test]
-    fn moss_lora_selection_requires_review_and_rejects_missing_or_mismatched_adapters() {
+    fn moss_lora_selection_allows_unknown_family_and_rejects_missing_or_mismatched_adapters() {
         let mut ready = ready_sd15();
         ready.architecture = "moss-image".to_owned();
         let adapter = GenerationLora {
@@ -5477,18 +5465,6 @@ mod tests {
         };
         let mut request = input("an astronaut");
         request.loras = Some(vec![selection.clone()]);
-        let error =
-            resolve_lora_selections(&request, &ready, std::slice::from_ref(&adapter)).unwrap_err();
-        assert!(
-            error.contains("Confirm the unknown LoRA compatibility"),
-            "{error}"
-        );
-
-        request.lora_confirmation = Some(LoraConfirmation {
-            model_sha256: ready.model_sha256.clone(),
-            components: ready.components.clone(),
-            loras: vec![selection.clone()],
-        });
         let resolved =
             resolve_lora_selections(&request, &ready, std::slice::from_ref(&adapter)).unwrap();
         let selected = resolved.unwrap();
@@ -5513,7 +5489,7 @@ mod tests {
     }
 
     #[test]
-    fn adapter_approval_is_bound_to_the_current_base_and_selection() {
+    fn unknown_family_adapters_need_no_confirmation_but_mismatches_and_duplicates_fail() {
         let ready = ready_sd15();
         let unknown = GenerationLora {
             sha256: "b".repeat(64),
@@ -5528,31 +5504,15 @@ mod tests {
         };
         let mut request = input("kite");
         request.loras = Some(vec![selection.clone()]);
-        assert!(resolve_lora_selections(&request, &ready, std::slice::from_ref(&unknown)).is_err());
+        assert!(request.lora_confirmation.is_none());
+        assert!(resolve_lora_selections(&request, &ready, std::slice::from_ref(&unknown)).is_ok());
+        // A stale confirmation from an older client is ignored, not rejected.
         request.lora_confirmation = Some(LoraConfirmation {
-            model_sha256: ready.model_sha256.clone(),
-            components: ready.components.clone(),
-            loras: vec![selection.clone()],
+            model_sha256: "c".repeat(64),
+            components: Vec::new(),
+            loras: Vec::new(),
         });
         assert!(resolve_lora_selections(&request, &ready, std::slice::from_ref(&unknown)).is_ok());
-        request.loras.as_mut().unwrap()[0].weight = 0.5;
-        assert!(resolve_lora_selections(&request, &ready, std::slice::from_ref(&unknown)).is_err());
-        request.loras = Some(vec![selection.clone()]);
-        let mut changed_base = ready_sd15();
-        changed_base.model_sha256 = "c".repeat(64);
-        assert!(
-            resolve_lora_selections(&request, &changed_base, std::slice::from_ref(&unknown))
-                .is_err()
-        );
-        changed_base.model_sha256 = ready.model_sha256.clone();
-        changed_base.components.push(SpecComponent {
-            slot: ComponentSlot::Vae,
-            sha256: "d".repeat(64),
-        });
-        assert!(
-            resolve_lora_selections(&request, &changed_base, std::slice::from_ref(&unknown))
-                .is_err()
-        );
         let mismatched = GenerationLora {
             family: Some("stable-diffusion-xl".to_owned()),
             ..unknown.clone()

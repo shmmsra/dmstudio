@@ -6,6 +6,17 @@
 
 ---
 
+## 2026-12-06 — Non-blocking unknown LoRA compatibility
+
+The owner found the "Confirm unknown LoRA compatibility" checkbox excessive.
+Per an ADR-033 amendment, Create removes it: an adapter of unknown family
+keeps only its muted `(compatibility unknown)` note and no longer blocks
+Generate. The Rust resolver drops the confirmation gate and ignores the legacy
+`loraConfirmation` field. Known family mismatches, missing or changed files,
+checksums, weight bounds and duplicates still fail. Help, model details,
+manual tests and requirements were updated; Rust and Create tests were
+rewritten first and confirmed failing.
+
 ## 2026-12-06 — Responsive setup capability loading
 
 The saved Setups list no longer waits for capability checks. Capabilities are

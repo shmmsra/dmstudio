@@ -456,12 +456,12 @@ const recipePresentation: Record<
   "moss-image-base": {
     subtitle: "Experimental MOSS-Image Base text-to-image",
     description:
-      "A pinned Q4_K diffusion model with Qwen3.5 text encoder, FLUX.2 VAE and tokenizer. The default is 512 × 512 with 20 steps and guidance 3. Compatible LoRAs can be selected in Create; unknown compatibility requires confirmation. Image-to-image and inpainting are not yet supported.",
+      "A pinned Q4_K diffusion model with Qwen3.5 text encoder, FLUX.2 VAE and tokenizer. The default is 512 × 512 with 20 steps and guidance 3. Compatible LoRAs can be selected in Create; adapters with unknown compatibility are marked but not blocked. Image-to-image and inpainting are not yet supported.",
   },
   "moss-image-sft": {
     subtitle: "Experimental MOSS-Image SFT text-to-image",
     description:
-      "The SFT variant uses a pinned Q4_K diffusion model and shares the Qwen3.5 text encoder, FLUX.2 VAE and tokenizer with MOSS-Image Base. The default is 512 × 512 with 20 steps and guidance 3. Compatible LoRAs can be selected in Create; unknown compatibility requires confirmation. Image-to-image and inpainting are not yet supported.",
+      "The SFT variant uses a pinned Q4_K diffusion model and shares the Qwen3.5 text encoder, FLUX.2 VAE and tokenizer with MOSS-Image Base. The default is 512 × 512 with 20 steps and guidance 3. Compatible LoRAs can be selected in Create; adapters with unknown compatibility are marked but not blocked. Image-to-image and inpainting are not yet supported.",
   },
   "krea-2-raw": {
     subtitle: "Experimental Krea 2 Raw text-to-image",

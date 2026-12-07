@@ -2508,7 +2508,7 @@ describe("Create", () => {
     ).toBeVisible();
   });
 
-  it("requires renewed confirmation when an unknown LoRA's weight changes", async () => {
+  it("generates with an unknown-compatibility LoRA without a confirmation", async () => {
     const adapter = {
       sha256: "c".repeat(64),
       displayName: "Uncertain style",
@@ -2528,10 +2528,14 @@ describe("Create", () => {
     });
     await screen.findByText("Advanced");
     addLora(adapter.sha256);
-    const confirm = screen.getByRole("checkbox", {
-      name: /confirm unknown LoRA compatibility/i,
-    });
+    expect(screen.getByText("(compatibility unknown)")).toBeVisible();
+    expect(
+      screen.queryByRole("checkbox", { name: /LoRA compatibility/i }),
+    ).not.toBeInTheDocument();
     const generate = screen.getByRole("button", { name: "Generate" });
+    expect(generate).toBeEnabled();
+    const weight = screen.getByLabelText("Weight for Uncertain style");
+    fireEvent.change(weight, { target: { value: "5" } });
     expect(generate).toBeDisabled();
     fireEvent.click(screen.getByText("Advanced"));
     expect(screen.getByText("Advanced").closest("details")).not.toHaveAttribute(
@@ -2541,14 +2545,8 @@ describe("Create", () => {
       screen.getByRole("button", { name: "Review LoRA settings in Advanced" }),
     );
     expect(screen.getByText("Advanced")).toHaveFocus();
-    expect(confirm).toBeVisible();
-    fireEvent.click(confirm);
+    fireEvent.change(weight, { target: { value: "0.5" } });
     expect(generate).toBeEnabled();
-    fireEvent.change(screen.getByLabelText("Weight for Uncertain style"), {
-      target: { value: "0.5" },
-    });
-    expect(generate).toBeDisabled();
-    fireEvent.click(confirm);
     fireEvent.click(generate);
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith(
@@ -2556,19 +2554,18 @@ describe("Create", () => {
         expect.objectContaining({
           input: expect.objectContaining({
             loras: [{ sha256: adapter.sha256, weight: 0.5 }],
-            loraConfirmation: {
-              modelSha256: "a".repeat(64),
-              components: [],
-              loras: [{ sha256: adapter.sha256, weight: 0.5 }],
-            },
           }),
         }),
       ),
     );
+    const enqueue = invokeMock.mock.calls.find(
+      ([command]) => command === "enqueue_generation",
+    );
+    expect(enqueue?.[1]).not.toHaveProperty("input.loraConfirmation");
     expect(screen.getByText(/base model only/i)).toBeInTheDocument();
   });
 
-  it("requires unknown LoRA confirmation when a source PNG is selected", async () => {
+  it("generates with an unknown-compatibility LoRA when a source PNG is selected", async () => {
     const adapter = {
       sha256: "c".repeat(64),
       displayName: "Uncertain style",
@@ -2600,12 +2597,6 @@ describe("Create", () => {
     openAdvanced();
     addLora(adapter.sha256);
     const generate = screen.getByRole("button", { name: "Generate" });
-    expect(generate).toBeDisabled();
-    fireEvent.click(
-      screen.getByRole("checkbox", {
-        name: /confirm unknown LoRA compatibility/i,
-      }),
-    );
     expect(generate).toBeEnabled();
     fireEvent.click(generate);
     await waitFor(() =>
@@ -2615,9 +2606,6 @@ describe("Create", () => {
           input: expect.objectContaining({
             imageToImage: { sourceSha256: source.sha256, strength: 0.75 },
             loras: [{ sha256: adapter.sha256, weight: 1 }],
-            loraConfirmation: expect.objectContaining({
-              loras: [{ sha256: adapter.sha256, weight: 1 }],
-            }),
           }),
         }),
       ),
@@ -2625,7 +2613,7 @@ describe("Create", () => {
   });
 
   it.each(["moss-image-base", "moss-image-sft"])(
-    "requires confirmation before generating with an unknown LoRA on %s",
+    "generates with an unknown-compatibility LoRA on %s",
     async (recipeId) => {
       const adapter = {
         sha256: "b".repeat(64),
@@ -2665,12 +2653,8 @@ describe("Create", () => {
         screen.getByRole("combobox", { name: "LoRA adapter to add" }),
       ).toBeEnabled();
       addLora(adapter.sha256);
-      const confirm = screen.getByRole("checkbox", {
-        name: /confirm unknown LoRA compatibility/i,
-      });
+      expect(screen.getByText("(compatibility unknown)")).toBeVisible();
       const generate = screen.getByRole("button", { name: "Generate" });
-      expect(generate).toBeDisabled();
-      fireEvent.click(confirm);
       expect(generate).toBeEnabled();
       fireEvent.click(generate);
       await waitFor(() =>
@@ -2679,11 +2663,6 @@ describe("Create", () => {
           expect.objectContaining({
             input: expect.objectContaining({
               loras: [{ sha256: adapter.sha256, weight: 1 }],
-              loraConfirmation: expect.objectContaining({
-                modelSha256: "a".repeat(64),
-                components,
-                loras: [{ sha256: adapter.sha256, weight: 1 }],
-              }),
             }),
           }),
         ),
@@ -2691,7 +2670,7 @@ describe("Create", () => {
     },
   );
 
-  it("re-runs a MOSS LoRA image after confirming unknown compatibility", async () => {
+  it("re-runs a MOSS LoRA image with unknown compatibility without a confirmation", async () => {
     const adapter = {
       sha256: "b".repeat(64),
       displayName: "MOSS style",
@@ -2747,12 +2726,7 @@ describe("Create", () => {
         rerun={{ ...request, imageName: "moss.png", nonce: 1 }}
       />,
     );
-    const confirm = await screen.findByRole("checkbox", {
-      name: /confirm unknown LoRA compatibility/i,
-    });
-    const generate = screen.getByRole("button", { name: "Generate" });
-    expect(generate).toBeDisabled();
-    fireEvent.click(confirm);
+    const generate = await screen.findByRole("button", { name: "Generate" });
     await waitFor(() => expect(generate).toBeEnabled());
     fireEvent.click(generate);
     await waitFor(() =>
@@ -2761,7 +2735,6 @@ describe("Create", () => {
         expect.objectContaining({
           input: expect.objectContaining({
             loras,
-            loraConfirmation: expect.objectContaining({ loras }),
             loraRerun: expect.objectContaining({
               source: request.loraRerun?.source,
               recordedLoras: loras,
