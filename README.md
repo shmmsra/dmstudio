@@ -1,148 +1,301 @@
+<div align="center">
+
+<img src="apps/desktop/src-tauri/icons/128x128@2x.png" alt="DM Studio icon" width="112" height="112">
+
 # DM Studio
 
-> A platform for running diffusion-model inference across multiple environments.
+**Discover, download and run image-generation models on your own computer.**<br>
+A native, Python-free desktop app: the LM Studio experience for diffusion models.
+
+[![CI](https://github.com/shmmsra/dmstudio/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/shmmsra/dmstudio/actions/workflows/ci.yml)
+[![Version](https://img.shields.io/badge/version-0.1.0-blue)](VERSION)
+[![Status](https://img.shields.io/badge/status-alpha-orange)](#project-status)
+[![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows-lightgrey)](#supported-platforms)
+[![License: PolyForm Strict 1.0.0](https://img.shields.io/badge/license-PolyForm%20Strict%201.0.0-red)](LICENSE)
+
+[Install](#install) · [Features](#features) · [Status](#project-status) · [Build from source](#build-from-source) · [Documentation](#documentation) · [Contributing](#contributing)
+
+</div>
 
 ---
 
-## Status
+## Why DM Studio?
 
-See [`docs/agents/STATUS.md`](docs/agents/STATUS.md) for current phase, in-progress work, and what's next.
+Running diffusion models locally usually means Python environments, node
+graphs and guessing which files belong together. DM Studio packages the whole
+workflow into one native app: browse Hugging Face and CivitAI, download a
+complete, verified model setup, check whether it fits your hardware, and
+generate. Inference runs on your machine through
+[stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) in an
+isolated worker process, so a crash or out-of-memory error never takes the app
+down with it.
 
-## Install or update
+## Features
+
+**Models**
+- 🔎 **One search across Hugging Face and CivitAI**, with sanitized model
+  descriptions, example images and per-file compatibility checks before you
+  download.
+- 🧩 **Content-based model detection**: files are recognized from their
+  tensors, not their filenames, with visible evidence and safe abstention when
+  a file can't be identified.
+- 📦 **Curated setups** that pin exact files, revisions and checksums, plus
+  reusable custom setups for your own file stacks, LoRAs and defaults.
+- ⬇️ **Resumable, integrity-checked downloads** with a persistent queue,
+  deduplicated storage, local imports and bookmarks.
+- 📏 **Hardware-fit estimates** for every model before you commit disk space.
+
+**Generation**
+- 🎨 **Text-to-image** with recommended per-family defaults, presets, advanced
+  overrides, live previews, a job queue and cancellation.
+- 🖼️ **Image-to-image and mask-based inpainting** with adjustable strength
+  and feathering.
+- 🎚️ **LoRAs**: up to eight local or CivitAI SafeTensors adapters, each with its
+  own weight, and known-mismatch protection.
+- 🔁 **Reproducible outputs**: every PNG embeds its full generation metadata,
+  and the Gallery can re-run any image with the same model stack.
+
+**App**
+- 🗂️ **Gallery** with filters, sorting and conservative, source-based
+  potentially-NSFW labels with thumbnail blurring.
+- 📖 **Searchable offline Help** explaining model families, files, inference
+  controls and hardware trade-offs in plain language.
+- 🔒 **Local by default**: images, models and settings stay on your device.
+  Diagnostic logs are local, rotated and never include prompts, paths or
+  credentials.
+
+## Supported models
+
+| Family | Status | Workflows |
+|---|---|---|
+| Stable Diffusion 1.5 | ✅ Supported | Text-to-image, image-to-image, inpainting, LoRAs |
+| Stable Diffusion XL | ✅ Supported | Text-to-image, image-to-image, inpainting, LoRAs |
+| FLUX.1 | ✅ Supported | Text-to-image, image-to-image, inpainting, LoRAs |
+| MOSS-Image | 🧪 Experimental | Text-to-image, image-to-image, inpainting; LoRAs on Base and SFT |
+| Krea 2 | 🧪 Experimental | Text-to-image; image-to-image and inpainting on Turbo |
+| Qwen-Image | 🧪 Experimental | Text-to-image; image-to-image on 2.1 Turbo |
+
+Image-to-image and inpainting are verified on Apple silicon with Metal.
+Experimental setups are pinned and validated for specific workflows only; see
+[DMS-085](docs/issues.md) for current results and limitations. Review each
+model's license and access requirements before downloading.
+
+## Project status
+
+DM Studio is in **active alpha development**. The image workflow is usable
+end to end, and features are verified on native hardware before they are
+marked complete. Expect rough edges and breaking changes to stored data
+between versions. See [`docs/agents/STATUS.md`](docs/agents/STATUS.md) for
+detailed, current progress.
+
+### Supported platforms
+
+| Platform | GPU backend | Support level |
+|---|---|---|
+| macOS 13.3+ on Apple silicon | Metal | ✅ Primary, release-blocking |
+| Windows x64 | NVIDIA CUDA (driver 527.41+) | 🟡 Supported, not release-blocking |
+| Linux | — | ⚪ Builds in CI; not yet supported at runtime |
+
+Testing baselines are an Apple M3 Max MacBook Pro with 48 GB and a Windows 11
+laptop with an NVIDIA RTX A1000 (4 GB). Other Apple silicon Macs are best-effort. Windows
+PCs without an NVIDIA GPU cannot generate images yet. See
+[ADR-004](docs/decisions/0004-initial-platform-and-hardware-matrix.md).
+
+### Roadmap
+
+| Phase | Scope | Status |
+|---|---|---|
+| 0 | Project bootstrap | ✅ Complete |
+| 1 | Decisions and feasibility | 🔄 In progress |
+| 2 | Resolver, hardware detection and UI foundation | 🔄 In progress |
+| 3 | Curated image workflow | 🔄 In progress |
+| 4 | Catalog expansion | 🔄 In progress |
+| 5 | Video generation | 📋 Planned |
+| 6 | Local integrations (MCP, OpenAI-compatible API, LM Studio import) | 📋 Planned |
+| 7 | Resolver ecosystem and expansion | 📋 Planned |
+
+The full breakdown is in [`docs/requirements.md`](docs/requirements.md), and
+individual tickets are tracked in [`docs/issues.md`](docs/issues.md).
+
+## Install
 
 Run the same command again to update to the latest
-[release](https://github.com/shmmsra/dmstudio/releases). Your models, settings,
+[release](https://github.com/shmmsra/dmstudio/releases). Your models, settings
 and images are kept.
 
-macOS (Apple Silicon, macOS 13.3 or later):
+**macOS** (Apple silicon, macOS 13.3 or later):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/shmmsra/dmstudio/main/scripts/install.sh | bash
 ```
 
-Windows x64 (NVIDIA GPU with driver 527.41 or later), in PowerShell:
+**Windows x64** (NVIDIA GPU with driver 527.41 or later), in PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/shmmsra/dmstudio/main/scripts/install.ps1 | iex
 ```
 
-Set `DMSTUDIO_VERSION=v0.1.0` (any release tag) to install a specific version,
-for example to roll back. Builds are unsigned: if you download a release asset
-in a browser instead, macOS Gatekeeper and Windows SmartScreen will warn. The
-Windows download is large because it includes NVIDIA's CUDA runtime
-libraries; Windows PCs without an NVIDIA GPU cannot generate images yet.
-Uninstall by deleting `DM Studio.app` on macOS, or on Windows the
-`%LOCALAPPDATA%\Programs\DM Studio` folder and its Start menu shortcut. See [ADR-029](docs/decisions/0029-bundled-runtime-and-unsigned-github-releases.md).
+<details>
+<summary>Installing a specific version, unsigned builds and uninstalling</summary>
 
-**Rollback warning for the DMS-085 development build**: Opening existing app
-data migrates its registry to schema v19. Older app versions cannot open that
-registry. Before upgrading, quit DM Studio and make a private, consistent
-SQLite backup of `registry.sqlite3`, including any WAL state. Restoring that
-backup for an older version loses later registry changes; copied PNGs remain
-on disk, but older versions cannot faithfully re-run v2 adapter metadata.
-Registry backups may contain catalog credentials and should be protected.
-See [ADR-033](docs/decisions/0033-lora-integration.md).
+- **Specific version or rollback**: set `DMSTUDIO_VERSION` to a release tag,
+  for example `DMSTUDIO_VERSION=v0.1.0`, before running the installer.
+- **Unsigned builds**: if you download a release asset in a browser instead,
+  macOS Gatekeeper and Windows SmartScreen will warn. The Windows download is
+  large because it includes NVIDIA's CUDA runtime libraries. See
+  [ADR-029](docs/decisions/0029-bundled-runtime-and-unsigned-github-releases.md).
+- **Uninstall**: delete `DM Studio.app` on macOS. On Windows, delete the
+  `%LOCALAPPDATA%\Programs\DM Studio` folder and its Start menu shortcut.
 
-Experimental MOSS-Image, Krea 2 and Qwen-Image setups are in progress. Review
-each model's license and access requirements, and see
-[DMS-085](docs/issues.md) for validated workflows and current limitations.
+</details>
 
-## Getting started
+<details>
+<summary>Upgrading from a DMS-085 development build</summary>
 
-Full setup — language toolchains, dependencies, tools, agent skills, MCP servers, git hooks — is documented in **[`docs/dev-setup.md`](docs/dev-setup.md)**. Read that first on a fresh clone.
+Opening existing app data migrates its registry to schema v19, which older app
+versions cannot open. Before upgrading, quit DM Studio and make a private,
+consistent SQLite backup of `registry.sqlite3`, including any WAL state.
+Restoring that backup for an older version loses later registry changes;
+copied PNGs remain on disk, but older versions cannot faithfully re-run v2
+adapter metadata. Registry backups may contain catalog credentials and should
+be protected. See [ADR-033](docs/decisions/0033-lora-integration.md).
 
-Quick start (assumes prerequisites already installed — see dev-setup.md for those):
+</details>
+
+## Build from source
+
+Full setup, including toolchains, dependencies and git hooks, is in
+**[`docs/dev-setup.md`](docs/dev-setup.md)**. With the prerequisites
+installed (Rust 1.93.1, Node.js 24.16.0, CMake and a C++17 compiler):
 
 ```bash
-git clone <repo-url>
+git clone https://github.com/shmmsra/dmstudio.git
 cd dmstudio
-npm ci             # install all npm workspace dependencies
-make setup-hooks    # one-time: installs the pre-commit hook
-make check   # verify baseline
+npm ci              # install npm workspace dependencies
+make setup-hooks    # one-time: install the pre-commit hook
+make native         # fetch the pinned runtime and build the native worker
+npm run tauri dev   # run the desktop app in development mode
 ```
 
-## Project layout
+| Command | Purpose |
+|---|---|
+| `make check` | Full pre-commit gate: formatting, linting, type checks, Rust and UI tests, builds |
+| `npm run tauri dev` | Run the native desktop app in development mode |
+| `npm run dev` | Frontend-only development server |
+| `make native` | Build the native bridge and inference worker (`target/native/`) |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    UI["React + TypeScript UI"] -- "Tauri commands" --> Core["Rust core<br>resolver · registry · downloads"]
+    Core -- "versioned JSON over stdio" --> Worker["Isolated inference worker<br>(Rust)"]
+    Worker -- "C ABI" --> SD["stable-diffusion.cpp / ggml<br>Metal · CUDA"]
+    Core --- DB[("SQLite<br>registry · gallery")]
+    Core -- "HTTPS" --> Catalogs["Hugging Face · CivitAI"]
+```
+
+- **Desktop shell**: [Tauri v2](https://tauri.app) with a React 19 and Vite
+  frontend ([ADR-005](docs/decisions/0005-rust-tauri-inference-worker.md),
+  [ADR-006](docs/decisions/0006-react-vite-frontend-foundation.md)).
+- **Core**: platform-agnostic Rust crates for the model resolver, local data
+  and worker supervision.
+- **Inference**: a separate worker process drives a pinned stable-diffusion.cpp
+  build, so native crashes are contained and reported.
+
+<details>
+<summary>Repository layout</summary>
 
 ```
 .
 ├── apps/
-│   ├── desktop/
-│   │   ├── src/                 # React/TypeScript UI and colocated tests
-│   │   ├── src-tauri/           # Tauri shell, native adapters, capabilities, icons
-│   │   └── package.json         # Desktop dependencies and tool commands
+│   ├── desktop/                # Tauri app: React UI (src/) and Rust shell (src-tauri/)
 │   └── inference-worker/       # Isolated Rust worker and pinned native bridge
 ├── crates/
-│   ├── dmstudio-data/          # Local SQLite registry, settings, and OS credentials
-│   ├── dmstudio-resolver/       # Independent Rust resolver and fixtures
-│   └── dmstudio-worker/         # Worker protocol and process supervisor
-├── recipes/                    # Bundled setup recipes, embedded in the app
-│   ├── index.lock.json         # Pinned revisions and hashes of bundled data
-│   ├── families/               # Per-family generation settings cards
-│   └── parity/                 # Fixed-seed reference images and parity records
+│   ├── dmstudio-data/          # Local SQLite registry, settings and credentials
+│   ├── dmstudio-resolver/      # Independent model resolver and fixtures
+│   └── dmstudio-worker/        # Worker protocol and process supervisor
+├── recipes/                    # Bundled, pinned setup recipes and parity records
 ├── third_party/
 │   └── stable-diffusion.cpp/   # Pinned native runtime (git submodule)
-├── spikes/
-│   └── native-worker/          # Disposable DMS-021 feasibility harness
-├── docs/
-│   ├── agents/                 # Canonical context, conventions, and status
-│   ├── decisions/              # Architecture decision records
-│   ├── dev-setup.md            # Onboarding
-│   ├── manual-testing.md       # Native verification runbook
-│   └── issues.md               # In-repo ticket tracker
-├── scripts/                    # Repository maintenance scripts
-├── Cargo.toml / Cargo.lock     # Product Rust workspace and shared lockfile
-├── package.json                # npm workspace and root command forwarding
-├── package-lock.json           # Single product npm lockfile
+├── spikes/                     # Disposable feasibility experiments
+├── docs/                       # Status, decisions, requirements and runbooks
+├── scripts/                    # Install and maintenance scripts
 └── Makefile                    # Shared local/CI check gate and native build
 ```
 
-Group applications by purpose; retain framework conventions inside each app.
-Reusable Rust packages use matching `dmstudio-<responsibility>` folder/package
-names. Experiments stay separate from production. See
-[repository conventions](docs/agents/CONVENTIONS.md#8-repository-layout-and-naming)
+Conventions are in [`docs/agents/CONVENTIONS.md`](docs/agents/CONVENTIONS.md#8-repository-layout-and-naming)
 and [ADR-008](docs/decisions/0008-repository-layout-and-naming.md).
 
-Run commands from the repository root:
+</details>
 
-```bash
-make native         # once: fetch the pinned runtime and build the bridge/worker
-npm run tauri dev   # native desktop development
-npm run dev        # frontend-only development
-make check         # product Rust and frontend checks
-```
+## Documentation
 
-Generated `node_modules/`, `target/` (including the `target/native/` bridge
-build), `apps/desktop/dist/`, and retained local
-`tmp/` artifacts are ignored, not source modules. The disposable spike has a
-separate lockfile and test command documented in its
-[README](spikes/native-worker/README.md). Local product worker build instructions
-are in [`apps/inference-worker/README.md`](apps/inference-worker/README.md).
+| Document | Contents |
+|---|---|
+| [Project overview](docs/agents/OVERVIEW.md) | Architecture, tech stack and key decisions |
+| [Current status](docs/agents/STATUS.md) | Progress, verification results and what's next |
+| [Requirements](docs/requirements.md) | Phased roadmap with completed and planned work |
+| [Architecture decisions](docs/decisions/) | ADRs explaining why the project works the way it does |
+| [Changelog](docs/CHANGELOG.md) | What changed and why |
+| [Product vision](docs/dmstudio-product-vision.md) | Problem, landscape and long-term direction |
+| [Manual testing](docs/manual-testing.md) | Native verification runbook |
 
-## AI-Driven SDLC
+## Contributing
 
-This project is built by humans collaborating with multiple AI coding agents (Claude, Codex, Cursor, Gemini) across many sessions. The workflow is documented in **[`CONTRIBUTING.md`](CONTRIBUTING.md)** and is non-optional. Highlights:
+DM Studio is built by a human owner working with AI coding agents (Claude,
+Codex, Copilot, Cursor and Gemini), using a documented, test-driven workflow:
 
-- **Plan first** — agents write a plan and wait for explicit human approval before coding.
-- **Pre-commit gate** — `make check` runs whitespace checks, Rust formatting/lint/tests/build checks, and frontend formatting/lint/type-check/tests/build.
-- **Docs as part of done** — every feature updates `STATUS.md`, `CHANGELOG.md`, `requirements.md`, `issues.md`, and (if dependencies changed) `dev-setup.md`.
-- **Commit attribution** — no co-author trailer or automatic audit is enabled; see `CONTRIBUTING.md`.
-- **Merge policy**: `direct` (see [`CONTRIBUTING.md §6`](CONTRIBUTING.md)).
+- **Plan first**: non-trivial changes start with a written plan that the owner
+  approves before any code is written.
+- **Test-driven**: tests are written with every change, and `make check` must
+  pass before each commit.
+- **Verified on real hardware**: runtime changes are manually verified on
+  native devices before they land.
+- **Docs are part of done**: status, changelog, requirements, tickets and ADRs
+  are updated with every change.
 
-If you're a new contributor (human or agent), read in this order: this file → `docs/dev-setup.md` → `docs/agents/OVERVIEW.md` → `CONTRIBUTING.md`.
-
-## License
-
-PolyForm Strict 1.0.0 — see [`LICENSE`](LICENSE).
+Read [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request. New
+contributors, human or agent, should read this file, then
+[`docs/dev-setup.md`](docs/dev-setup.md),
+[`docs/agents/OVERVIEW.md`](docs/agents/OVERVIEW.md) and `CONTRIBUTING.md`.
 
 ## Support and security
 
-Support is best-effort and currently limited to the tested platform boundary
-in [ADR-004](docs/decisions/0004-initial-platform-and-hardware-matrix.md).
-Only the latest release with its pinned runtime is in scope; there is no
-response-time or runtime-support guarantee. Do not disclose vulnerabilities in
-public issues. See [`SECURITY.md`](SECURITY.md) for the private reporting
-channel and current limitations.
+Support is best-effort and limited to the [tested platforms](#supported-platforms).
+Only the latest release with its pinned runtime is in scope, with no
+response-time guarantee. Please report bugs and feature requests through
+[GitHub Issues](https://github.com/shmmsra/dmstudio/issues).
 
-## Owner
+**Do not report security vulnerabilities in public issues.** See
+[`SECURITY.md`](SECURITY.md) for the private reporting channel.
 
-Shivam Mishra
+## License
+
+DM Studio is **source-available** under the
+[PolyForm Strict License 1.0.0](LICENSE). You may use it for personal,
+noncommercial purposes such as experimentation, study and hobby projects.
+Commercial use, modifying the software and redistributing it are not
+permitted. It is not an OSI-approved open-source license.
+
+Third-party components keep their own licenses, including the MIT-licensed
+[stable-diffusion.cpp](third_party/stable-diffusion.cpp/LICENSE) and
+[ggml](third_party/stable-diffusion.cpp/ggml/LICENSE). Models you download
+are governed by their own licenses and access terms.
+
+## Acknowledgements
+
+DM Studio builds on
+[stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp),
+[ggml](https://github.com/ggml-org/ggml), [Tauri](https://tauri.app) and
+[React](https://react.dev), and discovers models through
+[Hugging Face](https://huggingface.co) and [CivitAI](https://civitai.com).
+Its desktop experience is inspired by [LM Studio](https://lmstudio.ai).
+
+---
+
+<div align="center">
+
+Made by [Shivam Mishra](https://github.com/shmmsra)
+
+</div>
