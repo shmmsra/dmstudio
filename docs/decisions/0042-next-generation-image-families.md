@@ -24,9 +24,19 @@ variant-specific sampling, including Turbo's fixed sigma schedule, through
 worker requests and Gallery metadata.
 
 Allow compatible LoRAs for MOSS Base and SFT text-to-image after independent
-native desktop-core validation. Keep ADR-033's explicit unknown-family
-confirmation, mismatch and checksum checks, worker capability negotiation,
+native desktop-core validation. Keep ADR-033's non-blocking unknown-family
+note, mismatch and checksum checks, worker capability negotiation,
 required-adapter application and source-bound re-run checks.
+
+Enable strength-based image-to-image and inpainting for the exact pinned MOSS
+Base, MOSS SFT and Krea 2 Turbo stacks on Apple silicon with Metal. Reuse the existing source,
+mask and Gallery re-run paths. The native worker comparisons demonstrate that
+the source influences the output and a zero-feather mask preserves unpainted
+pixels. They do not establish that a particular prompt reliably achieves the
+intended edit. Enable strength-based image-to-image without masks on the
+pinned Qwen-Image 2.1 Turbo text stack, preserving its RGBA output. Its
+separate reference-edit setup is unchanged. Substituting an unverified
+component does not inherit support.
 
 For Qwen-Image 2.1 Base and Turbo, ship separate experimental reference-edit
 recipes with a pinned Qwen3-VL vision encoder. The required, strengthless
@@ -64,7 +74,8 @@ official Krea gate.
 Recipes are experimental until the applicable parity gate and owner walkthrough
 are complete. Downloads require immutable identities and license/access
 disclosure; Krea access failures remain actionable and block setup downloads.
-Krea and Qwen LoRAs, strength-based image-to-image and inpainting remain gated
+Krea and Qwen LoRAs, strength-based image-to-image for Krea Raw and the other
+Qwen text setups, and inpainting for Krea Raw and all Qwen setups remain gated
 pending independent validation and an owner decision if first-class scope must
 be reduced. MOSS LoRA evidence is limited to one adapter on the native macOS
 baseline; it does not establish general compatibility. Fit remains unknown

@@ -6,6 +6,18 @@
 
 ---
 
+## 2026-12-09 — DMS-085 New-family source editing
+
+The pinned experimental MOSS Base, MOSS SFT and Krea 2 Turbo stacks can use a source image or a
+source with a painted mask on Apple silicon with Metal. Setup capabilities
+show support before download, and Gallery retains the source and mask for
+re-runs. Native comparisons verified that changing the source changes the
+result and a zero-feather mask preserves unpainted pixels. Prompt accuracy is
+not guaranteed. Qwen-Image 2.1 Turbo also supports strength-based
+image-to-image and retains RGBA output; it does not support masks in the app.
+Krea Raw and the other Qwen text setups remain gated for strength-based
+editing. Krea and Qwen LoRA support is unchanged.
+
 ## 2026-12-06 — Non-blocking unknown LoRA compatibility
 
 The owner found the "Confirm unknown LoRA compatibility" checkbox excessive.

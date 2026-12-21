@@ -2453,14 +2453,76 @@ fn generates_moss_sft_with_reference_sampling() {
 fn investigates_moss_image_to_image_through_the_worker() {
     use dmstudio_worker::protocol::{Sampler, Scheduler};
     let source = PathBuf::from(std::env::var_os("DMS_085_SOURCE").expect("set DMS_085_SOURCE"));
-    run_moss_worker(
-        "moss-base-q4.gguf",
-        20,
+    for diffusion in ["moss-base-q4.gguf", "moss-sft-q4.gguf"] {
+        run_moss_worker(
+            diffusion,
+            20,
+            SamplingOptions {
+                cfg_scale: Some(3.0),
+                sampler: Some(Sampler::Euler),
+                scheduler: Some(Scheduler::Discrete),
+                flow_shift: Some(5.0),
+                ..SamplingOptions::default()
+            },
+            Some(&source),
+            None,
+        );
+    }
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires the native bridge and verified Krea 2 Turbo components"]
+fn investigates_krea_turbo_editing_through_the_worker() {
+    use dmstudio_worker::protocol::{ComponentSlot, Sampler, Scheduler};
+    let root =
+        PathBuf::from(std::env::var_os("DMS_KREA_REFERENCE").expect("set DMS_KREA_REFERENCE"));
+    let source = PathBuf::from(std::env::var_os("DMS_085_SOURCE").expect("set DMS_085_SOURCE"));
+    run_family_worker(
+        &root,
+        "krea-2-turbo",
+        &[
+            (ComponentSlot::DiffusionModel, "krea-turbo-q4.gguf"),
+            (ComponentSlot::Llm, "qwen3vl-4b-q4.gguf"),
+            (ComponentSlot::Vae, "wan21-vae.safetensors"),
+        ],
+        8,
         SamplingOptions {
-            cfg_scale: Some(3.0),
+            cfg_scale: Some(1.0),
             sampler: Some(Sampler::Euler),
             scheduler: Some(Scheduler::Discrete),
-            flow_shift: Some(5.0),
+            flow_shift: Some(1.15),
+            ..SamplingOptions::default()
+        },
+        Some(&source),
+        None,
+    );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires the native bridge and verified Qwen-Image 2.1 Turbo components"]
+fn investigates_qwen_21_turbo_editing_through_the_worker() {
+    use dmstudio_worker::protocol::{ComponentSlot, Sampler, Scheduler};
+    let root =
+        PathBuf::from(std::env::var_os("DMS_QWEN21_REFERENCE").expect("set DMS_QWEN21_REFERENCE"));
+    let source = PathBuf::from(std::env::var_os("DMS_085_SOURCE").expect("set DMS_085_SOURCE"));
+    run_family_worker(
+        &root,
+        "qwen-image-2-1-turbo",
+        &[
+            (ComponentSlot::DiffusionModel, "qwen21-turbo-q4.gguf"),
+            (ComponentSlot::Llm, "qwen3vl-8b-q4.gguf"),
+            (ComponentSlot::Vae, "qwen21-vae.safetensors"),
+        ],
+        8,
+        SamplingOptions {
+            cfg_scale: Some(1.0),
+            sampler: Some(Sampler::Euler),
+            scheduler: Some(Scheduler::Flux),
+            sigmas: Some(vec![
+                1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0.0,
+            ]),
             ..SamplingOptions::default()
         },
         Some(&source),
@@ -2498,11 +2560,46 @@ fn run_moss_worker(
     source: Option<&Path>,
     lora: Option<&Path>,
 ) {
-    use dmstudio_worker::protocol::{ComponentSlot, ModelComponent, WorkerImageInput, WorkerLora};
-    use dmstudio_worker::supervisor::GenerationUpdate;
-
+    use dmstudio_worker::protocol::ComponentSlot;
     let root =
         PathBuf::from(std::env::var_os("DMS_MOSS_REFERENCE").expect("set DMS_MOSS_REFERENCE"));
+    let recipe = if diffusion == "moss-sft-q4.gguf" {
+        "moss-image-sft"
+    } else {
+        "moss-image-base"
+    };
+    run_family_worker(
+        &root,
+        recipe,
+        &[
+            (ComponentSlot::DiffusionModel, diffusion),
+            (ComponentSlot::Llm, "qwen35-9b-q4.gguf"),
+            (ComponentSlot::Vae, "flux2-vae.safetensors"),
+            (ComponentSlot::Tokenizer, "tokenizer.json"),
+        ],
+        steps,
+        sampling,
+        source,
+        lora,
+    );
+}
+
+#[cfg(target_os = "macos")]
+fn run_family_worker(
+    root: &Path,
+    recipe: &str,
+    files: &[(dmstudio_worker::protocol::ComponentSlot, &str)],
+    steps: u32,
+    sampling: SamplingOptions,
+    source: Option<&Path>,
+    lora: Option<&Path>,
+) {
+    use dmstudio_worker::protocol::{
+        FeatherPlacement, MaskedContent, ModelComponent, WorkerImageInput, WorkerLora,
+        WorkerMaskInput,
+    };
+    use dmstudio_worker::supervisor::GenerationUpdate;
+
     let bridge = PathBuf::from(std::env::var_os("DMS_SD_BRIDGE").expect("set DMS_SD_BRIDGE"));
     let run_id = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -2512,18 +2609,13 @@ fn run_moss_worker(
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../tmp/dms085-worker-{run_id}"));
     std::fs::create_dir(&artifacts).expect("create fresh native output directory");
     let output = artifacts.join("output.ppm");
-    let components = [
-        (ComponentSlot::DiffusionModel, diffusion),
-        (ComponentSlot::Llm, "qwen35-9b-q4.gguf"),
-        (ComponentSlot::Vae, "flux2-vae.safetensors"),
-        (ComponentSlot::Tokenizer, "tokenizer.json"),
-    ]
-    .into_iter()
-    .map(|(slot, name)| ModelComponent {
-        slot,
-        path: root.join(name).to_string_lossy().into_owned(),
-    })
-    .collect();
+    let components = files
+        .iter()
+        .map(|(slot, name)| ModelComponent {
+            slot: *slot,
+            path: root.join(name).to_string_lossy().into_owned(),
+        })
+        .collect();
     let supervisor = WorkerSupervisor::new(WorkerConfig {
         executable: PathBuf::from(env!("CARGO_BIN_EXE_dmstudio-inference-worker")),
         arguments: Vec::new(),
@@ -2536,7 +2628,7 @@ fn run_moss_worker(
     });
     let mut progress = Vec::new();
     let request = GenerationRequest {
-        job_id: "moss-native-smoke".into(),
+        job_id: format!("{recipe}-native-smoke"),
         model_path: String::new(),
         output_path: output.to_string_lossy().into_owned(),
         prompt: if source.is_some() {
@@ -2555,7 +2647,7 @@ fn run_moss_worker(
         preview_path: None,
         hardware_key: None,
         fit_query: dmstudio_resolver::FitQuery {
-            recipe_id: "moss-image-base".into(),
+            recipe_id: recipe.into(),
             quantization: None,
             width: 512,
             height: 512,
@@ -2579,7 +2671,134 @@ fn run_moss_worker(
                     progress.push((step, total_steps));
                 }
             })
-            .expect("native MOSS image-to-image generation through worker succeeds");
+            .unwrap_or_else(|error| panic!("{recipe}: image-to-image failed: {error}"));
+        let decoder = png::Decoder::new(std::io::BufReader::new(
+            std::fs::File::open(source).unwrap(),
+        ));
+        let mut reader = decoder.read_info().unwrap();
+        let mut source_pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let frame = reader.next_frame(&mut source_pixels).unwrap();
+        assert_eq!(
+            (frame.width, frame.height, frame.color_type),
+            (512, 512, png::ColorType::Rgb)
+        );
+        let write_png = |name, color, pixels: &[u8]| {
+            let mut bytes = Vec::new();
+            let mut encoder = png::Encoder::new(&mut bytes, 512, 512);
+            encoder.set_color(color);
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(pixels)
+                .unwrap();
+            let sha256 = dmstudio_worker::supervisor::bytes_sha256(&bytes);
+            let folder = artifacts.join(name);
+            std::fs::create_dir(&folder).unwrap();
+            let path = folder.join(format!("{sha256}.png"));
+            std::fs::write(&path, bytes).unwrap();
+            (path.to_string_lossy().into_owned(), sha256)
+        };
+        let mut alternate = source_pixels.clone();
+        for pixel in alternate.chunks_exact_mut(3) {
+            for channel in pixel {
+                *channel = 255 - *channel;
+            }
+        }
+        let (path, sha256) = write_png("alternate", png::ColorType::Rgb, &alternate);
+        let mut probe = request.clone();
+        probe.output_path = artifacts
+            .join("alternate.ppm")
+            .to_string_lossy()
+            .into_owned();
+        supervisor
+            .generate_with_image(
+                &probe,
+                &WorkerImageInput {
+                    path,
+                    sha256,
+                    strength: input.strength,
+                },
+                &AtomicBool::new(false),
+                |_| {},
+            )
+            .expect("the worker can use a different initial image with the same settings");
+        let mean_delta = |left: &[u8], right: &[u8]| {
+            assert_eq!(left.len(), right.len());
+            left.iter()
+                .zip(right)
+                .map(|(&a, &b)| f64::from(a.abs_diff(b)))
+                .sum::<f64>()
+                / left.len() as f64
+        };
+        let pixels = |path: &Path| {
+            let image = std::fs::read(path).unwrap();
+            if let Some(rgba) = image.strip_prefix(
+                b"P7\nWIDTH 512\nHEIGHT 512\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n",
+            ) {
+                assert_eq!(rgba.len(), 512 * 512 * 4);
+                return rgba
+                    .chunks_exact(4)
+                    .flat_map(|pixel| pixel[..3].iter().copied())
+                    .collect();
+            }
+            assert!(valid_reference_image(&image));
+            image[b"P6\n512 512\n255\n".len()..].to_vec()
+        };
+        let unmasked = pixels(&output);
+        let source_effect = mean_delta(&unmasked, &pixels(Path::new(&probe.output_path)));
+        assert!(
+            source_effect > 5.0,
+            "{recipe}: source effect {source_effect:.2}"
+        );
+        println!("{recipe}: source effect {source_effect:.2}");
+        if recipe == "qwen-image-2-1-turbo" {
+            assert!(!progress.is_empty());
+            println!("{recipe} worker artifacts: {}", artifacts.display());
+            return;
+        }
+
+        let mask_pixels: Vec<u8> = (0..512 * 512)
+            .map(|i| if i % 512 < 256 { 255 } else { 0 })
+            .collect();
+        let (path, sha256) = write_png("mask", png::ColorType::Grayscale, &mask_pixels);
+        probe.output_path = artifacts.join("masked.ppm").to_string_lossy().into_owned();
+        supervisor
+            .generate_with_mask(
+                &probe,
+                &input,
+                &WorkerMaskInput {
+                    path,
+                    sha256,
+                    feather: 0,
+                    placement: FeatherPlacement::Inside,
+                    region: None,
+                    content: MaskedContent::Original,
+                },
+                &AtomicBool::new(false),
+                |_| {},
+            )
+            .unwrap_or_else(|error| panic!("{recipe}: inpainting failed: {error}"));
+        let masked = pixels(Path::new(&probe.output_path));
+        let mut edit_sum = 0u64;
+        for (index, &mask) in mask_pixels.iter().enumerate() {
+            let offset = index * 3;
+            if mask == 0 {
+                assert_eq!(
+                    masked[offset..offset + 3],
+                    source_pixels[offset..offset + 3]
+                );
+            } else {
+                for i in offset..offset + 3 {
+                    edit_sum += u64::from(masked[i].abs_diff(source_pixels[i]));
+                }
+            }
+        }
+        let edit_effect = edit_sum as f64 / (256.0 * 512.0 * 3.0);
+        assert!(
+            edit_effect > 5.0,
+            "{recipe}: masked edit effect {edit_effect:.2}"
+        );
+        println!("{recipe}: masked edit effect {edit_effect:.2}");
     } else if let Some(lora) = lora {
         let baseline = artifacts.join("baseline.ppm");
         let mut baseline_request = request.clone();
@@ -2617,18 +2836,22 @@ fn run_moss_worker(
             })
             .expect("native MOSS generation through worker succeeds");
     }
-    assert!(valid_reference_image(&std::fs::read(&output).unwrap()));
+    if source.is_none() {
+        assert!(valid_reference_image(&std::fs::read(&output).unwrap()));
+    }
     assert!(!progress.is_empty());
     assert!(progress
         .iter()
         .all(|(step, total)| *step <= *total && *total <= steps));
     let resident = supervisor.resident_models();
     assert_eq!(resident.models.len(), 1);
-    assert!(resident.models[0]
-        .components
-        .iter()
-        .any(|component| component.slot == ComponentSlot::Tokenizer));
-    println!("MOSS worker artifacts: {}", artifacts.display());
+    for (slot, _) in files {
+        assert!(resident.models[0]
+            .components
+            .iter()
+            .any(|component| component.slot == *slot));
+    }
+    println!("{recipe} worker artifacts: {}", artifacts.display());
 }
 
 #[test]

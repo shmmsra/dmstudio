@@ -68,6 +68,22 @@ separately. Thumbnail preloading follows the card pane. Focused Gallery tests
 and browser checks with sample images passed, as did the owner-confirmed
 native scrolling check. The full gate was not rerun at the owner's request.
 
+**New-family source editing (DMS-085, 2026-12-09; owner walkthrough pending)**:
+The exact bundled MOSS Base, MOSS SFT and Krea 2 Turbo stacks support strength-based
+image-to-image and inpainting on
+Apple silicon with Metal. Changing only the source at seed 42 changed the
+outputs by 43.51 and 45.26 mean RGB levels respectively. A zero-feather mask
+preserved every unpainted pixel and changed the painted half by 8.63 and 5.08
+mean RGB levels. The equivalent Turbo comparisons measured 64.94 and 40.85
+mean RGB levels, with exact preservation outside the mask. These results
+establish input influence, not prompt accuracy. Qwen-Image 2.1 Turbo
+also supports strength-based image-to-image: its same-seed source comparison
+changed by 32.36 mean RGB levels. Its RGBA output is preserved. Its inpainting
+probe failed because the bridge's mask compositor accepts only RGB, so
+inpainting remains gated. Krea Raw and original Qwen checkpoints were not
+available in the local test fixtures. Remaining editing and LoRA support
+is still open.
+
 **MOSS LoRAs (DMS-085, 2026-12-01; owner check partial)**:
 Base and SFT now allow compatible text-to-image LoRAs with the existing
 mismatch and checksum checks; since 2026-12-06 unknown compatibility is a
@@ -79,8 +95,7 @@ does not validate other adapters, platforms or parity. On 2026-12-02 the owner
 confirmed Base generates with and without the anime adapter at default ramen
 settings, but reported no apparent anime style. The same-seed images visibly
 differ and the adapter is recorded at weight 1; style quality and the complete
-desktop walkthrough remain pending. Krea and Qwen LoRAs, MOSS image-to-image
-and inpainting, and DMS-085 remain open.
+desktop walkthrough remain pending. Krea and Qwen LoRAs and DMS-085 remain open.
 The full `make check` gate passes with 451 frontend tests using
 `NO_PROXY=127.0.0.1,localhost`.
 
@@ -274,7 +289,8 @@ A MOSS Base worker image-to-image investigation ran at strengths 0.6 and 0.75
 but did not recolor the kite as requested; a separate 0.75 CLI run did produce
 a predominantly blue kite. Repeating the CLI run with the worker's CPU RNG
 produced pixel-identical RGB output to the worker, which is not the independent
-stable-recipe parity gate. This is not sufficient to enable the app feature.
+stable-recipe parity gate. This early probe did not establish editing support;
+the later controlled source and mask comparisons are recorded above.
 Qwen 2.1 reference editing uses a separate vision component and reference-image
 input, not the existing initial-image bridge. A pinned-runtime Turbo CLI
 probe with the vision encoder successfully changed the source's red kite to

@@ -142,6 +142,9 @@ it("distinguishes new family recognition from runnable setups", () => {
   });
   expect(explanation).toHaveTextContent("Experimental MOSS-Image Base and SFT");
   expect(explanation).toHaveTextContent(
+    "The pinned MOSS stacks support image-to-image and inpainting",
+  );
+  expect(explanation).toHaveTextContent(
     "MOSS-Image Base and SFT support compatible LoRAs",
   );
   expect(explanation).toHaveTextContent(

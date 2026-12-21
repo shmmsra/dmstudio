@@ -187,6 +187,40 @@ A separate isolated native-app MCP call confirmed the same single-tokenizer
 plan, completed its download job and made the setup ready. Full downloads and
 owner walkthroughs, parity and measured fit guidance remain pending.
 
+## DMS-085 MOSS and Krea Turbo editing
+
+**Test command(s)**: On an Apple silicon Mac, run `npm run tauri dev` from
+the repository root with the Metal image engine available.
+
+**Setup**: Use the bundled MOSS-Image Base, MOSS-Image SFT and Krea 2 Turbo
+setups. Check their
+Capabilities before downloading: Image-to-image and Inpainting should both
+show Supported. Download or import the exact pinned stacks and use an opaque
+512×512 source PNG.
+
+**What to observe**: In Create, pick each setup, enter a prompt describing a
+change, select the source and set Strength to 0.75. Generate at seed 42, then
+repeat with a visibly different source. Restore the first source, paint half
+the image, set feather to 0 and generate again. In Gallery, re-run the masked
+image and verify Create restores the source, strength and mask.
+
+**Pass criteria**: The two sources produce different images at the same seed
+and settings. In the masked result, the unpainted half matches the original
+source and the painted half changes. The re-run retains both inputs.
+
+**Fail indicators**: Generate falls back to text-to-image, the mask changes
+unpainted pixels, or Gallery silently drops either recorded input. Prompt
+accuracy varies and is evaluated separately from input preservation. Krea 2
+Turbo is not a dedicated inpainting model: expect visible seams at the mask
+edge, and use its defaults (8 steps, CFG 1, flow shift 1.15) — settings
+carried over from MOSS (20+ steps, CFG 3, shift 5) badly distort the painted
+area. For quality masked edits, use SDXL Inpainting 0.1.
+
+Repeat the unmasked source check with the pinned Qwen-Image 2.1 Turbo text
+setup. It should expose Strength, retain RGBA output, and restore the source
+and strength on re-run. Inpainting stays unavailable. The separate Turbo Edit
+setup should still require a strengthless reference.
+
 ## DMS-085 MOSS image-to-image investigation
 
 **Test command(s)** (native macOS, repository root):
@@ -199,15 +233,16 @@ cargo test -p dmstudio-inference-worker --test native_smoke \
   investigates_moss_image_to_image_through_the_worker -- --ignored --nocapture
 ```
 
-**Setup**: Build the native bridge and obtain the pinned MOSS Base stack. Use
+**Setup**: Build the native bridge and obtain both pinned MOSS stacks. Use
 an opaque 512x512 PNG showing a red kite over a lake as the source.
 
-**What to observe**: The worker produces an image from the retained source
-at strength 0.75 with a prompt requesting a blue kite.
+**What to observe**: For Base and SFT, the worker compares two sources at
+strength 0.75 with identical settings, then generates with a zero-feather
+half-mask on the original source. It prints the mean RGB changes.
 
-**Pass criteria**: The worker completes, preserves its model components, and
-produces a valid image with progress. Inspect the image separately for whether
-the requested change occurred; technical completion is not semantic success.
+**Pass criteria**: Changing the source changes the output by more than five
+RGB levels on average. The masked output preserves every unpainted pixel
+and changes the painted half by more than five RGB levels on average.
 
 **Fail indicators**: The worker rejects the input, fails to generate, loses
 the component stack, or produces invalid output.
@@ -215,9 +250,10 @@ the component stack, or produces invalid output.
 **Verification status**: Worker runs at strengths 0.6 and 0.75 completed on
 native macOS, but their kites remained predominantly red. A separate CLI run
 at 0.75 produced a predominantly blue kite; the different worker result does
-not establish image-to-image support, and the desktop path remains blocked.
+not establish reliable recoloring.
 The CLI default uses a different RNG; repeating it with `--rng cpu` produced
 pixel-identical RGB to the worker. This is not the independent parity gate.
+The later controlled comparisons passed for Base and SFT on Apple silicon.
 
 ## DMS-085 MOSS SFT LoRA investigation
 
@@ -290,8 +326,7 @@ evidence.
 **Pass criteria**: Both setups produce recognizable images; the LoRA changes
 the result compared with the same-seed baseline. Generate stays enabled with only the
 `(compatibility unknown)` note and no confirmation checkbox. Gallery records
-the adapter and weight; re-running retains them. Image-to-image and
-inpainting remain unavailable for MOSS, and Krea/Qwen LoRAs remain disabled.
+the adapter and weight; re-running retains them. Krea/Qwen LoRAs remain disabled.
 The isolated test also checks repeated baseline variation, adapter influence,
 the Gallery index, recorded settings and a source-bound re-run for each setup.
 
@@ -811,8 +846,11 @@ native device; leave unavailable-device cases pending, not simulated.
    disabled prompt does not open Create. On a supported Mac with the checkpoint
    ready and engine installed, inpainting and LoRA have no device note and the sample
    prompt opens Create with its text prefilled, without starting a job.
-3. Check an incomplete MOSS, Krea or Qwen setup: unsupported image-to-image,
-   inpainting and applicable LoRA rows are Not supported.
+3. Check an incomplete MOSS or Krea 2 Turbo setup: image-to-image and
+   inpainting remain Supported for the pinned stack. Qwen-Image 2.1 Turbo's
+   text setup shows image-to-image Supported but inpainting and LoRA Not
+   supported. Krea Raw and the other Qwen text setups show all three Not
+   supported.
    Qwen-Image 2.1 text setups and their custom clones show transparent output.
 4. Open Setups and wait for the saved rows. Before selecting a setup, confirm
    the list loads without a `get_generation_options` request. Select a setup:

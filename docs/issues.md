@@ -1612,6 +1612,25 @@ first, then add image-to-image, inpainting and LoRA. Every feature must be
 supported for every model unless the model itself cannot support it; app
 limitations are not acceptable reasons to leave a feature gated.
 
+**MOSS and Krea Turbo editing (2026-12-09)**: The exact bundled MOSS Base,
+MOSS SFT and Krea 2 Turbo stacks now use the shared source and mask paths on Apple silicon with
+Metal. In native same-seed comparisons, changing only the source changed both
+outputs for each setup; a zero-feather half-mask preserved every unpainted pixel and changed
+the painted half. The app reports the capabilities before download. Prompt
+accuracy and the owner walkthrough remain open. Qwen-Image 2.1 Turbo also
+supports strength-based image-to-image: changing the source changed the
+output by 32.36 mean RGB levels. Its inpainting probe failed because the
+bridge mask compositor accepts RGB but the model produces RGBA. This is an
+app/runtime gap, not evidence that the model cannot inpaint. Krea Raw and the
+other Qwen text setups are not enabled for strength-based editing. Krea and
+Qwen LoRAs remain open. See
+the [native runbook](manual-testing.md#dms-085-moss-and-krea-turbo-editing).
+These checks prove input influence and mask preservation, not edit quality. A
+same-seed Krea Turbo comparison with a feather-8 rectangular mask found that 20
+steps, CFG 3 and shift 5 (MOSS-like values, which Create keeps when switching
+setups) badly distorted the painted area; Turbo defaults gave recognizable
+edits but still visible seams at the mask edge.
+
 **MOSS LoRAs (2026-12-01)**: The approved slice enables compatible LoRAs for
 Base and SFT text-to-image while retaining unknown-compatibility confirmation
 (made a non-blocking note on 2026-12-06 by the ADR-033 amendment),
@@ -1625,8 +1644,7 @@ Mean absolute RGB changes from baseline were 44.088 for Base and 40.817 for
 SFT. Artifacts are under
 `tmp/moss-lora-20261201-231854/`. This is one adapter and one device, not
 general compatibility or independent parity evidence; the Tauri UI and
-owner walkthrough remain pending. Krea and Qwen LoRAs and MOSS
-image-to-image and inpainting remain gated.
+owner walkthrough remain pending. Krea and Qwen LoRAs remain gated.
 
 **Qwen 2.1 reference editing (2026-11-30)**: The owner reports trying a few
 families successfully for text-to-image; this is not a complete family
@@ -1839,8 +1857,8 @@ on the strength of text-to-image smoke tests.
 A MOSS Base image-to-image investigation passed through the native worker with
 a retained 512x512 RGB source, strength 0.6, Euler/discrete, 20 steps, CFG 3,
 flow shift 5 and seed 42. The output retained the lake and kite, but the
-requested blue kite remained predominantly red, so this is not semantic
-validation and image-to-image remains blocked. The source and result are under
+requested blue kite remained predominantly red, so this did not establish
+semantic validation. The source and result are under
 `tmp/dms085-worker-1795977467584081000/`. At strength 0.75, a pinned CLI run
 produced a predominantly blue kite, but the corresponding worker output still
 had a predominantly red kite. Those results are under
@@ -1849,7 +1867,8 @@ the default CLI used a different RNG. Repeating the CLI run with CPU RNG, as
 used by the worker, produced pixel-identical RGB output to the worker. That
 bounded runtime/worker comparison is not the independent stable-recipe parity
 gate or evidence that the requested edit succeeded. The CPU-RNG output is under
-`tmp/dms085-moss-img2img-075-cpu-rng/`. Worker/app editing remains unverified.
+`tmp/dms085-moss-img2img-075-cpu-rng/`. See the newer controlled comparisons
+above for evidence of source and mask influence.
 Qwen 2.1's documented editing
 path uses a reference image and separate GGUF vision weights, whereas the
 current image-to-image bridge supplies an initial image; it cannot be enabled

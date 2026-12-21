@@ -6,8 +6,8 @@ use super::app_path_parity::{
 use super::gallery::{rerun_check, rerun_check_with_inputs, RerunStatus};
 use super::generation::{
     enqueue_job, enqueue_masked_job, generation_loras, generation_models, rerun_recorded_loras,
-    GenerationInput, GenerationPaths, GenerationState, LoraConfirmation, LoraRerun,
-    LoraRerunSource, LoraSelection, RuntimeIdentity,
+    store_generation_mask, store_source_image, GenerationInput, GenerationPaths, GenerationState,
+    LoraConfirmation, LoraRerun, LoraRerunSource, LoraSelection, RuntimeIdentity,
 };
 use super::lora_app_path::{assert_nonblank, difference, resource_guard};
 use super::{
@@ -19,8 +19,12 @@ use dmstudio_data::gallery::{self, MetadataState};
 use dmstudio_data::{AppDataPaths, ComponentStore, DownloadCancellation, Registry};
 use dmstudio_resolver::DependencyStatus;
 use dmstudio_worker::backend::Backend;
-use dmstudio_worker::queue::{GenerationJobStatus, ReferenceImageSpec};
-use dmstudio_worker::supervisor::{file_sha256, WorkerConfig, WorkerSupervisor};
+use dmstudio_worker::inpaint::InpaintArea;
+use dmstudio_worker::protocol::{FeatherPlacement, MaskedContent};
+use dmstudio_worker::queue::{
+    GenerationJobStatus, ImageToImageSpec, InpaintingSpec, ReferenceImageSpec,
+};
+use dmstudio_worker::supervisor::{bytes_sha256, file_sha256, WorkerConfig, WorkerSupervisor};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -560,25 +564,85 @@ fn verify_moss_tokenizer_download(registry: &Registry, store: &ComponentStore) {
 #[test]
 #[ignore = "requires native MOSS Base and SFT components and the pinned bridge"]
 fn moss_setups_import_generate_and_rerun_through_the_app() {
-    let reference =
-        PathBuf::from(std::env::var_os("DMS_MOSS_REFERENCE").expect("set DMS_MOSS_REFERENCE"));
+    moss_setup_app_path(false);
+}
+
+#[test]
+#[ignore = "requires native MOSS Base and SFT components, a 512x512 source PNG, and the pinned bridge"]
+fn moss_setups_edit_and_rerun_through_the_app() {
+    moss_setup_app_path(true);
+}
+
+fn moss_setup_app_path(edit: bool) {
+    family_setup_app_path(
+        "DMS_MOSS_REFERENCE",
+        &["moss-image-base", "moss-image-sft"],
+        &[
+            "moss-base-q4.gguf",
+            "moss-sft-q4.gguf",
+            "qwen35-9b-q4.gguf",
+            "flux2-vae.safetensors",
+            "tokenizer.json",
+        ],
+        (20, Some(5.0)),
+        if edit { &[false, true] } else { &[] },
+    );
+}
+
+#[test]
+#[ignore = "requires native Krea 2 Turbo components, a 512x512 source PNG, and the pinned bridge"]
+fn krea_turbo_edits_and_reruns_through_the_app() {
+    family_setup_app_path(
+        "DMS_KREA_REFERENCE",
+        &["krea-2-turbo"],
+        &[
+            "krea-turbo-q4.gguf",
+            "qwen3vl-4b-q4.gguf",
+            "wan21-vae.safetensors",
+        ],
+        (8, Some(1.15)),
+        &[false, true],
+    );
+}
+
+#[test]
+#[ignore = "requires native Qwen 2.1 Turbo components, a 512x512 source PNG, and the pinned bridge"]
+fn qwen_21_turbo_image_to_image_reruns_through_the_app() {
+    family_setup_app_path(
+        "DMS_QWEN21_REFERENCE",
+        &["qwen-image-2-1-turbo"],
+        &[
+            "qwen21-turbo-q4.gguf",
+            "qwen3vl-8b-q4.gguf",
+            "qwen21-vae.safetensors",
+        ],
+        (8, None),
+        &[false],
+    );
+}
+
+fn family_setup_app_path(
+    reference_env: &str,
+    recipes: &[&str],
+    files: &[&str],
+    sampling: (u32, Option<f32>),
+    edit_modes: &[bool],
+) {
+    let edit = !edit_modes.is_empty();
+    let reference = PathBuf::from(
+        std::env::var_os(reference_env).unwrap_or_else(|| panic!("set {reference_env}")),
+    );
     let run_id = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let artifacts = repository().join(format!("tmp/dms085-moss-app-{run_id}"));
+    let artifacts = repository().join(format!("tmp/dms085-{}-app-{run_id}", recipes[0]));
     let paths = AppDataPaths::create(artifacts.join("data"), artifacts.join("cache")).unwrap();
     let registry = Registry::open(paths.registry_path()).unwrap();
     let store = ComponentStore::open(&paths, registry.clone()).unwrap();
     let catalog = DetectionCatalog::bundled().unwrap();
 
-    for file in [
-        "moss-base-q4.gguf",
-        "moss-sft-q4.gguf",
-        "qwen35-9b-q4.gguf",
-        "flux2-vae.safetensors",
-        "tokenizer.json",
-    ] {
+    for file in files {
         import_local_model_file(&reference.join(file), false, &registry, &store, &catalog)
             .unwrap_or_else(|error| panic!("{file}: {error}"));
     }
@@ -605,7 +669,33 @@ fn moss_setups_import_generate_and_rerun_through_the_app() {
         |_| {},
     );
 
-    for recipe_id in ["moss-image-base", "moss-image-sft"] {
+    let source = edit.then(|| {
+        let source_path =
+            PathBuf::from(std::env::var_os("DMS_085_SOURCE").expect("set DMS_085_SOURCE"));
+        let source = read_saved_png(&source_path);
+        assert_eq!((source.width, source.height), (512, 512));
+        let sha = store_source_image(&generation.paths, &source_path)
+            .unwrap()
+            .sha256;
+        let mask_pixels: Vec<u8> = (0..512 * 512)
+            .map(|i| if i % 512 < 256 { 255 } else { 0 })
+            .collect();
+        let mut mask = Vec::new();
+        let mut encoder = png::Encoder::new(&mut mask, 512, 512);
+        encoder.set_color(png::ColorType::Grayscale);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&mask_pixels)
+            .unwrap();
+        store_generation_mask(&generation.paths, &sha, &mask).unwrap();
+        (sha, source, mask_pixels, bytes_sha256(&mask))
+    });
+    let modes = if edit { edit_modes } else { &[false] };
+    for (&recipe_id, &masked) in recipes
+        .iter()
+        .flat_map(|recipe_id| modes.iter().map(move |masked| (recipe_id, masked)))
+    {
         let models = generation_models(&registry, &store).unwrap();
         let setup_id = format!("setup:{recipe_id}");
         let (model, ready) = models
@@ -615,10 +705,32 @@ fn moss_setups_import_generate_and_rerun_through_the_app() {
         let ready = ready.as_ref().unwrap_or_else(|| {
             panic!("{setup_id} should reuse the imported component stack: {model:?}")
         });
-        assert_eq!(ready.components.len(), 4);
+        assert_eq!(
+            ready.components.len(),
+            if recipe_id.starts_with("moss") { 4 } else { 3 }
+        );
         let settings = ready.options.defaults.clone();
-        let prompt = "A small red paper kite flying over a blue lake, detailed photograph";
-        let job = enqueue_job(
+        let prompt = if edit {
+            "A blue paper kite flying over a blue lake, detailed photograph"
+        } else {
+            "A small red paper kite flying over a blue lake, detailed photograph"
+        };
+        let image_input = source.as_ref().map(|(sha, ..)| ImageToImageSpec {
+            source_sha256: sha.clone(),
+            strength: 0.75,
+        });
+        let mask_input = source
+            .as_ref()
+            .filter(|_| masked)
+            .map(|(_, _, _, sha)| InpaintingSpec {
+                mask_sha256: sha.clone(),
+                feather: 0,
+                placement: FeatherPlacement::Inside,
+                area: InpaintArea::WholeImage,
+                region: None,
+                content: MaskedContent::Original,
+            });
+        let job = enqueue_masked_job(
             GenerationInput {
                 model_id: setup_id.clone(),
                 prompt: prompt.to_owned(),
@@ -626,16 +738,18 @@ fn moss_setups_import_generate_and_rerun_through_the_app() {
                 settings: settings.clone(),
                 seed: Some(42),
                 loras: None,
-                image_to_image: None,
-                inpainting: None,
+                image_to_image: image_input.clone(),
+                inpainting: mask_input.clone(),
                 lora_confirmation: None,
                 reference_image: None,
                 lora_rerun: None,
             },
+            &generation.paths,
             &registry,
             &store,
             &worker,
             &generation.queue,
+            None,
         )
         .unwrap();
         let started = Instant::now();
@@ -660,8 +774,8 @@ fn moss_setups_import_generate_and_rerun_through_the_app() {
         };
         assert_eq!(metadata.settings.id, recipe_id);
         assert_eq!(metadata.prompt, prompt);
-        assert_eq!((metadata.steps, metadata.flow_shift), (20, Some(5.0)));
-        assert_eq!(metadata.model.components.len(), 4);
+        assert_eq!((metadata.steps, metadata.flow_shift), sampling);
+        assert_eq!(metadata.model.components.len(), ready.components.len());
         for component in &ready.components {
             assert!(metadata
                 .model
@@ -669,25 +783,64 @@ fn moss_setups_import_generate_and_rerun_through_the_app() {
                 .iter()
                 .any(|entry| entry.sha256 == component.sha256));
         }
-        let (status, differences, rerun) =
-            rerun_check(&metadata, &models, &generation.runtime.info());
+        let (status, differences, rerun) = rerun_check_with_inputs(
+            &metadata,
+            &models,
+            &generation.runtime.info(),
+            &generation.paths,
+        );
         assert_eq!(status, RerunStatus::Ready, "{differences:?}");
         let rerun = rerun.unwrap();
         assert_eq!(rerun.model_id, setup_id);
-        assert_eq!(rerun.settings, settings);
+        assert_eq!(
+            rerun.settings,
+            dmstudio_resolver::GenerationSettings {
+                flow_shift: settings.flow_shift.map(|value| f64::from(value as f32)),
+                sigmas: settings.sigmas.map(|values| {
+                    values
+                        .into_iter()
+                        .map(|value| f64::from(value as f32))
+                        .collect()
+                }),
+                ..settings
+            }
+        );
         assert_eq!(rerun.seed, Some(42));
-        let image = super::app_path_parity::read_saved_png(&output);
+        assert_eq!(rerun.image_to_image, image_input);
+        assert_eq!(rerun.inpainting, mask_input);
+        if recipe_id == "qwen-image-2-1-turbo" {
+            let decoder =
+                png::Decoder::new(std::io::BufReader::new(fs::File::open(output).unwrap()));
+            let mut reader = decoder.read_info().unwrap();
+            let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+            let info = reader.next_frame(&mut pixels).unwrap();
+            assert_eq!(
+                (info.width, info.height, info.color_type),
+                (512, 512, png::ColorType::Rgba)
+            );
+            assert!(pixels.chunks_exact(4).any(|pixel| pixel != &pixels[..4]));
+            continue;
+        }
+        let image = read_saved_png(&output);
         assert_eq!((image.width, image.height), (512, 512));
         assert!(image.pixels.windows(2).any(|pair| pair[0] != pair[1]));
+        if let Some((_, source, mask, _)) = source.as_ref().filter(|_| masked) {
+            assert!(image
+                .pixels
+                .chunks_exact(3)
+                .zip(source.pixels.chunks_exact(3))
+                .zip(mask)
+                .all(|((output, original), &mask)| mask != 0 || output == original));
+        }
     }
     assert_eq!(
         gallery::list_outputs(&generation.paths.outputs_dir)
             .unwrap()
             .len(),
-        2
+        recipes.len() * modes.len()
     );
     assert!(fs::metadata(&artifacts).unwrap().is_dir());
-    println!("MOSS app-path artifacts: {}", artifacts.display());
+    println!("{} app-path artifacts: {}", recipes[0], artifacts.display());
 }
 
 #[test]

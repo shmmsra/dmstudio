@@ -59,7 +59,7 @@ const IMAGE_TO_IMAGE_UNVERIFIED_REASON: &str =
 const REFERENCE_IMAGE_UNVERIFIED_REASON: &str =
     "Reference editing requires a ready Qwen-Image 2.1 edit setup on an Apple silicon Mac with Metal.";
 const INPAINTING_UNVERIFIED_REASON: &str =
-    "Inpainting supports ready standard or dedicated 9-channel SD 1.5/SDXL checkpoints and complete FLUX.1 setups on an Apple silicon Mac with Metal. Other specialized variants are unsupported.";
+    "Inpainting supports ready standard or dedicated 9-channel SD 1.5/SDXL checkpoints, complete FLUX.1 setups, and the verified MOSS-Image Base, MOSS-Image SFT and Krea 2 Turbo stacks on an Apple silicon Mac with Metal.";
 const INPAINTING_PLATFORM_REASON: &str =
     "Inpainting is unavailable on this device. It requires an Apple silicon Mac with Metal.";
 #[cfg(test)]
@@ -256,6 +256,8 @@ impl GenerationExecutor for DesktopExecutor {
             if job.spec.loras.is_some()
                 || job.spec.inpainting.is_some()
                 || job.spec.reference_image.is_some()
+                || (job.spec.image_to_image.is_some()
+                    && requires_verified_editing_stack(&job.spec.architecture))
             {
                 let verification_started = std::time::Instant::now();
                 let verification = self
@@ -985,8 +987,8 @@ pub struct ImageToImageSupport {
 
 fn image_to_image_support(model: &GenerationModel, metal_on_macos: bool) -> ImageToImageSupport {
     let supported = metal_on_macos
-        && !model.inpainting_only
-        && image_to_image_architecture_supported(&model.architecture);
+        && image_to_image_platform_supported(&model.architecture, std::env::consts::ARCH)
+        && model_accepts_image_to_image(model);
     ImageToImageSupport {
         supported,
         reason: (!supported).then(|| {
@@ -1061,15 +1063,117 @@ pub(crate) fn inpainting_model_identity_supported(
                         || component.sha256.eq_ignore_ascii_case(model_sha256))
             })
         }),
+        "moss-image" | "krea-2" => verified_editing_stack(architecture, model_sha256, components),
         _ => false,
     }
 }
 
-fn image_to_image_architecture_supported(architecture: &str) -> bool {
+fn verified_editing_stack(
+    architecture: &str,
+    model_sha256: &str,
+    components: &[SpecComponent],
+) -> bool {
+    const MOSS_DIFFUSION: [&str; 2] = [
+        "bf696d92122756ddcc6518d8ef9ffd648fa1de0931571432e0c43837d7f1371b",
+        "902dbb0364d8b313cd91792b3cfe7c87b987386f0c5414986f3f1027b82b2225",
+    ];
+    let (diffusion, companions): (&[&str], &[(ComponentSlot, &str)]) = match architecture {
+        "moss-image" => (
+            &MOSS_DIFFUSION,
+            &[
+                (
+                    ComponentSlot::Llm,
+                    "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
+                ),
+                (
+                    ComponentSlot::Vae,
+                    "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3",
+                ),
+                (
+                    ComponentSlot::Tokenizer,
+                    "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523",
+                ),
+            ],
+        ),
+        "krea-2" => (
+            &["273a98be1afe317bc7228403b6434647eaf866cebe6aff1980c401b950473807"],
+            &[
+                (
+                    ComponentSlot::Llm,
+                    "66358cb18bb6b3b1b6675aa412c7a88ef01d228f481184d13668e5201c730a0a",
+                ),
+                (
+                    ComponentSlot::Vae,
+                    "2fc39d31359a4b0a64f55876d8ff7fa8d780956ae2cb13463b0223e15148976b",
+                ),
+            ],
+        ),
+        "qwen-image-2-1" => (
+            &["8940e8b522af886e0c0f5afddf720e82dd223cb9a43580b5f61c4d740452ac20"],
+            &[
+                (
+                    ComponentSlot::Llm,
+                    "67d1659bfe71b89d50b45a4ad1a9e5b997e5bb16ce5da66a6a6167abd569e9e2",
+                ),
+                (
+                    ComponentSlot::Vae,
+                    "bb21f7473051e1ac368515dd3f2e15cd44d7a11748ee8823e1ddca3e4876b7c9",
+                ),
+            ],
+        ),
+        _ => return false,
+    };
+    components.len() == companions.len() + 1
+        && diffusion
+            .iter()
+            .any(|sha| sha.eq_ignore_ascii_case(model_sha256))
+        && companions
+            .iter()
+            .copied()
+            .chain([(ComponentSlot::DiffusionModel, model_sha256)])
+            .all(|(slot, sha)| {
+                components.iter().any(|component| {
+                    component.slot == slot && component.sha256.eq_ignore_ascii_case(sha)
+                })
+            })
+}
+
+fn image_to_image_stack_supported(
+    architecture: &str,
+    identity: Option<(&str, &[SpecComponent])>,
+) -> bool {
     matches!(
         architecture,
         "stable-diffusion-1.5" | "stable-diffusion-xl" | "flux.1"
-    )
+    ) || identity
+        .is_some_and(|(sha, components)| verified_editing_stack(architecture, sha, components))
+}
+
+fn model_stack_identity(model: &GenerationModel) -> Option<(&str, &[SpecComponent])> {
+    model
+        .model_sha256
+        .as_deref()
+        .map(|sha| (sha, model.components.as_slice()))
+        .or_else(|| {
+            model
+                .pinned_identity
+                .as_ref()
+                .map(|(sha, components)| (sha.as_str(), components.as_slice()))
+        })
+}
+
+fn model_accepts_image_to_image(model: &GenerationModel) -> bool {
+    !model.inpainting_only
+        && !model.reference_image
+        && image_to_image_stack_supported(&model.architecture, model_stack_identity(model))
+}
+
+fn requires_verified_editing_stack(architecture: &str) -> bool {
+    matches!(architecture, "moss-image" | "krea-2" | "qwen-image-2-1")
+}
+
+fn image_to_image_platform_supported(architecture: &str, cpu: &str) -> bool {
+    !requires_verified_editing_stack(architecture) || cpu == "aarch64"
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -1230,15 +1334,17 @@ fn model_capabilities(
     } else {
         supported(CapabilityKind::TextToImage, None, None)
     };
+    let identity = model_stack_identity(model);
+    let image_stack_supported = image_to_image_stack_supported(&model.architecture, identity);
     let image = if model.reference_image {
         unsupported(
             CapabilityKind::ImageToImage,
             "This setup uses reference editing instead of image-to-image.",
         )
-    } else if !image_to_image_architecture_supported(&model.architecture) {
+    } else if !image_stack_supported {
         unsupported(
             CapabilityKind::ImageToImage,
-            "Image-to-image is not supported for this model family.",
+            "Image-to-image is not supported for this model stack.",
         )
     } else if layout_unknown {
         unknown(CapabilityKind::ImageToImage)
@@ -1248,11 +1354,13 @@ fn model_capabilities(
             "This checkpoint requires inpainting with a painted mask.",
         )
     } else {
-        supported(
-            CapabilityKind::ImageToImage,
-            None,
-            (!metal_on_macos).then_some("Image-to-image requires macOS with Metal."),
-        )
+        let device_reason = if requires_verified_editing_stack(&model.architecture) {
+            (!inpainting_backend)
+                .then_some("Image-to-image requires an Apple silicon Mac with Metal.")
+        } else {
+            (!metal_on_macos).then_some("Image-to-image requires macOS with Metal.")
+        };
+        supported(CapabilityKind::ImageToImage, None, device_reason)
     };
     let reference = if model.reference_image && model.architecture == "qwen-image-2-1" {
         supported(
@@ -1267,21 +1375,12 @@ fn model_capabilities(
             "This setup does not support reference-image editing.",
         )
     };
-    let identity_verified = model
-        .model_sha256
-        .as_deref()
-        .map(|sha256| (sha256, model.components.as_slice()))
-        .or_else(|| {
-            model
-                .pinned_identity
-                .as_ref()
-                .map(|(sha256, components)| (sha256.as_str(), components.as_slice()))
-        })
-        .is_some_and(|(sha256, components)| {
-            inpainting_model_identity_supported(&model.architecture, sha256, components)
-        });
+    let identity_verified = identity.is_some_and(|(sha256, components)| {
+        inpainting_model_identity_supported(&model.architecture, sha256, components)
+    });
     let inpainting = if model.reference_image
-        || !image_to_image_architecture_supported(&model.architecture)
+        || !image_stack_supported
+        || model.architecture == "qwen-image-2-1"
     {
         unsupported(
             CapabilityKind::Inpainting,
@@ -1326,7 +1425,7 @@ fn model_capabilities(
             status: workflow.status,
             reason: if workflow.status == CapabilityStatus::Supported {
                 Some(
-                    "Compatible adapters only; unknown compatibility may require confirmation."
+                    "Unknown adapter compatibility is shown as a note; known mismatches are blocked."
                         .to_owned(),
                 )
             } else {
@@ -3661,7 +3760,11 @@ pub(crate) fn generation_spec(
         validate_image_to_image_spec(image)?;
         if !cfg!(target_os = "macos")
             || !matches!(Backend::for_current_platform(), Ok(Backend::Metal))
-            || !image_to_image_architecture_supported(&ready.architecture)
+            || !image_to_image_platform_supported(&ready.architecture, std::env::consts::ARCH)
+            || !image_to_image_stack_supported(
+                &ready.architecture,
+                Some((&ready.model_sha256, &ready.components)),
+            )
         {
             return Err(IMAGE_TO_IMAGE_UNVERIFIED_REASON.to_owned());
         }
@@ -6203,6 +6306,50 @@ mod tests {
             capability(&rows, CapabilityKind::Inpainting).status,
             CapabilityStatus::Supported
         );
+    }
+
+    #[test]
+    fn editing_capabilities_follow_verified_stacks_before_download() {
+        for (id, inpainting) in [
+            ("moss-image-base", true),
+            ("moss-image-sft", true),
+            ("krea-2-turbo", true),
+            ("qwen-image-2-1-turbo", false),
+        ] {
+            let bundled = super::super::bundled_recipe(id).unwrap();
+            let (mut model, _) = tests_support::ready_setup_models("unused").remove(0);
+            model.architecture = bundled.recipe.architecture.as_str().to_owned();
+            model.readiness = GenerationReadiness::NeedsFiles;
+            model.model_sha256 = None;
+            model.components.clear();
+            model.pinned_identity = recipe_pinned_identity(&bundled.recipe);
+            let rows = model_capabilities(&model, false, false);
+            let image = capability(&rows, CapabilityKind::ImageToImage);
+            assert_eq!(image.status, CapabilityStatus::Supported);
+            assert!(image.device_reason.is_some());
+            let mask = capability(&rows, CapabilityKind::Inpainting);
+            assert_eq!(mask.status == CapabilityStatus::Supported, inpainting);
+            assert_eq!(mask.device_reason.is_some(), inpainting);
+            let (sha, components) = model.pinned_identity.take().unwrap();
+            model.readiness = GenerationReadiness::Ready;
+            model.model_sha256 = Some(sha);
+            model.components = components;
+            assert_eq!(
+                image_to_image_support(&model, true).supported,
+                std::env::consts::ARCH == "aarch64"
+            );
+            model
+                .components
+                .iter_mut()
+                .find(|component| component.slot == ComponentSlot::Vae)
+                .unwrap()
+                .sha256 = "a".repeat(64);
+            let rows = model_capabilities(&model, true, true);
+            for id in [CapabilityKind::ImageToImage, CapabilityKind::Inpainting] {
+                assert_eq!(capability(&rows, id).status, CapabilityStatus::Unsupported);
+            }
+            assert!(!image_to_image_support(&model, true).supported);
+        }
     }
 
     #[test]
