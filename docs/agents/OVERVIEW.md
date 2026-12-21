@@ -48,6 +48,7 @@ Full ADRs in [`docs/decisions/`](../decisions/). Read the ADR before changing an
 | [ADR-041](../decisions/0041-app-wide-toasts.md) | App-wide transient notifications | Bounded, timed completion toasts across tabs/dialogs; actionable errors remain inline |
 | [ADR-042](../decisions/0042-next-generation-image-families.md) | Next-generation image families | Experimental pinned component stacks, gated access, alpha and sampling preservation; validation in progress |
 | [ADR-043](../decisions/0043-setup-capabilities-and-cache.md) | Authoritative setup capabilities and session cache | Backend-owned eligibility and prerequisites; shared, revision-guarded memory snapshot with explicit invalidation |
+| [ADR-044](../decisions/0044-polyform-shield-license.md) | PolyForm Shield 1.0.0 license | Any use except competing products; unpublished history rewritten so no commit carries MIT |
 
 *Add new rows as ADRs accumulate.*
 

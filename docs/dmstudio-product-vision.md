@@ -509,7 +509,7 @@ Do not start a broad catalog launch until detection, abstention, and fit claims 
 5. CivitAI API key handling for gated/early-access models.
 6. macOS: sd.cpp Metal vs adding an MLX path for Apple Silicon performance parity with Draw Things? Now Phase 1 work since macOS is the first target (DMS-021, DMS-005).
 7. **Resolved in DMS-020:** Optional SafeTensors LoRA application is included in the amended first-release boundary. Detection remains bounded by tested coverage; identifying a LoRA does not establish its base-model compatibility.
-8. Licensing for dmstudio itself (MIT/Apache vs AGPL). The repository currently carries an MIT `LICENSE` from the bootstrap; confirm or change it in DMS-023 (a change requires an ADR).
+8. **Resolved in DMS-093:** DM Studio is licensed under PolyForm Shield 1.0.0, which allows any use except providing competing products ([ADR-044](decisions/0044-polyform-shield-license.md)). DMS-023 had initially retained the bootstrap MIT `LICENSE`.
 9. Name: "dmstudio" availability (domain, GitHub org, trademark).
 10. **Resolved in DMS-002:** implement DM Studio independently, taking inspiration/references from zig-ai where useful ([ADR-003](decisions/0003-independent-implementation-zig-ai-reference.md)). This strategy does not select the implementation stack or worker integration mode.
 11. **Proposed architectural direction, pending validation:** ship the resolver as a standalone library plus versioned, language-neutral recipe spec, with the desktop app as its first client. Validate the API and packaging in Phase 1; revisit only if the prototype shows the boundary adds material cost without enabling independent testing or integration.

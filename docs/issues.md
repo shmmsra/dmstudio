@@ -57,7 +57,7 @@ Tickets use the prefix `DMS-NNN`, numbered sequentially (e.g. `DMS-001`, `DMS-00
 **Acceptance criteria**:
 
 - [x] Check "dmstudio" availability (domain, GitHub org, package names, basic trademark search) and record the decision (vision §12, Q9). `dmstudio.com` is registered and the `DMStudio` GitHub organization exists; the exact npm package lookup was not found. The crates.io lookup was blocked, and public trademark searches were inconclusive, not legal clearance. Keep the current "DM Studio" name for now; no domain or organization is being claimed or acquired.
-- [x] Confirm the project licence; `LICENSE` remains MIT from the bootstrap (vision §12, Q8).
+- [x] Confirm the project licence; `LICENSE` remains MIT from the bootstrap (vision §12, Q8). Superseded by DMS-093: PolyForm Shield 1.0.0 (ADR-044).
 - [x] Name a primary maintainer and backup for each release-critical area (release engineering, runtime upgrades, recipe review, security, each supported OS/GPU combination), or state plainly that support is best-effort (vision §5.6). Shivam Mishra remains the project owner and current test owner; no backups are named, so support is best-effort. The existing macOS-primary and non-blocking Windows test matrix remains unchanged; Linux and Intel Macs are outside the initial support boundary.
 - [x] Add `SECURITY.md` with a reporting channel and expected response, and document the issue-triage policy and runtime support window. GitHub private vulnerability reporting is the designated channel when enabled for the hosted repository; do not disclose vulnerability details publicly. Acknowledgment and remediation are best-effort with no response-time or runtime-support SLA; support targets the latest release with its pinned runtime. Feature and bug prioritization remains in this in-repository tracker.
 
@@ -67,6 +67,24 @@ name and MIT license remain unchanged; no brand filing or namespace acquisition
 is planned. Keep governance and support commitments minimal.
 
 **Dependencies**: DMS-001 and DMS-003. Must be complete before DMS-030 packaging and the DMS-015 release.
+
+#### DMS-093 · P1 · DONE (2026-12-21; pending) · PolyForm Shield license before publication
+
+**Relicense DM Studio so the public repository cannot be used for competing products**
+
+**Acceptance criteria**:
+
+- [x] Replace MIT with PolyForm Shield 1.0.0 and its required copyright notice in `LICENSE`; use `PolyForm-Shield-1.0.0` in the Cargo workspace and update the README and repository map ([ADR-044](decisions/0044-polyform-shield-license.md)).
+- [x] Rewrite the unpublished `main` history so no commit carries MIT, preserving authors, committers, timestamps, messages and all other content; update Markdown citations of earlier commits to the rewritten IDs. Per-commit verification confirmed only these edits.
+- [x] Delete the unpublished `v0.1.0` tag and `dms-062-batched-cfg` branch.
+- [x] `make check` passes on the rewritten history.
+- [ ] Owner recreates the hosted repository and pushes the rewritten `main` before making it public, rather than force-pushing over the old history.
+
+**Owner context (2026-12-21)**: The repository was always private and never
+shared. The owner wants to publish it in this repository, with full history,
+while preventing use by competitors.
+
+**Dependencies**: Supersedes the DMS-023 licence decision.
 
 #### DMS-021 · P1 · DONE · Feasibility spike (c047f71; retained evidence)
 
@@ -3267,7 +3285,7 @@ No VAE implementation or expanded support claim is approved by this ticket.
 
 ---
 
-_Add new tickets to their phase section using the next sequential ID (next: DMS-092). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
+_Add new tickets to their phase section using the next sequential ID (next: DMS-094). Keep tickets ordered by dependencies within each phase; IDs reflect creation order, not sequence._
 
 ---
 
@@ -3275,6 +3293,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Commit                             |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------- |
+| 2026-12-21 | DMS-093 · DONE | Relicensed under PolyForm Shield 1.0.0 (ADR-044); rewrote unpublished history so no commit carries MIT, with authors, timestamps and messages unchanged. Owner republishes the hosted repository. | pending |
 | 2026-11-29 | DMS-086 · DONE | Reusable setups, model type filters and UI refinements; owner accepted existing bundled choices and closed with detailed walkthrough and broader curation evidence unreported.                                                                                                                                                                                                                                                                                                                               | 4f6adae (implementation)           |
 | 2026-11-16 | DMS-081 · DONE | Separate active generation from idle housekeeping for resident controls; owner verified on Windows.                                                                                                                                                                                                                                                                                                                                                                                                          | e07e398                            |
 | 2026-11-16 | DMS-082 · DONE | Report sampling-only native progress and reject older bridges; owner verified on Windows.                                                                                                                                                                                                                                                                                                                                                                                                                    | e07e398                            |

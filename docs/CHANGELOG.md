@@ -6,6 +6,25 @@
 
 ---
 
+## 2026-12-21 — DMS-093 PolyForm Shield license
+
+The owner plans to make the repository public but does not want competitors
+to use the code for competing products. DM Studio is now licensed under
+PolyForm Shield 1.0.0 ([ADR-044](decisions/0044-polyform-shield-license.md)),
+which allows any use except providing a competing product. MIT was rejected
+because it allows that use; PolyForm Noncommercial was rejected because it
+blocks all commercial use; FSL and BSL were rejected because their
+restrictions expire.
+
+Because the repository had never been shared, `main`'s history was rewritten
+so no commit carries MIT: `LICENSE`, the Cargo `license` field, the README
+license line and the repository-map comment were changed in every commit,
+and Markdown citations of earlier commits were updated to the new IDs.
+Authors, committers, timestamps, messages and all other content are
+unchanged, verified commit by commit; `make check` passes. The unpublished
+`v0.1.0` tag and `dms-062-batched-cfg` branch were deleted. Next: the owner
+recreates the hosted repository and pushes the rewritten `main`.
+
 ## 2026-12-09 — DMS-085 New-family source editing
 
 The pinned experimental MOSS Base, MOSS SFT and Krea 2 Turbo stacks can use a source image or a
