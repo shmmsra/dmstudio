@@ -68,7 +68,7 @@ is planned. Keep governance and support commitments minimal.
 
 **Dependencies**: DMS-001 and DMS-003. Must be complete before DMS-030 packaging and the DMS-015 release.
 
-#### DMS-094 · P1 · DONE (2026-12-22; pending) · PolyForm Strict license before publication
+#### DMS-094 · P1 · DONE (2026-12-22; a9c11d8) · PolyForm Strict license before publication
 
 **Restrict DM Studio to noncommercial experimentation and personal use**
 
@@ -3311,7 +3311,7 @@ _Add new tickets to their phase section using the next sequential ID (next: DMS-
 
 | Date       | Ticket         | Title                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Commit                             |
 | ---------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------- |
-| 2026-12-22 | DMS-094 · DONE | Relicensed under PolyForm Strict 1.0.0 (ADR-045), superseding Shield; rewrote unpublished history so no commit carries Shield, with authors, timestamps and messages unchanged. Owner republishes the hosted repository. | pending |
+| 2026-12-22 | DMS-094 · DONE | Relicensed under PolyForm Strict 1.0.0 (ADR-045), superseding Shield; rewrote unpublished history so no commit carries Shield, with authors, timestamps and messages unchanged. Owner republishes the hosted repository. | a9c11d8 |
 | 2026-12-21 | DMS-093 · DONE | Relicensed under PolyForm Shield 1.0.0 (ADR-044); rewrote unpublished history so no commit carries MIT, with authors, timestamps and messages unchanged. Owner republishes the hosted repository. | 843aa16 |
 | 2026-11-29 | DMS-086 · DONE | Reusable setups, model type filters and UI refinements; owner accepted existing bundled choices and closed with detailed walkthrough and broader curation evidence unreported.                                                                                                                                                                                                                                                                                                                               | 4f6adae (implementation)           |
 | 2026-11-16 | DMS-081 · DONE | Separate active generation from idle housekeeping for resident controls; owner verified on Windows.                                                                                                                                                                                                                                                                                                                                                                                                          | e07e398                            |
