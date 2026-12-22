@@ -101,22 +101,6 @@ laptop with an NVIDIA RTX A1000 (4 GB). Other Apple silicon Macs are best-effort
 PCs without an NVIDIA GPU cannot generate images yet. See
 [ADR-004](docs/decisions/0004-initial-platform-and-hardware-matrix.md).
 
-### Roadmap
-
-| Phase | Scope | Status |
-|---|---|---|
-| 0 | Project bootstrap | ✅ Complete |
-| 1 | Decisions and feasibility | 🔄 In progress |
-| 2 | Resolver, hardware detection and UI foundation | 🔄 In progress |
-| 3 | Curated image workflow | 🔄 In progress |
-| 4 | Catalog expansion | 🔄 In progress |
-| 5 | Video generation | 📋 Planned |
-| 6 | Local integrations (MCP, OpenAI-compatible API, LM Studio import) | 📋 Planned |
-| 7 | Resolver ecosystem and expansion | 📋 Planned |
-
-The full breakdown is in [`docs/requirements.md`](docs/requirements.md), and
-individual tickets are tracked in [`docs/issues.md`](docs/issues.md).
-
 ## Install
 
 Run the same command again to update to the latest
@@ -235,7 +219,7 @@ and [ADR-008](docs/decisions/0008-repository-layout-and-naming.md).
 |---|---|
 | [Project overview](docs/agents/OVERVIEW.md) | Architecture, tech stack and key decisions |
 | [Current status](docs/agents/STATUS.md) | Progress, verification results and what's next |
-| [Requirements](docs/requirements.md) | Phased roadmap with completed and planned work |
+| [Requirements](docs/requirements.md) | Project requirements and implementation status |
 | [Architecture decisions](docs/decisions/) | ADRs explaining why the project works the way it does |
 | [Changelog](docs/CHANGELOG.md) | What changed and why |
 | [Product vision](docs/dmstudio-product-vision.md) | Problem, landscape and long-term direction |
@@ -243,8 +227,13 @@ and [ADR-008](docs/decisions/0008-repository-layout-and-naming.md).
 
 ## Contributing
 
-DM Studio is built by a human owner working with AI coding agents (Claude,
-Codex, Copilot, Cursor and Gemini), using a documented, test-driven workflow:
+DM Studio is **not accepting outside contributions**. Its license does not
+permit modifying the software, so please don't open pull requests. Bug reports
+and feature requests are welcome through
+[GitHub Issues](https://github.com/shmmsra/dmstudio/issues).
+
+DM Studio is built by its owner working with AI coding agents (Claude, Codex,
+Copilot, Cursor and Gemini), using a documented, test-driven workflow:
 
 - **Plan first**: non-trivial changes start with a written plan that the owner
   approves before any code is written.
@@ -255,10 +244,7 @@ Codex, Copilot, Cursor and Gemini), using a documented, test-driven workflow:
 - **Docs are part of done**: status, changelog, requirements, tickets and ADRs
   are updated with every change.
 
-Read [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request. New
-contributors, human or agent, should read this file, then
-[`docs/dev-setup.md`](docs/dev-setup.md),
-[`docs/agents/OVERVIEW.md`](docs/agents/OVERVIEW.md) and `CONTRIBUTING.md`.
+The full workflow is in [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Support and security
 
@@ -273,10 +259,12 @@ response-time guarantee. Please report bugs and feature requests through
 ## License
 
 DM Studio is **source-available** under the
-[PolyForm Strict License 1.0.0](LICENSE). You may use it for personal,
-noncommercial purposes such as experimentation, study and hobby projects.
+[PolyForm Strict License 1.0.0](LICENSE). You may use it for noncommercial
+purposes, such as personal experimentation, study and hobby projects, and
+noncommercial organizations such as schools and charities may use it too.
 Commercial use, modifying the software and redistributing it are not
-permitted. It is not an OSI-approved open-source license.
+permitted. It is not an OSI-approved open-source license. See
+[ADR-045](docs/decisions/0045-polyform-strict-license.md).
 
 Third-party components keep their own licenses, including the MIT-licensed
 [stable-diffusion.cpp](third_party/stable-diffusion.cpp/LICENSE) and

@@ -102,7 +102,8 @@ What becomes easier? What becomes harder? What new commitments does this create?
 | [0041](0041-app-wide-toasts.md) | App-wide transient notifications | Accepted; owner approved for now, detailed walkthrough not reported |
 | [0042](0042-next-generation-image-families.md) | Next-generation image families | Accepted direction; implementation and validation in progress |
 | [0043](0043-setup-capabilities-and-cache.md) | Authoritative setup capabilities and session cache | Accepted; owner native walkthrough pending |
-| [0044](0044-polyform-shield-license.md) | PolyForm Shield 1.0.0 project license | Accepted |
+| [0044](0044-polyform-shield-license.md) | PolyForm Shield 1.0.0 project license | Superseded by ADR-045 |
+| [0045](0045-polyform-strict-license.md) | PolyForm Strict 1.0.0 project license | Accepted |
 
 *Add new rows as ADRs accumulate.*
 

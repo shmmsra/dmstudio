@@ -1,7 +1,7 @@
 # ADR-044: PolyForm Shield 1.0.0 project license
 
 **Date**: 2026-12-21
-**Status**: Accepted
+**Status**: Superseded by [ADR-045](0045-polyform-strict-license.md)
 **Decider**: Shivam Mishra (owner) + Copilot (2026-12-21 session)
 
 ## Context

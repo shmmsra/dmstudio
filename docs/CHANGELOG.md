@@ -6,6 +6,26 @@
 
 ---
 
+## 2026-12-22 — DMS-094 PolyForm Strict license
+
+The owner clarified that DM Studio should be used only for experimentation and
+personal, noncommercial use. PolyForm Shield (ADR-044) still allowed
+noncompeting commercial use, modification and redistribution, so DM Studio is
+now licensed under PolyForm Strict 1.0.0
+([ADR-045](decisions/0045-polyform-strict-license.md)). PolyForm Noncommercial
+was rejected because it allows redistributing modified copies; a custom
+personal-use license was rejected as nonstandard.
+
+The repository was still private, so `main`'s history was rewritten again so
+no commit carries Shield: `LICENSE`, the Cargo `license` field
+(`LicenseRef-PolyForm-Strict-1.0.0`), the README license statements and the
+repository-map comment were changed in every commit, and Markdown citations
+were updated to the new IDs. Authors, committers, timestamps, messages and all
+other content are unchanged, verified commit by commit. The README now states
+that outside contributions are not accepted, since Strict does not permit
+modifications, and no longer includes the roadmap section. Next: the owner
+recreates the hosted repository and pushes the rewritten `main`.
+
 ## 2026-12-21 — DMS-093 PolyForm Shield license
 
 The owner plans to make the repository public but does not want competitors

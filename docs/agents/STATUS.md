@@ -1,10 +1,10 @@
 # DM Studio — Current Status & Backlog
 
-> Updated: 2026-12-21
+> Updated: 2026-12-22
 > For the full feature history see [`docs/CHANGELOG.md`](../CHANGELOG.md).
 > For per-ticket detail see [`docs/issues.md`](../issues.md).
 > For the full phase breakdown see [`docs/requirements.md`](../requirements.md).
-> Current commit references use IDs from the 2026-12-21 rewrite (DMS-093),
+> Current commit references use IDs from the 2026-12-22 rewrite (DMS-094),
 > which changed only license lines and commit citations; timestamps are
 > unchanged. Historical tests and CI ran against the original commits.
 
@@ -25,14 +25,16 @@
 
 _Update this table as phases progress. Use ✅ Complete / 🔄 In progress / 📋 Planned / 🚫 Blocked._
 
-**PolyForm Shield license (DMS-093, 2026-12-21; owner republish pending)**:
-DM Studio is licensed under PolyForm Shield 1.0.0
-([ADR-044](../decisions/0044-polyform-shield-license.md)): any use except
-providing a competing product. It is source-available, not open source.
-`main`'s unpublished history was rewritten so no commit carries MIT, with
+**PolyForm Strict license (DMS-094, 2026-12-22; owner republish pending)**:
+DM Studio is licensed under PolyForm Strict 1.0.0
+([ADR-045](../decisions/0045-polyform-strict-license.md)), superseding the
+PolyForm Shield choice in ADR-044. It permits noncommercial use only and does
+not permit modifying or redistributing the software, so outside contributions
+are not accepted. It is source-available, not open source. `main`'s
+unpublished history was rewritten so no commit carries Shield or MIT, with
 authors, timestamps and messages unchanged; per-commit verification and
 `make check` passed. The owner must recreate the hosted repository and push
-`main` rather than force-pushing, so old MIT commits are not retained.
+`main` rather than force-pushing, so the old commits are not retained.
 
 **Non-blocking unknown LoRA compatibility (ADR-033 amendment, 2026-12-06;
 owner check pending)**: Create no longer shows the unknown-compatibility
