@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-12-27 — DMS-030 bundle the CUDA EULA on hosted runners
+
+v0.1.2 built both platforms but did not publish: staging the Windows runtime
+failed because the CUDA sub-package install does not include `EULA.txt`,
+which must ship beside the bundled CUDA DLLs. The release workflow now
+extracts it from NVIDIA's installer for the pinned CUDA version right after
+installing the toolkit. Committing a copy of the EULA was rejected because it
+could drift from the bundled CUDA version. Cold builds took up to 2h15m, so
+the job timeout rose from 180 to 300 minutes. v0.1.3 retries the release.
+
 ## 2026-12-27 — DMS-030 Windows release runner
 
 The first hosted release (v0.1.1) tagged correctly but did not publish: the

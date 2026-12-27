@@ -20,7 +20,10 @@ jobs:
   build:
     name: Bundle (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 180
+    # Cold native builds took about 2h15m on macOS and 1h40m on Windows.
+    timeout-minutes: 300
+    env:
+      CUDA_VERSION: "12.6.3"
     strategy:
       fail-fast: false
       matrix:
@@ -62,9 +65,19 @@ jobs:
         if: runner.os == 'Windows'
         uses: Jimver/cuda-toolkit@v0.2.36
         with:
-          cuda: "12.6.3"
+          cuda: ${{ env.CUDA_VERSION }}
           method: network
           sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "thrust", "visual_studio_integration"]'
+      # The bundle ships NVIDIA's EULA beside the CUDA DLLs. The sub-package
+      # install above omits EULA.txt, so take it from the installer archive.
+      - name: Add the CUDA EULA to the toolkit
+        if: runner.os == 'Windows'
+        run: |
+          curl -fsSLo cuda-installer.exe \
+            "https://developer.download.nvidia.com/compute/cuda/${CUDA_VERSION}/network_installers/cuda_${CUDA_VERSION}_windows_network.exe"
+          7z e -y cuda-installer.exe EULA.txt -o"$CUDA_PATH"
+          rm cuda-installer.exe
+          test -s "$(cygpath -u "$CUDA_PATH")/EULA.txt"
       - name: Set up the MSVC developer environment
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1

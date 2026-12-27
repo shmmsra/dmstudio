@@ -988,6 +988,14 @@ access violation during CMake's CUDA compiler check. The Windows release job
 now runs on `windows-2022` (Visual Studio 2022 17.14); v0.1.2 retries the
 release. The unused `v0.1.1` tag remains.
 
+**v0.1.2 attempt (2026-12-27)**: The Windows CUDA build succeeded on
+`windows-2022`, and the macOS ZIP built. Nothing was published because
+Windows staging failed: the sub-package CUDA install has no `EULA.txt`. The
+workflow now extracts `EULA.txt` from NVIDIA's CUDA installer for the same
+version before building, so a missing EULA fails in minutes. Cold release
+builds took about 2h15m (macOS) and 1h40m (Windows), so the job timeout is
+now 300 minutes. v0.1.3 retries the release; the unused `v0.1.2` tag remains.
+
 **Related follow-ups**: DMS-071 covers changing local storage after installation;
 DMS-074's completed Windows Vulkan feasibility study is recorded in its
 [research report](research/dms-074-windows-vulkan.md). Neither changes the
