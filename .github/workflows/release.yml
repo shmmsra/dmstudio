@@ -27,7 +27,9 @@ jobs:
         include:
           - os: macos-latest
             asset: DMStudio-macos-arm64.zip
-          - os: windows-latest
+          # windows-latest ships Visual Studio 2026, whose MSVC crashes the
+          # CUDA 12.6 compiler front end; Visual Studio 2022 is supported.
+          - os: windows-2022
             asset: DMStudio-windows-x64.zip
     defaults:
       run:

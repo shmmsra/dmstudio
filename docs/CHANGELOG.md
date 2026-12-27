@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-12-27 — DMS-030 Windows release runner
+
+The first hosted release (v0.1.1) tagged correctly but did not publish: the
+Windows bundle failed because `windows-latest` moved to Visual Studio 2026,
+whose MSVC 14.52 crashes CUDA 12.6's `cudafe++`. The Windows release job now
+pins `windows-2022` (Visual Studio 2022). Upgrading to a newer CUDA release
+was rejected for now because CUDA 13 raises the minimum NVIDIA driver and
+changes the bundled DLLs, which ADR-029 would need to revisit. v0.1.2 retries
+the release.
+
 ## 2026-12-27 — Recipe resolver-version check deferred to DMS-019
 
 Bumping `VERSION` to 0.1.1 made every bundled recipe invalid. Each recipe

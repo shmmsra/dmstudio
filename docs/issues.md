@@ -981,6 +981,13 @@ notarization, an in-app updater, Vulkan, Linux, and Intel Macs are out of scope.
 2026-11-06 blocker to anonymous downloads. The first hosted release and owner
 verification are still pending.
 
+**v0.1.1 attempt (2026-12-27)**: Tagging and dispatch worked, but no release
+was published because the Windows build failed. `windows-latest` now uses
+Visual Studio 2026 (MSVC 14.52), and CUDA 12.6's `cudafe++` crashed with an
+access violation during CMake's CUDA compiler check. The Windows release job
+now runs on `windows-2022` (Visual Studio 2022 17.14); v0.1.2 retries the
+release. The unused `v0.1.1` tag remains.
+
 **Related follow-ups**: DMS-071 covers changing local storage after installation;
 DMS-074's completed Windows Vulkan feasibility study is recorded in its
 [research report](research/dms-074-windows-vulkan.md). Neither changes the
