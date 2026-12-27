@@ -2,7 +2,7 @@
 //! release to immutable, hashed revisions (ADR-023). Remote recipe updates and
 //! local recipe imports are gated until a signed index exists (DMS-019).
 
-use crate::recipe::{is_slug, RESOLVER_INCOMPATIBLE};
+use crate::recipe::is_slug;
 use crate::{parse_model_family, parse_recipe, RuntimeCompatibility};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -173,31 +173,12 @@ fn identify(
             .map(|family| (family.id, family.revision, family.runtime_compatibility)),
     };
     parsed.map_err(|error| {
-        if error.0 == RESOLVER_INCOMPATIBLE {
-            RecipeLockError::Incompatible {
-                kind: data.kind,
-                id: declared_id(data.yaml),
-                reason: error.0,
-            }
-        } else {
-            RecipeLockError::Invalid(format!("bundled {} is invalid: {error}", data.kind))
-        }
+        RecipeLockError::Invalid(format!("bundled {} is invalid: {error}", data.kind))
     })
 }
 
-/// The declared id of a document that failed validation, for error messages.
-fn declared_id(yaml: &str) -> String {
-    #[derive(Deserialize)]
-    struct Declared {
-        id: String,
-    }
-    yaml_serde::from_str::<Declared>(yaml)
-        .map(|declared| declared.id)
-        .unwrap_or_else(|_| "<unknown>".to_owned())
-}
-
 /// Checks that every bundled document is the latest locked revision with the
-/// locked bytes, works with this resolver and `pinned_runtime`, and that the
+/// locked bytes, works with `pinned_runtime`, and that the
 /// lock pins nothing the app does not bundle.
 pub fn check_bundled_data(
     lock: &RecipeLock,

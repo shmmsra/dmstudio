@@ -24,6 +24,11 @@ Only recipes with complete recorded validation and verified generation defaults
 may carry `stable` status. Local imports remain untrusted regardless of their
 declared status.
 
+**DMS-030 amendment (2026-12-27)**: Recipes still declare resolver
+compatibility, but the bundled-only resolver does not enforce it against its
+own version ([ADR-023](0023-bundled-recipes-and-recipe-lock.md)). DMS-019
+restores enforcement for remote and imported recipes.
+
 ## Rationale
 
 - YAML is already the human-authored format in the vision draft and is

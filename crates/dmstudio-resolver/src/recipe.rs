@@ -5,8 +5,6 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 const RECIPE_SCHEMA_VERSION: u32 = 2;
-const VALID_RESOLVER_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub(crate) const RESOLVER_INCOMPATIBLE: &str = "recipe is incompatible with this resolver version";
 /// The most LoRA adapters one generation may apply (DMS-020).
 pub const MAX_RECIPE_LORAS: usize = 8;
 /// The adapter weight range Create accepts (DMS-020).
@@ -396,21 +394,10 @@ fn validate(recipe: &Recipe) -> Result<(), RecipeError> {
     if recipe.revision == 0 {
         return invalid("recipe revision must be a positive immutable revision");
     }
+    // Only the range's shape is checked. Bundled recipes cannot drift from the
+    // app that compiles them in; enforcing the range against the running
+    // version returns with remote recipes and imports (DMS-019).
     validate_version_range(&recipe.resolver_compatibility)?;
-    let current_version = Version::parse(VALID_RESOLVER_VERSION)
-        .expect("Cargo package version must be valid semantic versioning");
-    let minimum = Version::parse(&recipe.resolver_compatibility.min)
-        .map_err(|_| RecipeError("resolver minimum version is invalid".into()))?;
-    let maximum = recipe
-        .resolver_compatibility
-        .max
-        .as_deref()
-        .map(Version::parse)
-        .transpose()
-        .map_err(|_| RecipeError("resolver maximum version is invalid".into()))?;
-    if current_version < minimum || maximum.is_some_and(|max| current_version > max) {
-        return invalid(RESOLVER_INCOMPATIBLE);
-    }
 
     validate_runtime_compatibility(&recipe.runtime_compatibility)?;
     validate_sources(&recipe.sources)?;

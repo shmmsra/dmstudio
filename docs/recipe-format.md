@@ -52,7 +52,10 @@ and tokenizer roles for downloaded components.
   Preserve old records; cancelling a download does not remove recipe history.
 - `resolver_compatibility` is a semantic-version range, inclusive at both
   bounds. `max: null` means there is no declared upper bound. The resolver
-  rejects recipes whose range excludes its own version.
+  checks that the range is well formed but does not yet compare it with its
+  own version: recipes are compiled into the app, so they cannot drift from
+  it, and an app-version bump must not invalidate them. Enforcement returns
+  with remote recipes and local imports (DMS-019).
 - `runtime_compatibility.versions` lists exact runtime release, tag, or commit
   identifiers. An empty list means compatibility is unknown, not unrestricted.
 - `experimental` recipes may contain partial evidence but cannot claim usable

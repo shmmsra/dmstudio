@@ -36,9 +36,16 @@ runtime and fails when bundled data:
 - has bytes that differ from the locked hash for its revision (tampered);
 - has a revision missing from the lock (stale lock);
 - is older than the newest locked revision for its ID (rolled back);
-- is outside the resolver's compatibility range, or lists runtime versions
-  that exclude the app's pinned runtime (incompatible);
+- lists runtime versions that exclude the app's pinned runtime
+  (incompatible);
 - or when the lock pins data the app does not bundle.
+
+**DMS-030 amendment (2026-12-27)**: The resolver no longer compares each
+recipe's `resolver_compatibility` range with its own version. That version
+is the app version, so every release bump rejected all bundled recipes even
+though bundled data cannot drift from the app that compiles it in. The range
+must still be well formed. Enforcement returns with remote recipes and local
+imports in DMS-019.
 
 A second test requires every YAML file in `recipes/` and `recipes/families/`
 to be embedded, so no recipe data escapes the lock. A release is pinned by the

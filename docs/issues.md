@@ -969,6 +969,7 @@ notarization, an in-app updater, Vulkan, Linux, and Intel Macs are out of scope.
 - [x] Merging a `VERSION` change into `main` creates the `vX.Y.Z` tag and starts the release workflow, which builds macOS arm64 (Metal) and Windows x64 (CUDA) bundles and publishes them to GitHub Releases. (`.github/workflows/tag-on-version-bump.yml`, `release.yml`, `make bundle`.)
 - [x] Bundles are self-contained: release worker, native bridge, and licenses on both platforms, plus the CUDA runtime, cuBLAS, and cuBLASLt with NVIDIA's EULA on Windows; no first-run download. (`scripts/stage-runtime.mjs`, tested by `scripts/stage-runtime.test.mjs`. The macOS bundle was built and inspected natively; it links only system libraries.)
 - [x] Release publication requires both expected ZIPs. Each must contain the unchanged tagged project license and the required native runtime notices; the Windows ZIP must also include the NVIDIA EULA.
+- [x] An app-version bump does not invalidate bundled recipes. The resolver no longer compares their declared `resolver_compatibility` with the app version; DMS-019 restores the check for remote and imported recipes.
 - [x] One-line install/update scripts install the latest release (or `DMSTUDIO_VERSION` for rollback) and keep app data. (`scripts/install.sh`, `scripts/install.ps1`.)
 - [x] Record the NFR-2 size deviation and the NFR-5 signing deferral (ADR-029).
 - [ ] The first release workflow run succeeds on GitHub, including the Windows CUDA build.
@@ -2832,6 +2833,7 @@ No new dependency or push is planned.
 
 - [ ] Publish the resolver library and language-neutral specification with compatibility and versioning guarantees.
 - [ ] Establish signed-index release, verification, pinning, rollback, review, deprecation, and vulnerability-reporting processes. Include the DMS-029 deferrals: index signature and hash verification, last-verified local snapshots, rejection with an explanation, rollback, and local recipe import with an untrusted-content warning. Build on the recipe lock history ([ADR-023](decisions/0023-bundled-recipes-and-recipe-lock.md)).
+- [ ] Before accepting any remote or imported recipe, reject recipes whose `resolver_compatibility` range excludes the running app, with an explanation. Compare against a recipe-contract version that changes only when recipe meaning changes, not the app release version. DMS-030 removed this check because it rejected every bundled recipe on each app-version bump.
 - [ ] Provide contribution guidance and CI for schema, fixture, dependency, runtime-compatibility, and reference-generation validation.
 - [ ] Demonstrate one independent integration or external recipe contribution without requiring a desktop-app release.
 - [ ] Track adoption, recipe review latency, and stale/deprecated recipe rate.

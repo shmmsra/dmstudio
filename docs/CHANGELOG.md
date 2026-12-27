@@ -6,6 +6,18 @@
 
 ---
 
+## 2026-12-27 — Recipe resolver-version check deferred to DMS-019
+
+Bumping `VERSION` to 0.1.1 made every bundled recipe invalid. Each recipe
+declares the resolver versions it supports (`0.1.0` to `0.1.0`), and the
+resolver compared that range with its own crate version, which `make
+version-sync` sets to the app version. Bundled recipes are compiled into the
+app and cannot drift from it, so the comparison is removed; the range must
+still be well formed. Widening each recipe's range on every release was
+rejected because it requires a recipe revision and lock update each time.
+DMS-019 restores the check, against a separate recipe-contract version, for
+remote and imported recipes.
+
 ## 2026-12-27 — DMS-030 resume distribution
 
 The repository is now public, so anonymous release downloads are no longer

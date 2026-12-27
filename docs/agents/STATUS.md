@@ -949,8 +949,10 @@ generation from the updated ZIP without console pop-ups on 2026-11-05.
 Windows ZIP installation and rollback are tested with a mocked download. The
 repository is now public. Release publication requires both expected ZIPs,
 with an exact copy of the tagged PolyForm Strict license and the applicable
-runtime notices inside each archive. The first hosted release and owner
-install/update verification are still pending.
+runtime notices inside each archive. Bumping the app version no longer
+invalidates bundled recipes: their declared resolver range is not enforced
+until remote recipes and imports exist (DMS-019). The first hosted release
+and owner install/update verification are still pending.
 
 **DMS-063 LoRA follow-up (2026-11-07; owner walkthrough pending)**: Selected
 and setup-default SafeTensors LoRAs can now be combined with image-to-image

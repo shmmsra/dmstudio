@@ -118,16 +118,13 @@ fn accepts_unknown_runtime_compatibility_for_detection_only_data() {
 }
 
 #[test]
-fn rejects_a_recipe_incompatible_with_this_resolver() {
+fn app_version_bumps_do_not_invalidate_bundled_recipes() {
+    // The declared resolver range is not enforced until remote recipes and
+    // imports exist (DMS-019).
     let future = RECIPE.replacen("min: 0.1.0\n  max: 0.1.0", "min: 99.0.0\n  max: null", 1);
     assert_ne!(future, RECIPE);
     let lock = lock(&[recipe_entry(3, &sha256(&future)), family_entry()]);
-    let error = check_bundled_data(&lock, &bundled(&future), RUNTIME).unwrap_err();
-    assert!(
-        matches!(&error, RecipeLockError::Incompatible { id, reason, .. }
-            if id == "stable-diffusion-1-5" && reason.contains("resolver")),
-        "{error}"
-    );
+    check_bundled_data(&lock, &bundled(&future), RUNTIME).unwrap();
 }
 
 #[test]
