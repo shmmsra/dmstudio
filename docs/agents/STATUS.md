@@ -1,6 +1,6 @@
 # DM Studio — Current Status & Backlog
 
-> Updated: 2026-12-22
+> Updated: 2026-12-27
 > For the full feature history see [`docs/CHANGELOG.md`](../CHANGELOG.md).
 > For per-ticket detail see [`docs/issues.md`](../issues.md).
 > For the full phase breakdown see [`docs/requirements.md`](../requirements.md).
@@ -933,7 +933,7 @@ Any DMS-075 integration/packaging evaluation requires separate owner approval;
 no such ticket or support commitment is created here. See
 [`docs/issues.md`](../issues.md).
 
-**DMS-030 deferred (2026-11-06) — distribution.**
+**DMS-030 resumed (2026-12-27) — distribution.**
 Implemented per [ADR-029](../decisions/0029-bundled-runtime-and-unsigned-github-releases.md):
 the root `VERSION` file drives all manifests (`make version-sync`; checked by
 `make check`); merging a `VERSION` change into `main` tags `vX.Y.Z` and runs
@@ -947,10 +947,10 @@ NVIDIA GPU probe were changed to start without console windows; regression
 tests cover both launches. The owner confirmed model previews and SD 1.5
 generation from the updated ZIP without console pop-ups on 2026-11-05.
 Windows ZIP installation and rollback are tested with a mocked download. The
-owner is not ready to make the repository public, so the first real GitHub
-release run and owner install/update verification are deferred until then. The
-install scripts and release asset downloads are not usable anonymously against
-a private repository.
+repository is now public. Release publication requires both expected ZIPs,
+with an exact copy of the tagged PolyForm Strict license and the applicable
+runtime notices inside each archive. The first hosted release and owner
+install/update verification are still pending.
 
 **DMS-063 LoRA follow-up (2026-11-07; owner walkthrough pending)**: Selected
 and setup-default SafeTensors LoRAs can now be combined with image-to-image

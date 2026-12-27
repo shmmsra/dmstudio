@@ -1852,8 +1852,11 @@ irm https://raw.githubusercontent.com/shmmsra/dmstudio/main/scripts/install.ps1 
 
 **Setup**: An existing SD 1.5 model in My models (app data is shared with dev
 builds). Quit DM Studio and any `npm run tauri dev` before installing. To test
-the release pipeline, bump `VERSION`, run `make version-sync`, and merge to
-`main` on the hosted, public repository.
+the release pipeline, bump `VERSION`, run `make version-sync && make check`, and
+land the bump on `main` on the hosted, public repository. If tagging succeeds
+but the release dispatch fails, run
+`gh workflow run release.yml --ref vX.Y.Z` on the existing tag, replacing
+`vX.Y.Z` with the release version.
 
 For a local Windows ZIP check, extract `target\dist\DMStudio-windows-x64.zip`,
 start `DMStudio\dmstudio.exe`, open model details with fit estimates, and
@@ -1869,7 +1872,12 @@ beside the executable and watch for transient command windows.
    lists only `/usr/lib` and `/System` libraries.
 2. After the merge, GitHub Actions shows **Tag on version bump** creating the
    tag, then **Release** building both OSes and publishing a release with both
-   assets and install instructions.
+   assets and install instructions. The **Verify release assets and bundled
+   licenses** step must pass before publication. In the downloaded ZIPs, check
+   `DM Studio.app/Contents/Resources/licenses/` (macOS) and `DMStudio/licenses/`
+   (Windows). Both contain `DM-Studio-LICENSE.txt` matching the tagged `LICENSE`,
+   `stable-diffusion.cpp-LICENSE.txt`, and `ggml-LICENSE.txt`. Windows also
+   contains `NVIDIA-CUDA-EULA.txt`.
 3. macOS: the install script prints `DM Studio <version> installed`, and the
    app opens from `/Applications` (or `~/Applications`) without a Gatekeeper
    prompt. Windows: the script prints `DM Studio installed in ...`, the app is
@@ -1891,7 +1899,9 @@ beside the executable and watch for transient command windows.
 above; a generation succeeds from the installed app on macOS Metal and Windows
 CUDA without the CUDA Toolkit on `PATH`.
 
-**Fail indicators**: `make check` passes with mismatched versions; a missing
+**Fail indicators**: A release publishes with a missing ZIP or license notice,
+or with a project license that differs from the tag; `make check` passes with
+mismatched versions; a missing
 worker/bridge/CUDA DLL error in the app or worker log
 (`~/Library/Logs/com.dmstudio.desktop/` or
 `%LOCALAPPDATA%\com.dmstudio.desktop\logs`); macOS reports the app as

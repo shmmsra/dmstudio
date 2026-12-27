@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-12-27 — DMS-030 resume distribution
+
+The repository is now public, so anonymous release downloads are no longer
+blocked. The existing `VERSION`-driven tag and release flow now checks both
+named ZIPs for the unchanged PolyForm Strict license and required runtime
+notices before publishing. Uploading whatever files happen to be in the
+build output would allow an incomplete release. Next: run the first hosted
+release and verify install, update, generation, and uninstall on both
+supported platforms.
+
 ## 2026-12-22 — DMS-094 PolyForm Strict license
 
 The owner clarified that DM Studio should be used only for experimentation and

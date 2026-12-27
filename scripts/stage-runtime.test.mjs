@@ -82,6 +82,17 @@ test("Windows stages the CUDA runtime DLLs and NVIDIA EULA from CUDA_PATH", () =
     !dests.includes("cufft64_11.dll"),
     "only the libraries ggml-cuda links are bundled",
   );
+  const outDir = join(root, "staged");
+  stageRuntime({
+    platform: "win32",
+    cudaPath: join(root, "cuda"),
+    ...layout(root),
+    outDir,
+  });
+  assert.deepEqual(
+    readFileSync(join(outDir, "licenses/NVIDIA-CUDA-EULA.txt")),
+    readFileSync(join(root, "cuda/EULA.txt")),
+  );
 });
 
 test("CUDA 13 toolkits keep the DLLs under bin/x64", () => {
@@ -133,6 +144,37 @@ test("a missing worker or bridge is an error", () => {
   );
 });
 
+test("staging rejects missing license notices instead of shipping a partial bundle", () => {
+  const root = tree([
+    ...LICENSES.filter((file) => file !== "LICENSE"),
+    "native/bin/libdmstudio-sdcpp-bridge.dylib",
+    "target/release/dmstudio-inference-worker",
+    "native/bin/dmstudio-sdcpp-bridge.dll",
+    "target/release/dmstudio-inference-worker.exe",
+    "cuda/bin/cudart64_12.dll",
+    "cuda/bin/cublas64_12.dll",
+    "cuda/bin/cublasLt64_12.dll",
+  ]);
+  const outDir = join(root, "staged");
+  assert.throws(
+    () => stageRuntime({ platform: "darwin", ...layout(root), outDir }),
+    /missing license:.*LICENSE/,
+  );
+
+  writeFileSync(join(root, "LICENSE"), "project license");
+  assert.throws(
+    () =>
+      stageRuntime({
+        platform: "win32",
+        cudaPath: join(root, "cuda"),
+        ...layout(root),
+        outDir,
+      }),
+    /missing NVIDIA CUDA EULA/,
+  );
+  assert.ok(!existsSync(outDir));
+});
+
 test("staging replaces the output directory with exactly the runtime files", () => {
   const root = tree([
     ...LICENSES,
@@ -149,8 +191,14 @@ test("staging replaces the output directory with exactly the runtime files", () 
     "libdmstudio-sdcpp-bridge.dylib",
     "licenses",
   ]);
-  assert.equal(
-    readFileSync(join(out, "licenses/ggml-LICENSE.txt"), "utf8"),
-    "third_party/stable-diffusion.cpp/ggml/LICENSE",
-  );
+  for (const [index, name] of [
+    "DM-Studio-LICENSE.txt",
+    "stable-diffusion.cpp-LICENSE.txt",
+    "ggml-LICENSE.txt",
+  ].entries()) {
+    assert.deepEqual(
+      readFileSync(join(out, "licenses", name)),
+      readFileSync(join(root, LICENSES[index])),
+    );
+  }
 });

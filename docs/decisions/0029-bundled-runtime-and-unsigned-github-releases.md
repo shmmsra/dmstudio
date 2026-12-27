@@ -16,8 +16,9 @@ v2 adapter metadata. See [ADR-033](0033-lora-integration.md).
 [ADR-005](0005-rust-tauri-inference-worker.md) and the product vision
 (NFR-2, NFR-5, and the backend-distribution row) assumed signed binaries,
 Developer ID notarization, and a pinned GPU backend downloaded and verified on
-first run. DMS-023 then settled that DM Studio is an open-source project with
-no standalone public launch, so it has no signing identity or download host.
+first run. DMS-023 settled that DM Studio would not have a standalone public
+launch, so it has no signing identity or download host. The project is
+source-available under PolyForm Strict 1.0.0 as of DMS-094 ([ADR-045](0045-polyform-strict-license.md)).
 The owner asked for a simpler model: GitHub Releases, a version controlled by
 one file, automatic tagging on a version bump, a one-line install/update
 script, and self-contained bundles for macOS and Windows.
@@ -34,7 +35,9 @@ Toolkit, which most users do not have.
 - **Release**: a merge to `main` that changes `VERSION` tags `vX.Y.Z` and
   dispatches `release.yml`. That workflow builds macOS arm64 (Metal) and
   Windows x64 (CUDA) bundles with `make bundle` and publishes them to a GitHub
-  Release under fixed asset names.
+  Release under fixed asset names. Publication requires both ZIPs to contain
+  the tagged project's exact `LICENSE` and the applicable native runtime
+  notices, including the NVIDIA EULA on Windows.
 - **Bundle**: the release worker, native bridge, and license texts are Tauri
   resources beside the app. The Windows bundle also ships `cudart64_*`,
   `cublas64_*`, and `cublasLt64_*` from the CUDA Toolkit, with NVIDIA's EULA.
@@ -51,8 +54,8 @@ Toolkit, which most users do not have.
 
 ## Rationale
 
-The owner has no signing certificates or hosting, and the project is
-open source. GitHub Releases plus stable asset URLs need no update service.
+The owner has no signing certificates or separate download host. GitHub
+Releases plus stable asset URLs need no update service.
 Bundling the runtime avoids a second download/verification path for one
 backend per platform. Bundling CUDA libraries lets any NVIDIA driver user run
 generation without installing the CUDA Toolkit.

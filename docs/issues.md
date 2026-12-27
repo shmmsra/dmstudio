@@ -954,12 +954,13 @@ criteria describe the signed-index option and move to DMS-019.
 
 **Dependencies**: DMS-007. DMS-019 owns the broader public ecosystem process, including the signed index.
 
-#### DMS-030 · P1 · DEFERRED · Distribution
+#### DMS-030 · P1 · IN PROGRESS (2026-12-27) · Distribution
 
 **Package, release, and update the desktop app**
 
 Scope revised by the owner on 2026-11-04 ([ADR-029](decisions/0029-bundled-runtime-and-unsigned-github-releases.md)):
-open-source, unsigned GitHub Releases with a bundled runtime. Signing,
+unsigned GitHub Releases with a bundled runtime. DM Studio is source-available
+under PolyForm Strict 1.0.0 ([ADR-045](decisions/0045-polyform-strict-license.md)). Signing,
 notarization, an in-app updater, Vulkan, Linux, and Intel Macs are out of scope.
 
 **Acceptance criteria**:
@@ -967,6 +968,7 @@ notarization, an in-app updater, Vulkan, Linux, and Intel Macs are out of scope.
 - [x] A root `VERSION` file drives every manifest version; `make version-sync` updates them and `make check` fails on drift. (`scripts/version.mjs`, tested by `scripts/version.test.mjs`.)
 - [x] Merging a `VERSION` change into `main` creates the `vX.Y.Z` tag and starts the release workflow, which builds macOS arm64 (Metal) and Windows x64 (CUDA) bundles and publishes them to GitHub Releases. (`.github/workflows/tag-on-version-bump.yml`, `release.yml`, `make bundle`.)
 - [x] Bundles are self-contained: release worker, native bridge, and licenses on both platforms, plus the CUDA runtime, cuBLAS, and cuBLASLt with NVIDIA's EULA on Windows; no first-run download. (`scripts/stage-runtime.mjs`, tested by `scripts/stage-runtime.test.mjs`. The macOS bundle was built and inspected natively; it links only system libraries.)
+- [x] Release publication requires both expected ZIPs. Each must contain the unchanged tagged project license and the required native runtime notices; the Windows ZIP must also include the NVIDIA EULA.
 - [x] One-line install/update scripts install the latest release (or `DMSTUDIO_VERSION` for rollback) and keep app data. (`scripts/install.sh`, `scripts/install.ps1`.)
 - [x] Record the NFR-2 size deviation and the NFR-5 signing deferral (ADR-029).
 - [ ] The first release workflow run succeeds on GitHub, including the Windows CUDA build.
@@ -974,10 +976,9 @@ notarization, an in-app updater, Vulkan, Linux, and Intel Macs are out of scope.
 
 **Dependencies**: DMS-005, DMS-023, and DMS-024.
 
-**Deferral (2026-11-06)**: The owner is not ready to make the repository public.
-The first GitHub release run and owner install/update verification are deferred
-until the repository is ready to be public; the install scripts and release
-asset downloads are not usable anonymously against a private repository.
+**Resumed (2026-12-27)**: The GitHub repository is public, removing the
+2026-11-06 blocker to anonymous downloads. The first hosted release and owner
+verification are still pending.
 
 **Related follow-ups**: DMS-071 covers changing local storage after installation;
 DMS-074's completed Windows Vulkan feasibility study is recorded in its
