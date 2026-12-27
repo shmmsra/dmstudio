@@ -984,7 +984,7 @@ dependencies = [
 
 [[package]]
 name = "dmstudio"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1013,7 +1013,7 @@ dependencies = [
 
 [[package]]
 name = "dmstudio-data"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "fs2",
  "png",
@@ -1026,7 +1026,7 @@ dependencies = [
 
 [[package]]
 name = "dmstudio-inference-worker"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dmstudio-resolver",
  "dmstudio-worker",
@@ -1040,7 +1040,7 @@ dependencies = [
 
 [[package]]
 name = "dmstudio-resolver"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "semver",
  "serde",
@@ -1051,7 +1051,7 @@ dependencies = [
 
 [[package]]
 name = "dmstudio-worker"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dmstudio-resolver",
  "serde",
